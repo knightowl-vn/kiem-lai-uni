@@ -10,6 +10,7 @@ import com.universe.media.application.ports.storage.HlsPackageArtifactStoragePor
 import com.universe.media.application.ports.storage.HlsPackageIdentity;
 import com.universe.media.application.ports.storage.HlsPackageKeyValidator;
 import com.universe.media.application.ports.storage.HlsPackageUploadCommand;
+import com.universe.media.application.ports.storage.HlsPhysicalUploadLifecycleObserver;
 import com.universe.media.application.ports.storage.HlsRemoteIntegrityProof;
 import com.universe.media.application.ports.storage.HlsRemotePackageVerificationCommand;
 import com.universe.media.application.ports.storage.HlsUploadedPackageVerification;
@@ -205,16 +206,25 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
         HlsPackageKeyValidator.parseAndValidateCanonicalPrefix(identity.basePrefix());
 
         StorageKey basePrefix = identity.basePrefix();
-        admitPackageOperation(basePrefix, PackageOperationType.UPLOAD_AND_VERIFY);
-
+        HlsPhysicalUploadLifecycleObserver.PhysicalUploadHandle physicalUploadHandle =
+                command.physicalUploadObserver().onUploadStarted();
         PackageUploadLifecycleCoordinator coordinator = null;
+        boolean basePrefixAdmitted = false;
         try {
+            admitPackageOperation(basePrefix, PackageOperationType.UPLOAD_AND_VERIFY);
+            basePrefixAdmitted = true;
             HlsArtifactStreamSource.ActiveUploadScope scope = command.artifactSource().openUploadScope();
             coordinator = new PackageUploadLifecycleCoordinator(
                     basePrefix,
                     scope,
                     activePackageOperations,
-                    this::tryCloseS3ClientIfShutdownAndDrained
+                    () -> {
+                        try {
+                            physicalUploadHandle.close();
+                        } finally {
+                            tryCloseS3ClientIfShutdownAndDrained();
+                        }
+                    }
             );
 
             if (coordinator.scope().isCloseRequested()) {
@@ -244,7 +254,13 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
             throw t;
         } finally {
             if (coordinator == null) {
-                releasePackageOperation(basePrefix, PackageOperationType.UPLOAD_AND_VERIFY);
+                try {
+                    if (basePrefixAdmitted) {
+                        releasePackageOperation(basePrefix, PackageOperationType.UPLOAD_AND_VERIFY);
+                    }
+                } finally {
+                    physicalUploadHandle.close();
+                }
             } else if (!coordinator.isDetached()) {
                 coordinator.safeCleanup();
             }
@@ -470,6 +486,7 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
         private final AtomicBoolean detached = new AtomicBoolean(false);
         private final AtomicBoolean scopeClosed = new AtomicBoolean(false);
         private final AtomicBoolean operationReleased = new AtomicBoolean(false);
+        private final AtomicBoolean releaseCallbackInvoked = new AtomicBoolean(false);
 
         PackageUploadLifecycleCoordinator(
                 StorageKey basePrefix,
@@ -547,13 +564,16 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
             }
         }
 
-        void safeCleanup() {
+        synchronized void safeCleanup() {
             try {
-                closeScopeOnly();
-            } finally {
                 if (operationReleased.compareAndSet(false, true)) {
                     activePackageOperations.remove(basePrefix, PackageOperationType.UPLOAD_AND_VERIFY);
-                    if (onOperationReleased != null) {
+                }
+            } finally {
+                try {
+                    closeScopeOnly();
+                } finally {
+                    if (releaseCallbackInvoked.compareAndSet(false, true) && onOperationReleased != null) {
                         try {
                             onOperationReleased.run();
                         } catch (Exception ignored) {

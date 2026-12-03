@@ -145,12 +145,14 @@ public class ProcessClaimedHlsPackagingLeaseUseCase {
             // Checkpoint 5 & 6: after local packaging, before inventory validation & remote upload
             leaseGuard.ensureActive();
             HlsExpectedArtifactManifest expectedManifest = validatePreparedPackageScope(lease, preparedScope);
-            HlsArtifactStreamSource streamSource = preparedScope.artifactStreamSource();
+            HlsArtifactStreamSource streamSource =
+                    trackArtifactStreamSource(preparedScope.artifactStreamSource(), leaseGuard);
 
             HlsPackageUploadCommand uploadCommand = new HlsPackageUploadCommand(
                     lease.storageBucketName(),
                     expectedManifest,
-                    streamSource
+                    streamSource,
+                    leaseGuard.uploadLifecycleObserver()
             );
             HlsUploadedPackageVerification verification = packageArtifactStoragePort.uploadAndVerifyPackage(uploadCommand);
             VerifiedHlsPackageReceipt receipt = validateRemoteVerificationResult(lease, expectedManifest, verification);
@@ -433,5 +435,67 @@ public class ProcessClaimedHlsPackagingLeaseUseCase {
             primary.addSuppressed(secondary);
         }
         return primary;
+    }
+
+    private static HlsArtifactStreamSource trackArtifactStreamSource(
+            HlsArtifactStreamSource delegate,
+            HlsPackagingLeaseGuard leaseGuard
+    ) {
+        return new HlsArtifactStreamSource() {
+            @Override
+            public ActiveUploadScope openUploadScope() {
+                ActiveUploadScope delegateScope = delegate.openUploadScope();
+                HlsPackagingLeaseGuard.PhysicalWorkToken token;
+                try {
+                    token = leaseGuard.acquirePhysicalWorkToken("artifact-upload-scope");
+                } catch (Throwable ex) {
+                    try {
+                        delegateScope.close();
+                    } catch (Throwable closeEx) {
+                        ex.addSuppressed(closeEx);
+                    }
+                    throw ex;
+                }
+                return new ActiveUploadScope() {
+                    private final java.util.concurrent.atomic.AtomicBoolean released =
+                            new java.util.concurrent.atomic.AtomicBoolean(false);
+
+                    @Override
+                    public boolean isCloseRequested() {
+                        return delegateScope.isCloseRequested();
+                    }
+
+                    @Override
+                    public void close() {
+                        try {
+                            delegateScope.close();
+                        } finally {
+                            if (released.compareAndSet(false, true)) {
+                                token.close();
+                            }
+                        }
+                    }
+                };
+            }
+
+            @Override
+            public java.io.InputStream openArtifactStream(com.universe.media.domain.StorageKey objectKey)
+                    throws java.io.IOException {
+                return delegate.openArtifactStream(objectKey);
+            }
+
+            @Override
+            public <T> T withArtifactStream(
+                    com.universe.media.domain.StorageKey objectKey,
+                    ArtifactStreamReader<T> reader
+            ) throws java.io.IOException {
+                return delegate.withArtifactStream(objectKey, reader);
+            }
+
+            @Override
+            public void close() throws java.io.IOException {
+                delegate.close();
+            }
+        };
     }
 }

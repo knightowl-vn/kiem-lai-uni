@@ -497,6 +497,11 @@ public final class LocalHlsPackageInventory {
         try (InputStream in = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
             int read;
             while ((read = in.read(buffer)) != -1) {
+                if (Thread.currentThread().isInterrupted()) {
+                    throw new java.io.InterruptedIOException(
+                            "Interrupted while hashing HLS artifact: " + file.getFileName()
+                    );
+                }
                 if (read > 0) {
                     digest.update(buffer, 0, read);
                     totalRead += read;

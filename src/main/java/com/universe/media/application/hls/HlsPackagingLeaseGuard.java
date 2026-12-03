@@ -1,19 +1,23 @@
 package com.universe.media.application.hls;
 
 import com.universe.media.application.exceptions.StalePackagingLeaseException;
+import com.universe.media.application.ports.storage.HlsPhysicalUploadLifecycleObserver;
 
 import java.util.Optional;
 
 /**
  * Liveness and cooperative cancellation boundary queried between major pipeline stages
- * while executing a claimed HLS packaging lease (MS-08 HLS-2B3B1).
- *
- * <p><strong>B2 Supervision Contract:</strong> Checkpoint polling alone does not renew leases
- * during long-running downloads, encodes, or uploads. Future B2 worker runtime must back this
- * contract with periodic {@link HeartbeatMediaVideoPackagingJobUseCase} renewal and active thread
- * interruption when ownership is lost. No silent no-op production guard is permitted.
+ * while executing a claimed HLS packaging lease (MS-08 HLS-2B3B1 / HLS-2B3B2).
  */
 public interface HlsPackagingLeaseGuard {
+
+    /**
+     * Exact-once token representing active or detached physical work bound to this attempt.
+     */
+    interface PhysicalWorkToken extends AutoCloseable {
+        @Override
+        void close();
+    }
 
     boolean isCancelled();
 
@@ -32,5 +36,20 @@ public interface HlsPackagingLeaseGuard {
                     "Packaging lease is no longer considered live: " + cancellationReason().orElse("lease expired or lost")
             );
         }
+    }
+
+    /**
+     * Registers a child physical-work activity (e.g., an active upload scope or detached upload
+     * coordinator) whose completion is required before worker admission capacity may be released.
+     */
+    default PhysicalWorkToken acquirePhysicalWorkToken(String activityLabel) {
+        return () -> {};
+    }
+
+    /**
+     * Returns an upload lifecycle observer binding physical/detached storage uploads to this attempt.
+     */
+    default HlsPhysicalUploadLifecycleObserver uploadLifecycleObserver() {
+        return () -> acquirePhysicalWorkToken("storage-upload")::close;
     }
 }

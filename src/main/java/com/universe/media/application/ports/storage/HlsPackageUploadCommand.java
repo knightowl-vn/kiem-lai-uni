@@ -12,12 +12,29 @@ import java.util.Objects;
 public record HlsPackageUploadCommand(
         String bucketName,
         HlsExpectedArtifactManifest expectedManifest,
-        HlsArtifactStreamSource artifactSource
+        HlsArtifactStreamSource artifactSource,
+        HlsPhysicalUploadLifecycleObserver physicalUploadObserver
 ) {
+
+    public HlsPackageUploadCommand(
+            String bucketName,
+            HlsExpectedArtifactManifest expectedManifest,
+            HlsArtifactStreamSource artifactSource
+    ) {
+        this(
+                bucketName,
+                expectedManifest,
+                artifactSource,
+                HlsPhysicalUploadLifecycleObserver.NO_OP
+        );
+    }
 
     public HlsPackageUploadCommand {
         bucketName = HlsPackageKeyValidator.validateBucketName(bucketName);
         Objects.requireNonNull(expectedManifest, "expectedManifest cannot be null.");
         Objects.requireNonNull(artifactSource, "artifactSource cannot be null.");
+        physicalUploadObserver = physicalUploadObserver != null
+                ? physicalUploadObserver
+                : HlsPhysicalUploadLifecycleObserver.NO_OP;
     }
 }
