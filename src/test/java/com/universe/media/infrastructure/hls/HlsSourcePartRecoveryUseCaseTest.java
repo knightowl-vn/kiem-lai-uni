@@ -13,6 +13,7 @@ import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.file.DirectoryStream;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -20,6 +21,7 @@ import java.nio.file.SecureDirectoryStream;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -60,7 +62,7 @@ class HlsSourcePartRecoveryUseCaseTest {
         assertThatThrownBy(() -> new HlsSourcePartCleanupPolicy(Duration.ofHours(24), 10, 11, Duration.ofSeconds(5)))
                 .isInstanceOf(IllegalArgumentException.class);
 
-        Path root = Files.createDirectories(tempDir.resolve("src-root"));
+        Path root = createPrivateTestRoot(tempDir.resolve("src-root"));
         Path outsideDir = Files.createDirectories(tempDir.resolve("outside"));
         Path outsideTarget = Files.writeString(outsideDir.resolve("hls-src-outside.mp4.part"), "preserve");
         Path unrelated = Files.writeString(root.resolve("keep-unrelated.txt"), "keep");
@@ -99,7 +101,7 @@ class HlsSourcePartRecoveryUseCaseTest {
         assertThat(dryRunOnlyUseCase.recoverSingleCandidate(root, "hls-src-old.mp4.part",
                         HlsSourcePartRecoveryUseCase.RecoveryExecutionMode.DRY_RUN, policy).status())
                 .isEqualTo(HlsSourcePartRecoveryUseCase.RecoveryOutcomeStatus.DRY_RUN_ELIGIBLE);
-        Path publicDryRoot = Files.createDirectories(tempDir.resolve("public-dry-root"));
+        Path publicDryRoot = createPrivateTestRoot(tempDir.resolve("public-dry-root"));
         Instant realAged = Instant.now().minus(Duration.ofHours(48));
         createAgedFixture(publicDryRoot, "hls-src-pubdry", ".mp4.part", realAged, realAged);
         assertThat(publicUseCase.recoverSingleCandidate(publicDryRoot, "hls-src-pubdry.mp4.part",
@@ -177,6 +179,18 @@ class HlsSourcePartRecoveryUseCaseTest {
                     assertThat(deleteAttempt.status())
                             .isEqualTo(HlsSourcePartRecoveryUseCase.RecoveryOutcomeStatus.DELETED_TEST_FIXTURE);
                     assertThat(Files.exists(oldPart)).isFalse();
+                    assertThat(Files.exists(root.resolve(".hls-src-old.owner.lock"))).isFalse();
+
+                    // Deliberately unsafe POSIX 0755 root must fail closed with UNSAFE_PATH (zero deletion)
+                    Path unsafePosixRoot = createPosixDirWithMode(tempDir.resolve("unsafe-posix-0755"), "rwxr-xr-x");
+                    Path unsafePart = createAgedFixture(
+                            unsafePosixRoot, "hls-src-unsafe755", ".mp4.part", OLD_ENOUGH, OLD_ENOUGH);
+                    HlsSourcePartRecoveryUseCase unsafeRootUseCase = createRealUseCase(NOW, unsafePosixRoot);
+                    assertThat(unsafeRootUseCase.recoverSingleCandidate(unsafePosixRoot, "hls-src-unsafe755.mp4.part",
+                                    HlsSourcePartRecoveryUseCase.RecoveryExecutionMode.DELETE_TEST_FIXTURE, policy).status())
+                            .isEqualTo(HlsSourcePartRecoveryUseCase.RecoveryOutcomeStatus.UNSAFE_PATH);
+                    assertThat(Files.exists(unsafePart)).isTrue();
+                    assertThat(Files.exists(unsafePosixRoot.resolve(".hls-src-unsafe755.owner.lock"))).isTrue();
                 } else {
                     // On Windows NTFS (no SecureDirectoryStream / null fileKey), must fail closed!
                     assertThat(deleteAttempt.status())
@@ -207,7 +221,7 @@ class HlsSourcePartRecoveryUseCaseTest {
     @Test
     @DisplayName("C3B1 Tests 7, 12-19, 21-28: TOCTOU identity races, pinned deletion under lock, partial cleanup, budgets, and idempotency")
     void deterministicToctouRacesPinnedDeletionPartialCleanupAndBudgets(@TempDir Path tempDir) throws Exception {
-        Path root = Files.createDirectories(tempDir.resolve("sim-posix-root"));
+        Path root = createPrivateTestRoot(tempDir.resolve("sim-posix-root"));
         Path part1 = createAgedFixture(root, "hls-src-d1", ".mp4.part", OLD_ENOUGH, OLD_ENOUGH);
         Path marker1 = root.resolve(".hls-src-d1.owner.lock");
 
@@ -378,7 +392,7 @@ class HlsSourcePartRecoveryUseCaseTest {
                 throw new UnsupportedOperationException("No OS flock");
             }
         };
-        Path root = Files.createDirectories(tempDir.resolve("unsup-root"));
+        Path root = createPrivateTestRoot(tempDir.resolve("unsup-root"));
         Path part = createAgedFixture(root, "hls-src-u", ".mp4.part", OLD_ENOUGH, OLD_ENOUGH);
         HlsSourcePartRecoveryUseCase unsupUseCase = new HlsSourcePartRecoveryUseCase(
                 new HlsScratchOwnership(unsupportedLocks, UUID.randomUUID(), Clock.fixed(NOW, ZoneOffset.UTC), "h"),
@@ -420,8 +434,8 @@ class HlsSourcePartRecoveryUseCaseTest {
     @Test
     @DisplayName("MS08-HLS2B3C3B1-CORRECTIVE01: Fail-closed linkCount==1, POSIX 0700 root trust, and test-fixture boundary")
     void hardlinkVerificationPosixRootTrustAndDeletionAuthorizationBoundary(@TempDir Path tempDir) throws Exception {
-        Path root = Files.createDirectories(tempDir.resolve("posix-sim-root"));
-        Path otherRoot = Files.createDirectories(tempDir.resolve("other-root"));
+        Path root = createPrivateTestRoot(tempDir.resolve("posix-sim-root"));
+        Path otherRoot = createPrivateTestRoot(tempDir.resolve("other-root"));
         HlsSourcePartCleanupPolicy policy = HlsSourcePartCleanupPolicy.defaults();
         SimulatedPinnedBackend simBackend = new SimulatedPinnedBackend(root);
 
@@ -653,7 +667,7 @@ class HlsSourcePartRecoveryUseCaseTest {
                 .isEqualTo(HlsSourcePartRecoveryUseCase.RootTrustStatus.UNSUPPORTED_OR_INCONCLUSIVE);
 
         // End-to-end recovery checks using SimulatedPinnedBackend wired to the real static verifiers
-        Path root = Files.createDirectories(tempDir.resolve("strict-unix-root"));
+        Path root = createPrivateTestRoot(tempDir.resolve("strict-unix-root"));
         HlsSourcePartCleanupPolicy policy = HlsSourcePartCleanupPolicy.defaults();
         SimulatedPinnedBackend simBackend = new SimulatedPinnedBackend(root);
         HlsSourcePartRecoveryUseCase useCase = new HlsSourcePartRecoveryUseCase(
@@ -857,6 +871,18 @@ class HlsSourcePartRecoveryUseCaseTest {
         }
     }
 
+    private static Path createPrivateTestRoot(Path dir) throws IOException {
+        return createPosixDirWithMode(dir, "rwx------");
+    }
+
+    private static Path createPosixDirWithMode(Path dir, String posixPerms) throws IOException {
+        Files.createDirectories(dir);
+        if (FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
+            Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString(posixPerms));
+        }
+        return dir;
+    }
+
     private static boolean tryCreateSymlinkOrJunction(Path linkPath, Path targetDir) {
         try {
             Files.createSymbolicLink(linkPath, targetDir);
@@ -1011,7 +1037,8 @@ class HlsSourcePartRecoveryUseCaseTest {
                     BasicFileAttributes attrs =
                             Files.readAttributes(child, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
                     int count = statCounts.computeIfAbsent(entryName, k -> new AtomicInteger()).incrementAndGet();
-                    Object key = "sim-inode:" + entryName;
+                    Object realFileKey = attrs.fileKey();
+                    Object key = realFileKey != null ? realFileKey : ("sim-inode:" + entryName);
                     Integer threshold = swapCallThreshold.get(entryName);
                     if (threshold != null && count >= threshold) {
                         key = swapAtCall.get(entryName);
