@@ -1,5 +1,6 @@
 package com.universe.media.infrastructure.persistence;
 
+import com.universe.media.application.ports.HlsPackagePurgeDiagnosticsPort;
 import com.universe.media.application.ports.MediaVideoHlsPackagePurgeCandidate;
 import com.universe.media.application.ports.MediaVideoHlsPackageRepositoryPort;
 import com.universe.media.domain.ContentHash;
@@ -12,13 +13,17 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
+import java.util.Collection;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
 @Component
-public class MediaVideoHlsPackagePersistenceAdapter implements MediaVideoHlsPackageRepositoryPort {
+public class MediaVideoHlsPackagePersistenceAdapter
+        implements MediaVideoHlsPackageRepositoryPort, HlsPackagePurgeDiagnosticsPort {
 
     private final SpringDataMediaVideoHlsPackageJpaRepository repository;
 
@@ -153,6 +158,75 @@ public class MediaVideoHlsPackagePersistenceAdapter implements MediaVideoHlsPack
     public boolean existsByAssetId(UUID assetId) {
         Objects.requireNonNull(assetId, "Asset ID cannot be null.");
         return repository.existsByAssetId(assetId.toString());
+    }
+
+    @Override
+    public List<MediaVideoHlsPackage> findAllByIdsReadOnly(Collection<UUID> ids) {
+        Objects.requireNonNull(ids, "Package IDs collection cannot be null.");
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        if (ids.size() > HlsPackagePurgeDiagnosticsPort.MAX_DIAGNOSTIC_LIMIT) {
+            throw new IllegalArgumentException(
+                    "Diagnostic ID lookup count must be <= " + HlsPackagePurgeDiagnosticsPort.MAX_DIAGNOSTIC_LIMIT
+                            + ", got: " + ids.size()
+            );
+        }
+        List<String> rawIds = ids.stream()
+                .map(id -> Objects.requireNonNull(id, "Package ID cannot be null.").toString())
+                .toList();
+        return repository.findByIdIn(rawIds)
+                .stream()
+                .map(this::toDomain)
+                .toList();
+    }
+
+    @Override
+    public List<MediaVideoHlsPackage> findCleanupQueuePackagesReadOnly(int limit) {
+        validateDiagnosticLimit(limit);
+        List<MediaVideoHlsPackageStatus> cleanupStatuses = List.of(
+                MediaVideoHlsPackageStatus.FAILED,
+                MediaVideoHlsPackageStatus.ABANDONED,
+                MediaVideoHlsPackageStatus.SUPERSEDED,
+                MediaVideoHlsPackageStatus.PURGING
+        );
+        return repository.findByStatusInOrderByPurgeAfterAscIdAsc(cleanupStatuses, PageRequest.of(0, limit))
+                .stream()
+                .map(this::toDomain)
+                .toList();
+    }
+
+    @Override
+    public List<MediaVideoHlsPackage> findSampleByStatusReadOnly(MediaVideoHlsPackageStatus status, int limit) {
+        Objects.requireNonNull(status, "Status cannot be null.");
+        validateDiagnosticLimit(limit);
+        return repository.findByStatus(status, PageRequest.of(0, limit))
+                .stream()
+                .map(this::toDomain)
+                .toList();
+    }
+
+    @Override
+    public Map<MediaVideoHlsPackageStatus, Long> countPackagesByStatusReadOnly() {
+        EnumMap<MediaVideoHlsPackageStatus, Long> counts = new EnumMap<>(MediaVideoHlsPackageStatus.class);
+        for (MediaVideoHlsPackageStatus status : MediaVideoHlsPackageStatus.values()) {
+            counts.put(status, 0L);
+        }
+        for (SpringDataMediaVideoHlsPackageJpaRepository.StatusCountProjection row : repository.countPackagesGroupedByStatus()) {
+            if (row.getStatus() != null) {
+                counts.put(row.getStatus(), row.getPackageCount());
+            }
+        }
+        return Map.copyOf(counts);
+    }
+
+    private static void validateDiagnosticLimit(int limit) {
+        if (limit <= 0 || limit > HlsPackagePurgeDiagnosticsPort.MAX_DIAGNOSTIC_LIMIT) {
+            throw new IllegalArgumentException(
+                    "Diagnostic limit must be between 1 and " + HlsPackagePurgeDiagnosticsPort.MAX_DIAGNOSTIC_LIMIT
+                            + ", got: " + limit
+            );
+        }
     }
 
     private MediaVideoHlsPackage toDomain(MediaVideoHlsPackageJpaEntity e) {

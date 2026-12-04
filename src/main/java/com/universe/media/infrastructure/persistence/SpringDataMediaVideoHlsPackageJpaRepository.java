@@ -9,6 +9,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -18,6 +19,11 @@ public interface SpringDataMediaVideoHlsPackageJpaRepository
     interface PurgeCandidateProjection {
         String getId();
         String getAssetId();
+    }
+
+    interface StatusCountProjection {
+        MediaVideoHlsPackageStatus getStatus();
+        long getPackageCount();
     }
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
@@ -85,4 +91,28 @@ public interface SpringDataMediaVideoHlsPackageJpaRepository
     );
 
     boolean existsByAssetId(String assetId);
+
+    List<MediaVideoHlsPackageJpaEntity> findByIdIn(Collection<String> ids);
+
+    @Query("""
+            SELECT p FROM MediaVideoHlsPackageJpaEntity p
+            WHERE p.status IN :statuses
+            ORDER BY p.purgeAfter ASC, p.id ASC
+            """)
+    List<MediaVideoHlsPackageJpaEntity> findByStatusInOrderByPurgeAfterAscIdAsc(
+            @Param("statuses") Collection<MediaVideoHlsPackageStatus> statuses,
+            Pageable pageable
+    );
+
+    List<MediaVideoHlsPackageJpaEntity> findByStatus(
+            MediaVideoHlsPackageStatus status,
+            Pageable pageable
+    );
+
+    @Query("""
+            SELECT p.status AS status, COUNT(p) AS packageCount
+            FROM MediaVideoHlsPackageJpaEntity p
+            GROUP BY p.status
+            """)
+    List<StatusCountProjection> countPackagesGroupedByStatus();
 }
