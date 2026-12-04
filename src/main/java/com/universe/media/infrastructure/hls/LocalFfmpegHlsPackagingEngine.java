@@ -59,6 +59,7 @@ public class LocalFfmpegHlsPackagingEngine {
         private final long encodeElapsedMillis;
         private final LocalHlsPackageVerifier.LocalHlsVerificationReport verificationReport;
         private final AttemptCleanupAction cleanupAction;
+        private final HlsScratchOwnership.OwnershipLease ownershipLease;
         private final Object lifecycleLock = new Object();
         private boolean closeRequested = false;
         private boolean cleanupClaimed = false;
@@ -117,7 +118,8 @@ public class LocalFfmpegHlsPackagingEngine {
                 List<String> ffmpegCommand,
                 long encodeElapsedMillis,
                 LocalHlsPackageVerifier.LocalHlsVerificationReport verificationReport,
-                AttemptCleanupAction cleanupAction
+                AttemptCleanupAction cleanupAction,
+                HlsScratchOwnership.OwnershipLease ownershipLease
         ) {
             this.packageRoot = Objects.requireNonNull(packageRoot, "packageRoot cannot be null.");
             this.scratchRoot = Objects.requireNonNull(scratchRoot, "scratchRoot cannot be null.");
@@ -127,6 +129,7 @@ public class LocalFfmpegHlsPackagingEngine {
             this.encodeElapsedMillis = encodeElapsedMillis;
             this.verificationReport = Objects.requireNonNull(verificationReport, "verificationReport cannot be null.");
             this.cleanupAction = Objects.requireNonNull(cleanupAction, "cleanupAction cannot be null.");
+            this.ownershipLease = ownershipLease;
         }
 
         static LocalHlsPackagingResult createForCleanupTest(
@@ -137,6 +140,26 @@ public class LocalFfmpegHlsPackagingEngine {
                 LocalHlsPackageVerifier.LocalHlsVerificationReport verificationReport,
                 AttemptCleanupAction cleanupAction
         ) {
+            return createForCleanupTest(
+                    packageRoot,
+                    scratchRoot,
+                    probedSource,
+                    plan,
+                    verificationReport,
+                    cleanupAction,
+                    null
+            );
+        }
+
+        static LocalHlsPackagingResult createForCleanupTest(
+                Path packageRoot,
+                Path scratchRoot,
+                HlsLadderPlanner.ProbedVideoSource probedSource,
+                HlsLadderPlanner.HlsPackagingPlan plan,
+                LocalHlsPackageVerifier.LocalHlsVerificationReport verificationReport,
+                AttemptCleanupAction cleanupAction,
+                HlsScratchOwnership.OwnershipLease ownershipLease
+        ) {
             return new LocalHlsPackagingResult(
                     packageRoot,
                     scratchRoot,
@@ -145,8 +168,13 @@ public class LocalFfmpegHlsPackagingEngine {
                     List.of("ffmpeg"),
                     1L,
                     verificationReport,
-                    cleanupAction
+                    cleanupAction,
+                    ownershipLease
             );
+        }
+
+        Optional<HlsScratchOwnership.OwnershipLease> ownershipLease() {
+            return Optional.ofNullable(ownershipLease);
         }
 
         public Path packageRoot() {
@@ -260,6 +288,24 @@ public class LocalFfmpegHlsPackagingEngine {
             } catch (RuntimeException e) {
                 failure = new IOException("Unsafe or unexpected HLS cleanup failure: " + e.getMessage(), e);
             }
+            if (ownershipLease != null) {
+                try {
+                    if (failure == null) {
+                        ownershipLease.releaseAndDeleteMarker();
+                    } else {
+                        ownershipLease.releaseKeepMarker();
+                    }
+                } catch (IOException | RuntimeException releaseEx) {
+                    if (failure == null) {
+                        failure = releaseEx instanceof IOException ioe
+                                ? ioe
+                                : new IOException("Unsafe or unexpected HLS ownership release failure: "
+                                        + releaseEx.getMessage(), releaseEx);
+                    } else {
+                        failure.addSuppressed(releaseEx);
+                    }
+                }
+            }
             synchronized (lifecycleLock) {
                 if (failure != null) {
                     lastCleanupFailure = failure;
@@ -282,6 +328,7 @@ public class LocalFfmpegHlsPackagingEngine {
     private final HlsLadderPlanner ladderPlanner;
     private final FfmpegHlsPackager packager;
     private final LocalHlsPackageVerifier verifier;
+    private final HlsScratchOwnership scratchOwnership;
 
     @Autowired
     public LocalFfmpegHlsPackagingEngine(
@@ -297,7 +344,8 @@ public class LocalFfmpegHlsPackagingEngine {
                 sourceProbe,
                 new HlsLadderPlanner(),
                 packager,
-                verifier
+                verifier,
+                new HlsScratchOwnership()
         );
     }
 
@@ -309,12 +357,25 @@ public class LocalFfmpegHlsPackagingEngine {
             FfmpegHlsPackager packager,
             LocalHlsPackageVerifier verifier
     ) {
+        this(properties, executionGate, sourceProbe, ladderPlanner, packager, verifier, new HlsScratchOwnership());
+    }
+
+    LocalFfmpegHlsPackagingEngine(
+            HlsPackagingProperties properties,
+            HlsFfmpegExecutionGate executionGate,
+            FfprobeMediaSourceProbe sourceProbe,
+            HlsLadderPlanner ladderPlanner,
+            FfmpegHlsPackager packager,
+            LocalHlsPackageVerifier verifier,
+            HlsScratchOwnership scratchOwnership
+    ) {
         this.properties = Objects.requireNonNull(properties, "HlsPackagingProperties cannot be null.");
         this.executionGate = Objects.requireNonNull(executionGate, "HlsFfmpegExecutionGate cannot be null.");
         this.sourceProbe = Objects.requireNonNull(sourceProbe, "FfprobeMediaSourceProbe cannot be null.");
         this.ladderPlanner = Objects.requireNonNull(ladderPlanner, "HlsLadderPlanner cannot be null.");
         this.packager = Objects.requireNonNull(packager, "FfmpegHlsPackager cannot be null.");
         this.verifier = Objects.requireNonNull(verifier, "LocalHlsPackageVerifier cannot be null.");
+        this.scratchOwnership = Objects.requireNonNull(scratchOwnership, "HlsScratchOwnership cannot be null.");
     }
 
     public LocalHlsPackagingResult packageLocalSource(Path sourceFile)
@@ -377,13 +438,14 @@ public class LocalFfmpegHlsPackagingEngine {
         ensureSufficientScratchSpace(realScratchRoot);
 
         Path attemptDir = Files.createTempDirectory(realScratchRoot, ATTEMPT_DIR_PREFIX).toRealPath();
-        if (realSource.startsWith(attemptDir)) {
-            deleteAttemptDirectorySafely(attemptDir, realScratchRoot);
-            throw new IllegalStateException("Attempt output directory overlaps source file.");
-        }
-
+        HlsScratchOwnership.OwnershipLease ownershipLease = null;
         boolean succeeded = false;
+        Throwable primaryFailure = null;
         try {
+            ownershipLease = scratchOwnership.acquireForPackagingAttempt(realScratchRoot, attemptDir, null);
+            if (realSource.startsWith(attemptDir)) {
+                throw new IllegalStateException("Attempt output directory overlaps source file.");
+            }
             FfmpegHlsPackager.PackagingExecution exec = packager.packageToDirectory(realSource, attemptDir, plan);
             LocalHlsPackageVerifier.LocalHlsVerificationReport report = verifier.verify(attemptDir, plan);
             succeeded = true;
@@ -395,11 +457,39 @@ public class LocalFfmpegHlsPackagingEngine {
                     exec.command(),
                     exec.elapsedMillis(),
                     report,
-                    LocalFfmpegHlsPackagingEngine::deleteAttemptDirectorySafely
+                    LocalFfmpegHlsPackagingEngine::deleteAttemptDirectorySafely,
+                    ownershipLease
             );
+        } catch (Throwable failure) {
+            primaryFailure = failure;
+            throw failure;
         } finally {
             if (!succeeded) {
-                deleteAttemptDirectorySafely(attemptDir, realScratchRoot);
+                boolean cleanupFailed = false;
+                try {
+                    deleteAttemptDirectorySafely(attemptDir, realScratchRoot);
+                } catch (IOException | RuntimeException cleanupEx) {
+                    cleanupFailed = true;
+                    if (primaryFailure != null) {
+                        primaryFailure.addSuppressed(cleanupEx);
+                    } else {
+                        throw cleanupEx;
+                    }
+                } finally {
+                    if (ownershipLease != null) {
+                        try {
+                            if (cleanupFailed) {
+                                ownershipLease.releaseKeepMarker();
+                            } else {
+                                ownershipLease.releaseAndDeleteMarker();
+                            }
+                        } catch (IOException | RuntimeException releaseEx) {
+                            if (primaryFailure != null) {
+                                primaryFailure.addSuppressed(releaseEx);
+                            }
+                        }
+                    }
+                }
             }
         }
     }

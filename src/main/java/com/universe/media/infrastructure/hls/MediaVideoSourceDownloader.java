@@ -121,6 +121,7 @@ public class MediaVideoSourceDownloader implements MediaVideoSourceDownloadPort 
     private final ChannelOpener channelOpener;
     private final PromotedFileValidator promotedFileValidator;
     private final FileDeleter fileDeleter;
+    private final HlsScratchOwnership scratchOwnership;
 
     @Autowired
     public MediaVideoSourceDownloader(
@@ -137,7 +138,8 @@ public class MediaVideoSourceDownloader implements MediaVideoSourceDownloadPort 
                 Thread::sleep,
                 partFile -> FileChannel.open(partFile, StandardOpenOption.WRITE),
                 MediaVideoSourceDownloader::defaultValidatePromotedFile,
-                Files::deleteIfExists
+                Files::deleteIfExists,
+                new HlsScratchOwnership()
         );
     }
 
@@ -212,6 +214,32 @@ public class MediaVideoSourceDownloader implements MediaVideoSourceDownloadPort 
             PromotedFileValidator promotedFileValidator,
             FileDeleter fileDeleter
     ) {
+        this(
+                storageProviderResolverPort,
+                properties,
+                packagingProperties,
+                diskSpaceChecker,
+                nanoTimeSupplier,
+                sleepStrategy,
+                channelOpener,
+                promotedFileValidator,
+                fileDeleter,
+                new HlsScratchOwnership()
+        );
+    }
+
+    MediaVideoSourceDownloader(
+            StorageProviderResolverPort storageProviderResolverPort,
+            HlsSourceDownloadProperties properties,
+            HlsPackagingProperties packagingProperties,
+            DiskSpaceChecker diskSpaceChecker,
+            LongSupplier nanoTimeSupplier,
+            SleepStrategy sleepStrategy,
+            ChannelOpener channelOpener,
+            PromotedFileValidator promotedFileValidator,
+            FileDeleter fileDeleter,
+            HlsScratchOwnership scratchOwnership
+    ) {
         this.storageProviderResolverPort = Objects.requireNonNull(
                 storageProviderResolverPort,
                 "StorageProviderResolverPort cannot be null."
@@ -232,6 +260,7 @@ public class MediaVideoSourceDownloader implements MediaVideoSourceDownloadPort 
                 "promotedFileValidator cannot be null."
         );
         this.fileDeleter = Objects.requireNonNull(fileDeleter, "fileDeleter cannot be null.");
+        this.scratchOwnership = Objects.requireNonNull(scratchOwnership, "scratchOwnership cannot be null.");
     }
 
     @Override
@@ -261,12 +290,14 @@ public class MediaVideoSourceDownloader implements MediaVideoSourceDownloadPort 
 
         Path partFile = null;
         Path verifiedFile = null;
+        HlsScratchOwnership.OwnershipLease ownershipLease = null;
         FileChannel channel = null;
         boolean succeeded = false;
         Throwable primaryFailure = null;
 
         try {
             partFile = createIsolatedTempFile(realTempRoot);
+            ownershipLease = scratchOwnership.acquireForSourcePart(realTempRoot, partFile, snapshot.assetId());
             channel = channelOpener.openWriteChannel(partFile);
 
             long deadlineNanos = addNanosCapped(nanoTimeSupplier.getAsLong(), properties.totalTimeout().toNanos());
@@ -336,7 +367,8 @@ public class MediaVideoSourceDownloader implements MediaVideoSourceDownloadPort 
                     snapshot,
                     computedSha256,
                     expectedTotal,
-                    fileDeleter
+                    fileDeleter,
+                    ownershipLease
             );
         } catch (MediaAssetVersionContentHashMismatchException | StorageException e) {
             primaryFailure = e;
@@ -376,10 +408,12 @@ public class MediaVideoSourceDownloader implements MediaVideoSourceDownloadPort 
                 }
             }
             if (!succeeded) {
+                boolean targetCleanupFailed = false;
                 if (partFile != null) {
                     try {
                         deleteManagedFileIfExists(realTempRoot, partFile, PART_FILE_SUFFIX, fileDeleter);
                     } catch (IOException | RuntimeException cleanupEx) {
+                        targetCleanupFailed = true;
                         if (primaryFailure != null) {
                             primaryFailure.addSuppressed(cleanupEx);
                         }
@@ -389,8 +423,22 @@ public class MediaVideoSourceDownloader implements MediaVideoSourceDownloadPort 
                     try {
                         deleteManagedFileIfExists(realTempRoot, verifiedFile, VERIFIED_FILE_SUFFIX, fileDeleter);
                     } catch (IOException | RuntimeException cleanupEx) {
+                        targetCleanupFailed = true;
                         if (primaryFailure != null) {
                             primaryFailure.addSuppressed(cleanupEx);
+                        }
+                    }
+                }
+                if (ownershipLease != null) {
+                    try {
+                        if (targetCleanupFailed) {
+                            ownershipLease.releaseKeepMarker();
+                        } else {
+                            ownershipLease.releaseAndDeleteMarker();
+                        }
+                    } catch (IOException | RuntimeException releaseEx) {
+                        if (primaryFailure != null) {
+                            primaryFailure.addSuppressed(releaseEx);
                         }
                     }
                 }
@@ -910,9 +958,11 @@ public class MediaVideoSourceDownloader implements MediaVideoSourceDownloadPort 
         private final ContentHash verifiedSha256;
         private final long verifiedSizeBytes;
         private final FileDeleter fileDeleter;
+        private final HlsScratchOwnership.OwnershipLease ownershipLease;
         private final AtomicBoolean closeRequested = new AtomicBoolean(false);
         private final AtomicBoolean cleanupCompleted = new AtomicBoolean(false);
         private final Object closeLock = new Object();
+        private boolean sourceFileDeleted = false;
 
         LocalDownloadedSourceScope(
                 Path tempRootDir,
@@ -921,7 +971,7 @@ public class MediaVideoSourceDownloader implements MediaVideoSourceDownloadPort 
                 ContentHash verifiedSha256,
                 long verifiedSizeBytes
         ) {
-            this(tempRootDir, sourceFile, snapshot, verifiedSha256, verifiedSizeBytes, Files::deleteIfExists);
+            this(tempRootDir, sourceFile, snapshot, verifiedSha256, verifiedSizeBytes, Files::deleteIfExists, null);
         }
 
         LocalDownloadedSourceScope(
@@ -932,12 +982,25 @@ public class MediaVideoSourceDownloader implements MediaVideoSourceDownloadPort 
                 long verifiedSizeBytes,
                 FileDeleter fileDeleter
         ) {
+            this(tempRootDir, sourceFile, snapshot, verifiedSha256, verifiedSizeBytes, fileDeleter, null);
+        }
+
+        LocalDownloadedSourceScope(
+                Path tempRootDir,
+                Path sourceFile,
+                MediaVideoSourceSnapshot snapshot,
+                ContentHash verifiedSha256,
+                long verifiedSizeBytes,
+                FileDeleter fileDeleter,
+                HlsScratchOwnership.OwnershipLease ownershipLease
+        ) {
             this.tempRootDir = Objects.requireNonNull(tempRootDir, "tempRootDir cannot be null.");
             this.sourceFile = Objects.requireNonNull(sourceFile, "sourceFile cannot be null.");
             this.snapshot = Objects.requireNonNull(snapshot, "snapshot cannot be null.");
             this.verifiedSha256 = Objects.requireNonNull(verifiedSha256, "verifiedSha256 cannot be null.");
             this.verifiedSizeBytes = verifiedSizeBytes;
             this.fileDeleter = Objects.requireNonNull(fileDeleter, "fileDeleter cannot be null.");
+            this.ownershipLease = ownershipLease;
         }
 
         @Override
@@ -982,7 +1045,13 @@ public class MediaVideoSourceDownloader implements MediaVideoSourceDownloadPort 
                 if (cleanupCompleted.get()) {
                     return;
                 }
-                deleteManagedFileIfExists(tempRootDir, sourceFile, VERIFIED_FILE_SUFFIX, fileDeleter);
+                if (!sourceFileDeleted) {
+                    deleteManagedFileIfExists(tempRootDir, sourceFile, VERIFIED_FILE_SUFFIX, fileDeleter);
+                    sourceFileDeleted = true;
+                }
+                if (ownershipLease != null) {
+                    ownershipLease.releaseAndDeleteMarker();
+                }
                 cleanupCompleted.set(true);
             }
         }

@@ -213,7 +213,7 @@ public class HlsSourceDownloadProperties {
         return normalized;
     }
 
-    private static Path resolveTempRoot(String configured) {
+    static Path resolveTempRoot(String configured) {
         if (configured != null && !configured.isBlank()) {
             return Path.of(configured.trim());
         }

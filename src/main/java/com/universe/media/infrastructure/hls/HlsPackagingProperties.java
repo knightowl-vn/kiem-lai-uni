@@ -159,7 +159,7 @@ public class HlsPackagingProperties {
         );
     }
 
-    private static Path resolveScratchRoot(String configured) {
+    static Path resolveScratchRoot(String configured) {
         if (configured != null && !configured.isBlank()) {
             return Path.of(configured.trim());
         }
