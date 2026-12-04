@@ -102,7 +102,9 @@ public final class HlsScratchOwnership {
         UNSUPPORTED_FILESYSTEM_LOCK,
         LOCK_IO_FAILURE,
         UNSAFE_PATH_OR_LINK,
-        MARKER_ALREADY_EXISTS
+        MARKER_ALREADY_EXISTS,
+        MARKER_MISSING,
+        MARKER_MALFORMED
     }
 
     public enum LockProbeStatus {
@@ -167,6 +169,14 @@ public final class HlsScratchOwnership {
         Object fileKey();
 
         void closeChannel() throws IOException;
+
+        default byte[] readHeaderBytes(int maxBytes) throws IOException {
+            throw new UnsupportedOperationException("Header read on held lock handle is not implemented.");
+        }
+    }
+
+    interface ActiveLeaseRecord {
+        OwnershipMarker marker();
     }
 
     interface ProbeChannel extends AutoCloseable {
@@ -184,7 +194,7 @@ public final class HlsScratchOwnership {
     }
 
     private static final LockBackend DEFAULT_BACKEND = new NioLockBackend();
-    private static final ConcurrentHashMap<Path, OwnershipLease> ACTIVE_LEASES_BY_PATH = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<Path, ActiveLeaseRecord> ACTIVE_LEASES_BY_PATH = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<Object, Path> ACTIVE_PATHS_BY_FILE_KEY = new ConcurrentHashMap<>();
 
     private final LockBackend lockBackend;
@@ -302,6 +312,101 @@ public final class HlsScratchOwnership {
                     Files.deleteIfExists(lockFile);
                 } catch (IOException deleteEx) {
                     failure.addSuppressed(deleteEx);
+                }
+            }
+            if (failure instanceof Error err) {
+                throw err;
+            }
+            throw translateAcquireException(lockFile, failure);
+        }
+    }
+
+    /**
+     * Acquires an exclusive cross-process recovery lock on an existing {@code hls-src-*.owner.lock}
+     * sidecar marker without creating or truncating it, and validates the marker payload while the
+     * exclusive lock is held (MS-08 HLS-2B3C3B1).
+     */
+    public RecoveryOwnershipLease acquireForSourcePartRecovery(Path configuredRootDir, String stem)
+            throws ScratchOwnershipException {
+        Objects.requireNonNull(configuredRootDir, "configuredRootDir cannot be null.");
+        String validatedStem = validateStem(ScratchResourceKind.SOURCE_DOWNLOAD, stem);
+        Path realRoot = validateDirectoryOutsideWorktree(configuredRootDir, "HLS source recovery root");
+        Path lockFile = resolveLockFile(realRoot, validatedStem);
+
+        if (!Files.exists(lockFile, LinkOption.NOFOLLOW_LINKS)) {
+            throw new ScratchOwnershipException(
+                    FailureReason.MARKER_MISSING,
+                    "Missing ownership marker for source recovery: " + lockFile
+            );
+        }
+        rejectExistingLockPathLinkOrJunction(lockFile);
+
+        BasicFileAttributes attrs;
+        try {
+            attrs = Files.readAttributes(lockFile, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        } catch (IOException e) {
+            throw translateAcquireException(lockFile, e);
+        }
+        if (attrs.isSymbolicLink() || attrs.isOther() || !attrs.isRegularFile()) {
+            throw new ScratchOwnershipException(
+                    FailureReason.UNSAFE_PATH_OR_LINK,
+                    "Scratch lock marker is not a safe regular file: " + lockFile
+            );
+        }
+        if (ACTIVE_LEASES_BY_PATH.containsKey(lockFile)
+                || (attrs.fileKey() != null && ACTIVE_PATHS_BY_FILE_KEY.containsKey(attrs.fileKey()))) {
+            throw new ScratchOwnershipException(
+                    FailureReason.SAME_JVM_LOCK_OVERLAP,
+                    "Scratch ownership already active in current JVM for marker: " + lockFile
+            );
+        }
+
+        RecoveryOwnershipLease lease = new RecoveryOwnershipLease(lockFile, this::releaseRecoveryInternal);
+        if (ACTIVE_LEASES_BY_PATH.putIfAbsent(lockFile, lease) != null) {
+            throw new ScratchOwnershipException(
+                    FailureReason.SAME_JVM_LOCK_OVERLAP,
+                    "Scratch ownership already active in current JVM for marker: " + lockFile
+            );
+        }
+
+        HeldLockHandle handle = null;
+        try {
+            handle = lockBackend.openExistingAndLockExclusive(lockFile);
+            Object fileKey = handle.fileKey();
+            if (fileKey != null && ACTIVE_PATHS_BY_FILE_KEY.putIfAbsent(fileKey, lockFile) != null) {
+                throw new ScratchOwnershipException(
+                        FailureReason.SAME_JVM_LOCK_OVERLAP,
+                        "Scratch ownership fileKey already active in current JVM for marker: " + lockFile
+                );
+            }
+            byte[] headerBytes = handle.readHeaderBytes(MAX_MARKER_BYTES);
+            OwnershipMarker parsed = parseAndValidateMarker(
+                    headerBytes,
+                    ScratchResourceKind.SOURCE_DOWNLOAD,
+                    validatedStem
+            ).orElseThrow(() -> new ScratchOwnershipException(
+                    FailureReason.MARKER_MALFORMED,
+                    "Malformed or mismatched source ownership marker: " + lockFile
+            ));
+            lease.attachHandle(handle, fileKey, parsed);
+            return lease;
+        } catch (Throwable failure) {
+            ACTIVE_LEASES_BY_PATH.remove(lockFile, lease);
+            if (handle != null) {
+                if (handle.fileKey() != null) {
+                    ACTIVE_PATHS_BY_FILE_KEY.remove(handle.fileKey(), lockFile);
+                }
+                try {
+                    if (handle.lock() != null && handle.lock().isValid()) {
+                        handle.lock().release();
+                    }
+                } catch (IOException releaseEx) {
+                    failure.addSuppressed(releaseEx);
+                }
+                try {
+                    handle.closeChannel();
+                } catch (IOException closeEx) {
+                    failure.addSuppressed(closeEx);
                 }
             }
             if (failure instanceof Error err) {
@@ -457,7 +562,7 @@ public final class HlsScratchOwnership {
         }
 
         // Check current-JVM registry BEFORE opening any FileChannel to preserve POSIX fcntl locks.
-        OwnershipLease inJvmLease = ACTIVE_LEASES_BY_PATH.get(normalizedLock);
+        ActiveLeaseRecord inJvmLease = ACTIVE_LEASES_BY_PATH.get(normalizedLock);
         if (inJvmLease == null && attrs.fileKey() != null) {
             Path mappedPath = ACTIVE_PATHS_BY_FILE_KEY.get(attrs.fileKey());
             if (mappedPath != null) {
@@ -643,6 +748,42 @@ public final class HlsScratchOwnership {
             }
         }
 
+        if (failure != null) {
+            throw failure;
+        }
+    }
+
+    private void releaseRecoveryInternal(RecoveryOwnershipLease lease) throws IOException {
+        Path lockFile = lease.lockFile();
+        HeldLockHandle handle = lease.handle();
+        Object fileKey = lease.fileKey();
+        IOException failure = null;
+        try {
+            if (handle != null) {
+                try {
+                    if (handle.lock() != null && handle.lock().isValid()) {
+                        handle.lock().release();
+                    }
+                } catch (IOException e) {
+                    failure = e;
+                } finally {
+                    try {
+                        handle.closeChannel();
+                    } catch (IOException closeEx) {
+                        if (failure == null) {
+                            failure = closeEx;
+                        } else {
+                            failure.addSuppressed(closeEx);
+                        }
+                    }
+                }
+            }
+        } finally {
+            ACTIVE_LEASES_BY_PATH.remove(lockFile, lease);
+            if (fileKey != null) {
+                ACTIVE_PATHS_BY_FILE_KEY.remove(fileKey, lockFile);
+            }
+        }
         if (failure != null) {
             throw failure;
         }
@@ -1035,9 +1176,68 @@ public final class HlsScratchOwnership {
     }
 
     /**
+     * Held cross-process recovery lock on an existing source marker, decoupled from target/marker
+     * deletion so pinned {@code SecureDirectoryStream} checks control destruction safely.
+     */
+    public static final class RecoveryOwnershipLease implements ActiveLeaseRecord, AutoCloseable {
+
+        @FunctionalInterface
+        interface ReleaseAction {
+            void release(RecoveryOwnershipLease lease) throws IOException;
+        }
+
+        private final Path lockFile;
+        private final ReleaseAction releaseAction;
+        private final AtomicBoolean closed = new AtomicBoolean(false);
+        private volatile HeldLockHandle handle;
+        private volatile Object fileKey;
+        private volatile OwnershipMarker marker;
+
+        RecoveryOwnershipLease(Path lockFile, ReleaseAction releaseAction) {
+            this.lockFile = Objects.requireNonNull(lockFile, "lockFile cannot be null.");
+            this.releaseAction = Objects.requireNonNull(releaseAction, "releaseAction cannot be null.");
+        }
+
+        void attachHandle(HeldLockHandle handle, Object fileKey, OwnershipMarker marker) {
+            this.handle = handle;
+            this.fileKey = fileKey;
+            this.marker = marker;
+        }
+
+        HeldLockHandle handle() {
+            return handle;
+        }
+
+        public Path lockFile() {
+            return lockFile;
+        }
+
+        public Object fileKey() {
+            return fileKey;
+        }
+
+        @Override
+        public OwnershipMarker marker() {
+            return marker;
+        }
+
+        public boolean isClosed() {
+            return closed.get();
+        }
+
+        @Override
+        public void close() throws IOException {
+            if (!closed.compareAndSet(false, true)) {
+                return;
+            }
+            releaseAction.release(this);
+        }
+    }
+
+    /**
      * Held cross-process lease for a single scratch download or packaging attempt.
      */
-    public static final class OwnershipLease {
+    public static final class OwnershipLease implements ActiveLeaseRecord {
 
         @FunctionalInterface
         interface ReleaseAction {
@@ -1257,6 +1457,28 @@ public final class HlsScratchOwnership {
         }
     }
 
+    private static byte[] readChannelHeaderBytes(FileChannel channel, int maxBytes) throws IOException {
+        long rawSize = Math.min(channel.size(), maxBytes + 1L);
+        if (rawSize > maxBytes) {
+            // Deliberately signal oversize/corrupt marker payload to parseAndValidateMarker
+            return new byte[maxBytes + 1];
+        }
+        int len = (int) rawSize;
+        ByteBuffer buffer = ByteBuffer.allocate(len);
+        long pos = 0L;
+        while (buffer.hasRemaining()) {
+            int read = channel.read(buffer, pos);
+            if (read < 0) {
+                break;
+            }
+            pos += read;
+        }
+        buffer.flip();
+        byte[] out = new byte[buffer.remaining()];
+        buffer.get(out);
+        return out;
+    }
+
     private record NioHeldLockHandle(
             FileChannel channel,
             FileLock lock,
@@ -1265,6 +1487,11 @@ public final class HlsScratchOwnership {
         @Override
         public void closeChannel() throws IOException {
             channel.close();
+        }
+
+        @Override
+        public byte[] readHeaderBytes(int maxBytes) throws IOException {
+            return readChannelHeaderBytes(channel, maxBytes);
         }
     }
 
@@ -1276,25 +1503,7 @@ public final class HlsScratchOwnership {
 
         @Override
         public byte[] readHeaderBytes(int maxBytes) throws IOException {
-            long rawSize = Math.min(channel.size(), maxBytes + 1L);
-            if (rawSize > maxBytes) {
-                // Deliberately signal oversize/corrupt marker payload to parseAndValidateMarker
-                return new byte[maxBytes + 1];
-            }
-            int len = (int) rawSize;
-            ByteBuffer buffer = ByteBuffer.allocate(len);
-            long pos = 0L;
-            while (buffer.hasRemaining()) {
-                int read = channel.read(buffer, pos);
-                if (read < 0) {
-                    break;
-                }
-                pos += read;
-            }
-            buffer.flip();
-            byte[] out = new byte[buffer.remaining()];
-            buffer.get(out);
-            return out;
+            return readChannelHeaderBytes(channel, maxBytes);
         }
 
         @Override
