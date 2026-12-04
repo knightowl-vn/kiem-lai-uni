@@ -87,6 +87,56 @@ jobs:
       - name: Make Maven Wrapper executable
         run: chmod +x mvnw
 
+      - name: Cache Maven Wrapper distribution
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/wrapper
+          key: ${{ runner.os }}-maven-wrapper-${{ hashFiles('.mvn/wrapper/maven-wrapper.properties') }}
+
+      - name: Bootstrap Maven Wrapper
+        run: |
+          set -euo pipefail
+          DIST_URL="$(grep '^distributionUrl=' .mvn/wrapper/maven-wrapper.properties | cut -d= -f2- | tr -d '[:space:]')"
+          EXPECTED_SHA256="$(grep '^distributionSha256Sum=' .mvn/wrapper/maven-wrapper.properties | cut -d= -f2- | tr -d '[:space:]')"
+          URL_HASH="$(python3 -c 'import functools,sys; print(format(functools.reduce(lambda h,c:(h*31+ord(c))%4294967296, sys.argv[1], 0), "x"))' "$DIST_URL")"
+          TARGET_DIR="${HOME}/.m2/wrapper/dists/apache-maven-3.9.16/${URL_HASH}"
+
+          if [ ! -x "${TARGET_DIR}/bin/mvn" ]; then
+            TMP_ZIP="$(mktemp --suffix=.zip)"
+            TMP_EXT="$(mktemp -d)"
+            cleanup() { rm -rf "${TMP_ZIP}" "${TMP_EXT}"; }
+            trap cleanup EXIT
+
+            DOWNLOADED=false
+            for candidate_url in \
+              "${DIST_URL}" \
+              "https://repo1.maven.org/maven2/org/apache/maven/apache-maven/3.9.16/apache-maven-3.9.16-bin.zip" \
+              "https://archive.apache.org/dist/maven/maven-3/3.9.16/binaries/apache-maven-3.9.16-bin.zip" \
+              "https://dlcdn.apache.org/maven/maven-3/3.9.16/binaries/apache-maven-3.9.16-bin.zip"; do
+              echo "Downloading Maven 3.9.16 wrapper distribution from ${candidate_url}..."
+              if curl --fail --show-error --location --retry 4 --retry-delay 2 --retry-all-errors --connect-timeout 15 --max-time 120 "${candidate_url}" -o "${TMP_ZIP}"; then
+                if echo "${EXPECTED_SHA256}  ${TMP_ZIP}" | sha256sum -c -; then
+                  DOWNLOADED=true
+                  break
+                fi
+                echo "Checksum mismatch from ${candidate_url}; trying next official mirror." >&2
+              fi
+              rm -f "${TMP_ZIP}"
+            done
+
+            if [ "${DOWNLOADED}" != "true" ]; then
+              echo "Failed to download and verify Apache Maven 3.9.16 across all configured official URLs." >&2
+              exit 1
+            fi
+
+            rm -rf "${TARGET_DIR}"
+            mkdir -p "$(dirname "${TARGET_DIR}")"
+            unzip -q "${TMP_ZIP}" -d "${TMP_EXT}"
+            mv "${TMP_EXT}/apache-maven-3.9.16" "${TARGET_DIR}"
+          fi
+
+          MVNW_VERBOSE=true ./mvnw -B --version
+
       - name: Verify CI environment
         run: |
           test -n "$DB_URL"
