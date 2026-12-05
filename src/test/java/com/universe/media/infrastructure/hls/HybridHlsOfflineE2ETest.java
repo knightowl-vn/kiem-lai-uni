@@ -69,7 +69,7 @@ class HybridHlsOfflineE2ETest {
     private static final String PUBLIC_BUCKET = "kiemlai-pub-e2e";
     private static final String PRIVATE_BUCKET = "kiemlai-priv-e2e";
     private static final String ENDPOINT = "https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com";
-    private static final String NODE_EXE = "D:\\WS\\lab\\node.exe";
+    private static final String NODE_CMD = "node";
 
     static boolean isOfflineRuntimeAvailable() {
         BoundedSubprocessRunner runner = new BoundedSubprocessRunner();
@@ -77,7 +77,8 @@ class HybridHlsOfflineE2ETest {
         try {
             var ff = runner.execute(List.of("ffmpeg", "-version"), cwd, Duration.ofSeconds(5), 4096);
             var fp = runner.execute(List.of("ffprobe", "-version"), cwd, Duration.ofSeconds(5), 4096);
-            return ff.exitCode() == 0 && fp.exitCode() == 0 && Files.isExecutable(Path.of(NODE_EXE));
+            var node = runner.execute(List.of(NODE_CMD, "--version"), cwd, Duration.ofSeconds(5), 4096);
+            return ff.exitCode() == 0 && fp.exitCode() == 0 && node.exitCode() == 0;
         } catch (Exception ex) {
             return false;
         }
@@ -261,7 +262,9 @@ class HybridHlsOfflineE2ETest {
             byte[] realPrivPlaylistBytes = privateS3.objects.get(privDubPkg.entryManifestKey());
             assertThat(realPrivPlaylistBytes).isNotNull();
 
-            Path workerScript = Path.of("D:\\KiemLai-ms08\\cloudflare-worker\\private-hls-audio-worker\\worker.js");
+            Path workerScript = Path.of("cloudflare-worker", "private-hls-audio-worker", "worker.js")
+                    .toAbsolutePath()
+                    .normalize();
             String playlistB64 = Base64.getEncoder().encodeToString(realPrivPlaylistBytes);
             String workerUrlUri = workerScript.toUri().toString();
             String nodeScript = """
@@ -293,7 +296,7 @@ class HybridHlsOfflineE2ETest {
                     console.log('JAVA_TO_WORKER_PARITY_OK');
                     """;
 
-            ProcessBuilder pb = new ProcessBuilder(NODE_EXE, "--input-type=module", "-e", nodeScript);
+            ProcessBuilder pb = new ProcessBuilder(NODE_CMD, "--input-type=module", "-e", nodeScript);
             pb.environment().put("WORKER_URI", workerUrlUri);
             pb.environment().put("PLAYLIST_B64", playlistB64);
             pb.environment().put("SECRET_K1", secretK1);

@@ -218,7 +218,7 @@ class ScreenTrackModelAndArchitectureTest {
 
     @Test
     void migrationV101DeclaresRequiredTablesConstraintsWithoutTouchingEarlierSchema() throws Exception {
-        Path v101 = Path.of("D:\\KiemLai-ms08\\src\\main\\resources\\db\\migration\\V101__create_screen_hls_tracks_and_media_track_packages.sql");
+        Path v101 = repoResource("db", "migration", "V101__create_screen_hls_tracks_and_media_track_packages.sql");
         String sql = Files.readString(v101, StandardCharsets.UTF_8);
 
         assertThat(sql)
@@ -233,7 +233,7 @@ class ScreenTrackModelAndArchitectureTest {
                 .doesNotContain("ALTER TABLE media_video_hls_packages")
                 .doesNotContain("ALTER TABLE screen_entries");
 
-        Path v102 = Path.of("D:\\KiemLai-ms08\\src\\main\\resources\\db\\migration\\V102__create_screen_track_visibility_transitions.sql");
+        Path v102 = repoResource("db", "migration", "V102__create_screen_track_visibility_transitions.sql");
         String sqlV102 = Files.readString(v102, StandardCharsets.UTF_8);
         assertThat(sqlV102)
                 .contains("CREATE TABLE screen_track_visibility_transitions")
@@ -242,7 +242,7 @@ class ScreenTrackModelAndArchitectureTest {
                 .contains("SCREEN_COMMITTED")
                 .doesNotContain("DROP TABLE");
 
-        Path v103 = Path.of("D:\\KiemLai-ms08\\src\\main\\resources\\db\\migration\\V103__extend_screen_track_visibility_transition_leases.sql");
+        Path v103 = repoResource("db", "migration", "V103__extend_screen_track_visibility_transition_leases.sql");
         String sqlV103 = Files.readString(v103, StandardCharsets.UTF_8);
         assertThat(sqlV103)
                 .contains("ALTER TABLE screen_track_visibility_transitions")
@@ -252,7 +252,7 @@ class ScreenTrackModelAndArchitectureTest {
                 .contains("recovery_note")
                 .doesNotContain("DROP TABLE");
 
-        Path v104 = Path.of("D:\\KiemLai-ms08\\src\\main\\resources\\db\\migration\\V104__add_screen_track_vis_trans_claim_generation.sql");
+        Path v104 = repoResource("db", "migration", "V104__add_screen_track_vis_trans_claim_generation.sql");
         String sqlV104 = Files.readString(v104, StandardCharsets.UTF_8);
         assertThat(sqlV104)
                 .contains("ALTER TABLE screen_track_visibility_transitions")
@@ -260,7 +260,7 @@ class ScreenTrackModelAndArchitectureTest {
                 .contains("chk_screen_track_vis_trans_claim_gen")
                 .doesNotContain("DROP TABLE");
 
-        Path appProps = Path.of("D:\\KiemLai-ms08\\src\\main\\resources\\application.properties");
+        Path appProps = repoResource("application.properties");
         String propsText = Files.readString(appProps, StandardCharsets.UTF_8);
         assertThat(propsText)
                 .contains("media.hls.hybrid.transitions.enabled=${MEDIA_HLS_HYBRID_TRANSITIONS_ENABLED:false}")
@@ -311,6 +311,14 @@ class ScreenTrackModelAndArchitectureTest {
                 UUID.randomUUID(), MediaTypeDTO.AUDIO, MediaVisibilityDTO.PRIVATE, MediaAssetStatusDTO.ACTIVE, 1, t0, t0, ver1
         )));
         assertThat(adapter.findActiveAssetVersion(audioId, "AUDIO")).isEmpty();
+    }
+
+    private static Path repoResource(String... segments) {
+        Path path = Path.of("src", "main", "resources");
+        for (String segment : segments) {
+            path = path.resolve(segment);
+        }
+        return path;
     }
 
     private ScreenTitle publishedTitle() {
