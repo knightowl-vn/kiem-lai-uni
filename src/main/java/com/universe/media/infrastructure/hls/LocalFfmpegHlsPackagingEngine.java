@@ -46,18 +46,11 @@ public class LocalFfmpegHlsPackagingEngine {
     }
 
     /**
-     * Engine-issued packaging result owning cleanup of its exact created attempt directory.
-     * The constructor is private so external callers cannot forge ownership of unrelated directories.
+     * Shared lifecycle barrier and scratch cleanup coordinator for local HLS package results.
      */
-    public static final class LocalHlsPackagingResult implements AutoCloseable {
-
+    private static final class AttemptLifecycle {
         private final Path packageRoot;
         private final Path scratchRoot;
-        private final HlsLadderPlanner.ProbedVideoSource probedSource;
-        private final HlsLadderPlanner.HlsPackagingPlan plan;
-        private final List<String> ffmpegCommand;
-        private final long encodeElapsedMillis;
-        private final LocalHlsPackageVerifier.LocalHlsVerificationReport verificationReport;
         private final AttemptCleanupAction cleanupAction;
         private final HlsScratchOwnership.OwnershipLease ownershipLease;
         private final Object lifecycleLock = new Object();
@@ -69,9 +62,6 @@ public class LocalFfmpegHlsPackagingEngine {
         private int activeCloseWaiters = 0;
         private IOException lastCleanupFailure = null;
 
-        /**
-         * Engine-backed active usage pin guaranteeing attempt directory preservation while held.
-         */
         final class ActiveUsagePin implements HlsArtifactStreamSource.ActiveUploadScope {
             private final AtomicBoolean released = new AtomicBoolean(false);
 
@@ -110,102 +100,32 @@ public class LocalFfmpegHlsPackagingEngine {
             }
         }
 
-        private LocalHlsPackagingResult(
+        private AttemptLifecycle(
                 Path packageRoot,
                 Path scratchRoot,
-                HlsLadderPlanner.ProbedVideoSource probedSource,
-                HlsLadderPlanner.HlsPackagingPlan plan,
-                List<String> ffmpegCommand,
-                long encodeElapsedMillis,
-                LocalHlsPackageVerifier.LocalHlsVerificationReport verificationReport,
                 AttemptCleanupAction cleanupAction,
                 HlsScratchOwnership.OwnershipLease ownershipLease
         ) {
             this.packageRoot = Objects.requireNonNull(packageRoot, "packageRoot cannot be null.");
             this.scratchRoot = Objects.requireNonNull(scratchRoot, "scratchRoot cannot be null.");
-            this.probedSource = Objects.requireNonNull(probedSource, "probedSource cannot be null.");
-            this.plan = Objects.requireNonNull(plan, "plan cannot be null.");
-            this.ffmpegCommand = List.copyOf(Objects.requireNonNull(ffmpegCommand, "ffmpegCommand cannot be null."));
-            this.encodeElapsedMillis = encodeElapsedMillis;
-            this.verificationReport = Objects.requireNonNull(verificationReport, "verificationReport cannot be null.");
             this.cleanupAction = Objects.requireNonNull(cleanupAction, "cleanupAction cannot be null.");
             this.ownershipLease = ownershipLease;
         }
 
-        static LocalHlsPackagingResult createForCleanupTest(
-                Path packageRoot,
-                Path scratchRoot,
-                HlsLadderPlanner.ProbedVideoSource probedSource,
-                HlsLadderPlanner.HlsPackagingPlan plan,
-                LocalHlsPackageVerifier.LocalHlsVerificationReport verificationReport,
-                AttemptCleanupAction cleanupAction
-        ) {
-            return createForCleanupTest(
-                    packageRoot,
-                    scratchRoot,
-                    probedSource,
-                    plan,
-                    verificationReport,
-                    cleanupAction,
-                    null
-            );
+        ActiveUsagePin acquireUsagePin() {
+            synchronized (lifecycleLock) {
+                if (closeRequested || closed) {
+                    throw new IllegalStateException(
+                            "Owning local HLS result has been closed or is closing; detached access is forbidden: "
+                                    + packageRoot
+                    );
+                }
+                activeUsagePins++;
+                return new ActiveUsagePin();
+            }
         }
 
-        static LocalHlsPackagingResult createForCleanupTest(
-                Path packageRoot,
-                Path scratchRoot,
-                HlsLadderPlanner.ProbedVideoSource probedSource,
-                HlsLadderPlanner.HlsPackagingPlan plan,
-                LocalHlsPackageVerifier.LocalHlsVerificationReport verificationReport,
-                AttemptCleanupAction cleanupAction,
-                HlsScratchOwnership.OwnershipLease ownershipLease
-        ) {
-            return new LocalHlsPackagingResult(
-                    packageRoot,
-                    scratchRoot,
-                    probedSource,
-                    plan,
-                    List.of("ffmpeg"),
-                    1L,
-                    verificationReport,
-                    cleanupAction,
-                    ownershipLease
-            );
-        }
-
-        Optional<HlsScratchOwnership.OwnershipLease> ownershipLease() {
-            return Optional.ofNullable(ownershipLease);
-        }
-
-        public Path packageRoot() {
-            return packageRoot;
-        }
-
-        public Path scratchRoot() {
-            return scratchRoot;
-        }
-
-        public HlsLadderPlanner.ProbedVideoSource probedSource() {
-            return probedSource;
-        }
-
-        public HlsLadderPlanner.HlsPackagingPlan plan() {
-            return plan;
-        }
-
-        public List<String> ffmpegCommand() {
-            return ffmpegCommand;
-        }
-
-        public long encodeElapsedMillis() {
-            return encodeElapsedMillis;
-        }
-
-        public LocalHlsPackageVerifier.LocalHlsVerificationReport verificationReport() {
-            return verificationReport;
-        }
-
-        public boolean isClosed() {
+        boolean isClosed() {
             synchronized (lifecycleLock) {
                 return closeRequested || closed;
             }
@@ -223,21 +143,11 @@ public class LocalFfmpegHlsPackagingEngine {
             }
         }
 
-        ActiveUsagePin acquireUsagePin() {
-            synchronized (lifecycleLock) {
-                if (closeRequested || closed) {
-                    throw new IllegalStateException(
-                            "Owning LocalHlsPackagingResult has been closed or is closing; detached access is forbidden: "
-                                    + packageRoot
-                    );
-                }
-                activeUsagePins++;
-                return new ActiveUsagePin();
-            }
+        Optional<HlsScratchOwnership.OwnershipLease> ownershipLease() {
+            return Optional.ofNullable(ownershipLease);
         }
 
-        @Override
-        public void close() throws IOException {
+        void close() throws IOException {
             boolean runCleanupNow = false;
             IOException interruptedExceptionToThrow = null;
             synchronized (lifecycleLock) {
@@ -322,6 +232,258 @@ public class LocalFfmpegHlsPackagingEngine {
         }
     }
 
+    /**
+     * Engine-issued packaging result owning cleanup of its exact created attempt directory.
+     * The constructor is private so external callers cannot forge ownership of unrelated directories.
+     */
+    public static final class LocalHlsPackagingResult implements AutoCloseable {
+
+        private final Path packageRoot;
+        private final Path scratchRoot;
+        private final HlsLadderPlanner.ProbedVideoSource probedSource;
+        private final HlsLadderPlanner.HlsPackagingPlan plan;
+        private final List<String> ffmpegCommand;
+        private final long encodeElapsedMillis;
+        private final LocalHlsPackageVerifier.LocalHlsVerificationReport verificationReport;
+        private final AttemptLifecycle lifecycle;
+
+        private LocalHlsPackagingResult(
+                Path packageRoot,
+                Path scratchRoot,
+                HlsLadderPlanner.ProbedVideoSource probedSource,
+                HlsLadderPlanner.HlsPackagingPlan plan,
+                List<String> ffmpegCommand,
+                long encodeElapsedMillis,
+                LocalHlsPackageVerifier.LocalHlsVerificationReport verificationReport,
+                AttemptCleanupAction cleanupAction,
+                HlsScratchOwnership.OwnershipLease ownershipLease
+        ) {
+            this.packageRoot = Objects.requireNonNull(packageRoot, "packageRoot cannot be null.");
+            this.scratchRoot = Objects.requireNonNull(scratchRoot, "scratchRoot cannot be null.");
+            this.probedSource = Objects.requireNonNull(probedSource, "probedSource cannot be null.");
+            this.plan = Objects.requireNonNull(plan, "plan cannot be null.");
+            this.ffmpegCommand = List.copyOf(Objects.requireNonNull(ffmpegCommand, "ffmpegCommand cannot be null."));
+            this.encodeElapsedMillis = encodeElapsedMillis;
+            this.verificationReport = Objects.requireNonNull(verificationReport, "verificationReport cannot be null.");
+            this.lifecycle = new AttemptLifecycle(packageRoot, scratchRoot, cleanupAction, ownershipLease);
+        }
+
+        static LocalHlsPackagingResult createForCleanupTest(
+                Path packageRoot,
+                Path scratchRoot,
+                HlsLadderPlanner.ProbedVideoSource probedSource,
+                HlsLadderPlanner.HlsPackagingPlan plan,
+                LocalHlsPackageVerifier.LocalHlsVerificationReport verificationReport,
+                AttemptCleanupAction cleanupAction
+        ) {
+            return createForCleanupTest(
+                    packageRoot,
+                    scratchRoot,
+                    probedSource,
+                    plan,
+                    verificationReport,
+                    cleanupAction,
+                    null
+            );
+        }
+
+        static LocalHlsPackagingResult createForCleanupTest(
+                Path packageRoot,
+                Path scratchRoot,
+                HlsLadderPlanner.ProbedVideoSource probedSource,
+                HlsLadderPlanner.HlsPackagingPlan plan,
+                LocalHlsPackageVerifier.LocalHlsVerificationReport verificationReport,
+                AttemptCleanupAction cleanupAction,
+                HlsScratchOwnership.OwnershipLease ownershipLease
+        ) {
+            return new LocalHlsPackagingResult(
+                    packageRoot,
+                    scratchRoot,
+                    probedSource,
+                    plan,
+                    List.of("ffmpeg"),
+                    1L,
+                    verificationReport,
+                    cleanupAction,
+                    ownershipLease
+            );
+        }
+
+        Optional<HlsScratchOwnership.OwnershipLease> ownershipLease() {
+            return lifecycle.ownershipLease();
+        }
+
+        public Path packageRoot() {
+            return packageRoot;
+        }
+
+        public Path scratchRoot() {
+            return scratchRoot;
+        }
+
+        public HlsLadderPlanner.ProbedVideoSource probedSource() {
+            return probedSource;
+        }
+
+        public HlsLadderPlanner.HlsPackagingPlan plan() {
+            return plan;
+        }
+
+        public List<String> ffmpegCommand() {
+            return ffmpegCommand;
+        }
+
+        public long encodeElapsedMillis() {
+            return encodeElapsedMillis;
+        }
+
+        public LocalHlsPackageVerifier.LocalHlsVerificationReport verificationReport() {
+            return verificationReport;
+        }
+
+        public boolean isClosed() {
+            return lifecycle.isClosed();
+        }
+
+        boolean isCleanupCompleted() {
+            return lifecycle.isCleanupCompleted();
+        }
+
+        Optional<IOException> lastCleanupFailure() {
+            return lifecycle.lastCleanupFailure();
+        }
+
+        final class ActiveUsagePin implements HlsArtifactStreamSource.ActiveUploadScope {
+            private final HlsArtifactStreamSource.ActiveUploadScope delegate;
+
+            private ActiveUsagePin(HlsArtifactStreamSource.ActiveUploadScope delegate) {
+                this.delegate = delegate;
+            }
+
+            @Override
+            public boolean isCloseRequested() {
+                return delegate.isCloseRequested();
+            }
+
+            @Override
+            public void close() {
+                delegate.close();
+            }
+        }
+
+        ActiveUsagePin acquireUsagePin() {
+            return new ActiveUsagePin(lifecycle.acquireUsagePin());
+        }
+
+        @Override
+        public void close() throws IOException {
+            lifecycle.close();
+        }
+    }
+
+    /**
+     * Engine-issued independent AUDIO_ONLY packaging result owning cleanup of its scratch attempt directory.
+     */
+    public static final class LocalHlsAudioPackagingResult implements AutoCloseable {
+
+        private final Path packageRoot;
+        private final Path scratchRoot;
+        private final FfprobeMediaSourceProbe.ProbedAudioSource probedSource;
+        private final HlsLadderPlanner.AudioPackagingPlan plan;
+        private final List<String> ffmpegCommand;
+        private final long encodeElapsedMillis;
+        private final LocalHlsPackageVerifier.LocalAudioVerificationReport verificationReport;
+        private final AttemptLifecycle lifecycle;
+
+        private LocalHlsAudioPackagingResult(
+                Path packageRoot,
+                Path scratchRoot,
+                FfprobeMediaSourceProbe.ProbedAudioSource probedSource,
+                HlsLadderPlanner.AudioPackagingPlan plan,
+                List<String> ffmpegCommand,
+                long encodeElapsedMillis,
+                LocalHlsPackageVerifier.LocalAudioVerificationReport verificationReport,
+                AttemptCleanupAction cleanupAction,
+                HlsScratchOwnership.OwnershipLease ownershipLease
+        ) {
+            this.packageRoot = Objects.requireNonNull(packageRoot, "packageRoot cannot be null.");
+            this.scratchRoot = Objects.requireNonNull(scratchRoot, "scratchRoot cannot be null.");
+            this.probedSource = Objects.requireNonNull(probedSource, "probedSource cannot be null.");
+            this.plan = Objects.requireNonNull(plan, "plan cannot be null.");
+            this.ffmpegCommand = List.copyOf(Objects.requireNonNull(ffmpegCommand, "ffmpegCommand cannot be null."));
+            this.encodeElapsedMillis = encodeElapsedMillis;
+            this.verificationReport = Objects.requireNonNull(verificationReport, "verificationReport cannot be null.");
+            this.lifecycle = new AttemptLifecycle(packageRoot, scratchRoot, cleanupAction, ownershipLease);
+        }
+
+        public Path packageRoot() {
+            return packageRoot;
+        }
+
+        public Path scratchRoot() {
+            return scratchRoot;
+        }
+
+        public FfprobeMediaSourceProbe.ProbedAudioSource probedSource() {
+            return probedSource;
+        }
+
+        public HlsLadderPlanner.AudioPackagingPlan plan() {
+            return plan;
+        }
+
+        public List<String> ffmpegCommand() {
+            return ffmpegCommand;
+        }
+
+        public long encodeElapsedMillis() {
+            return encodeElapsedMillis;
+        }
+
+        public LocalHlsPackageVerifier.LocalAudioVerificationReport verificationReport() {
+            return verificationReport;
+        }
+
+        public boolean isClosed() {
+            return lifecycle.isClosed();
+        }
+
+        boolean isCleanupCompleted() {
+            return lifecycle.isCleanupCompleted();
+        }
+
+        Optional<IOException> lastCleanupFailure() {
+            return lifecycle.lastCleanupFailure();
+        }
+
+        final class ActiveUsagePin implements HlsArtifactStreamSource.ActiveUploadScope {
+            private final HlsArtifactStreamSource.ActiveUploadScope delegate;
+
+            private ActiveUsagePin(HlsArtifactStreamSource.ActiveUploadScope delegate) {
+                this.delegate = delegate;
+            }
+
+            @Override
+            public boolean isCloseRequested() {
+                return delegate.isCloseRequested();
+            }
+
+            @Override
+            public void close() {
+                delegate.close();
+            }
+        }
+
+        ActiveUsagePin acquireUsagePin() {
+            return new ActiveUsagePin(lifecycle.acquireUsagePin());
+        }
+
+        @Override
+        public void close() throws IOException {
+            lifecycle.close();
+        }
+    }
+
     private final HlsPackagingProperties properties;
     private final HlsFfmpegExecutionGate executionGate;
     private final FfprobeMediaSourceProbe sourceProbe;
@@ -394,34 +556,118 @@ public class LocalFfmpegHlsPackagingEngine {
             HlsLadderPlanner.Below720Policy below720Policy,
             HlsLadderPlanner.HdrPolicy hdrPolicy
     ) throws IOException, InterruptedException, TimeoutException {
+        return packageVideoInternal(sourceFile, segmentDurationSeconds, below720Policy, hdrPolicy, false);
+    }
+
+    public LocalHlsPackagingResult packageVideoOnlySource(Path sourceFile)
+            throws IOException, InterruptedException, TimeoutException {
+        return packageVideoOnlySource(
+                sourceFile,
+                properties.defaultSegmentDurationSeconds(),
+                HlsLadderPlanner.Below720Policy.SOURCE_FALLBACK_NO_UPSCALE,
+                HlsLadderPlanner.HdrPolicy.REJECT_EXPLICIT
+        );
+    }
+
+    public LocalHlsPackagingResult packageVideoOnlySource(
+            Path sourceFile,
+            int segmentDurationSeconds,
+            HlsLadderPlanner.Below720Policy below720Policy,
+            HlsLadderPlanner.HdrPolicy hdrPolicy
+    ) throws IOException, InterruptedException, TimeoutException {
+        return packageVideoInternal(sourceFile, segmentDurationSeconds, below720Policy, hdrPolicy, true);
+    }
+
+    public LocalHlsAudioPackagingResult packageAudioOnlySource(Path sourceFile)
+            throws IOException, InterruptedException, TimeoutException {
+        return packageAudioOnlySource(
+                sourceFile,
+                properties.defaultSegmentDurationSeconds(),
+                0,
+                null,
+                HlsLadderPlanner.DEFAULT_MAX_DURATION_DRIFT_SECONDS
+        );
+    }
+
+    public LocalHlsAudioPackagingResult packageAudioOnlySource(
+            Path sourceFile,
+            int segmentDurationSeconds,
+            int selectedAudioStreamIndex,
+            Double targetVideoDurationSeconds,
+            double maxDurationDriftSeconds
+    ) throws IOException, InterruptedException, TimeoutException {
+        Objects.requireNonNull(sourceFile, "sourceFile cannot be null.");
+
+        Path realSource = validateReadableSourceFile(sourceFile);
+        Path scratchRoot = prepareScratchRootOutsideSource(realSource);
+
+        FfprobeMediaSourceProbe.ProbedAudioSource probed = sourceProbe.probeAudioSource(realSource, selectedAudioStreamIndex);
+        HlsLadderPlanner.AudioPackagingPlan plan = ladderPlanner.planAudioOnly(
+                probed,
+                segmentDurationSeconds,
+                targetVideoDurationSeconds,
+                maxDurationDriftSeconds
+        );
+
+        try {
+            return executionGate.execute(() -> executeGuardedAttempt(realSource, scratchRoot, (attemptDir, lease) -> {
+                FfmpegHlsPackager.AudioPackagingExecution exec = packager.packageAudioToDirectory(realSource, attemptDir, plan);
+                LocalHlsPackageVerifier.LocalAudioVerificationReport report = verifier.verifyAudioOnly(attemptDir, plan);
+                return new LocalHlsAudioPackagingResult(
+                        attemptDir,
+                        scratchRoot,
+                        probed,
+                        plan,
+                        exec.command(),
+                        exec.elapsedMillis(),
+                        report,
+                        LocalFfmpegHlsPackagingEngine::deleteAttemptDirectorySafely,
+                        lease
+                );
+            }));
+        } catch (IOException | InterruptedException | TimeoutException | RuntimeException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalStateException("Unexpected HLS audio packaging engine failure: " + e.getMessage(), e);
+        }
+    }
+
+    private LocalHlsPackagingResult packageVideoInternal(
+            Path sourceFile,
+            int segmentDurationSeconds,
+            HlsLadderPlanner.Below720Policy below720Policy,
+            HlsLadderPlanner.HdrPolicy hdrPolicy,
+            boolean videoOnly
+    ) throws IOException, InterruptedException, TimeoutException {
         Objects.requireNonNull(sourceFile, "sourceFile cannot be null.");
         Objects.requireNonNull(below720Policy, "below720Policy cannot be null.");
         Objects.requireNonNull(hdrPolicy, "hdrPolicy cannot be null.");
 
-        Path normalizedSource = sourceFile.toAbsolutePath().normalize();
-        if (!Files.exists(normalizedSource) || !Files.isRegularFile(normalizedSource) || !Files.isReadable(normalizedSource)) {
-            throw new IOException("Authorized local source file is missing or unreadable: " + normalizedSource);
-        }
-        if (Files.size(normalizedSource) <= 0) {
-            throw new IOException("Authorized local source file is empty: " + normalizedSource);
-        }
-        Path realSource = normalizedSource.toRealPath();
-
-        Path scratchRoot = ensureValidScratchRoot();
-        if (realSource.startsWith(scratchRoot)) {
-            throw new IllegalArgumentException(
-                    "Source file must not reside inside HLS packaging scratchRoot [" + scratchRoot + "]: " + realSource
-            );
-        }
-        ensureSufficientScratchSpace(scratchRoot);
+        Path realSource = validateReadableSourceFile(sourceFile);
+        Path scratchRoot = prepareScratchRootOutsideSource(realSource);
 
         // Probe and plan before waiting on the heavy encode permit so unsupported inputs fail fast
         HlsLadderPlanner.ProbedVideoSource probed = sourceProbe.probeSource(realSource);
-        HlsLadderPlanner.HlsPackagingPlan plan =
-                ladderPlanner.plan(probed, segmentDurationSeconds, below720Policy, hdrPolicy);
+        HlsLadderPlanner.HlsPackagingPlan plan = videoOnly
+                ? ladderPlanner.planVideoOnly(probed, segmentDurationSeconds, below720Policy, hdrPolicy)
+                : ladderPlanner.plan(probed, segmentDurationSeconds, below720Policy, hdrPolicy);
 
         try {
-            return executionGate.execute(() -> executeGuardedPackaging(realSource, scratchRoot, probed, plan));
+            return executionGate.execute(() -> executeGuardedAttempt(realSource, scratchRoot, (attemptDir, lease) -> {
+                FfmpegHlsPackager.PackagingExecution exec = packager.packageToDirectory(realSource, attemptDir, plan);
+                LocalHlsPackageVerifier.LocalHlsVerificationReport report = verifier.verify(attemptDir, plan);
+                return new LocalHlsPackagingResult(
+                        attemptDir,
+                        scratchRoot,
+                        probed,
+                        plan,
+                        exec.command(),
+                        exec.elapsedMillis(),
+                        report,
+                        LocalFfmpegHlsPackagingEngine::deleteAttemptDirectorySafely,
+                        lease
+                );
+            }));
         } catch (IOException | InterruptedException | TimeoutException | RuntimeException e) {
             throw e;
         } catch (Exception e) {
@@ -429,11 +675,38 @@ public class LocalFfmpegHlsPackagingEngine {
         }
     }
 
-    private LocalHlsPackagingResult executeGuardedPackaging(
+    private Path validateReadableSourceFile(Path sourceFile) throws IOException {
+        Path normalizedSource = sourceFile.toAbsolutePath().normalize();
+        if (!Files.exists(normalizedSource) || !Files.isRegularFile(normalizedSource) || !Files.isReadable(normalizedSource)) {
+            throw new IOException("Authorized local source file is missing or unreadable: " + normalizedSource);
+        }
+        if (Files.size(normalizedSource) <= 0) {
+            throw new IOException("Authorized local source file is empty: " + normalizedSource);
+        }
+        return normalizedSource.toRealPath();
+    }
+
+    private Path prepareScratchRootOutsideSource(Path realSource) throws IOException {
+        Path scratchRoot = ensureValidScratchRoot();
+        if (realSource.startsWith(scratchRoot)) {
+            throw new IllegalArgumentException(
+                    "Source file must not reside inside HLS packaging scratchRoot [" + scratchRoot + "]: " + realSource
+            );
+        }
+        ensureSufficientScratchSpace(scratchRoot);
+        return scratchRoot;
+    }
+
+    @FunctionalInterface
+    private interface GuardedAttemptBody<R> {
+        R run(Path attemptDir, HlsScratchOwnership.OwnershipLease lease)
+                throws IOException, InterruptedException, TimeoutException;
+    }
+
+    private <R> R executeGuardedAttempt(
             Path realSource,
             Path realScratchRoot,
-            HlsLadderPlanner.ProbedVideoSource probed,
-            HlsLadderPlanner.HlsPackagingPlan plan
+            GuardedAttemptBody<R> body
     ) throws IOException, InterruptedException, TimeoutException {
         ensureSufficientScratchSpace(realScratchRoot);
 
@@ -446,20 +719,9 @@ public class LocalFfmpegHlsPackagingEngine {
             if (realSource.startsWith(attemptDir)) {
                 throw new IllegalStateException("Attempt output directory overlaps source file.");
             }
-            FfmpegHlsPackager.PackagingExecution exec = packager.packageToDirectory(realSource, attemptDir, plan);
-            LocalHlsPackageVerifier.LocalHlsVerificationReport report = verifier.verify(attemptDir, plan);
+            R result = body.run(attemptDir, ownershipLease);
             succeeded = true;
-            return new LocalHlsPackagingResult(
-                    attemptDir,
-                    realScratchRoot,
-                    probed,
-                    plan,
-                    exec.command(),
-                    exec.elapsedMillis(),
-                    report,
-                    LocalFfmpegHlsPackagingEngine::deleteAttemptDirectorySafely,
-                    ownershipLease
-            );
+            return result;
         } catch (Throwable failure) {
             primaryFailure = failure;
             throw failure;

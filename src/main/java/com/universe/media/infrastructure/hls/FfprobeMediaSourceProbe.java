@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.TimeoutException;
@@ -30,6 +31,34 @@ public class FfprobeMediaSourceProbe {
             int height,
             int sampleRateHz,
             int channels,
+            double durationSeconds,
+            int packetCount
+    ) {
+    }
+
+    public record ProbedAudioSource(
+            String formatName,
+            boolean hasVideoStream,
+            int audioStreamCount,
+            int selectedAudioStreamIndex,
+            String audioCodec,
+            int channels,
+            int sampleRateHz,
+            long bitRateBps,
+            double durationSeconds,
+            double startTimeSeconds,
+            String language
+    ) {
+    }
+
+    public record HlsAudioPlaylistProbe(
+            int streamCount,
+            String codecType,
+            String codecName,
+            String profile,
+            int sampleRateHz,
+            int channels,
+            double startTimeSeconds,
             double durationSeconds,
             int packetCount
     ) {
@@ -230,6 +259,151 @@ public class FfprobeMediaSourceProbe {
         );
     }
 
+    public ProbedAudioSource probeAudioSource(Path sourceFile)
+            throws IOException, InterruptedException, TimeoutException {
+        return probeAudioSource(sourceFile, 0);
+    }
+
+    public ProbedAudioSource probeAudioSource(Path sourceFile, int selectedAudioStreamIndex)
+            throws IOException, InterruptedException, TimeoutException {
+        Objects.requireNonNull(sourceFile, "sourceFile cannot be null.");
+        if (selectedAudioStreamIndex < 0) {
+            throw new IllegalArgumentException(
+                    "selectedAudioStreamIndex must be >= 0, got: " + selectedAudioStreamIndex
+            );
+        }
+        if (!Files.isRegularFile(sourceFile)) {
+            throw new IOException("Audio source file does not exist or is not a regular file: " + sourceFile);
+        }
+
+        List<String> command = List.of(
+                ffprobeExecutable,
+                "-hide_banner",
+                "-v", "error",
+                "-show_format",
+                "-show_streams",
+                "-of", "json",
+                sourceFile.toAbsolutePath().toString()
+        );
+
+        BoundedSubprocessRunner.ProcessResult result =
+                runner.execute(command, sourceFile.toAbsolutePath().getParent(), timeout, MAX_JSON_BYTES);
+        if (result.exitCode() != 0) {
+            throw new IOException("ffprobe audio source failed (exit=" + result.exitCode() + "): " + result.output());
+        }
+
+        JsonNode root = OBJECT_MAPPER.readTree(result.output());
+        JsonNode streams = root.path("streams");
+        if (!streams.isArray()) {
+            throw new IOException("ffprobe JSON missing streams array.");
+        }
+
+        boolean hasVideoStream = false;
+        List<JsonNode> audioStreams = new ArrayList<>();
+        for (JsonNode stream : streams) {
+            String type = stream.path("codec_type").asText("");
+            boolean attachedPic = stream.path("disposition").path("attached_pic").asInt(0) == 1;
+            if ("video".equals(type) && !attachedPic) {
+                hasVideoStream = true;
+            } else if ("audio".equals(type)) {
+                audioStreams.add(stream);
+            }
+        }
+
+        if (audioStreams.isEmpty()) {
+            throw new IOException("Source contains no decodable audio stream: " + sourceFile);
+        }
+        if (selectedAudioStreamIndex >= audioStreams.size()) {
+            throw new IOException(
+                    "Requested audio stream index " + selectedAudioStreamIndex
+                            + " exceeds available audio streams (" + audioStreams.size() + ") in: " + sourceFile
+            );
+        }
+
+        JsonNode selectedAudio = audioStreams.get(selectedAudioStreamIndex);
+        JsonNode formatNode = root.path("format");
+        String formatName = formatNode.path("format_name").asText("");
+        String codec = selectedAudio.path("codec_name").asText("");
+        int channels = selectedAudio.path("channels").asInt(0);
+        int sampleRate = parseInt(selectedAudio.path("sample_rate").asText(""), 0);
+        long bitRate = parseLong(selectedAudio.path("bit_rate").asText(""),
+                parseLong(formatNode.path("bit_rate").asText(""), 0L));
+        double duration = parseDouble(selectedAudio.path("duration").asText(""), 0.0);
+        if (duration <= 0.0) {
+            duration = parseDouble(formatNode.path("duration").asText(""), 0.0);
+        }
+        double startTime = parseDouble(selectedAudio.path("start_time").asText(""),
+                parseDouble(formatNode.path("start_time").asText(""), 0.0));
+        String language = selectedAudio.path("tags").path("language").asText("und");
+
+        return new ProbedAudioSource(
+                formatName,
+                hasVideoStream,
+                audioStreams.size(),
+                selectedAudioStreamIndex,
+                codec,
+                channels,
+                sampleRate,
+                bitRate,
+                duration,
+                startTime,
+                language
+        );
+    }
+
+    public HlsAudioPlaylistProbe probeHlsAudioPlaylist(Path playlistPath)
+            throws IOException, InterruptedException, TimeoutException {
+        Objects.requireNonNull(playlistPath, "playlistPath cannot be null.");
+        if (!Files.isRegularFile(playlistPath)) {
+            throw new IOException("Playlist file does not exist: " + playlistPath);
+        }
+
+        List<String> command = List.of(
+                ffprobeExecutable,
+                "-hide_banner",
+                "-v", "error",
+                "-allowed_extensions", "ALL",
+                "-count_packets",
+                "-show_format",
+                "-show_streams",
+                "-of", "json",
+                playlistPath.toAbsolutePath().toString()
+        );
+
+        BoundedSubprocessRunner.ProcessResult result =
+                runner.execute(command, playlistPath.toAbsolutePath().getParent(), timeout, MAX_JSON_BYTES);
+        if (result.exitCode() != 0) {
+            throw new IOException("ffprobe audio playlist verification failed (exit=" + result.exitCode() + "): " + result.output());
+        }
+
+        JsonNode root = OBJECT_MAPPER.readTree(result.output());
+        JsonNode streams = root.path("streams");
+        int streamCount = streams.isArray() ? streams.size() : 0;
+        if (streamCount == 0) {
+            throw new IOException("ffprobe found zero streams in audio HLS playlist: " + playlistPath);
+        }
+        JsonNode s0 = streams.path(0);
+        int packetCount = parseInt(s0.path("nb_read_packets").asText(""), -1);
+        double duration = parseDouble(root.path("format").path("duration").asText(""), 0.0);
+        if (duration <= 0.0) {
+            duration = parseDouble(s0.path("duration").asText(""), 0.0);
+        }
+        double startTime = parseDouble(s0.path("start_time").asText(""),
+                parseDouble(root.path("format").path("start_time").asText(""), 0.0));
+
+        return new HlsAudioPlaylistProbe(
+                streamCount,
+                s0.path("codec_type").asText(""),
+                s0.path("codec_name").asText(""),
+                s0.path("profile").asText(""),
+                parseInt(s0.path("sample_rate").asText(""), 0),
+                s0.path("channels").asInt(0),
+                startTime,
+                duration,
+                packetCount
+        );
+    }
+
     private static int extractRotationDegrees(JsonNode stream) {
         String tagRotate = stream.path("tags").path("rotate").asText("");
         if (!tagRotate.isBlank()) {
@@ -281,6 +455,14 @@ public class FfprobeMediaSourceProbe {
     private static int parseInt(String text, int fallback) {
         try {
             return Integer.parseInt(text.trim());
+        } catch (Exception e) {
+            return fallback;
+        }
+    }
+
+    private static long parseLong(String text, long fallback) {
+        try {
+            return Long.parseLong(text.trim());
         } catch (Exception e) {
             return fallback;
         }

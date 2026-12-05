@@ -1,0 +1,20 @@
+# Example Wrangler Configuration for KiemLai Private HLS Audio Worker
+# Deploy explicitly by repository owner ONLY after configuring secrets via `wrangler secret put`:
+#   wrangler secret put HLS_TOKEN_SECRET_K1
+#   wrangler secret put HLS_TOKEN_KEYS_JSON
+
+name = "kiemlai-private-hls-audio"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+workers_dev = false
+
+[vars]
+ALLOWED_ORIGINS = "https://kiemlai.vn"
+
+[[r2_buckets]]
+binding = "PRIVATE_HLS_BUCKET"
+bucket_name = "kiemlai-hls-private-audio"
+
+[[kv_namespaces]]
+binding = "HLS_REVOCATION_KV"
+id = "REPLACE_WITH_OWNER_KV_NAMESPACE_ID"

@@ -1,0 +1,254 @@
+package com.universe.media.infrastructure.storage.r2hls;
+
+import com.universe.media.application.exceptions.StorageException;
+import com.universe.media.application.ports.storage.HlsDualDestinationStoragePort;
+import com.universe.media.application.ports.storage.HlsPackageKeyValidator;
+import com.universe.media.application.ports.storage.HlsPackageMode;
+import com.universe.media.application.ports.storage.HlsStorageDestination;
+import com.universe.media.application.ports.storage.HlsTypedArtifactDescriptor;
+import com.universe.media.application.ports.storage.HlsTypedPackageIdentity;
+import com.universe.media.application.ports.storage.HlsTypedPackageManifest;
+import com.universe.media.application.ports.storage.HlsTypedPackageUploadCommand;
+import com.universe.media.application.ports.storage.HlsTypedPackageVerification;
+import com.universe.media.application.ports.storage.HlsTypedRemoteVerificationCommand;
+import com.universe.media.domain.MimeType;
+import com.universe.media.domain.StorageKey;
+import jakarta.annotation.PreDestroy;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Component;
+import software.amazon.awssdk.services.s3.S3Client;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.function.BooleanSupplier;
+
+/**
+ * Routing coordinator isolating {@link HlsStorageDestination#PUBLIC_HLS} and
+ * {@link HlsStorageDestination#PRIVATE_HLS} buckets over {@link R2HlsPackageStorageAdapter}
+ * without duplicating upload/retry/SHA-256 verification logic or performing remote DELETE.
+ */
+@Component
+@ConditionalOnProperty(prefix = "media.hls.hybrid.storage", name = "enabled", havingValue = "true")
+public class R2HlsDualDestinationStorageAdapter implements HlsDualDestinationStoragePort, AutoCloseable {
+
+    private final HybridR2HlsStorageProperties properties;
+    private final R2HlsPackageStorageAdapter publicAdapter;
+    private final R2HlsPackageStorageAdapter privateAdapter;
+
+    @Autowired
+    public R2HlsDualDestinationStorageAdapter(HybridR2HlsStorageProperties properties) {
+        this.properties = Objects.requireNonNull(properties, "HybridR2HlsStorageProperties cannot be null.");
+        this.publicAdapter = new R2HlsPackageStorageAdapter(properties.publicHls());
+        try {
+            this.privateAdapter = new R2HlsPackageStorageAdapter(properties.privateHls());
+        } catch (RuntimeException ex) {
+            try {
+                this.publicAdapter.close();
+            } catch (RuntimeException suppressed) {
+                ex.addSuppressed(suppressed);
+            }
+            throw ex;
+        }
+    }
+
+    public R2HlsDualDestinationStorageAdapter(
+            HybridR2HlsStorageProperties properties,
+            S3Client publicS3Client,
+            S3Client privateS3Client
+    ) {
+        this.properties = Objects.requireNonNull(properties, "HybridR2HlsStorageProperties cannot be null.");
+        Objects.requireNonNull(publicS3Client, "publicS3Client cannot be null.");
+        Objects.requireNonNull(privateS3Client, "privateS3Client cannot be null.");
+        this.publicAdapter = new R2HlsPackageStorageAdapter(properties.publicHls(), publicS3Client);
+        try {
+            this.privateAdapter = new R2HlsPackageStorageAdapter(properties.privateHls(), privateS3Client);
+        } catch (RuntimeException ex) {
+            try {
+                this.publicAdapter.close();
+            } catch (RuntimeException suppressed) {
+                ex.addSuppressed(suppressed);
+            }
+            throw ex;
+        }
+    }
+
+    @Override
+    public String configuredBucketFor(HlsStorageDestination destination) {
+        Objects.requireNonNull(destination, "destination cannot be null.");
+        return adapterFor(destination).configuredBucket();
+    }
+
+    @Override
+    public Optional<String> resolvePublicCdnBaseUrl() {
+        return properties.publicCdnBaseUrl();
+    }
+
+    @Override
+    public HlsTypedPackageVerification uploadAndVerifyTypedPackage(HlsTypedPackageUploadCommand command) {
+        Objects.requireNonNull(command, "command cannot be null.");
+        R2HlsPackageStorageAdapter target = adapterFor(command.destination());
+        return target.uploadTypedPackage(command);
+    }
+
+    @Override
+    public HlsTypedPackageVerification verifyRemoteTypedPackage(HlsTypedRemoteVerificationCommand command) {
+        Objects.requireNonNull(command, "command cannot be null.");
+        R2HlsPackageStorageAdapter target = adapterFor(command.destination());
+        return target.verifyTypedRemotePackage(command);
+    }
+
+    @Override
+    public void putImmutablePublicTextArtifact(
+            StorageKey objectKey,
+            byte[] contentBytes,
+            MimeType contentType,
+            String cacheControl
+    ) {
+        Objects.requireNonNull(objectKey, "objectKey cannot be null.");
+        String raw = objectKey.value();
+        if (!raw.startsWith(HlsPackageKeyValidator.PREFIX_ROOT) && !raw.startsWith("objects/subtitles/")) {
+            throw new IllegalArgumentException(
+                    "Immutable public artifact key must reside under 'objects/hls/' or 'objects/subtitles/': " + raw
+            );
+        }
+        publicAdapter.putImmutableObjectBytes(objectKey, contentBytes, contentType, cacheControl);
+    }
+
+    @Override
+    public HlsTypedPackageVerification copyTypedPackageNonDestructively(
+            HlsTypedPackageManifest expectedSourceManifest,
+            HlsStorageDestination targetDestination,
+            StorageKey targetPrefix
+    ) {
+        return copyTypedPackageNonDestructively(expectedSourceManifest, targetDestination, targetPrefix, () -> true);
+    }
+
+    @Override
+    public HlsTypedPackageVerification copyTypedPackageNonDestructively(
+            HlsTypedPackageManifest expectedSourceManifest,
+            HlsStorageDestination targetDestination,
+            StorageKey targetPrefix,
+            BooleanSupplier leaseKeepAlive
+    ) {
+        Objects.requireNonNull(expectedSourceManifest, "expectedSourceManifest cannot be null.");
+        Objects.requireNonNull(targetDestination, "targetDestination cannot be null.");
+        Objects.requireNonNull(targetPrefix, "targetPrefix cannot be null.");
+        BooleanSupplier keepAlive = leaseKeepAlive != null ? leaseKeepAlive : () -> true;
+        requireLeaseAlive(keepAlive, "before source package verification");
+
+        HlsTypedPackageIdentity srcIdentity = expectedSourceManifest.identity();
+        HlsStorageDestination sourceDestination = srcIdentity.destination();
+        StorageKey sourcePrefix = srcIdentity.basePrefix();
+        if (sourceDestination == targetDestination && sourcePrefix.equals(targetPrefix)) {
+            throw new IllegalArgumentException("Source and target package prefixes cannot be identical.");
+        }
+
+        R2HlsPackageStorageAdapter source = adapterFor(sourceDestination);
+        R2HlsPackageStorageAdapter target = adapterFor(targetDestination);
+        String sourceBucket = source.configuredBucket();
+        String targetBucket = target.configuredBucket();
+
+        // 1. Verify exact source key set, counts, byte sizes, and SHA-256 digests via GET BEFORE copy
+        source.verifyTypedRemotePackage(
+                new HlsTypedRemoteVerificationCommand(sourceDestination, sourceBucket, expectedSourceManifest, true)
+        );
+
+        // 2. Construct validated destination manifest matching expected target prefix & identity
+        var parsedTarget = HlsPackageKeyValidator.parseAndValidateCanonicalPrefix(
+                srcIdentity.packageMode(),
+                targetPrefix
+        );
+        if (!parsedTarget.assetId().equals(srcIdentity.assetId())
+                || parsedTarget.versionNumber() != srcIdentity.versionNumber()) {
+            throw new IllegalArgumentException(
+                    "Target prefix assetId/versionNumber does not match source package identity."
+            );
+        }
+        HlsTypedPackageIdentity targetIdentity = new HlsTypedPackageIdentity(
+                srcIdentity.assetId(),
+                srcIdentity.versionNumber(),
+                parsedTarget.packageUuid(),
+                srcIdentity.packageMode(),
+                targetDestination,
+                srcIdentity.providerId(),
+                parsedTarget.basePrefix(),
+                parsedTarget.entryManifestKey()
+        );
+        List<HlsTypedArtifactDescriptor> targetDescriptors = new ArrayList<>(expectedSourceManifest.orderedArtifacts().size());
+        for (HlsTypedArtifactDescriptor srcDesc : expectedSourceManifest.orderedArtifacts()) {
+            StorageKey dstKey = HlsPackageKeyValidator.buildAndValidateObjectKey(
+                    srcIdentity.packageMode(),
+                    parsedTarget.basePrefix(),
+                    srcDesc.relativePath()
+            );
+            targetDescriptors.add(new HlsTypedArtifactDescriptor(
+                    srcIdentity.packageMode(),
+                    srcDesc.relativePath(),
+                    dstKey,
+                    srcDesc.sizeBytes(),
+                    srcDesc.sha256(),
+                    srcDesc.artifactType(),
+                    srcDesc.contentType(),
+                    srcDesc.uploadStage()
+            ));
+        }
+        HlsTypedPackageManifest targetManifest = new HlsTypedPackageManifest(
+                targetIdentity,
+                targetDescriptors,
+                expectedSourceManifest.renditionsSummaryJson()
+        );
+
+        // 3. Stream-copy Stage 1 (init + media segments), then Stage 2/3 manifests with lease fencing per artifact
+        for (int i = 0; i < expectedSourceManifest.orderedArtifacts().size(); i++) {
+            requireLeaseAlive(keepAlive, "before artifact copy #" + i);
+            HlsTypedArtifactDescriptor srcDesc = expectedSourceManifest.orderedArtifacts().get(i);
+            HlsTypedArtifactDescriptor dstDesc = targetDescriptors.get(i);
+            target.copyArtifactFromAdapterStreaming(source, srcDesc.objectKey(), dstDesc);
+        }
+
+        requireLeaseAlive(keepAlive, "before remote destination verification");
+        // 4. Independently verify target bucket prefix key set, counts, sizes, and full SHA-256 digests
+        return target.verifyTypedRemotePackage(
+                new HlsTypedRemoteVerificationCommand(targetDestination, targetBucket, targetManifest, true)
+        );
+    }
+
+    private static void requireLeaseAlive(BooleanSupplier keepAlive, String stage) {
+        if (!keepAlive.getAsBoolean()) {
+            throw new IllegalStateException("Transition copy lease expired or superseded " + stage + ".");
+        }
+    }
+
+    private R2HlsPackageStorageAdapter adapterFor(HlsStorageDestination destination) {
+        return switch (destination) {
+            case PUBLIC_HLS -> publicAdapter;
+            case PRIVATE_HLS -> privateAdapter;
+        };
+    }
+
+    @PreDestroy
+    @Override
+    public void close() {
+        RuntimeException closeFailure = null;
+        try {
+            publicAdapter.close();
+        } catch (RuntimeException ex) {
+            closeFailure = ex;
+        }
+        try {
+            privateAdapter.close();
+        } catch (RuntimeException ex) {
+            if (closeFailure == null) {
+                closeFailure = ex;
+            } else {
+                closeFailure.addSuppressed(ex);
+            }
+        }
+        if (closeFailure != null) {
+            throw closeFailure;
+        }
+    }
+}

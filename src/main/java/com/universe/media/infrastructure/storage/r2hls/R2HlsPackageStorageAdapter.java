@@ -9,12 +9,20 @@ import com.universe.media.application.ports.storage.HlsExpectedArtifactManifest;
 import com.universe.media.application.ports.storage.HlsPackageArtifactStoragePort;
 import com.universe.media.application.ports.storage.HlsPackageIdentity;
 import com.universe.media.application.ports.storage.HlsPackageKeyValidator;
+import com.universe.media.application.ports.storage.HlsPackageMode;
 import com.universe.media.application.ports.storage.HlsPackageUploadCommand;
 import com.universe.media.application.ports.storage.HlsPhysicalUploadLifecycleObserver;
 import com.universe.media.application.ports.storage.HlsRemoteIntegrityProof;
 import com.universe.media.application.ports.storage.HlsRemotePackageVerificationCommand;
+import com.universe.media.application.ports.storage.HlsTypedArtifactDescriptor;
+import com.universe.media.application.ports.storage.HlsTypedPackageIdentity;
+import com.universe.media.application.ports.storage.HlsTypedPackageManifest;
+import com.universe.media.application.ports.storage.HlsTypedPackageUploadCommand;
+import com.universe.media.application.ports.storage.HlsTypedPackageVerification;
+import com.universe.media.application.ports.storage.HlsTypedRemoteVerificationCommand;
 import com.universe.media.application.ports.storage.HlsUploadedPackageVerification;
 import com.universe.media.domain.ContentHash;
+import com.universe.media.domain.MimeType;
 import com.universe.media.domain.StorageKey;
 import com.universe.media.domain.StorageProviderId;
 import jakarta.annotation.PreDestroy;
@@ -48,6 +56,7 @@ import software.amazon.awssdk.services.s3.model.S3Error;
 import software.amazon.awssdk.services.s3.model.S3Exception;
 import software.amazon.awssdk.services.s3.model.S3Object;
 
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -58,10 +67,13 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ConcurrentMap;
@@ -107,6 +119,37 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
         UPLOAD_AND_VERIFY,
         VERIFY_REMOTE,
         PURGE
+    }
+
+    private record ArtifactEntry(
+            String relativePath,
+            StorageKey objectKey,
+            long sizeBytes,
+            ContentHash sha256,
+            HlsArtifactType artifactType,
+            MimeType contentType
+    ) {
+        static ArtifactEntry fromLegacy(HlsArtifactDescriptor d) {
+            return new ArtifactEntry(
+                    d.relativePath(), d.objectKey(), d.sizeBytes(), d.sha256(), d.artifactType(), d.contentType()
+            );
+        }
+
+        static ArtifactEntry fromTyped(HlsTypedArtifactDescriptor d) {
+            return new ArtifactEntry(
+                    d.relativePath(), d.objectKey(), d.sizeBytes(), d.sha256(), d.artifactType(), d.contentType()
+            );
+        }
+    }
+
+    private record RawVerificationStats(
+            HlsRemoteIntegrityProof integrityProof,
+            int manifestAndInitCount,
+            ContentHash observedEntryManifestSha,
+            long remoteTotalBytes,
+            int remoteObjectCount,
+            Instant verifiedAt
+    ) {
     }
 
     private final R2HlsStorageProperties properties;
@@ -232,13 +275,28 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
             }
 
             // STAGE 1: All binary init segments and media segments
-            uploadStage(trustedBucket, manifest.stage1BinaryArtifacts(), command.artifactSource(), coordinator);
+            uploadStage(
+                    trustedBucket,
+                    manifest.stage1BinaryArtifacts().stream().map(ArtifactEntry::fromLegacy).toList(),
+                    command.artifactSource(),
+                    coordinator
+            );
 
             // STAGE 2: All video and audio media playlists (only reachable if Stage 1 succeeded)
-            uploadStage(trustedBucket, manifest.stage2MediaPlaylists(), command.artifactSource(), coordinator);
+            uploadStage(
+                    trustedBucket,
+                    manifest.stage2MediaPlaylists().stream().map(ArtifactEntry::fromLegacy).toList(),
+                    command.artifactSource(),
+                    coordinator
+            );
 
             // STAGE 3: master.m3u8 last (only reachable if Stage 1 and Stage 2 succeeded)
-            uploadArtifact(trustedBucket, manifest.stage3MasterManifest(), command.artifactSource(), coordinator.scope());
+            uploadArtifact(
+                    trustedBucket,
+                    ArtifactEntry.fromLegacy(manifest.stage3MasterManifest()),
+                    command.artifactSource(),
+                    coordinator.scope()
+            );
 
             // Safely close upload scope once all uploads are complete before entering remote verification
             coordinator.closeScopeOnly();
@@ -286,6 +344,407 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
             return verifyRemoteInternal(trustedBucket, manifest, command.digestAllSegmentsViaGet());
         } finally {
             releasePackageOperation(basePrefix, PackageOperationType.VERIFY_REMOTE);
+        }
+    }
+
+    public HlsTypedPackageVerification uploadTypedPackage(HlsTypedPackageUploadCommand command) {
+        Objects.requireNonNull(command, "command cannot be null.");
+        String trustedBucket = HlsPackageKeyValidator.validateTrustedDestination(
+                HlsPackageKeyValidator.REQUIRED_PROVIDER_ID,
+                command.bucketName(),
+                properties.bucket()
+        );
+        HlsTypedPackageManifest manifest = command.expectedManifest();
+        HlsTypedPackageIdentity identity = manifest.identity();
+        HlsPackageKeyValidator.validateRequiredProvider(identity.providerId());
+        HlsPackageKeyValidator.parseAndValidateCanonicalPrefix(identity.packageMode(), identity.basePrefix());
+
+        StorageKey basePrefix = identity.basePrefix();
+        HlsPhysicalUploadLifecycleObserver.PhysicalUploadHandle physicalUploadHandle =
+                command.physicalUploadObserver().onUploadStarted();
+        PackageUploadLifecycleCoordinator coordinator = null;
+        boolean basePrefixAdmitted = false;
+        try {
+            admitPackageOperation(basePrefix, PackageOperationType.UPLOAD_AND_VERIFY);
+            basePrefixAdmitted = true;
+            HlsArtifactStreamSource.ActiveUploadScope scope = command.artifactSource().openUploadScope();
+            coordinator = new PackageUploadLifecycleCoordinator(
+                    basePrefix,
+                    scope,
+                    activePackageOperations,
+                    () -> {
+                        try {
+                            physicalUploadHandle.close();
+                        } finally {
+                            tryCloseS3ClientIfShutdownAndDrained();
+                        }
+                    }
+            );
+
+            if (coordinator.scope().isCloseRequested()) {
+                throw new IllegalStateException("Artifact stream source closure requested before upload start.");
+            }
+
+            uploadStage(
+                    trustedBucket,
+                    manifest.stage1BinaryArtifacts().stream().map(ArtifactEntry::fromTyped).toList(),
+                    command.artifactSource(),
+                    coordinator
+            );
+            uploadStage(
+                    trustedBucket,
+                    manifest.stage2MediaPlaylists().stream().map(ArtifactEntry::fromTyped).toList(),
+                    command.artifactSource(),
+                    coordinator
+            );
+            if (manifest.stage3MasterManifest().isPresent()) {
+                uploadArtifact(
+                        trustedBucket,
+                        ArtifactEntry.fromTyped(manifest.stage3MasterManifest().get()),
+                        command.artifactSource(),
+                        coordinator.scope()
+                );
+            }
+
+            coordinator.closeScopeOnly();
+            boolean requireFullIntegrity = properties.requireFullSegmentIntegrityVerification();
+            return verifyTypedRemoteInternal(trustedBucket, manifest, requireFullIntegrity);
+        } catch (Throwable t) {
+            if (coordinator != null && coordinator.activeWorkerCount() > 0) {
+                coordinator.detachOwnership();
+            }
+            throw t;
+        } finally {
+            if (coordinator == null) {
+                try {
+                    if (basePrefixAdmitted) {
+                        releasePackageOperation(basePrefix, PackageOperationType.UPLOAD_AND_VERIFY);
+                    }
+                } finally {
+                    physicalUploadHandle.close();
+                }
+            } else if (!coordinator.isDetached()) {
+                coordinator.safeCleanup();
+            }
+        }
+    }
+
+    public HlsTypedPackageVerification verifyTypedRemotePackage(HlsTypedRemoteVerificationCommand command) {
+        Objects.requireNonNull(command, "command cannot be null.");
+        String trustedBucket = HlsPackageKeyValidator.validateTrustedDestination(
+                HlsPackageKeyValidator.REQUIRED_PROVIDER_ID,
+                command.bucketName(),
+                properties.bucket()
+        );
+        HlsTypedPackageManifest manifest = command.expectedManifest();
+        HlsTypedPackageIdentity identity = manifest.identity();
+        HlsPackageKeyValidator.validateRequiredProvider(identity.providerId());
+        HlsPackageKeyValidator.parseAndValidateCanonicalPrefix(identity.packageMode(), identity.basePrefix());
+
+        StorageKey basePrefix = identity.basePrefix();
+        admitPackageOperation(basePrefix, PackageOperationType.VERIFY_REMOTE);
+        try {
+            return verifyTypedRemoteInternal(trustedBucket, manifest, command.digestAllSegmentsViaGet());
+        } finally {
+            releasePackageOperation(basePrefix, PackageOperationType.VERIFY_REMOTE);
+        }
+    }
+
+    public void putImmutableObjectBytes(
+            StorageKey objectKey,
+            byte[] contentBytes,
+            MimeType contentType,
+            String cacheControl
+    ) {
+        Objects.requireNonNull(objectKey, "objectKey cannot be null.");
+        Objects.requireNonNull(contentBytes, "contentBytes cannot be null.");
+        Objects.requireNonNull(contentType, "contentType cannot be null.");
+        if (contentBytes.length == 0 || contentBytes.length > properties.maxArtifactSizeBytes()) {
+            throw new StorageException("Public text artifact size out of bounds: " + contentBytes.length);
+        }
+        ContentHash expectedSha = sha256Bytes(contentBytes);
+        ArtifactEntry descriptor = new ArtifactEntry(
+                objectKey.value(),
+                objectKey,
+                contentBytes.length,
+                expectedSha,
+                HlsArtifactType.MASTER_MANIFEST,
+                contentType
+        );
+        PutObjectRequest.Builder builder = PutObjectRequest.builder()
+                .bucket(properties.bucket())
+                .key(objectKey.value())
+                .ifNoneMatch("*")
+                .contentType(contentType.value())
+                .contentLength((long) contentBytes.length);
+        if (cacheControl != null && !cacheControl.isBlank()) {
+            builder.cacheControl(cacheControl.trim());
+        }
+        try {
+            s3Client.putObject(builder.build(), RequestBody.fromBytes(contentBytes));
+        } catch (S3Exception e) {
+            if (e.statusCode() == 412 || "PreconditionFailed".equalsIgnoreCase(e.awsErrorDetails() != null ? e.awsErrorDetails().errorCode() : null)) {
+                reconcilePreexistingObject(properties.bucket(), descriptor);
+                return;
+            }
+            throw translateS3Exception("Failed uploading immutable public artifact " + objectKey.value(), e);
+        } catch (SdkClientException e) {
+            if (reconcileAmbiguousCompletion(properties.bucket(), descriptor)) {
+                return;
+            }
+            throw new StorageException("Failed uploading immutable public artifact " + objectKey.value() + ": " + e.getMessage(), e);
+        }
+    }
+
+    public List<StorageKey> listKeysUnderPrefix(StorageKey prefixKey) {
+        Objects.requireNonNull(prefixKey, "prefixKey cannot be null.");
+        String prefix = prefixKey.value();
+        List<StorageKey> keys = new ArrayList<>();
+        String continuationToken = null;
+        Set<String> seenTokens = new HashSet<>();
+        int pageCount = 0;
+        int maxPages = (properties.maxVerificationCount() / 100) + 20;
+        long startNanos = nanoTimeSupplier.getAsLong();
+        long maxDurationNanos = properties.totalAttemptTimeout().toNanos();
+        do {
+            pageCount++;
+            if (pageCount > maxPages || nanoTimeSupplier.getAsLong() - startNanos > maxDurationNanos) {
+                throw new StorageException("Prefix listing exceeded limits for " + prefix);
+            }
+            ListObjectsV2Response listResp;
+            try {
+                listResp = s3Client.listObjectsV2(ListObjectsV2Request.builder()
+                        .bucket(properties.bucket())
+                        .prefix(prefix)
+                        .continuationToken(continuationToken)
+                        .build());
+            } catch (Exception e) {
+                throw new StorageException("Failed listing prefix " + prefix + ": " + e.getMessage(), e);
+            }
+            if (listResp.isTruncated() && listResp.contents().isEmpty()) {
+                throw new StorageException("S3 ListObjectsV2 returned truncated empty page under prefix: " + prefix);
+            }
+            for (S3Object obj : listResp.contents()) {
+                String k = obj.key();
+                if (k == null || !k.startsWith(prefix)) {
+                    throw new StorageException("Remote key violates prefix " + prefix + ": " + k);
+                }
+                keys.add(StorageKey.of(k));
+                if (keys.size() > properties.maxVerificationCount()) {
+                    throw new StorageException("Prefix key count exceeds maxVerificationCount: " + properties.maxVerificationCount());
+                }
+            }
+            if (listResp.isTruncated()) {
+                continuationToken = listResp.nextContinuationToken();
+                if (continuationToken == null || continuationToken.isBlank() || !seenTokens.add(continuationToken)) {
+                    throw new StorageException("Invalid or repeating continuation token while listing " + prefix);
+                }
+            } else {
+                continuationToken = null;
+            }
+        } while (continuationToken != null);
+        return keys;
+    }
+
+    public void copyObjectFromAdapter(
+            R2HlsPackageStorageAdapter sourceAdapter,
+            StorageKey sourceKey,
+            StorageKey targetKey
+    ) {
+        Objects.requireNonNull(sourceAdapter, "sourceAdapter cannot be null.");
+        Objects.requireNonNull(sourceKey, "sourceKey cannot be null.");
+        Objects.requireNonNull(targetKey, "targetKey cannot be null.");
+        final long contentLength;
+        final String contentType;
+        final ContentHash observedSha;
+        try (ResponseInputStream<GetObjectResponse> probeResp = sourceAdapter.s3Client.getObject(
+                GetObjectRequest.builder()
+                        .bucket(sourceAdapter.properties.bucket())
+                        .key(sourceKey.value())
+                        .build()
+        )) {
+            long len = probeResp.response().contentLength();
+            if (len <= 0 || len > properties.maxArtifactSizeBytes()) {
+                throw new StorageException("Source object size out of bounds for copy: " + len);
+            }
+            contentLength = len;
+            observedSha = digestStream(probeResp, len);
+            String rawCt = probeResp.response().contentType();
+            contentType = (rawCt == null || rawCt.isBlank()) ? "application/octet-stream" : rawCt;
+        } catch (StorageException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new StorageException("Failed reading source object " + sourceKey.value() + " for copy: " + e.getMessage(), e);
+        }
+        copyArtifactFromAdapterStreaming(
+                sourceAdapter,
+                sourceKey,
+                new ArtifactEntry(
+                        targetKey.value(),
+                        targetKey,
+                        contentLength,
+                        observedSha,
+                        HlsArtifactType.MEDIA_SEGMENT,
+                        MimeType.of(contentType)
+                ),
+                () -> isClosed.get() || Thread.currentThread().isInterrupted()
+        );
+    }
+
+    /**
+     * Copies one immutable artifact across R2 buckets using bounded chunked streaming,
+     * verifying exact byte length and SHA-256 on every stream read and enforcing create-only
+     * semantics + bounded retries + 412/ambiguous completion reconciliation without full-object heap buffering.
+     */
+    public void copyArtifactFromAdapterStreaming(
+            R2HlsPackageStorageAdapter sourceAdapter,
+            StorageKey sourceKey,
+            HlsTypedArtifactDescriptor targetDescriptor
+    ) {
+        Objects.requireNonNull(sourceAdapter, "sourceAdapter cannot be null.");
+        Objects.requireNonNull(sourceKey, "sourceKey cannot be null.");
+        Objects.requireNonNull(targetDescriptor, "targetDescriptor cannot be null.");
+        copyArtifactFromAdapterStreaming(
+                sourceAdapter,
+                sourceKey,
+                ArtifactEntry.fromTyped(targetDescriptor),
+                () -> isClosed.get() || Thread.currentThread().isInterrupted()
+        );
+    }
+
+    private void copyArtifactFromAdapterStreaming(
+            R2HlsPackageStorageAdapter sourceAdapter,
+            StorageKey sourceKey,
+            ArtifactEntry targetDescriptor,
+            BooleanSupplier abortCheck
+    ) {
+        if (targetDescriptor.sizeBytes() <= 0 || targetDescriptor.sizeBytes() > properties.maxArtifactSizeBytes()) {
+            throw new StorageException("Copy artifact size out of bounds: " + targetDescriptor.sizeBytes());
+        }
+        PutObjectRequest putRequest = PutObjectRequest.builder()
+                .bucket(properties.bucket())
+                .key(targetDescriptor.objectKey().value())
+                .ifNoneMatch("*")
+                .contentType(targetDescriptor.contentType().value())
+                .contentLength(targetDescriptor.sizeBytes())
+                .build();
+
+        ContentStreamProvider streamProvider = () -> openVerifiedSourceCopyStream(
+                sourceAdapter,
+                sourceKey,
+                targetDescriptor.sizeBytes(),
+                targetDescriptor.sha256()
+        );
+
+        RequestBody requestBody = RequestBody.fromContentProvider(
+                streamProvider,
+                targetDescriptor.sizeBytes(),
+                targetDescriptor.contentType().value()
+        );
+
+        executeCreateOnlyPutWithRetry(properties.bucket(), putRequest, requestBody, targetDescriptor, abortCheck);
+    }
+
+    private InputStream openVerifiedSourceCopyStream(
+            R2HlsPackageStorageAdapter sourceAdapter,
+            StorageKey sourceKey,
+            long expectedSizeBytes,
+            ContentHash expectedSha256
+    ) {
+        final ResponseInputStream<GetObjectResponse> rawStream;
+        try {
+            rawStream = sourceAdapter.s3Client.getObject(
+                    GetObjectRequest.builder()
+                            .bucket(sourceAdapter.properties.bucket())
+                            .key(sourceKey.value())
+                            .build()
+            );
+        } catch (Exception e) {
+            throw new UncheckedIOException(
+                    "Failed opening source copy stream for key: " + sourceKey.value(),
+                    new IOException(e.getMessage(), e)
+            );
+        }
+        long headerLen = rawStream.response() != null ? rawStream.response().contentLength() : -1L;
+        if (headerLen >= 0 && headerLen != expectedSizeBytes) {
+            try {
+                rawStream.close();
+            } catch (IOException ignored) {
+            }
+            throw new StorageException(
+                    "Source copy Content-Length mismatch for " + sourceKey.value()
+                            + ": expected=" + expectedSizeBytes + ", observed=" + headerLen
+            );
+        }
+        MessageDigest digest;
+        try {
+            digest = MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException e) {
+            try {
+                rawStream.close();
+            } catch (IOException ignored) {
+            }
+            throw new IllegalStateException("SHA-256 unavailable.", e);
+        }
+        return new BoundedDigestVerifyingInputStream(rawStream, sourceKey.value(), expectedSizeBytes, expectedSha256, digest);
+    }
+
+    private static final class BoundedDigestVerifyingInputStream extends FilterInputStream {
+        private final String keyLabel;
+        private final long expectedSizeBytes;
+        private final ContentHash expectedSha256;
+        private final MessageDigest digest;
+        private long totalRead = 0L;
+        private boolean verifiedAtEof = false;
+
+        private BoundedDigestVerifyingInputStream(
+                InputStream in,
+                String keyLabel,
+                long expectedSizeBytes,
+                ContentHash expectedSha256,
+                MessageDigest digest
+        ) {
+            super(in);
+            this.keyLabel = keyLabel;
+            this.expectedSizeBytes = expectedSizeBytes;
+            this.expectedSha256 = expectedSha256;
+            this.digest = digest;
+        }
+
+        @Override
+        public int read() throws IOException {
+            byte[] one = new byte[1];
+            int n = read(one, 0, 1);
+            return n == -1 ? -1 : (one[0] & 0xFF);
+        }
+
+        @Override
+        public int read(byte[] b, int off, int len) throws IOException {
+            int n = super.read(b, off, len);
+            if (n > 0) {
+                totalRead += n;
+                if (totalRead > expectedSizeBytes) {
+                    throw new IOException(
+                            "Source copy stream exceeded expected size " + expectedSizeBytes + " for " + keyLabel
+                    );
+                }
+                digest.update(b, off, n);
+            } else if (n == -1 && !verifiedAtEof) {
+                verifiedAtEof = true;
+                if (totalRead != expectedSizeBytes) {
+                    throw new IOException(
+                            "Truncated source copy stream for " + keyLabel + ": expected=" + expectedSizeBytes + ", read=" + totalRead
+                    );
+                }
+                String actualHex = HexFormat.of().formatHex(digest.digest()).toLowerCase(Locale.ROOT);
+                if (!expectedSha256.value().equals(actualHex)) {
+                    throw new IOException(
+                            "Corrupted source bytes SHA-256 mismatch during copy for " + keyLabel
+                                    + ": expected=" + expectedSha256.value() + ", observed=" + actualHex
+                    );
+                }
+            }
+            return n;
         }
     }
 
@@ -586,7 +1045,7 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
 
     private void uploadStage(
             String trustedBucket,
-            List<HlsArtifactDescriptor> artifacts,
+            List<ArtifactEntry> artifacts,
             HlsArtifactStreamSource artifactSource,
             PackageUploadLifecycleCoordinator coordinator
     ) {
@@ -603,7 +1062,7 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
         }
 
         int workerCount = Math.min(artifacts.size(), properties.maxConcurrentUploads());
-        ConcurrentLinkedQueue<HlsArtifactDescriptor> remaining = new ConcurrentLinkedQueue<>(artifacts);
+        ConcurrentLinkedQueue<ArtifactEntry> remaining = new ConcurrentLinkedQueue<>(artifacts);
         AtomicReference<Throwable> firstError = new AtomicReference<>();
         AtomicInteger completedCount = new AtomicInteger();
         AtomicBoolean stageAborted = new AtomicBoolean(false);
@@ -623,7 +1082,7 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
                     coordinator.workerStarted(current);
                     try {
                         while (!stageAborted.get() && !current.isInterrupted() && firstError.get() == null && !coordinator.scope().isCloseRequested()) {
-                            HlsArtifactDescriptor next = remaining.poll();
+                            ArtifactEntry next = remaining.poll();
                             if (next == null) {
                                 break;
                             }
@@ -741,7 +1200,7 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
 
     private void uploadArtifact(
             String trustedBucket,
-            HlsArtifactDescriptor descriptor,
+            ArtifactEntry descriptor,
             HlsArtifactStreamSource artifactSource,
             HlsArtifactStreamSource.ActiveUploadScope scope
     ) {
@@ -779,14 +1238,30 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
                 descriptor.contentType().value()
         );
 
+        executeCreateOnlyPutWithRetry(
+                trustedBucket,
+                putRequest,
+                requestBody,
+                descriptor,
+                scope::isCloseRequested
+        );
+    }
+
+    private void executeCreateOnlyPutWithRetry(
+            String trustedBucket,
+            PutObjectRequest putRequest,
+            RequestBody requestBody,
+            ArtifactEntry descriptor,
+            BooleanSupplier abortCheck
+    ) {
         int attempt = 0;
         long startNanos = nanoTimeSupplier.getAsLong();
         long maxDurationNanos = properties.totalAttemptTimeout().toNanos();
 
         while (true) {
             attempt++;
-            if (scope.isCloseRequested()) {
-                throw new IllegalStateException("Upload aborted: package closure requested during retry.");
+            if (abortCheck.getAsBoolean()) {
+                throw new IllegalStateException("Upload/copy aborted: cancellation or shutdown requested during retry.");
             }
             if (nanoTimeSupplier.getAsLong() - startNanos > maxDurationNanos) {
                 throw new StorageException(
@@ -835,7 +1310,7 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
         }
     }
 
-    private void reconcilePreexistingObject(String trustedBucket, HlsArtifactDescriptor descriptor) {
+    private void reconcilePreexistingObject(String trustedBucket, ArtifactEntry descriptor) {
         try (ResponseInputStream<GetObjectResponse> getResponse = s3Client.getObject(
                 GetObjectRequest.builder()
                         .bucket(trustedBucket)
@@ -864,7 +1339,7 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
         }
     }
 
-    private boolean reconcileAmbiguousCompletion(String trustedBucket, HlsArtifactDescriptor descriptor) {
+    private boolean reconcileAmbiguousCompletion(String trustedBucket, ArtifactEntry descriptor) {
         try (ResponseInputStream<GetObjectResponse> getResponse = s3Client.getObject(
                 GetObjectRequest.builder()
                         .bucket(trustedBucket)
@@ -916,7 +1391,119 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
             HlsExpectedArtifactManifest expectedManifest,
             boolean digestAllSegmentsViaGet
     ) {
-        String prefix = expectedManifest.identity().basePrefix().value();
+        List<ArtifactEntry> allEntries = expectedManifest.orderedArtifacts().stream().map(ArtifactEntry::fromLegacy).toList();
+        List<ArtifactEntry> digestCandidates = new ArrayList<>();
+        digestCandidates.add(ArtifactEntry.fromLegacy(expectedManifest.stage3MasterManifest()));
+        expectedManifest.stage2MediaPlaylists().forEach(d -> digestCandidates.add(ArtifactEntry.fromLegacy(d)));
+        expectedManifest.stage1BinaryArtifacts().stream()
+                .filter(a -> a.artifactType() == HlsArtifactType.INIT_SEGMENT)
+                .map(ArtifactEntry::fromLegacy)
+                .forEach(digestCandidates::add);
+        int manifestAndInitCount = digestCandidates.size();
+        if (digestAllSegmentsViaGet) {
+            expectedManifest.stage1BinaryArtifacts().stream()
+                    .filter(a -> a.artifactType() != HlsArtifactType.INIT_SEGMENT)
+                    .map(ArtifactEntry::fromLegacy)
+                    .forEach(digestCandidates::add);
+        }
+        RawVerificationStats stats = verifyRemoteRaw(
+                trustedBucket,
+                HlsPackageMode.COMBINED_LEGACY,
+                expectedManifest.identity().basePrefix().value(),
+                expectedManifest.objectCount(),
+                expectedManifest.totalSizeBytes(),
+                allEntries,
+                digestCandidates,
+                manifestAndInitCount,
+                digestAllSegmentsViaGet,
+                HlsArtifactType.MASTER_MANIFEST
+        );
+        HlsUploadedPackageVerification.RemoteVerificationEvidence evidence =
+                new HlsUploadedPackageVerification.RemoteVerificationEvidence(
+                        stats.integrityProof(),
+                        true,
+                        true,
+                        true,
+                        stats.manifestAndInitCount(),
+                        stats.observedEntryManifestSha() != null ? stats.observedEntryManifestSha() : expectedManifest.masterManifestSha256(),
+                        stats.remoteTotalBytes(),
+                        stats.remoteObjectCount(),
+                        stats.verifiedAt()
+                );
+        return HlsUploadedPackageVerification.fromRemoteVerification(
+                trustedBucket,
+                expectedManifest,
+                evidence
+        );
+    }
+
+    private HlsTypedPackageVerification verifyTypedRemoteInternal(
+            String trustedBucket,
+            HlsTypedPackageManifest expectedManifest,
+            boolean digestAllSegmentsViaGet
+    ) {
+        HlsPackageMode mode = expectedManifest.identity().packageMode();
+        List<ArtifactEntry> allEntries = expectedManifest.orderedArtifacts().stream().map(ArtifactEntry::fromTyped).toList();
+        List<ArtifactEntry> digestCandidates = new ArrayList<>();
+        expectedManifest.stage3MasterManifest().ifPresent(d -> digestCandidates.add(ArtifactEntry.fromTyped(d)));
+        expectedManifest.stage2MediaPlaylists().forEach(d -> digestCandidates.add(ArtifactEntry.fromTyped(d)));
+        expectedManifest.stage1BinaryArtifacts().stream()
+                .filter(a -> a.artifactType() == HlsArtifactType.INIT_SEGMENT)
+                .map(ArtifactEntry::fromTyped)
+                .forEach(digestCandidates::add);
+        int manifestAndInitCount = digestCandidates.size();
+        if (digestAllSegmentsViaGet) {
+            expectedManifest.stage1BinaryArtifacts().stream()
+                    .filter(a -> a.artifactType() != HlsArtifactType.INIT_SEGMENT)
+                    .map(ArtifactEntry::fromTyped)
+                    .forEach(digestCandidates::add);
+        }
+        HlsArtifactType entryType = mode == HlsPackageMode.AUDIO_ONLY
+                ? HlsArtifactType.MEDIA_PLAYLIST
+                : HlsArtifactType.MASTER_MANIFEST;
+        RawVerificationStats stats = verifyRemoteRaw(
+                trustedBucket,
+                mode,
+                expectedManifest.identity().basePrefix().value(),
+                expectedManifest.objectCount(),
+                expectedManifest.totalSizeBytes(),
+                allEntries,
+                digestCandidates,
+                manifestAndInitCount,
+                digestAllSegmentsViaGet,
+                entryType
+        );
+        HlsTypedPackageVerification.RemoteVerificationEvidence evidence =
+                new HlsTypedPackageVerification.RemoteVerificationEvidence(
+                        stats.integrityProof(),
+                        true,
+                        true,
+                        true,
+                        stats.manifestAndInitCount(),
+                        stats.observedEntryManifestSha() != null ? stats.observedEntryManifestSha() : expectedManifest.entryManifestSha256(),
+                        stats.remoteTotalBytes(),
+                        stats.remoteObjectCount(),
+                        stats.verifiedAt()
+                );
+        return HlsTypedPackageVerification.fromRemoteVerification(
+                trustedBucket,
+                expectedManifest,
+                evidence
+        );
+    }
+
+    private RawVerificationStats verifyRemoteRaw(
+            String trustedBucket,
+            HlsPackageMode mode,
+            String prefix,
+            int expectedObjectCount,
+            long expectedTotalSizeBytes,
+            List<ArtifactEntry> expectedArtifacts,
+            List<ArtifactEntry> artifactsToDigest,
+            int manifestAndInitCount,
+            boolean digestAllSegmentsViaGet,
+            HlsArtifactType entryArtifactType
+    ) {
         Map<String, Long> remoteKeySizes = new HashMap<>();
         long remoteTotalBytes = 0L;
         String continuationToken = null;
@@ -960,7 +1547,7 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
                     throw new StorageException("Remote object key '" + key + "' violates prefix '" + prefix + "'.");
                 }
                 String relPath = key.substring(prefix.length());
-                HlsPackageKeyValidator.validateAndClassifyRelativePath(relPath);
+                HlsPackageKeyValidator.validateAndClassifyRelativePath(mode, relPath);
 
                 if (remoteKeySizes.put(key, obj.size()) != null) {
                     throw new StorageException("Duplicate remote key returned in object listing: " + key);
@@ -987,21 +1574,20 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
             }
         } while (continuationToken != null);
 
-        // Inventory size and count matching
-        if (remoteKeySizes.size() != expectedManifest.objectCount()) {
+        if (remoteKeySizes.size() != expectedObjectCount) {
             throw new StorageException(
-                    "Remote object count mismatch: expected=" + expectedManifest.objectCount()
+                    "Remote object count mismatch: expected=" + expectedObjectCount
                             + ", observed=" + remoteKeySizes.size()
             );
         }
-        if (remoteTotalBytes != expectedManifest.totalSizeBytes()) {
+        if (remoteTotalBytes != expectedTotalSizeBytes) {
             throw new StorageException(
-                    "Remote total bytes mismatch: expected=" + expectedManifest.totalSizeBytes()
+                    "Remote total bytes mismatch: expected=" + expectedTotalSizeBytes
                             + ", observed=" + remoteTotalBytes
             );
         }
 
-        for (HlsArtifactDescriptor expected : expectedManifest.orderedArtifacts()) {
+        for (ArtifactEntry expected : expectedArtifacts) {
             String key = expected.objectKey().value();
             Long observedSize = remoteKeySizes.get(key);
             if (observedSize == null) {
@@ -1015,27 +1601,8 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
             }
         }
 
-        // Streamed GET verification
-        List<HlsArtifactDescriptor> artifactsToDigest = new ArrayList<>();
-        artifactsToDigest.add(expectedManifest.stage3MasterManifest());
-        artifactsToDigest.addAll(expectedManifest.stage2MediaPlaylists());
-        for (HlsArtifactDescriptor a : expectedManifest.stage1BinaryArtifacts()) {
-            if (a.artifactType() == HlsArtifactType.INIT_SEGMENT) {
-                artifactsToDigest.add(a);
-            }
-        }
-        int manifestAndInitCount = artifactsToDigest.size();
-
-        if (digestAllSegmentsViaGet) {
-            for (HlsArtifactDescriptor a : expectedManifest.stage1BinaryArtifacts()) {
-                if (a.artifactType() != HlsArtifactType.INIT_SEGMENT) {
-                    artifactsToDigest.add(a);
-                }
-            }
-        }
-
-        ContentHash observedMasterSha = null;
-        for (HlsArtifactDescriptor descriptor : artifactsToDigest) {
+        ContentHash observedEntrySha = null;
+        for (ArtifactEntry descriptor : artifactsToDigest) {
             try (ResponseInputStream<GetObjectResponse> getResp = s3Client.getObject(
                     GetObjectRequest.builder()
                             .bucket(trustedBucket)
@@ -1058,8 +1625,8 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
                     );
                 }
 
-                if (descriptor.artifactType() == HlsArtifactType.MASTER_MANIFEST) {
-                    observedMasterSha = computedSha;
+                if (descriptor.artifactType() == entryArtifactType) {
+                    observedEntrySha = computedSha;
                 }
             } catch (StorageException e) {
                 throw e;
@@ -1074,24 +1641,29 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
                 ? HlsRemoteIntegrityProof.STREAMED_GET_ALL_ARTIFACTS_WITH_EXACT_LISTING
                 : HlsRemoteIntegrityProof.STREAMED_GET_MANIFESTS_AND_INITS_WITH_EXACT_LISTING;
 
-        HlsUploadedPackageVerification.RemoteVerificationEvidence evidence =
-                new HlsUploadedPackageVerification.RemoteVerificationEvidence(
-                        proof,
-                        true,
-                        true,
-                        true,
-                        manifestAndInitCount,
-                        observedMasterSha != null ? observedMasterSha : expectedManifest.masterManifestSha256(),
-                        remoteTotalBytes,
-                        remoteKeySizes.size(),
-                        Instant.now()
-                );
-
-        return HlsUploadedPackageVerification.fromRemoteVerification(
-                trustedBucket,
-                expectedManifest,
-                evidence
+        return new RawVerificationStats(
+                proof,
+                manifestAndInitCount,
+                observedEntrySha,
+                remoteTotalBytes,
+                remoteKeySizes.size(),
+                Instant.now()
         );
+    }
+
+    private static ContentHash sha256Bytes(byte[] bytes) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] digest = md.digest(bytes);
+            StringBuilder sb = new StringBuilder(digest.length * 2);
+            for (byte b : digest) {
+                sb.append(Character.forDigit((b >> 4) & 0xF, 16));
+                sb.append(Character.forDigit(b & 0xF, 16));
+            }
+            return ContentHash.of(sb.toString());
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 MessageDigest not available", e);
+        }
     }
 
     private static ContentHash digestStream(InputStream in, long expectedSizeBytes) throws IOException {

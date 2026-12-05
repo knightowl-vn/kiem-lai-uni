@@ -1,9 +1,12 @@
 package com.universe.media.infrastructure.hls;
 
+import com.universe.media.application.ports.storage.HlsPackageMode;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * Pure framework-independent HLS packaging ladder planner.
@@ -87,6 +90,20 @@ public final class HlsLadderPlanner {
         }
     }
 
+    public static final int DEFAULT_AUDIO_BITRATE_KBPS = 128;
+    public static final int DEFAULT_AUDIO_SAMPLE_RATE_HZ = 48_000;
+    public static final double DEFAULT_MAX_DURATION_DRIFT_SECONDS = 2.0;
+    public static final double MAX_ALLOWED_DURATION_DRIFT_SECONDS = 5.0;
+    public static final double MAX_ALLOWED_START_TIME_SKEW_SECONDS = 0.25;
+    private static final double MAX_ALLOWED_NEGATIVE_START_SECONDS = 0.05;
+
+    private static final Set<String> SUPPORTED_AUDIO_CODEC_PREFIXES = Set.of(
+            "aac", "mp3", "flac", "alac", "opus", "vorbis", "eac3", "ac3", "mp2"
+    );
+    private static final Set<String> SUPPORTED_AUDIO_CONTAINER_TOKENS = Set.of(
+            "mp3", "wav", "aac", "mov", "mp4", "m4a", "3gp", "mj2", "flac", "ogg", "matroska", "webm"
+    );
+
     public record HlsPackagingPlan(
             List<VideoTierSpec> videoTiers,
             boolean includeAudio,
@@ -97,10 +114,96 @@ public final class HlsLadderPlanner {
             int audioSampleRateHz,
             int segmentDurationSeconds,
             int gopSizeFrames,
-            boolean below720FallbackApplied
+            boolean below720FallbackApplied,
+            HlsPackageMode packageMode
     ) {
+        public HlsPackagingPlan {
+            Objects.requireNonNull(packageMode, "packageMode cannot be null.");
+            if (packageMode == HlsPackageMode.AUDIO_ONLY) {
+                throw new IllegalArgumentException("AUDIO_ONLY must use AudioPackagingPlan, not HlsPackagingPlan.");
+            }
+            if (packageMode == HlsPackageMode.VIDEO_ONLY
+                    && (includeAudio || audioRelativeDir != null || audioGroupId != null)) {
+                throw new IllegalArgumentException("VIDEO_ONLY plan must not include any audio rendition.");
+            }
+        }
+
+        public HlsPackagingPlan(
+                List<VideoTierSpec> videoTiers,
+                boolean includeAudio,
+                String audioRelativeDir,
+                String audioGroupId,
+                int audioBitrateKbps,
+                int audioChannels,
+                int audioSampleRateHz,
+                int segmentDurationSeconds,
+                int gopSizeFrames,
+                boolean below720FallbackApplied
+        ) {
+            this(
+                    videoTiers,
+                    includeAudio,
+                    audioRelativeDir,
+                    audioGroupId,
+                    audioBitrateKbps,
+                    audioChannels,
+                    audioSampleRateHz,
+                    segmentDurationSeconds,
+                    gopSizeFrames,
+                    below720FallbackApplied,
+                    HlsPackageMode.COMBINED_LEGACY
+            );
+        }
+
         public String audioPlaylistRelativeUri() {
             return audioRelativeDir + "/playlist.m3u8";
+        }
+    }
+
+    public record AudioPackagingPlan(
+            int bitrateKbps,
+            int targetChannels,
+            int targetSampleRateHz,
+            int segmentDurationSeconds,
+            int selectedAudioStreamIndex,
+            String sourceLanguage,
+            Double targetVideoDurationSeconds,
+            double maxDurationDriftSeconds
+    ) {
+        public AudioPackagingPlan {
+            if (bitrateKbps < 64 || bitrateKbps > 320) {
+                throw new IllegalArgumentException("bitrateKbps must be 64..320, got: " + bitrateKbps);
+            }
+            if (targetChannels < 1 || targetChannels > 2) {
+                throw new IllegalArgumentException("targetChannels must be 1 or 2, got: " + targetChannels);
+            }
+            if (targetSampleRateHz != DEFAULT_AUDIO_SAMPLE_RATE_HZ) {
+                throw new IllegalArgumentException(
+                        "Audio HLS output sample rate must be 48000 Hz, got: " + targetSampleRateHz
+                );
+            }
+            if (segmentDurationSeconds < 2 || segmentDurationSeconds > 10) {
+                throw new IllegalArgumentException(
+                        "segmentDurationSeconds must align with V100 domain bounds (2..10s): " + segmentDurationSeconds
+                );
+            }
+            if (selectedAudioStreamIndex < 0) {
+                throw new IllegalArgumentException("selectedAudioStreamIndex must be >= 0.");
+            }
+            if (targetVideoDurationSeconds != null
+                    && (!Double.isFinite(targetVideoDurationSeconds) || targetVideoDurationSeconds <= 0.0)) {
+                throw new IllegalArgumentException(
+                        "targetVideoDurationSeconds must be finite and > 0: " + targetVideoDurationSeconds
+                );
+            }
+            if (!Double.isFinite(maxDurationDriftSeconds)
+                    || maxDurationDriftSeconds <= 0.0
+                    || maxDurationDriftSeconds > MAX_ALLOWED_DURATION_DRIFT_SECONDS) {
+                throw new IllegalArgumentException(
+                        "maxDurationDriftSeconds must be in (0, " + MAX_ALLOWED_DURATION_DRIFT_SECONDS
+                                + "], got: " + maxDurationDriftSeconds
+                );
+            }
         }
     }
 
@@ -126,6 +229,102 @@ public final class HlsLadderPlanner {
             int segmentDurationSeconds,
             Below720Policy below720Policy,
             HdrPolicy hdrPolicy
+    ) {
+        return planVideoWithMode(source, segmentDurationSeconds, below720Policy, hdrPolicy, HlsPackageMode.COMBINED_LEGACY);
+    }
+
+    public HlsPackagingPlan planVideoOnly(
+            ProbedVideoSource source,
+            int segmentDurationSeconds,
+            Below720Policy below720Policy,
+            HdrPolicy hdrPolicy
+    ) {
+        return planVideoWithMode(source, segmentDurationSeconds, below720Policy, hdrPolicy, HlsPackageMode.VIDEO_ONLY);
+    }
+
+    public AudioPackagingPlan planAudioOnly(
+            FfprobeMediaSourceProbe.ProbedAudioSource source,
+            int segmentDurationSeconds
+    ) {
+        return planAudioOnly(source, segmentDurationSeconds, null, DEFAULT_MAX_DURATION_DRIFT_SECONDS);
+    }
+
+    public AudioPackagingPlan planAudioOnly(
+            FfprobeMediaSourceProbe.ProbedAudioSource source,
+            int segmentDurationSeconds,
+            Double targetVideoDurationSeconds,
+            double maxDurationDriftSeconds
+    ) {
+        Objects.requireNonNull(source, "source cannot be null.");
+        if (segmentDurationSeconds < 2 || segmentDurationSeconds > 10) {
+            throw new IllegalArgumentException(
+                    "segmentDurationSeconds must align with V100 domain bounds (2..10s): " + segmentDurationSeconds
+            );
+        }
+        if (source.audioStreamCount() < 1 || source.channels() < 1 || source.sampleRateHz() < 8000) {
+            throw new UnsupportedHlsSourceException(
+                    "Audio source missing valid audio stream parameters (streams=" + source.audioStreamCount()
+                            + ", ch=" + source.channels() + ", sr=" + source.sampleRateHz() + ")."
+            );
+        }
+        validateSupportedAudioFormatAndCodec(source);
+        if (!Double.isFinite(source.durationSeconds()) || source.durationSeconds() <= 0.0) {
+            throw new UnsupportedHlsSourceException(
+                    "Audio source duration must be finite and strictly positive, got: " + source.durationSeconds()
+            );
+        }
+        if (!Double.isFinite(source.startTimeSeconds())
+                || source.startTimeSeconds() < -MAX_ALLOWED_NEGATIVE_START_SECONDS
+                || source.startTimeSeconds() > MAX_ALLOWED_START_TIME_SKEW_SECONDS) {
+            throw new UnsupportedHlsSourceException(
+                    "Audio source start timestamp (" + source.startTimeSeconds()
+                            + "s) exceeds allowed alignment window [-" + MAX_ALLOWED_NEGATIVE_START_SECONDS
+                            + "s, +" + MAX_ALLOWED_START_TIME_SKEW_SECONDS + "s]; refuses silent re-timing."
+            );
+        }
+        if (!Double.isFinite(maxDurationDriftSeconds)
+                || maxDurationDriftSeconds <= 0.0
+                || maxDurationDriftSeconds > MAX_ALLOWED_DURATION_DRIFT_SECONDS) {
+            throw new IllegalArgumentException(
+                    "maxDurationDriftSeconds must be in (0, " + MAX_ALLOWED_DURATION_DRIFT_SECONDS
+                            + "], got: " + maxDurationDriftSeconds
+            );
+        }
+        if (targetVideoDurationSeconds != null) {
+            if (!Double.isFinite(targetVideoDurationSeconds) || targetVideoDurationSeconds <= 0.0) {
+                throw new IllegalArgumentException(
+                        "targetVideoDurationSeconds must be positive and finite: " + targetVideoDurationSeconds
+                );
+            }
+            double drift = Math.abs(source.durationSeconds() - targetVideoDurationSeconds);
+            if (drift > maxDurationDriftSeconds) {
+                throw new UnsupportedHlsSourceException(
+                        "Audio duration (" + source.durationSeconds() + "s) diverges from target video duration ("
+                                + targetVideoDurationSeconds + "s) by " + drift + "s (> max tolerance "
+                                + maxDurationDriftSeconds + "s)."
+                );
+            }
+        }
+        int targetChannels = Math.min(2, Math.max(1, source.channels()));
+        String lang = (source.language() == null || source.language().isBlank()) ? "und" : source.language().trim();
+        return new AudioPackagingPlan(
+                DEFAULT_AUDIO_BITRATE_KBPS,
+                targetChannels,
+                DEFAULT_AUDIO_SAMPLE_RATE_HZ,
+                segmentDurationSeconds,
+                source.selectedAudioStreamIndex(),
+                lang,
+                targetVideoDurationSeconds,
+                maxDurationDriftSeconds
+        );
+    }
+
+    private HlsPackagingPlan planVideoWithMode(
+            ProbedVideoSource source,
+            int segmentDurationSeconds,
+            Below720Policy below720Policy,
+            HdrPolicy hdrPolicy,
+            HlsPackageMode mode
     ) {
         Objects.requireNonNull(source, "source cannot be null.");
         Objects.requireNonNull(below720Policy, "below720Policy cannot be null.");
@@ -195,7 +394,9 @@ public final class HlsLadderPlanner {
             below720FallbackApplied = true;
         }
 
-        boolean includeAudio = source.hasAudio() && source.audioChannels() > 0;
+        boolean includeAudio = mode == HlsPackageMode.COMBINED_LEGACY
+                && source.hasAudio()
+                && source.audioChannels() > 0;
         int targetChannels = includeAudio ? Math.min(2, Math.max(1, source.audioChannels())) : 0;
         int gopFrames = Math.max(12, (int) Math.round(source.effectiveFps() * segmentDurationSeconds));
 
@@ -204,13 +405,39 @@ public final class HlsLadderPlanner {
                 includeAudio,
                 includeAudio ? "audio/main" : null,
                 includeAudio ? "aud" : null,
-                includeAudio ? 128 : 0,
+                includeAudio ? DEFAULT_AUDIO_BITRATE_KBPS : 0,
                 targetChannels,
-                includeAudio ? 48_000 : 0,
+                includeAudio ? DEFAULT_AUDIO_SAMPLE_RATE_HZ : 0,
                 segmentDurationSeconds,
                 gopFrames,
-                below720FallbackApplied
+                below720FallbackApplied,
+                mode
         );
+    }
+
+    private static void validateSupportedAudioFormatAndCodec(FfprobeMediaSourceProbe.ProbedAudioSource source) {
+        String codec = source.audioCodec() == null ? "" : source.audioCodec().trim().toLowerCase(Locale.ROOT);
+        boolean codecSupported = codec.startsWith("pcm_") || SUPPORTED_AUDIO_CODEC_PREFIXES.contains(codec);
+        if (!codecSupported) {
+            throw new UnsupportedHlsSourceException("Unsupported source audio codec for HLS audio packaging: '" + codec + "'");
+        }
+        String formatName = source.formatName() == null ? "" : source.formatName().trim().toLowerCase(Locale.ROOT);
+        if (formatName.isEmpty()) {
+            throw new UnsupportedHlsSourceException("Missing source container format_name from ffprobe.");
+        }
+        String[] tokens = formatName.split(",");
+        boolean formatSupported = false;
+        for (String token : tokens) {
+            if (SUPPORTED_AUDIO_CONTAINER_TOKENS.contains(token.trim())) {
+                formatSupported = true;
+                break;
+            }
+        }
+        if (!formatSupported) {
+            throw new UnsupportedHlsSourceException(
+                    "Unsupported source container format for audio HLS packaging: '" + formatName + "'"
+            );
+        }
     }
 
     private static int[] scaleToBoxWithoutUpscale(int srcW, int srcH, int maxW, int maxH) {

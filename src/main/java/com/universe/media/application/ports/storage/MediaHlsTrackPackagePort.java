@@ -1,0 +1,174 @@
+package com.universe.media.application.ports.storage;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+/**
+ * Application port for typed HLS track package metadata and revocation outbox persistence.
+ * Security-critical operations are strictly required (no silent permissive defaults).
+ */
+public interface MediaHlsTrackPackagePort {
+
+    Optional<TrackPackageRecord> findReadyPackage(
+            UUID assetId,
+            int sourceVersionNumber,
+            HlsPackageMode packageMode,
+            HlsStorageDestination destination
+    );
+
+    boolean hasAnyPublicPackageExposure(UUID assetId);
+
+    TrackPackageRecord saveNewReadyPackage(TrackPackageRecord record);
+
+    void markSupersededWithoutRemoteDelete(UUID packageId, Instant supersededAt, Instant purgeAfter);
+
+    RevocationOutboxRecord enqueueRevocationIdempotent(
+            String idempotencyKey,
+            String scopeType,
+            String scopeKey,
+            long revokedBeforeEpoch,
+            Instant now
+    );
+
+    List<RevocationOutboxRecord> findDuePendingOutboxEvents(Instant now, int limit);
+
+    boolean hasUnacknowledgedOlderOutboxEvent(String scopeKey, long scopeSequence);
+
+    DispatchClaimOutcome tryClaimOutboxEventForDispatch(UUID eventId, Instant now, Instant leaseUntil);
+
+    boolean markOutboxAcknowledgedIfClaimHeld(
+            UUID eventId,
+            Instant expectedLeaseUntil,
+            Long expectedClaimVersion,
+            Instant acknowledgedAt
+    );
+
+    boolean markOutboxRetryOrFailedIfClaimHeld(
+            UUID eventId,
+            Instant expectedLeaseUntil,
+            Long expectedClaimVersion,
+            int nextAttemptCount,
+            Instant nextAttemptAt,
+            boolean terminalFailed,
+            String lastError,
+            Instant now
+    );
+
+    /**
+     * Returns true strictly when initialized/current revocation floors for BOTH track and entry
+     * are durably acknowledged to KV with no pending/failed outbox lag at or above {@code requiredTrackEpoch}.
+     */
+    boolean areTrackAndEntryRevocationsSynchronized(UUID trackId, UUID entryId, long requiredTrackEpoch);
+
+    record TrackPackageRecord(
+            UUID id,
+            UUID assetId,
+            UUID sourceVersionId,
+            int sourceVersionNumber,
+            UUID packageUuid,
+            HlsPackageMode packageMode,
+            HlsStorageDestination destination,
+            String storageProviderId,
+            String storageBucketName,
+            String basePrefix,
+            String entryManifestKey,
+            String entryManifestSha256,
+            UUID targetVideoPackageId,
+            int segmentDurationSeconds,
+            Double durationSeconds,
+            Integer sampleRateHz,
+            Integer channels,
+            String renditionsJson,
+            String artifactsManifestJson,
+            long totalSizeBytes,
+            int objectCount,
+            String status,
+            Instant createdAt,
+            Instant verifiedAt,
+            Instant readyAt
+    ) {
+        public TrackPackageRecord(
+                UUID id,
+                UUID assetId,
+                UUID sourceVersionId,
+                int sourceVersionNumber,
+                UUID packageUuid,
+                HlsPackageMode packageMode,
+                HlsStorageDestination destination,
+                String storageProviderId,
+                String storageBucketName,
+                String basePrefix,
+                String entryManifestKey,
+                String entryManifestSha256,
+                UUID targetVideoPackageId,
+                int segmentDurationSeconds,
+                Double durationSeconds,
+                Integer sampleRateHz,
+                Integer channels,
+                String renditionsJson,
+                long totalSizeBytes,
+                int objectCount,
+                String status,
+                Instant createdAt,
+                Instant verifiedAt,
+                Instant readyAt
+        ) {
+            this(
+                    id, assetId, sourceVersionId, sourceVersionNumber, packageUuid,
+                    packageMode, destination, storageProviderId, storageBucketName,
+                    basePrefix, entryManifestKey, entryManifestSha256, targetVideoPackageId,
+                    segmentDurationSeconds, durationSeconds, sampleRateHz, channels,
+                    renditionsJson, null, totalSizeBytes, objectCount, status,
+                    createdAt, verifiedAt, readyAt
+            );
+        }
+    }
+
+    enum DispatchClaimStatus {
+        CLAIMED,
+        SKIPPED_ALREADY_CLAIMED_OR_BLOCKED
+    }
+
+    record DispatchClaimOutcome(
+            DispatchClaimStatus status,
+            RevocationOutboxRecord claimedRecord
+    ) {
+        public static DispatchClaimOutcome claimed(RevocationOutboxRecord record) {
+            return new DispatchClaimOutcome(DispatchClaimStatus.CLAIMED, record);
+        }
+
+        public static DispatchClaimOutcome skipped() {
+            return new DispatchClaimOutcome(DispatchClaimStatus.SKIPPED_ALREADY_CLAIMED_OR_BLOCKED, null);
+        }
+    }
+
+    record RevocationOutboxRecord(
+            UUID eventId,
+            String idempotencyKey,
+            String scopeType,
+            String scopeKey,
+            long scopeSequence,
+            long revokedBeforeEpoch,
+            String status,
+            int attemptCount,
+            Instant nextAttemptAt,
+            long claimVersion
+    ) {
+        public RevocationOutboxRecord(
+                UUID eventId,
+                String idempotencyKey,
+                String scopeType,
+                String scopeKey,
+                long scopeSequence,
+                long revokedBeforeEpoch,
+                String status,
+                int attemptCount,
+                Instant nextAttemptAt
+        ) {
+            this(eventId, idempotencyKey, scopeType, scopeKey, scopeSequence, revokedBeforeEpoch,
+                    status, attemptCount, nextAttemptAt, 0L);
+        }
+    }
+}

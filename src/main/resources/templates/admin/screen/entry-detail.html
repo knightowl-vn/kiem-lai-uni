@@ -487,6 +487,29 @@
                     <!-- Recovery Session List Container -->
                     <div id="recoverySessionList" style="display: flex; flex-direction: column; gap: 12px;"></div>
                 </div>
+
+                <!-- Hybrid HLS Multi-Audio & WebVTT Track Management (Dormant / Progressive Enhancement) -->
+                <details id="hybridTracksSection"
+                         style="margin-top: 24px; padding-top: 20px; border-top: 1px solid #dadce0;"
+                         th:data-tracks-api="@{/admin/screen/titles/{titleId}/entries/{entryId}/tracks(titleId=${title.id}, entryId=${entry.id})}">
+                    <summary style="cursor: pointer; font-size: 15px; font-weight: 600; color: #202124;">
+                        Âm thanh độc lập &amp; Phụ đề WebVTT (Hybrid HLS — Thử nghiệm/Quản trị)
+                    </summary>
+                    <div style="margin-top: 12px; font-size: 13px; color: #5f6368;">
+                        <p style="margin: 0 0 12px;">
+                            Gắn nhiều luồng âm thanh (<code>ORIGINAL</code>, <code>VOICE_OVER</code>, <code>DUBBED</code>) và phụ đề <code>WEBVTT</code>.
+                            Luồng <code>PRIVATE</code> không hiển thị URL công khai trên giao diện quản trị và yêu cầu Worker xác thực.
+                            Chuyển đổi trạng thái công khai/riêng tư hiện đang bị khóa mặc định (<code>BLOCKED</code>) cho đến khi quy trình thu hồi/dọn dẹp R2 được cấp phép.
+                        </p>
+                        <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px;">
+                            <button type="button" id="loadEntryTracksBtn" class="admin-secondary-button" style="padding: 6px 12px; font-size: 12px;">
+                                Tải danh sách track
+                            </button>
+                        </div>
+                        <div id="hybridTracksAlert" style="display: none; padding: 8px 12px; border-radius: 6px; margin-bottom: 10px;"></div>
+                        <div id="hybridTracksContainer" style="display: flex; flex-direction: column; gap: 8px;"></div>
+                    </div>
+                </details>
             </section>
         </section>
     </main>
@@ -1034,6 +1057,53 @@ document.addEventListener('DOMContentLoaded', function () {
             }
         });
     });
+
+    const tracksSection = document.getElementById('hybridTracksSection');
+    const loadEntryTracksBtn = document.getElementById('loadEntryTracksBtn');
+    const hybridTracksContainer = document.getElementById('hybridTracksContainer');
+    const hybridTracksAlert = document.getElementById('hybridTracksAlert');
+    if (tracksSection && loadEntryTracksBtn && hybridTracksContainer) {
+        const tracksApi = tracksSection.getAttribute('data-tracks-api');
+        loadEntryTracksBtn.addEventListener('click', async function () {
+            loadEntryTracksBtn.disabled = true;
+            try {
+                const resp = await fetch(tracksApi, { credentials: 'same-origin' });
+                if (!resp.ok) throw new Error('HTTP ' + resp.status);
+                const data = await resp.json();
+                hybridTracksContainer.replaceChildren();
+                const audioList = data.audioTracks || [];
+                const subList = data.subtitles || [];
+                if (audioList.length === 0 && subList.length === 0) {
+                    const empty = document.createElement('div');
+                    empty.textContent = 'Chưa có luồng âm thanh hoặc phụ đề WebVTT nào.';
+                    hybridTracksContainer.appendChild(empty);
+                } else {
+                    audioList.forEach(function (t) {
+                        const row = document.createElement('div');
+                        row.style.cssText = 'padding:8px 10px;border:1px solid #dadce0;border-radius:4px;background:#f8f9fa;';
+                        row.textContent = '[AUDIO ' + t.trackKind + ' / ' + t.accessMode + ' / ' + t.publicationStatus + '] '
+                            + t.displayLabel + ' (' + t.languageCode + ') — epoch ' + t.revocationEpoch;
+                        hybridTracksContainer.appendChild(row);
+                    });
+                    subList.forEach(function (s) {
+                        const row = document.createElement('div');
+                        row.style.cssText = 'padding:8px 10px;border:1px solid #dadce0;border-radius:4px;background:#fff;';
+                        row.textContent = '[WEBVTT / ' + s.accessMode + ' / ' + s.publicationStatus + '] '
+                            + s.displayLabel + ' (' + s.languageCode + ')';
+                        hybridTracksContainer.appendChild(row);
+                    });
+                }
+                if (hybridTracksAlert) hybridTracksAlert.style.display = 'none';
+            } catch (e) {
+                if (hybridTracksAlert) {
+                    hybridTracksAlert.style.display = 'block';
+                    hybridTracksAlert.textContent = 'Không thể tải danh sách track: ' + e.message;
+                }
+            } finally {
+                loadEntryTracksBtn.disabled = false;
+            }
+        });
+    }
 });
 </script>
 </body>

@@ -30,6 +30,15 @@ public class FfmpegHlsPackager {
     ) {
     }
 
+    public record AudioPackagingExecution(
+            Path outputRoot,
+            HlsLadderPlanner.AudioPackagingPlan plan,
+            List<String> command,
+            long elapsedMillis,
+            String ffmpegDiagnostics
+    ) {
+    }
+
     private final String ffmpegExecutable;
     private final BoundedSubprocessRunner runner;
     private final int ffmpegThreads;
@@ -110,6 +119,85 @@ public class FfmpegHlsPackager {
         );
     }
 
+    public AudioPackagingExecution packageAudioToDirectory(
+            Path sourceFile,
+            Path outputRoot,
+            HlsLadderPlanner.AudioPackagingPlan plan
+    ) throws IOException, InterruptedException, TimeoutException {
+        Objects.requireNonNull(sourceFile, "sourceFile cannot be null.");
+        Objects.requireNonNull(outputRoot, "outputRoot cannot be null.");
+        Objects.requireNonNull(plan, "plan cannot be null.");
+
+        if (!Files.isRegularFile(sourceFile)) {
+            throw new IOException("Audio source file does not exist: " + sourceFile);
+        }
+
+        Files.createDirectories(outputRoot);
+        List<String> command = buildAudioFfmpegCommand(sourceFile.toAbsolutePath(), plan);
+        BoundedSubprocessRunner.ProcessResult result =
+                runner.execute(command, outputRoot.toAbsolutePath(), encodeTimeout, 64 * 1024);
+        if (result.exitCode() != 0) {
+            throw new IOException("FFmpeg HLS audio packaging failed (exit=" + result.exitCode() + "): " + result.output());
+        }
+
+        return new AudioPackagingExecution(
+                outputRoot.toAbsolutePath(),
+                plan,
+                command,
+                result.elapsedMillis(),
+                result.output()
+        );
+    }
+
+    public List<String> buildAudioFfmpegCommand(Path absoluteSourceFile, HlsLadderPlanner.AudioPackagingPlan plan) {
+        Objects.requireNonNull(absoluteSourceFile, "absoluteSourceFile cannot be null.");
+        Objects.requireNonNull(plan, "plan cannot be null.");
+        List<String> cmd = new ArrayList<>();
+        cmd.add(ffmpegExecutable);
+        cmd.add("-y");
+        cmd.add("-hide_banner");
+        cmd.add("-v");
+        cmd.add("warning");
+        cmd.add("-nostdin");
+        cmd.add("-threads");
+        cmd.add(Integer.toString(ffmpegThreads));
+        cmd.add("-i");
+        cmd.add(absoluteSourceFile.toString());
+        cmd.add("-vn");
+        cmd.add("-sn");
+        cmd.add("-dn");
+        cmd.add("-map");
+        cmd.add("0:a:" + plan.selectedAudioStreamIndex());
+        cmd.add("-avoid_negative_ts");
+        cmd.add("make_zero");
+        cmd.add("-c:a:0");
+        cmd.add("aac");
+        cmd.add("-profile:a:0");
+        cmd.add("aac_low");
+        cmd.add("-b:a:0");
+        cmd.add(plan.bitrateKbps() + "k");
+        cmd.add("-ac");
+        cmd.add(Integer.toString(plan.targetChannels()));
+        cmd.add("-ar");
+        cmd.add(Integer.toString(plan.targetSampleRateHz()));
+        cmd.add("-f");
+        cmd.add("hls");
+        cmd.add("-hls_time");
+        cmd.add(Integer.toString(plan.segmentDurationSeconds()));
+        cmd.add("-hls_playlist_type");
+        cmd.add("vod");
+        cmd.add("-hls_segment_type");
+        cmd.add("fmp4");
+        cmd.add("-hls_flags");
+        cmd.add("independent_segments");
+        cmd.add("-hls_fmp4_init_filename");
+        cmd.add("init.mp4");
+        cmd.add("-hls_segment_filename");
+        cmd.add("seg_%05d.m4s");
+        cmd.add("playlist.m3u8");
+        return List.copyOf(cmd);
+    }
+
     public List<String> buildFfmpegCommand(Path absoluteSourceFile, HlsLadderPlanner.HlsPackagingPlan plan) {
         List<String> cmd = new ArrayList<>();
         cmd.add(ffmpegExecutable);
@@ -153,6 +241,10 @@ public class FfmpegHlsPackager {
         if (plan.includeAudio()) {
             cmd.add("-map");
             cmd.add("0:a:0");
+        } else {
+            cmd.add("-an");
+            cmd.add("-sn");
+            cmd.add("-dn");
         }
 
         cmd.add("-c:v");

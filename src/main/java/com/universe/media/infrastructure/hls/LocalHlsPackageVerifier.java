@@ -75,12 +75,31 @@ public class LocalHlsPackageVerifier {
     ) {
     }
 
+    public record LocalAudioVerificationReport(
+            long totalSizeBytes,
+            int objectCount,
+            int segmentCount,
+            String playlistSha256,
+            List<Double> extinfDurations,
+            double extinfTotalDurationSeconds,
+            double probedDurationSeconds,
+            double probedStartTimeSeconds,
+            String codecName,
+            String profile,
+            int sampleRateHz,
+            int channels,
+            boolean bmffTfdtVerified,
+            String renditionsSummaryJson
+    ) {
+    }
+
     private static final Pattern URI_ATTR_PATTERN = Pattern.compile("URI=\"([^\"]+)\"");
     private static final Pattern GROUP_ID_ATTR_PATTERN = Pattern.compile("GROUP-ID=\"([^\"]+)\"");
     private static final Pattern AUDIO_ATTR_PATTERN = Pattern.compile("AUDIO=\"([^\"]+)\"");
     private static final Pattern RESOLUTION_ATTR_PATTERN = Pattern.compile("RESOLUTION=(\\d+)x(\\d+)");
     private static final Pattern BANDWIDTH_ATTR_PATTERN = Pattern.compile("BANDWIDTH=(\\d+)");
     private static final Pattern CODECS_ATTR_PATTERN = Pattern.compile("CODECS=\"([^\"]+)\"");
+    private static final Pattern AUDIO_SEGMENT_SEQ_PATTERN = Pattern.compile("^seg_([0-9]+)\\.m4s$");
     private static final double MAX_SEGMENT_DURATION_SKEW_SECONDS = 0.25;
 
     private final FfprobeMediaSourceProbe probe;
@@ -323,6 +342,260 @@ public class LocalHlsPackageVerifier {
                 audioDurations,
                 audioSummary,
                 renditionsJson
+        );
+    }
+
+    public LocalAudioVerificationReport verifyAudioOnly(
+            Path packageRoot,
+            HlsLadderPlanner.AudioPackagingPlan plan
+    ) throws IOException, InterruptedException, TimeoutException {
+        Objects.requireNonNull(packageRoot, "packageRoot cannot be null.");
+        Objects.requireNonNull(plan, "plan cannot be null.");
+
+        Path normalizedRoot = packageRoot.toAbsolutePath().normalize();
+        if (!Files.isDirectory(normalizedRoot, LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(normalizedRoot)) {
+            throw new HlsPackageVerificationException("Invalid or symbolic-link audio package root directory: " + normalizedRoot);
+        }
+        Path realRoot = normalizedRoot.toRealPath();
+
+        Path forbiddenMaster = safeResolveWithinRoot(realRoot, realRoot, "master.m3u8");
+        if (Files.exists(forbiddenMaster, LinkOption.NOFOLLOW_LINKS)) {
+            throw new HlsPackageVerificationException("AUDIO_ONLY package must not contain master.m3u8.");
+        }
+
+        Path playlistPath = safeResolveWithinRoot(realRoot, realRoot, "playlist.m3u8");
+        if (!Files.isRegularFile(playlistPath, LinkOption.NOFOLLOW_LINKS) || Files.size(playlistPath) == 0) {
+            throw new HlsPackageVerificationException("Missing or empty audio playlist.m3u8 at: " + playlistPath);
+        }
+
+        String playlistSha256 = sha256Hex(Files.readAllBytes(playlistPath));
+        List<String> lines = Files.readAllLines(playlistPath, StandardCharsets.UTF_8);
+        if (lines.isEmpty() || !"#EXTM3U".equals(lines.get(0).trim())) {
+            throw new HlsPackageVerificationException("Audio playlist missing #EXTM3U.");
+        }
+        if (extractHlsVersion(lines) < 7) {
+            throw new HlsPackageVerificationException("Audio playlist #EXT-X-VERSION must be >= 7 for fMP4.");
+        }
+        if (!lines.stream().map(String::trim).anyMatch("#EXT-X-PLAYLIST-TYPE:VOD"::equals)) {
+            throw new HlsPackageVerificationException("Audio playlist missing #EXT-X-PLAYLIST-TYPE:VOD.");
+        }
+
+        int targetDuration = -1;
+        int mediaSequence = 0;
+        boolean seenMediaSequence = false;
+        String initUri = null;
+        boolean seenEndlist = false;
+        List<Double> extinfDurations = new ArrayList<>();
+        List<Path> segmentPaths = new ArrayList<>();
+        Set<Path> verifiedObjects = new HashSet<>();
+        verifiedObjects.add(playlistPath.toRealPath());
+
+        Path initPath = null;
+        for (int i = 0; i < lines.size(); i++) {
+            String line = lines.get(i).trim();
+            if (line.isEmpty()) {
+                continue;
+            }
+            if (seenEndlist) {
+                throw new HlsPackageVerificationException("Unexpected trailing content after #EXT-X-ENDLIST in audio playlist.");
+            }
+            rejectUnsafeManifestDirective(line, "playlist.m3u8");
+
+            if ("#EXT-X-ENDLIST".equals(line)) {
+                seenEndlist = true;
+            } else if (line.startsWith("#EXT-X-TARGETDURATION:")) {
+                try {
+                    targetDuration = Integer.parseInt(line.substring("#EXT-X-TARGETDURATION:".length()).trim());
+                } catch (NumberFormatException e) {
+                    throw new HlsPackageVerificationException("Malformed #EXT-X-TARGETDURATION: " + line, e);
+                }
+            } else if (line.startsWith("#EXT-X-MEDIA-SEQUENCE:")) {
+                try {
+                    mediaSequence = Integer.parseInt(line.substring("#EXT-X-MEDIA-SEQUENCE:".length()).trim());
+                    seenMediaSequence = true;
+                } catch (NumberFormatException e) {
+                    throw new HlsPackageVerificationException("Malformed #EXT-X-MEDIA-SEQUENCE: " + line, e);
+                }
+            } else if (line.startsWith("#EXT-X-MAP:")) {
+                if (initUri != null) {
+                    throw new HlsPackageVerificationException("Multiple #EXT-X-MAP directives unexpected in audio playlist.");
+                }
+                initUri = requireAttr(URI_ATTR_PATTERN, line, "URI");
+                if (initUri.contains("/")) {
+                    throw new HlsPackageVerificationException("AUDIO_ONLY #EXT-X-MAP must reference root init file, got: " + initUri);
+                }
+                initPath = safeResolveWithinRoot(realRoot, realRoot, initUri);
+                verifyInitSegmentFile(initPath, initUri);
+                verifiedObjects.add(initPath);
+            } else if (line.startsWith("#EXTINF:")) {
+                String rawDur = line.substring("#EXTINF:".length()).split(",")[0].trim();
+                double dur;
+                try {
+                    dur = Double.parseDouble(rawDur);
+                } catch (NumberFormatException e) {
+                    throw new HlsPackageVerificationException("Invalid #EXTINF duration in audio playlist: " + line, e);
+                }
+                if (!Double.isFinite(dur) || dur <= 0.0) {
+                    throw new HlsPackageVerificationException("Non-positive #EXTINF duration in audio playlist: " + dur);
+                }
+                String segUri = findNextNonEmptyLine(lines, i + 1);
+                if (segUri == null || segUri.startsWith("#")) {
+                    throw new HlsPackageVerificationException("Missing segment URI after #EXTINF in audio playlist.");
+                }
+                if (segUri.contains("/")) {
+                    throw new HlsPackageVerificationException("AUDIO_ONLY segment URI must be root file, got: " + segUri);
+                }
+                Matcher seqMatcher = AUDIO_SEGMENT_SEQ_PATTERN.matcher(segUri);
+                if (!seqMatcher.matches()) {
+                    throw new HlsPackageVerificationException("Invalid audio segment filename: " + segUri);
+                }
+                int seqNum = Integer.parseInt(seqMatcher.group(1));
+                int expectedSeq = mediaSequence + segmentPaths.size();
+                if (seqNum != expectedSeq) {
+                    throw new HlsPackageVerificationException(
+                            "Non-contiguous audio segment sequence: expected " + expectedSeq + ", got " + seqNum + " (" + segUri + ")"
+                    );
+                }
+                Path segPath = safeResolveWithinRoot(realRoot, realRoot, segUri);
+                verifyMediaSegmentFile(segPath, segUri);
+                if (!verifiedObjects.add(segPath)) {
+                    throw new HlsPackageVerificationException("Duplicate/colliding audio segment path: " + segUri);
+                }
+                extinfDurations.add(dur);
+                segmentPaths.add(segPath);
+            }
+        }
+
+        if (!seenEndlist) {
+            throw new HlsPackageVerificationException("Audio playlist missing #EXT-X-ENDLIST.");
+        }
+        if (seenMediaSequence && mediaSequence != 0) {
+            throw new HlsPackageVerificationException("VOD audio playlist #EXT-X-MEDIA-SEQUENCE must be 0, found: " + mediaSequence);
+        }
+        if (targetDuration <= 0 || targetDuration > plan.segmentDurationSeconds() + 2) {
+            throw new HlsPackageVerificationException(
+                    "Audio playlist #EXT-X-TARGETDURATION (" + targetDuration
+                            + "s) invalid for configured segmentDuration=" + plan.segmentDurationSeconds() + "s."
+            );
+        }
+        if (initPath == null) {
+            throw new HlsPackageVerificationException("Audio playlist missing #EXT-X-MAP fMP4 init segment.");
+        }
+        if (segmentPaths.isEmpty()) {
+            throw new HlsPackageVerificationException("Audio playlist contains 0 segments.");
+        }
+
+        boolean bmffTfdtVerified = verifyAudioBmffTimeline(segmentPaths);
+
+        FfprobeMediaSourceProbe.HlsAudioPlaylistProbe probed = probe.probeHlsAudioPlaylist(playlistPath);
+        if (probed.streamCount() != 1) {
+            throw new HlsPackageVerificationException(
+                    "Audio playlist must contain exactly 1 stream, found " + probed.streamCount()
+            );
+        }
+        if (!"audio".equals(probed.codecType()) || !"aac".equals(probed.codecName())) {
+            throw new HlsPackageVerificationException(
+                    "Audio playlist probed unexpected stream: " + probed.codecType() + "/" + probed.codecName()
+            );
+        }
+        String lowerProfile = probed.profile() == null ? "" : probed.profile().trim().toLowerCase(Locale.ROOT);
+        if (!lowerProfile.isEmpty() && !lowerProfile.contains("lc") && !"aac_low".equals(lowerProfile)) {
+            throw new HlsPackageVerificationException(
+                    "Audio playlist expected AAC-LC profile, got: '" + probed.profile() + "'."
+            );
+        }
+        if (probed.sampleRateHz() != plan.targetSampleRateHz() || probed.channels() != plan.targetChannels()) {
+            throw new HlsPackageVerificationException(
+                    "Audio playlist metadata mismatch: expected " + plan.targetSampleRateHz()
+                            + "Hz/" + plan.targetChannels() + "ch, got "
+                            + probed.sampleRateHz() + "Hz/" + probed.channels() + "ch"
+            );
+        }
+        if (probed.packetCount() <= 0 || !Double.isFinite(probed.durationSeconds()) || probed.durationSeconds() <= 0.0) {
+            throw new HlsPackageVerificationException("Audio playlist failed packet/duration ffprobe check.");
+        }
+        int minExpectedAacPackets = Math.max(
+                1,
+                (int) Math.floor(probed.durationSeconds() * (probed.sampleRateHz() / 1024.0) * 0.5)
+        );
+        if (probed.packetCount() < minExpectedAacPackets) {
+            throw new HlsPackageVerificationException(
+                    "Audio playlist looks sparse or truncated: packetCount=" + probed.packetCount()
+                            + " < minExpected=" + minExpectedAacPackets
+                            + " for duration=" + probed.durationSeconds() + "s."
+            );
+        }
+        if (!Double.isFinite(probed.startTimeSeconds())
+                || probed.startTimeSeconds() < -0.05
+                || probed.startTimeSeconds() > HlsLadderPlanner.MAX_ALLOWED_START_TIME_SKEW_SECONDS) {
+            throw new HlsPackageVerificationException(
+                    "Audio playlist start_time (" + probed.startTimeSeconds() + "s) outside safe alignment window."
+            );
+        }
+
+        double extinfTotal = extinfDurations.stream().mapToDouble(Double::doubleValue).sum();
+        if (Math.abs(extinfTotal - probed.durationSeconds()) > plan.maxDurationDriftSeconds()) {
+            throw new HlsPackageVerificationException(
+                    "Audio #EXTINF duration sum (" + extinfTotal + "s) diverges from probed duration ("
+                            + probed.durationSeconds() + "s)."
+            );
+        }
+        if (plan.targetVideoDurationSeconds() != null) {
+            double videoDrift = Math.abs(probed.durationSeconds() - plan.targetVideoDurationSeconds());
+            if (videoDrift > plan.maxDurationDriftSeconds()) {
+                throw new HlsPackageVerificationException(
+                        "Packaged audio duration (" + probed.durationSeconds() + "s) diverges from target video duration ("
+                                + plan.targetVideoDurationSeconds() + "s) by " + videoDrift
+                                + "s (> max tolerance " + plan.maxDurationDriftSeconds() + "s)."
+                );
+            }
+        }
+
+        long totalBytes = 0L;
+        int actualFileCount = 0;
+        try (Stream<Path> walk = Files.walk(realRoot)) {
+            for (Path p : walk.toList()) {
+                if (Files.isSymbolicLink(p)) {
+                    throw new HlsPackageVerificationException("Symbolic link forbidden inside audio HLS package root: " + realRoot.relativize(p));
+                }
+                if (!p.equals(realRoot) && Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)) {
+                    throw new HlsPackageVerificationException("Unexpected subdirectory in AUDIO_ONLY package: " + realRoot.relativize(p));
+                }
+                if (Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)) {
+                    Path realEntry = p.toRealPath();
+                    if (!realEntry.startsWith(realRoot)) {
+                        throw new HlsPackageVerificationException("Entry resolves outside audio package root: " + p);
+                    }
+                    if (!verifiedObjects.contains(realEntry)) {
+                        throw new HlsPackageVerificationException("Unreferenced stray file in audio HLS package: " + realRoot.relativize(realEntry));
+                    }
+                    totalBytes += Files.size(realEntry);
+                    actualFileCount++;
+                }
+            }
+        }
+
+        String summaryJson = "{\"mode\":\"AUDIO_ONLY\",\"audio\":{\"codec\":\"aac-lc\",\"kbps\":"
+                + plan.bitrateKbps()
+                + ",\"ch\":" + plan.targetChannels()
+                + ",\"hz\":" + plan.targetSampleRateHz()
+                + ",\"segs\":" + segmentPaths.size()
+                + "}}";
+        return new LocalAudioVerificationReport(
+                totalBytes,
+                actualFileCount,
+                segmentPaths.size(),
+                playlistSha256,
+                List.copyOf(extinfDurations),
+                extinfTotal,
+                probed.durationSeconds(),
+                probed.startTimeSeconds(),
+                probed.codecName(),
+                probed.profile(),
+                probed.sampleRateHz(),
+                probed.channels(),
+                bmffTfdtVerified,
+                summaryJson
         );
     }
 
@@ -574,6 +847,115 @@ public class LocalHlsPackageVerifier {
             }
         }
         return boxes;
+    }
+
+    /**
+     * When segments contain real {@code moof/traf/tfdt} sub-boxes, verifies that every {@code tfdt}
+     * {@code baseMediaDecodeTime} is non-negative and strictly increasing across segment order.
+     */
+    private static boolean verifyAudioBmffTimeline(List<Path> segmentPaths) throws IOException {
+        boolean inspectedAnyTfdt = false;
+        long previousTfdt = -1L;
+        for (Path segPath : segmentPaths) {
+            Long tfdt = readMoofTfdtDecodeTime(segPath);
+            if (tfdt != null) {
+                inspectedAnyTfdt = true;
+                if (tfdt < 0L) {
+                    throw new HlsPackageVerificationException(
+                            "Negative ISO-BMFF tfdt baseMediaDecodeTime in audio segment: " + segPath.getFileName()
+                    );
+                }
+                if (previousTfdt >= 0L && tfdt <= previousTfdt) {
+                    throw new HlsPackageVerificationException(
+                            "Non-monotonic audio segment tfdt timestamp (" + tfdt + " <= " + previousTfdt
+                                    + ") at " + segPath.getFileName()
+                    );
+                }
+                previousTfdt = tfdt;
+            }
+        }
+        return inspectedAnyTfdt;
+    }
+
+    private static Long readMoofTfdtDecodeTime(Path segPath) throws IOException {
+        try (SeekableByteChannel ch = Files.newByteChannel(segPath)) {
+            long fileSize = ch.size();
+            long pos = 0L;
+            ByteBuffer header = ByteBuffer.allocate(8);
+            while (pos + 8 <= fileSize) {
+                header.clear();
+                ch.position(pos);
+                if (ch.read(header) < 8) {
+                    return null;
+                }
+                header.flip();
+                long boxSize = Integer.toUnsignedLong(header.getInt());
+                byte[] typeBytes = new byte[4];
+                header.get(typeBytes);
+                String type = new String(typeBytes, StandardCharsets.US_ASCII);
+                if (boxSize < 8 || pos + boxSize > fileSize) {
+                    throw new HlsPackageVerificationException("Malformed BMFF box while inspecting tfdt in: " + segPath.getFileName());
+                }
+                if ("moof".equals(type) && boxSize > 8) {
+                    return findTfdtInContainer(ch, pos + 8, pos + boxSize, segPath);
+                }
+                pos += boxSize;
+            }
+        }
+        return null;
+    }
+
+    private static Long findTfdtInContainer(SeekableByteChannel ch, long start, long end, Path segPath) throws IOException {
+        long pos = start;
+        ByteBuffer header = ByteBuffer.allocate(8);
+        while (pos + 8 <= end) {
+            header.clear();
+            ch.position(pos);
+            if (ch.read(header) < 8) {
+                return null;
+            }
+            header.flip();
+            long boxSize = Integer.toUnsignedLong(header.getInt());
+            byte[] typeBytes = new byte[4];
+            header.get(typeBytes);
+            String type = new String(typeBytes, StandardCharsets.US_ASCII);
+            if (boxSize < 8 || pos + boxSize > end) {
+                throw new HlsPackageVerificationException("Malformed child BMFF box in: " + segPath.getFileName());
+            }
+            if ("traf".equals(type) && boxSize > 8) {
+                Long nested = findTfdtInContainer(ch, pos + 8, pos + boxSize, segPath);
+                if (nested != null) {
+                    return nested;
+                }
+            } else if ("tfdt".equals(type)) {
+                long payloadSize = boxSize - 8;
+                if (payloadSize < 8) {
+                    throw new HlsPackageVerificationException("Truncated tfdt box in: " + segPath.getFileName());
+                }
+                ByteBuffer payload = ByteBuffer.allocate((int) Math.min(16, payloadSize));
+                ch.position(pos + 8);
+                ch.read(payload);
+                payload.flip();
+                int versionAndFlags = payload.getInt();
+                int version = (versionAndFlags >>> 24) & 0xFF;
+                if (version == 0) {
+                    return Integer.toUnsignedLong(payload.getInt());
+                }
+                if (version == 1) {
+                    if (payloadSize < 12) {
+                        throw new HlsPackageVerificationException("Truncated v1 tfdt box in: " + segPath.getFileName());
+                    }
+                    long val = payload.getLong();
+                    if (val < 0L) {
+                        throw new HlsPackageVerificationException("Overflow/negative v1 tfdt box in: " + segPath.getFileName());
+                    }
+                    return val;
+                }
+                throw new HlsPackageVerificationException("Unsupported tfdt version " + version + " in: " + segPath.getFileName());
+            }
+            pos += boxSize;
+        }
+        return null;
     }
 
     private static int extractHlsVersion(List<String> lines) {

@@ -1,0 +1,518 @@
+/**
+ * Progressive Hybrid HLS Player Extension for KiemLai Screen (MS-08 OFFLINE-MASTER01-CORRECTIVE01).
+ *
+ * Design:
+ * - Queries `/api/screen/entries/{entryId}/hybrid-playback-config` on watch pages.
+ * - Preserves progressive MP4 playback seamlessly whenever config returns 404, disabled,
+ *   incompatible packages, missing MSE/hls.js support, or script loading failure.
+ * - Lazy-loads pinned `hls.js@1.5.18` only after backend confirms hybrid HLS is enabled & READY.
+ * - Integrates private audio token expiry checks & bounded retry-on-401/403 directly into a
+ *   custom `hls.js` loader so expired tokens never loop indefinitely across playback, pause/resume,
+ *   or seeking. On denial/exhaustion, falls back cleanly to default public audio or MP4.
+ * - Keeps Safari native HLS conservative (custom MSE loader interception unavailable; private
+ *   audio renewal/switching disabled/restricted natively).
+ */
+(function (root, factory) {
+    if (typeof module === 'object' && module.exports) {
+        module.exports = factory();
+    } else {
+        root.ScreenPlayerHls = factory();
+    }
+}(typeof self !== 'undefined' ? self : this, function () {
+    'use strict';
+
+    var PINNED_HLS_JS_URL = 'https://cdn.jsdelivr.net/npm/hls.js@1.5.18/dist/hls.min.js';
+    var TOKEN_PATH_RE = /\/t\/([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)\/([a-zA-Z0-9_.-]+)$/;
+    var TOKEN_EXPIRY_SAFETY_MARGIN_SECONDS = 30;
+    var MAX_AUTH_RETRIES_PER_TRACK = 2;
+
+    function readCsrfHeaderAndToken(doc) {
+        if (!doc || typeof doc.querySelector !== 'function') {
+            return {};
+        }
+        var headers = {};
+        var tokenMeta = doc.querySelector('meta[name="_csrf"]');
+        var headerMeta = doc.querySelector('meta[name="_csrf_header"]');
+        var token = tokenMeta && typeof tokenMeta.getAttribute === 'function' ? tokenMeta.getAttribute('content') : '';
+        var headerName = headerMeta && typeof headerMeta.getAttribute === 'function' ? headerMeta.getAttribute('content') : 'X-CSRF-TOKEN';
+        if (token && headerName) {
+            headers[headerName] = token;
+        }
+        return headers;
+    }
+
+    function decodeTokenClaimsUnverified(compactToken) {
+        try {
+            var dotIdx = compactToken.indexOf('.');
+            if (dotIdx <= 0) {
+                return null;
+            }
+            var b64 = compactToken.slice(0, dotIdx).replace(/-/g, '+').replace(/_/g, '/');
+            while (b64.length % 4 !== 0) {
+                b64 += '=';
+            }
+            var jsonStr = (typeof atob === 'function')
+                ? atob(b64)
+                : Buffer.from(b64, 'base64').toString('utf8');
+            return JSON.parse(jsonStr);
+        } catch (_) {
+            return null;
+        }
+    }
+
+    function parseWorkerTokenUrl(rawUrl) {
+        if (typeof rawUrl !== 'string') {
+            return null;
+        }
+        var m = TOKEN_PATH_RE.exec(rawUrl);
+        if (!m) {
+            return null;
+        }
+        var compactToken = m[1];
+        var relPath = m[2];
+        var claims = decodeTokenClaimsUnverified(compactToken);
+        return {
+            compactToken: compactToken,
+            relPath: relPath,
+            trackId: claims && typeof claims.tid === 'string' ? claims.tid : null,
+            exp: claims && typeof claims.exp === 'number' ? claims.exp : null,
+            baseOriginAndT: rawUrl.slice(0, m.index)
+        };
+    }
+
+    function rewriteUrlWithToken(parsedUrl, freshWorkerPlaylistUrl) {
+        var freshParsed = parseWorkerTokenUrl(freshWorkerPlaylistUrl);
+        if (!freshParsed) {
+            return null;
+        }
+        return freshParsed.baseOriginAndT + '/t/' + freshParsed.compactToken + '/' + parsedUrl.relPath;
+    }
+
+    function attachWebVttSubtitles(doc, video, subtitles) {
+        if (!doc || !video || !Array.isArray(subtitles) || subtitles.length === 0) {
+            return [];
+        }
+        var created = [];
+        subtitles.forEach(function (sub) {
+            if (!sub || !sub.url) {
+                return;
+            }
+            var trackEl = doc.createElement('track');
+            trackEl.setAttribute('kind', 'subtitles');
+            trackEl.setAttribute('src', sub.url);
+            trackEl.setAttribute('srclang', sub.languageCode || 'vi');
+            trackEl.setAttribute('label', sub.displayLabel || sub.languageCode || 'Phụ đề');
+            if (sub.isDefault) {
+                trackEl.setAttribute('default', '');
+            }
+            video.appendChild(trackEl);
+            created.push(trackEl);
+        });
+        return created;
+    }
+
+    function renderAudioOptions(doc, container, hls, state) {
+        if (!doc || !container) {
+            return;
+        }
+        container.replaceChildren();
+        var tracks = (hls && Array.isArray(hls.audioTracks)) ? hls.audioTracks : [];
+        tracks.forEach(function (track, idx) {
+            var btn = doc.createElement('button');
+            btn.type = 'button';
+            var trackDenied = state && track && track.url && isTrackDeniedInUrl(track.url, state);
+            btn.className = 'screen-player-speed-option'
+                + (hls.audioTrack === idx ? ' is-active' : '')
+                + (trackDenied ? ' is-locked' : '');
+            btn.setAttribute('data-audio-index', String(idx));
+            if (trackDenied) {
+                btn.setAttribute('aria-disabled', 'true');
+                btn.disabled = true;
+            }
+            btn.textContent = (track.name || track.lang || ('Audio ' + (idx + 1)));
+            btn.addEventListener('click', function () {
+                if (trackDenied) {
+                    return;
+                }
+                hls.audioTrack = idx;
+                renderAudioOptions(doc, container, hls, state);
+            });
+            container.appendChild(btn);
+        });
+    }
+
+    function isTrackDeniedInUrl(url, state) {
+        var parsed = parseWorkerTokenUrl(url);
+        return Boolean(parsed && parsed.trackId && state && state.exhaustedTracks[parsed.trackId]);
+    }
+
+    function renderQualityOptions(doc, container, hls) {
+        if (!doc || !container || !hls || !Array.isArray(hls.levels) || hls.levels.length === 0) {
+            return;
+        }
+        container.replaceChildren();
+        var autoBtn = doc.createElement('button');
+        autoBtn.type = 'button';
+        autoBtn.className = 'screen-player-speed-option' + (hls.currentLevel === -1 ? ' is-active' : '');
+        autoBtn.textContent = 'Tự động';
+        autoBtn.addEventListener('click', function () {
+            hls.currentLevel = -1;
+            renderQualityOptions(doc, container, hls);
+        });
+        container.appendChild(autoBtn);
+
+        hls.levels.forEach(function (lvl, idx) {
+            var btn = doc.createElement('button');
+            btn.type = 'button';
+            btn.className = 'screen-player-speed-option' + (hls.currentLevel === idx ? ' is-active' : '');
+            btn.textContent = lvl.height ? (lvl.height + 'p') : ('Mức ' + (idx + 1));
+            btn.addEventListener('click', function () {
+                hls.currentLevel = idx;
+                renderQualityOptions(doc, container, hls);
+            });
+            container.appendChild(btn);
+        });
+    }
+
+    async function renewPrivateAudioToken(fetchFn, doc, tokenRenewalUrl, trackId) {
+        if (!tokenRenewalUrl) {
+            throw new Error('Token renewal endpoint not permitted for this session.');
+        }
+        var headers = Object.assign({ 'Content-Type': 'application/json' }, readCsrfHeaderAndToken(doc));
+        var resp = await fetchFn(tokenRenewalUrl, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: headers,
+            body: JSON.stringify({ trackId: trackId })
+        });
+        if (!resp || !resp.ok) {
+            var err = new Error('Token renewal denied with status ' + (resp ? resp.status : 'unknown'));
+            err.status = resp ? resp.status : 0;
+            throw err;
+        }
+        return resp.json();
+    }
+
+    function createTokenAwareLoaderClass(HlsCtor, state) {
+        var BaseLoader = (HlsCtor && HlsCtor.DefaultConfig && HlsCtor.DefaultConfig.loader)
+            ? HlsCtor.DefaultConfig.loader
+            : null;
+        if (!BaseLoader) {
+            return null;
+        }
+
+        return function TokenAwareHlsLoader(config) {
+            var inner = new BaseLoader(config);
+            var destroyed = false;
+
+            function load(context, loaderConfig, callbacks) {
+                if (destroyed) {
+                    return;
+                }
+                var parsed = parseWorkerTokenUrl(context && context.url);
+                if (!parsed || !parsed.trackId) {
+                    return inner.load(context, loaderConfig, callbacks);
+                }
+
+                var trackId = parsed.trackId;
+                if (state.exhaustedTracks[trackId]) {
+                    state.onTrackDenied(trackId);
+                    if (callbacks && typeof callbacks.onError === 'function') {
+                        callbacks.onError({ code: 403, text: 'Private audio track denied' }, context, null, null);
+                    }
+                    return;
+                }
+
+                var nowSec = state.nowSeconds();
+                var latestEntry = state.trackCache[trackId];
+                if (latestEntry && latestEntry.exp > (parsed.exp || 0)) {
+                    var cachedRewritten = rewriteUrlWithToken(parsed, latestEntry.workerPlaylistUrl);
+                    if (cachedRewritten) {
+                        context.url = cachedRewritten;
+                        parsed = parseWorkerTokenUrl(context.url);
+                    }
+                }
+
+                var effectiveExp = latestEntry ? latestEntry.exp : (parsed.exp || 0);
+                var needsProactiveRefresh = effectiveExp <= (nowSec + TOKEN_EXPIRY_SAFETY_MARGIN_SECONDS);
+
+                var dispatchWithAuthRecovery = function (attempt) {
+                    var wrappedCallbacks = Object.assign({}, callbacks, {
+                        onError: function (response, errCtx, networkDetails, stats) {
+                            var code = response && response.code ? response.code : 0;
+                            if ((code === 401 || code === 403) && attempt < MAX_AUTH_RETRIES_PER_TRACK && !state.exhaustedTracks[trackId]) {
+                                state.refreshTrackToken(trackId).then(function (refreshed) {
+                                    var updatedUrl = rewriteUrlWithToken(parsed, refreshed.workerPlaylistUrl);
+                                    if (!updatedUrl) {
+                                        throw new Error('Malformed refreshed Worker URL');
+                                    }
+                                    errCtx.url = updatedUrl;
+                                    dispatchWithAuthRecovery(attempt + 1);
+                                }).catch(function () {
+                                    state.exhaustedTracks[trackId] = true;
+                                    state.onTrackDenied(trackId);
+                                    if (callbacks && typeof callbacks.onError === 'function') {
+                                        callbacks.onError(response, errCtx, networkDetails, stats);
+                                    }
+                                });
+                                return;
+                            }
+                            if (code === 401 || code === 403) {
+                                state.exhaustedTracks[trackId] = true;
+                                state.onTrackDenied(trackId);
+                            }
+                            if (callbacks && typeof callbacks.onError === 'function') {
+                                callbacks.onError(response, errCtx, networkDetails, stats);
+                            }
+                        }
+                    });
+                    return inner.load(context, loaderConfig, wrappedCallbacks);
+                };
+
+                if (needsProactiveRefresh) {
+                    state.refreshTrackToken(trackId).then(function (refreshed) {
+                        var updatedUrl = rewriteUrlWithToken(parsed, refreshed.workerPlaylistUrl);
+                        if (updatedUrl) {
+                            context.url = updatedUrl;
+                            parsed = parseWorkerTokenUrl(context.url);
+                        }
+                        dispatchWithAuthRecovery(1);
+                    }).catch(function () {
+                        state.exhaustedTracks[trackId] = true;
+                        state.onTrackDenied(trackId);
+                        if (callbacks && typeof callbacks.onError === 'function') {
+                            callbacks.onError({ code: 403, text: 'Private token refresh failed' }, context, null, null);
+                        }
+                    });
+                    return;
+                }
+
+                return dispatchWithAuthRecovery(0);
+            }
+
+            return {
+                load: load,
+                abort: function () {
+                    if (typeof inner.abort === 'function') {
+                        inner.abort();
+                    }
+                },
+                destroy: function () {
+                    destroyed = true;
+                    if (typeof inner.destroy === 'function') {
+                        inner.destroy();
+                    }
+                },
+                get stats() { return inner.stats; },
+                get context() { return inner.context; }
+            };
+        };
+    }
+
+    function loadPinnedHlsLibraryIfNeeded(doc, deps) {
+        if (deps && 'Hls' in deps) {
+            return Promise.resolve(deps.Hls);
+        }
+        if (typeof window !== 'undefined' && window.Hls) {
+            return Promise.resolve(window.Hls);
+        }
+        if (deps && typeof deps.loadHlsLibrary === 'function') {
+            return deps.loadHlsLibrary(PINNED_HLS_JS_URL);
+        }
+        if (!doc || !doc.head || typeof doc.createElement !== 'function'
+                || (typeof window !== 'undefined' && typeof window.MediaSource !== 'function')) {
+            return Promise.resolve(null);
+        }
+        return new Promise(function (resolve) {
+            var script = doc.createElement('script');
+            script.src = PINNED_HLS_JS_URL;
+            script.async = true;
+            script.onload = function () {
+                resolve(typeof window !== 'undefined' ? window.Hls || null : null);
+            };
+            script.onerror = function () {
+                resolve(null);
+            };
+            doc.head.appendChild(script);
+        });
+    }
+
+    function switchToSafePublicAudioOrMp4(hls, video, cfg, state, wrap) {
+        var tracks = (hls && Array.isArray(hls.audioTracks)) ? hls.audioTracks : [];
+        for (var i = 0; i < tracks.length; i++) {
+            var url = tracks[i] && tracks[i].url ? tracks[i].url : '';
+            if (!TOKEN_PATH_RE.test(url)) {
+                hls.audioTrack = i;
+                return 'SWITCHED_PUBLIC_AUDIO';
+            }
+        }
+        // No public audio rendition available -> preserve position & restore progressive MP4 source
+        var resumeTime = (video && typeof video.currentTime === 'number' && isFinite(video.currentTime))
+            ? video.currentTime
+            : 0;
+        if (hls && typeof hls.destroy === 'function') {
+            try { hls.destroy(); } catch (_) {}
+        }
+        var mp4Src = wrap ? wrap.getAttribute('data-video-src') : null;
+        if (video && mp4Src) {
+            video.src = mp4Src;
+            if (resumeTime > 0) {
+                try { video.currentTime = resumeTime; } catch (_) {}
+            }
+        }
+        return 'FELL_BACK_TO_MP4';
+    }
+
+    async function init(rootDoc, deps) {
+        var doc = rootDoc || (typeof document !== 'undefined' ? document : null);
+        if (!doc || typeof doc.getElementById !== 'function') {
+            return { mode: 'NO_DOM' };
+        }
+        var wrap = doc.getElementById('screenPlayerWrap');
+        var video = doc.getElementById('screenWatchVideo');
+        if (!wrap || !video) {
+            return { mode: 'NO_PLAYER' };
+        }
+        var entryId = wrap.getAttribute('data-entry-id');
+        if (!entryId) {
+            return { mode: 'MP4_FALLBACK' };
+        }
+
+        var fetchFn = (deps && deps.fetch) ? deps.fetch : (typeof fetch === 'function' ? fetch : null);
+        var nowSecondsFn = (deps && typeof deps.nowSeconds === 'function')
+            ? deps.nowSeconds
+            : function () { return Math.floor(Date.now() / 1000); };
+        if (!fetchFn) {
+            return { mode: 'MP4_FALLBACK' };
+        }
+
+        var configResp;
+        try {
+            configResp = await fetchFn('/api/screen/entries/' + entryId + '/hybrid-playback-config', {
+                credentials: 'same-origin'
+            });
+        } catch (_) {
+            return { mode: 'MP4_FALLBACK' };
+        }
+
+        if (!configResp || !configResp.ok) {
+            return { mode: 'MP4_FALLBACK' };
+        }
+
+        var cfg = await configResp.json();
+        if (!cfg || !cfg.enabled || !cfg.manifestUrl) {
+            return { mode: 'MP4_FALLBACK' };
+        }
+
+        var HlsCtor = await loadPinnedHlsLibraryIfNeeded(doc, deps);
+        var hybridPanel = doc.getElementById('screenPlayerHybridSettings');
+        var audioContainer = doc.getElementById('screenPlayerAudioOptions');
+        var qualityContainer = doc.getElementById('screenPlayerQualityOptions');
+
+        if (HlsCtor && typeof HlsCtor.isSupported === 'function' && HlsCtor.isSupported()) {
+            attachWebVttSubtitles(doc, video, cfg.subtitles);
+
+            var inflightRefresh = {};
+            var hlsRef = null;
+            var state = {
+                trackCache: {},
+                exhaustedTracks: {},
+                nowSeconds: nowSecondsFn,
+                refreshTrackToken: function (trackId) {
+                    if (inflightRefresh[trackId]) {
+                        return inflightRefresh[trackId];
+                    }
+                    inflightRefresh[trackId] = renewPrivateAudioToken(fetchFn, doc, cfg.tokenRenewalUrl, trackId)
+                        .then(function (data) {
+                            var parsedRef = parseWorkerTokenUrl(data && data.workerPlaylistUrl);
+                            state.trackCache[trackId] = {
+                                exp: (data && data.expiresAtEpochSeconds) || (parsedRef && parsedRef.exp) || 0,
+                                workerPlaylistUrl: data.workerPlaylistUrl
+                            };
+                            delete inflightRefresh[trackId];
+                            return data;
+                        })
+                        .catch(function (err) {
+                            delete inflightRefresh[trackId];
+                            throw err;
+                        });
+                    return inflightRefresh[trackId];
+                },
+                onTrackDenied: function () {
+                    var action = switchToSafePublicAudioOrMp4(hlsRef, video, cfg, state, wrap);
+                    renderAudioOptions(doc, audioContainer, hlsRef, state);
+                    return action;
+                }
+            };
+
+            var tokenAwareLoader = createTokenAwareLoaderClass(HlsCtor, state);
+            var hlsConfig = {
+                enableWorker: true,
+                lowLatencyMode: false
+            };
+            if (tokenAwareLoader) {
+                hlsConfig.loader = tokenAwareLoader;
+            }
+            var hls = new HlsCtor(hlsConfig);
+            hlsRef = hls;
+
+            var preservedPosition = (typeof video.currentTime === 'number' && isFinite(video.currentTime) && video.currentTime > 0)
+                ? video.currentTime
+                : 0;
+
+            hls.loadSource(cfg.manifestUrl);
+            hls.attachMedia(video);
+
+            if (hybridPanel) {
+                hybridPanel.hidden = false;
+            }
+
+            if (typeof hls.on === 'function') {
+                hls.on(HlsCtor.Events ? HlsCtor.Events.MANIFEST_PARSED : 'hlsManifestParsed', function () {
+                    if (preservedPosition > 0) {
+                        try { video.currentTime = preservedPosition; } catch (_) {}
+                    }
+                    renderQualityOptions(doc, qualityContainer, hls);
+                    renderAudioOptions(doc, audioContainer, hls, state);
+                });
+                hls.on(HlsCtor.Events ? HlsCtor.Events.AUDIO_TRACKS_UPDATED : 'hlsAudioTracksUpdated', function () {
+                    renderAudioOptions(doc, audioContainer, hls, state);
+                });
+            }
+
+            return {
+                mode: 'HLS_JS',
+                hls: hls,
+                loaderClass: tokenAwareLoader,
+                state: state,
+                renewToken: function (trackId) {
+                    return state.refreshTrackToken(trackId);
+                }
+            };
+        }
+
+        if (typeof video.canPlayType === 'function' && video.canPlayType('application/vnd.apple.mpegurl')) {
+            // Safari native HLS fallback: cannot refresh private Worker signed URLs via custom MSE loader.
+            // Only activate when session has no private token renewal requirement; otherwise preserve MP4 fallback.
+            if (cfg.tokenRenewalUrl) {
+                return { mode: 'MP4_FALLBACK' };
+            }
+            attachWebVttSubtitles(doc, video, cfg.subtitles);
+            video.src = cfg.manifestUrl;
+            return { mode: 'NATIVE_HLS_SAFARI' };
+        }
+
+        return { mode: 'MP4_FALLBACK' };
+    }
+
+    return {
+        PINNED_HLS_JS_URL: PINNED_HLS_JS_URL,
+        MAX_AUTH_RETRIES_PER_TRACK: MAX_AUTH_RETRIES_PER_TRACK,
+        init: init,
+        renewPrivateAudioToken: renewPrivateAudioToken,
+        attachWebVttSubtitles: attachWebVttSubtitles,
+        renderAudioOptions: renderAudioOptions,
+        createTokenAwareLoaderClass: createTokenAwareLoaderClass,
+        parseWorkerTokenUrl: parseWorkerTokenUrl
+    };
+}));

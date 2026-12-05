@@ -185,6 +185,8 @@ public class SecurityBeanConfig {
                                 "/api/screen/titles/*/comments/feed",
                                 "/api/screen/titles/*/comments/*/thread",
                                 "/api/screen/titles/*/comments/*/revisions",
+                                "/api/screen/entries/*/playback-manifest.m3u8",
+                                "/api/screen/entries/*/hybrid-playback-config",
                                 "/api/interaction/reactions",
                                 "/api/community/posts",
                                 "/api/community/posts/**",
@@ -210,7 +212,8 @@ public class SecurityBeanConfig {
                                 "/api/wiki/articles/*/comments/*/replies",
                                 "/api/screen/titles/*/comments",
                                 "/api/screen/titles/*/comments/*/replies",
-                                "/api/screen/titles/*/comments/*/reports"
+                                "/api/screen/titles/*/comments/*/reports",
+                                "/api/screen/entries/*/audio-token"
                         )
                         .authenticated()
 

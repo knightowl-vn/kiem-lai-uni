@@ -367,6 +367,20 @@
                                             <button type="button" class="screen-player-speed-option" role="menuitemradio" aria-checked="false" data-speed="2">2×</button>
                                         </div>
                                     </div>
+                                    <div id="screenPlayerHybridSettings" hidden>
+                                        <div class="screen-player-settings-section">
+                                            <div class="screen-player-settings-section-title">
+                                                <span>Chất lượng</span>
+                                            </div>
+                                            <div id="screenPlayerQualityOptions" class="screen-player-settings-speed-options" role="group" aria-label="Chất lượng video"></div>
+                                        </div>
+                                        <div class="screen-player-settings-section">
+                                            <div class="screen-player-settings-section-title">
+                                                <span>Âm thanh</span>
+                                            </div>
+                                            <div id="screenPlayerAudioOptions" class="screen-player-settings-speed-options" role="group" aria-label="Chọn âm thanh"></div>
+                                        </div>
+                                    </div>
                                 </div>
                             </div>
 
@@ -674,10 +688,14 @@
     <script th:src="@{/js/shared/comment-report-modal.js}"></script>
     <script th:src="@{/js/screen/screen-comments.js}"></script>
     <script th:src="@{/js/screen/screen-player.js}"></script>
+    <script th:src="@{/js/screen/screen-player-hls.js}"></script>
     <script>
         document.addEventListener('DOMContentLoaded', function () {
             if (window.ScreenPlayer && typeof window.ScreenPlayer.init === 'function') {
                 window.ScreenPlayer.init(document);
+            }
+            if (window.ScreenPlayerHls && typeof window.ScreenPlayerHls.init === 'function') {
+                window.ScreenPlayerHls.init(document);
             }
             if (window.ScreenTitleComments && typeof window.ScreenTitleComments.init === 'function') {
                 window.ScreenTitleComments.init(document);
