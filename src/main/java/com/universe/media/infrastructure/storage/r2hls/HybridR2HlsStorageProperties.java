@@ -24,6 +24,39 @@ public class HybridR2HlsStorageProperties {
     private final String publicCdnBaseUrl;
     private final boolean sourceMp4PublicDeliveryEnabled;
 
+    public HybridR2HlsStorageProperties(
+            boolean enabled,
+            String publicBucket,
+            String publicEndpoint,
+            String publicAccessKeyId,
+            String publicSecretKey,
+            String publicRegion,
+            String publicCdnBaseUrl,
+            String privateBucket,
+            String privateEndpoint,
+            String privateAccessKeyId,
+            String privateSecretKey,
+            String privateRegion,
+            boolean sourceMp4PublicDeliveryEnabled
+    ) {
+        this(
+                enabled,
+                publicBucket,
+                publicEndpoint,
+                publicAccessKeyId,
+                publicSecretKey,
+                publicRegion,
+                publicCdnBaseUrl,
+                null,
+                privateBucket,
+                privateEndpoint,
+                privateAccessKeyId,
+                privateSecretKey,
+                privateRegion,
+                sourceMp4PublicDeliveryEnabled
+        );
+    }
+
     @Autowired
     public HybridR2HlsStorageProperties(
             @Value("${media.hls.hybrid.storage.enabled:false}") boolean enabled,
@@ -33,6 +66,7 @@ public class HybridR2HlsStorageProperties {
             @Value("${media.storage.r2-hls-public.secret-access-key:}") String publicSecretKey,
             @Value("${media.storage.r2-hls-public.region:auto}") String publicRegion,
             @Value("${media.storage.r2-hls-public.cdn-base-url:}") String publicCdnBaseUrl,
+            @Value("${media.hls.hybrid.storage.public-cdn-base-url:}") String legacyStoragePublicCdnBaseUrl,
             @Value("${media.storage.r2-hls-private.bucket:}") String privateBucket,
             @Value("${media.storage.r2-hls-private.endpoint:}") String privateEndpoint,
             @Value("${media.storage.r2-hls-private.access-key-id:}") String privateAccessKeyId,
@@ -44,7 +78,7 @@ public class HybridR2HlsStorageProperties {
                 enabled,
                 defaultProperties(publicBucket, publicEndpoint, publicAccessKeyId, publicSecretKey, publicRegion),
                 defaultProperties(privateBucket, privateEndpoint, privateAccessKeyId, privateSecretKey, privateRegion),
-                publicCdnBaseUrl,
+                resolveEffectivePublicCdnBaseUrl(publicCdnBaseUrl, legacyStoragePublicCdnBaseUrl),
                 sourceMp4PublicDeliveryEnabled
         );
     }
@@ -98,6 +132,47 @@ public class HybridR2HlsStorageProperties {
                 R2HlsStorageProperties.DEFAULT_PURGE_MAX_KEYS,
                 false
         );
+    }
+
+    /**
+     * Resolves the canonical storage CDN base URL ({@code media.storage.r2-hls-public.cdn-base-url})
+     * while preserving backwards compatibility with the legacy alias
+     * ({@code media.hls.hybrid.storage.public-cdn-base-url}).
+     * <p>
+     * Precedence and conflict safety:
+     * <ul>
+     *     <li>Both keys are validated when non-blank (rejecting non-HTTPS, {@code r2.dev}, userinfo, query, or fragment).</li>
+     *     <li>Canonical key is authoritative when populated; legacy alias is used only when canonical is blank.</li>
+     *     <li>When both keys are populated with different effective URLs, fails closed with {@link IllegalStateException}.</li>
+     * </ul>
+     */
+    static String resolveEffectivePublicCdnBaseUrl(String canonicalUrl, String legacyAliasUrl) {
+        String normalizedCanonical = normalizeOptionalPublicCdnBaseUrl(canonicalUrl);
+        String normalizedLegacy = normalizeOptionalPublicCdnBaseUrl(legacyAliasUrl);
+        if (normalizedCanonical != null && normalizedLegacy != null) {
+            if (!sameEffectiveOriginAndPath(normalizedCanonical, normalizedLegacy)) {
+                throw new IllegalStateException(
+                        "Conflicting public HLS CDN base URLs configured between "
+                                + "media.storage.r2-hls-public.cdn-base-url and legacy alias "
+                                + "media.hls.hybrid.storage.public-cdn-base-url."
+                );
+            }
+            return normalizedCanonical;
+        }
+        return normalizedCanonical != null ? normalizedCanonical : normalizedLegacy;
+    }
+
+    private static boolean sameEffectiveOriginAndPath(String first, String second) {
+        URI u1 = URI.create(first);
+        URI u2 = URI.create(second);
+        String h1 = u1.getHost() != null ? u1.getHost().toLowerCase(Locale.ROOT) : "";
+        String h2 = u2.getHost() != null ? u2.getHost().toLowerCase(Locale.ROOT) : "";
+        String p1 = u1.getRawPath() != null ? u1.getRawPath() : "";
+        String p2 = u2.getRawPath() != null ? u2.getRawPath() : "";
+        return u1.getScheme().equalsIgnoreCase(u2.getScheme())
+                && h1.equals(h2)
+                && u1.getPort() == u2.getPort()
+                && p1.equals(p2);
     }
 
     private static String normalizeOptionalPublicCdnBaseUrl(String raw) {
