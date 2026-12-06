@@ -43,13 +43,22 @@ import com.universe.media.infrastructure.persistence.MediaImageVariantPersistenc
 import com.universe.media.infrastructure.persistence.MediaVideoHlsPackagePersistenceAdapter;
 import com.universe.media.infrastructure.persistence.MediaVideoPackagingJobPersistenceAdapter;
 import com.universe.screen.application.exceptions.ScreenMediaAssetNotFoundException;
+import com.universe.screen.application.ports.ScreenEntryAudioTrackRepositoryPort;
 import com.universe.screen.application.ports.ScreenEntryRepositoryPort;
+import com.universe.screen.application.ports.ScreenEntrySubtitleRepositoryPort;
+import com.universe.screen.application.ports.ScreenHlsTrackTransitionPort;
 import com.universe.screen.application.ports.ScreenMediaValidationPort;
 import com.universe.screen.application.ports.ScreenMediaVisibilityPort;
 import com.universe.screen.application.ports.ScreenTitleRepositoryPort;
 import com.universe.screen.application.usecase.AttachScreenEntryVideoUseCase;
+import com.universe.screen.application.usecase.ManageScreenEntryTracksUseCase;
+import com.universe.screen.domain.ScreenTrackAccessMode;
+import com.universe.screen.domain.ScreenTrackKind;
+import com.universe.screen.infrastructure.media.ScreenAudioTrackMediaAssetReferenceCheckAdapter;
 import com.universe.screen.infrastructure.media.ScreenMediaAssetReferenceCheckAdapter;
 import com.universe.screen.infrastructure.media.ScreenMediaValidationAdapter;
+import com.universe.screen.infrastructure.media.ScreenSubtitleMediaAssetReferenceCheckAdapter;
+import com.universe.screen.infrastructure.media.ScreenTrackMediaContractAdapter;
 import com.universe.shared.time.ClockPort;
 import com.universe.test.TestDatabaseSupport;
 import jakarta.persistence.EntityManager;
@@ -151,14 +160,21 @@ import static org.mockito.Mockito.verify;
         MediaVideoPackagingJobPersistenceAdapter.class,
         ScreenTitlePersistenceAdapter.class,
         ScreenEntryPersistenceAdapter.class,
+        ScreenEntryAudioTrackPersistenceAdapter.class,
+        ScreenEntrySubtitlePersistenceAdapter.class,
         ScreenMediaAssetReferenceCheckAdapter.class,
+        ScreenAudioTrackMediaAssetReferenceCheckAdapter.class,
+        ScreenSubtitleMediaAssetReferenceCheckAdapter.class,
         ScreenMediaValidationAdapter.class,
+        ScreenTrackMediaContractAdapter.class,
         ArchiveMediaAssetUseCase.class,
         DeleteMediaAssetUseCase.class,
+        GetMediaAssetDetailUseCase.class,
         PurgeDeletedMediaAssetUseCase.class,
         PurgeMediaAssetMetadataService.class,
         com.universe.media.application.hls.CancelOrSupersedeMediaVideoPackagingUseCase.class,
         AttachScreenEntryVideoUseCase.class,
+        ManageScreenEntryTracksUseCase.class,
         LockAndValidateActiveMediaAssetUseCase.class,
         ScreenMediaLifecycleReferenceGuardMySQLIntegrationTest.GuardTestWiringConfig.class
 })
@@ -225,6 +241,9 @@ class ScreenMediaLifecycleReferenceGuardMySQLIntegrationTest {
 
     @Autowired
     private AttachScreenEntryVideoUseCase attachUseCase;
+
+    @Autowired
+    private ManageScreenEntryTracksUseCase manageTracksUseCase;
 
     @Autowired
     private BinaryStoragePort mockBinaryStoragePort;
@@ -294,6 +313,11 @@ class ScreenMediaLifecycleReferenceGuardMySQLIntegrationTest {
 
     private void cleanupTrackedFixtures() {
         // Reverse foreign key order:
+        // 0. screen_entry_audio_tracks & screen_entry_subtitles (explicit cleanup before parent screen_entries)
+        for (UUID entryId : trackedEntryIds) {
+            jdbcTemplate.update("DELETE FROM screen_entry_audio_tracks WHERE screen_entry_id = ?", entryId.toString());
+            jdbcTemplate.update("DELETE FROM screen_entry_subtitles WHERE screen_entry_id = ?", entryId.toString());
+        }
         // 1. screen_entries
         for (UUID entryId : trackedEntryIds) {
             jdbcTemplate.update("DELETE FROM screen_entries WHERE id = ?", entryId.toString());
@@ -420,6 +444,69 @@ class ScreenMediaLifecycleReferenceGuardMySQLIntegrationTest {
     private void linkEntryToVideo(UUID entryId, UUID videoAssetId) {
         jdbcTemplate.update("UPDATE screen_entries SET video_media_asset_id = ? WHERE id = ?",
                 videoAssetId.toString(), entryId.toString());
+    }
+
+    private UUID createTrackedActiveTypedAsset(String mediaType, String mimeType, String filename) {
+        UUID assetId = UUID.randomUUID();
+        trackedAssetIds.add(assetId);
+        Timestamp ts = Timestamp.from(Instant.now().minus(Duration.ofMinutes(10)));
+        jdbcTemplate.update("""
+                INSERT INTO media_assets (id, media_type, visibility, status, current_version_number, created_at, updated_at)
+                VALUES (?, ?, 'PUBLIC', 'ACTIVE', 1, ?, ?)
+                """, assetId.toString(), mediaType, ts, ts);
+
+        UUID versionId = UUID.randomUUID();
+        trackedVersionIds.add(versionId);
+        jdbcTemplate.update("""
+                INSERT INTO media_asset_versions (id, asset_id, version_number, storage_provider_id, storage_key, content_hash, mime_type, size_bytes, original_filename, created_at)
+                VALUES (?, ?, 1, 'local', ?, 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855', ?, 4096, ?, ?)
+                """, versionId.toString(), assetId.toString(), mediaType.toLowerCase() + "/" + assetId + "/" + filename, mimeType, filename, ts);
+        return assetId;
+    }
+
+    private UUID createTrackedDeletedTypedAsset(String mediaType, String mimeType, String filename, Instant deletedAt) {
+        UUID assetId = UUID.randomUUID();
+        trackedAssetIds.add(assetId);
+        Timestamp createdAt = Timestamp.from(deletedAt.minus(Duration.ofDays(10)));
+        Timestamp delAt = Timestamp.from(deletedAt);
+        jdbcTemplate.update("""
+                INSERT INTO media_assets (id, media_type, visibility, status, current_version_number, created_at, updated_at)
+                VALUES (?, ?, 'PUBLIC', 'DELETED', 1, ?, ?)
+                """, assetId.toString(), mediaType, createdAt, delAt);
+
+        UUID versionId = UUID.randomUUID();
+        trackedVersionIds.add(versionId);
+        jdbcTemplate.update("""
+                INSERT INTO media_asset_versions (id, asset_id, version_number, storage_provider_id, storage_key, content_hash, mime_type, size_bytes, original_filename, created_at)
+                VALUES (?, ?, 1, 'local', ?, 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855', ?, 4096, ?, ?)
+                """, versionId.toString(), assetId.toString(), mediaType.toLowerCase() + "/" + assetId + "/" + filename, mimeType, filename, createdAt);
+        return assetId;
+    }
+
+    private UUID insertAudioTrackRow(UUID entryId, UUID audioAssetId, String publicationStatus) {
+        UUID trackId = UUID.randomUUID();
+        Timestamp ts = Timestamp.from(Instant.now().minus(Duration.ofMinutes(2)));
+        jdbcTemplate.update("""
+                INSERT INTO screen_entry_audio_tracks (
+                    id, screen_entry_id, audio_media_asset_id, track_kind, language_code,
+                    display_label, access_mode, publication_status, is_default, display_order,
+                    revocation_epoch, created_at, updated_at, persistence_version
+                ) VALUES (?, ?, ?, 'ORIGINAL', 'vi', 'Audio Track Fixture', 'PUBLIC', ?, 0, 0, 1, ?, ?, 0)
+                """, trackId.toString(), entryId.toString(), audioAssetId.toString(), publicationStatus, ts, ts);
+        return trackId;
+    }
+
+    private UUID insertSubtitleRow(UUID entryId, UUID subtitleAssetId, String publicationStatus) {
+        UUID subtitleId = UUID.randomUUID();
+        Timestamp ts = Timestamp.from(Instant.now().minus(Duration.ofMinutes(2)));
+        jdbcTemplate.update("""
+                INSERT INTO screen_entry_subtitles (
+                    id, screen_entry_id, subtitle_media_asset_id, language_code, display_label,
+                    format, access_mode, publication_status, is_default, display_order,
+                    created_at, updated_at, persistence_version
+                ) VALUES (?, ?, ?, 'vi', 'Subtitle Fixture', 'WEBVTT', 'PUBLIC', ?, 0, 0, ?, ?, 0)
+                """, subtitleId.toString(), entryId.toString(), subtitleAssetId.toString(), publicationStatus, ts, ts);
+        return subtitleId;
     }
 
     // =========================================================================
@@ -896,6 +983,12 @@ class ScreenMediaLifecycleReferenceGuardMySQLIntegrationTest {
         assertThat(ports.values())
                 .as("MediaAssetReferenceCheckPort beans in slice context must include VIDEO checker adapter")
                 .anyMatch(p -> p instanceof ScreenMediaAssetReferenceCheckAdapter && p.supports(MediaTypeDTO.VIDEO));
+        assertThat(ports.values())
+                .as("MediaAssetReferenceCheckPort beans in slice context must include AUDIO checker adapter")
+                .anyMatch(p -> p instanceof ScreenAudioTrackMediaAssetReferenceCheckAdapter && p.supports(MediaTypeDTO.AUDIO));
+        assertThat(ports.values())
+                .as("MediaAssetReferenceCheckPort beans in slice context must include DOCUMENT subtitle checker adapter")
+                .anyMatch(p -> p instanceof ScreenSubtitleMediaAssetReferenceCheckAdapter && p.supports(MediaTypeDTO.DOCUMENT));
 
         // Verify use cases have checker registered and are wired
         assertThat(archiveUseCase)
@@ -907,6 +1000,387 @@ class ScreenMediaLifecycleReferenceGuardMySQLIntegrationTest {
         assertThat(purgeUseCase)
                 .as("PurgeDeletedMediaAssetUseCase bean must be wired in slice context")
                 .isNotNull();
+    }
+
+    // =========================================================================
+    // M8: REF-01 AUDIO reference protection (DRAFT/PUBLISHED/ARCHIVED/shared/unreferenced)
+    // =========================================================================
+    @Test
+    @DisplayName("M8 (REF-01): Generic archive, delete, and purge protect referenced/shared Screen AUDIO assets and allow unreferenced AUDIO")
+    void testM8_genericArchiveDeleteAndPurgeProtectReferencedAudioAssetsAndAllowUnreferenced() {
+        UUID titleId = createTrackedTitle();
+        UUID entry1 = createTrackedEntry(titleId, "DRAFT");
+        UUID entry2 = createTrackedEntry(titleId, "PUBLISHED");
+
+        // 1. Referenced across DRAFT, PUBLISHED, and ARCHIVED (shared across 2 entries)
+        UUID sharedAudioAssetId = createTrackedActiveTypedAsset("AUDIO", "audio/mp4", "shared.m4a");
+        UUID track1 = insertAudioTrackRow(entry1, sharedAudioAssetId, "DRAFT");
+        UUID track2 = insertAudioTrackRow(entry2, sharedAudioAssetId, "PUBLISHED");
+
+        assertThatThrownBy(() -> archiveUseCase.execute(new ArchiveMediaAssetCommand(sharedAudioAssetId)))
+                .isInstanceOf(MediaAssetReferencedException.class)
+                .hasMessageContaining(sharedAudioAssetId.toString())
+                .hasMessageContaining(track1.toString())
+                .hasMessageContaining(track2.toString());
+        assertThatThrownBy(() -> deleteUseCase.execute(new DeleteMediaAssetCommand(sharedAudioAssetId)))
+                .isInstanceOf(MediaAssetReferencedException.class)
+                .hasMessageContaining(sharedAudioAssetId.toString());
+
+        // 2. Even an ARCHIVED audio track retains its underlying MediaAsset protection
+        UUID archivedTrackAudioId = createTrackedActiveTypedAsset("AUDIO", "audio/mp4", "archived-track.m4a");
+        UUID archivedTrackId = insertAudioTrackRow(entry1, archivedTrackAudioId, "ARCHIVED");
+        assertThatThrownBy(() -> archiveUseCase.execute(new ArchiveMediaAssetCommand(archivedTrackAudioId)))
+                .isInstanceOf(MediaAssetReferencedException.class)
+                .hasMessageContaining(archivedTrackId.toString());
+        assertThatThrownBy(() -> deleteUseCase.execute(new DeleteMediaAssetCommand(archivedTrackAudioId)))
+                .isInstanceOf(MediaAssetReferencedException.class)
+                .hasMessageContaining(archivedTrackId.toString());
+
+        // 3. Pre-existing DELETED referenced AUDIO asset is blocked before physical purge
+        Instant eightDaysAgo = Instant.now().minus(Duration.ofDays(8));
+        UUID deletedReferencedAudioId = createTrackedDeletedTypedAsset("AUDIO", "audio/mp4", "deleted-ref.m4a", eightDaysAgo);
+        UUID deletedRefTrackId = insertAudioTrackRow(entry1, deletedReferencedAudioId, "PUBLISHED");
+        assertThatThrownBy(() -> purgeUseCase.execute(new PurgeDeletedMediaAssetCommand(deletedReferencedAudioId)))
+                .isInstanceOf(MediaAssetReferencedException.class)
+                .hasMessageContaining(deletedRefTrackId.toString());
+        verify(mockBinaryStoragePort, never()).purgeExactKey(any(StorageKey.class));
+
+        // 4. Legitimately unreferenced AUDIO asset (e.g. Novel narration audio) succeeds for archive, delete, and purge
+        UUID unrefAudioArchive = createTrackedActiveTypedAsset("AUDIO", "audio/mpeg", "narration-1.mp3");
+        archiveUseCase.execute(new ArchiveMediaAssetCommand(unrefAudioArchive));
+        assertThat(jdbcTemplate.queryForObject("SELECT status FROM media_assets WHERE id = ?", String.class, unrefAudioArchive.toString()))
+                .isEqualTo("ARCHIVED");
+
+        UUID unrefAudioDelete = createTrackedActiveTypedAsset("AUDIO", "audio/mpeg", "narration-2.mp3");
+        deleteUseCase.execute(new DeleteMediaAssetCommand(unrefAudioDelete));
+        assertThat(jdbcTemplate.queryForObject("SELECT status FROM media_assets WHERE id = ?", String.class, unrefAudioDelete.toString()))
+                .isEqualTo("DELETED");
+
+        UUID unrefAudioPurge = createTrackedDeletedTypedAsset("AUDIO", "audio/mpeg", "narration-3.mp3", eightDaysAgo);
+        var purgeRes = purgeUseCase.execute(new PurgeDeletedMediaAssetCommand(unrefAudioPurge));
+        assertThat(purgeRes.purgedVersionsCount()).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM media_assets WHERE id = ?", Integer.class, unrefAudioPurge.toString()))
+                .isEqualTo(0);
+    }
+
+    // =========================================================================
+    // M9: REF-01 Subtitle DOCUMENT reference protection (DRAFT/PUBLISHED/ARCHIVED/shared/unreferenced)
+    // =========================================================================
+    @Test
+    @DisplayName("M9 (REF-01): Generic archive, delete, and purge protect referenced/shared Screen subtitle DOCUMENT assets and allow unreferenced DOCUMENT")
+    void testM9_genericArchiveDeleteAndPurgeProtectReferencedSubtitleAssetsAndAllowUnreferenced() {
+        UUID titleId = createTrackedTitle();
+        UUID entry1 = createTrackedEntry(titleId, "DRAFT");
+        UUID entry2 = createTrackedEntry(titleId, "PUBLISHED");
+
+        // 1. Shared subtitle DOCUMENT asset referenced across two entries
+        UUID sharedSubAssetId = createTrackedActiveTypedAsset("DOCUMENT", "text/vtt", "shared.vtt");
+        UUID sub1 = insertSubtitleRow(entry1, sharedSubAssetId, "DRAFT");
+        UUID sub2 = insertSubtitleRow(entry2, sharedSubAssetId, "PUBLISHED");
+
+        assertThatThrownBy(() -> archiveUseCase.execute(new ArchiveMediaAssetCommand(sharedSubAssetId)))
+                .isInstanceOf(MediaAssetReferencedException.class)
+                .hasMessageContaining(sharedSubAssetId.toString())
+                .hasMessageContaining(sub1.toString())
+                .hasMessageContaining(sub2.toString());
+        assertThatThrownBy(() -> deleteUseCase.execute(new DeleteMediaAssetCommand(sharedSubAssetId)))
+                .isInstanceOf(MediaAssetReferencedException.class)
+                .hasMessageContaining(sharedSubAssetId.toString());
+
+        // 2. Archived subtitle retains underlying DOCUMENT asset protection
+        UUID archivedSubAssetId = createTrackedActiveTypedAsset("DOCUMENT", "text/vtt", "archived.vtt");
+        UUID archivedSubId = insertSubtitleRow(entry1, archivedSubAssetId, "ARCHIVED");
+        assertThatThrownBy(() -> archiveUseCase.execute(new ArchiveMediaAssetCommand(archivedSubAssetId)))
+                .isInstanceOf(MediaAssetReferencedException.class)
+                .hasMessageContaining(archivedSubId.toString());
+        assertThatThrownBy(() -> deleteUseCase.execute(new DeleteMediaAssetCommand(archivedSubAssetId)))
+                .isInstanceOf(MediaAssetReferencedException.class)
+                .hasMessageContaining(archivedSubId.toString());
+
+        // 3. Referenced DELETED subtitle DOCUMENT asset is blocked before physical purge
+        Instant eightDaysAgo = Instant.now().minus(Duration.ofDays(8));
+        UUID deletedRefSubAssetId = createTrackedDeletedTypedAsset("DOCUMENT", "text/vtt", "deleted-ref.vtt", eightDaysAgo);
+        UUID deletedRefSubId = insertSubtitleRow(entry1, deletedRefSubAssetId, "PUBLISHED");
+        assertThatThrownBy(() -> purgeUseCase.execute(new PurgeDeletedMediaAssetCommand(deletedRefSubAssetId)))
+                .isInstanceOf(MediaAssetReferencedException.class)
+                .hasMessageContaining(deletedRefSubId.toString());
+        verify(mockBinaryStoragePort, never()).purgeExactKey(any(StorageKey.class));
+
+        // 4. Legitimately unreferenced DOCUMENT asset succeeds for archive, delete, and purge
+        UUID unrefDocArchive = createTrackedActiveTypedAsset("DOCUMENT", "text/vtt", "unref-1.vtt");
+        archiveUseCase.execute(new ArchiveMediaAssetCommand(unrefDocArchive));
+        assertThat(jdbcTemplate.queryForObject("SELECT status FROM media_assets WHERE id = ?", String.class, unrefDocArchive.toString()))
+                .isEqualTo("ARCHIVED");
+
+        UUID unrefDocDelete = createTrackedActiveTypedAsset("DOCUMENT", "text/vtt", "unref-2.vtt");
+        deleteUseCase.execute(new DeleteMediaAssetCommand(unrefDocDelete));
+        assertThat(jdbcTemplate.queryForObject("SELECT status FROM media_assets WHERE id = ?", String.class, unrefDocDelete.toString()))
+                .isEqualTo("DELETED");
+
+        UUID unrefDocPurge = createTrackedDeletedTypedAsset("DOCUMENT", "text/vtt", "unref-3.vtt", eightDaysAgo);
+        var purgeRes = purgeUseCase.execute(new PurgeDeletedMediaAssetCommand(unrefDocPurge));
+        assertThat(purgeRes.purgedVersionsCount()).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM media_assets WHERE id = ?", Integer.class, unrefDocPurge.toString()))
+                .isEqualTo(0);
+    }
+
+    // =========================================================================
+    // M10a/b: REF-01 Concurrent AUDIO attach vs generic delete on real MySQL 8
+    // =========================================================================
+    @Test
+    @DisplayName("M10a (REF-01): Concurrent attachAudioTrack wins over generic delete; contender delete detects reference and throws")
+    void testM10a_concurrentAttachAudioTrackWinsOverGenericDelete_safeOrdering() throws Exception {
+        UUID titleId = createTrackedTitle();
+        UUID entryId = createTrackedEntry(titleId, "DRAFT");
+        UUID audioAssetId = createTrackedActiveTypedAsset("AUDIO", "audio/mp4", "race-a.m4a");
+
+        CountDownLatch attachHoldingLatch = new CountDownLatch(1);
+        CountDownLatch attachReleaseLatch = new CountDownLatch(1);
+        CountDownLatch deleteAttemptingLockLatch = new CountDownLatch(1);
+
+        testLockCoordinator.setAfterLockSync("AttachAudioWinner", attachHoldingLatch, attachReleaseLatch);
+        testLockCoordinator.setBeforeLockLatch("DeleteAudioContender", deleteAttemptingLockLatch);
+
+        GuardTestWorker<Void> attachWorker = new GuardTestWorker<>("AttachAudioWinner", () -> {
+            manageTracksUseCase.attachAudioTrack(
+                    titleId, entryId, audioAssetId, ScreenTrackKind.ORIGINAL, "vi", "Original",
+                    ScreenTrackAccessMode.PUBLIC, false, 0
+            );
+            return null;
+        });
+        registeredWorkers.add(attachWorker);
+
+        GuardTestWorker<Void> deleteWorker = new GuardTestWorker<>("DeleteAudioContender", () -> {
+            deleteUseCase.execute(new DeleteMediaAssetCommand(audioAssetId));
+            return null;
+        });
+        registeredWorkers.add(deleteWorker);
+
+        attachWorker.start();
+        assertThat(attachHoldingLatch.await(WINNER_RELEASE_TIMEOUT_MS, TimeUnit.MILLISECONDS))
+                .as("AttachAudioWinner must acquire MediaAsset FOR UPDATE lock first").isTrue();
+        Long winnerConnId = testLockCoordinator.getContenderConnectionId("AttachAudioWinner");
+
+        deleteWorker.start();
+        assertThat(deleteAttemptingLockLatch.await(CONTENDER_LOCK_ENTRY_TIMEOUT_MS, TimeUnit.MILLISECONDS))
+                .as("DeleteAudioContender must reach MediaAsset FOR UPDATE attempt").isTrue();
+        Long contenderConnId = testLockCoordinator.getContenderConnectionId("DeleteAudioContender");
+        assertThat(contenderConnId).isNotNull();
+
+        assertThat(awaitContenderInInnoDBLockWait(contenderConnId, INNODB_WAIT_OBSERVATION_TIMEOUT_MS, deleteWorker, winnerConnId))
+                .as("DeleteAudioContender must be observed in InnoDB LOCK WAIT on media_assets").isTrue();
+
+        attachReleaseLatch.countDown();
+        terminateAndVerifyWorkers(attachWorker, deleteWorker);
+
+        assertThat(attachWorker.getFailure()).isNull();
+        assertThat(deleteWorker.getFailure()).isInstanceOf(MediaAssetReferencedException.class);
+        assertThat(jdbcTemplate.queryForObject("SELECT status FROM media_assets WHERE id = ?", String.class, audioAssetId.toString()))
+                .isEqualTo("ACTIVE");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM screen_entry_audio_tracks WHERE screen_entry_id = ? AND audio_media_asset_id = ?",
+                Integer.class, entryId.toString(), audioAssetId.toString()
+        )).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("M10b (REF-01): Concurrent generic delete wins over attachAudioTrack; contender attach detects DELETED and throws")
+    void testM10b_concurrentGenericDeleteWinsOverAttachAudioTrack_safeOrdering() throws Exception {
+        UUID titleId = createTrackedTitle();
+        UUID entryId = createTrackedEntry(titleId, "DRAFT");
+        UUID audioAssetId = createTrackedActiveTypedAsset("AUDIO", "audio/mp4", "race-b.m4a");
+
+        CountDownLatch deleteHoldingLatch = new CountDownLatch(1);
+        CountDownLatch deleteReleaseLatch = new CountDownLatch(1);
+        CountDownLatch attachAttemptingLockLatch = new CountDownLatch(1);
+
+        testSyncClock.setSyncForThread("DeleteAudioWinner", deleteHoldingLatch, deleteReleaseLatch);
+        testLockCoordinator.setBeforeLockLatch("AttachAudioContender", attachAttemptingLockLatch);
+
+        GuardTestWorker<Void> deleteWorker = new GuardTestWorker<>("DeleteAudioWinner", () -> {
+            deleteUseCase.execute(new DeleteMediaAssetCommand(audioAssetId));
+            return null;
+        });
+        registeredWorkers.add(deleteWorker);
+
+        GuardTestWorker<Void> attachWorker = new GuardTestWorker<>("AttachAudioContender", () -> {
+            manageTracksUseCase.attachAudioTrack(
+                    titleId, entryId, audioAssetId, ScreenTrackKind.ORIGINAL, "vi", "Original",
+                    ScreenTrackAccessMode.PUBLIC, false, 0
+            );
+            return null;
+        });
+        registeredWorkers.add(attachWorker);
+
+        deleteWorker.start();
+        assertThat(deleteHoldingLatch.await(WINNER_RELEASE_TIMEOUT_MS, TimeUnit.MILLISECONDS)).isTrue();
+        Long winnerConnId = testLockCoordinator.getContenderConnectionId("DeleteAudioWinner");
+
+        attachWorker.start();
+        assertThat(attachAttemptingLockLatch.await(CONTENDER_LOCK_ENTRY_TIMEOUT_MS, TimeUnit.MILLISECONDS)).isTrue();
+        Long contenderConnId = testLockCoordinator.getContenderConnectionId("AttachAudioContender");
+        assertThat(contenderConnId).isNotNull();
+
+        assertThat(awaitContenderInInnoDBLockWait(contenderConnId, INNODB_WAIT_OBSERVATION_TIMEOUT_MS, attachWorker, winnerConnId))
+                .as("AttachAudioContender must be observed in InnoDB LOCK WAIT on media_assets").isTrue();
+
+        deleteReleaseLatch.countDown();
+        terminateAndVerifyWorkers(deleteWorker, attachWorker);
+
+        assertThat(deleteWorker.getFailure()).isNull();
+        assertThat(attachWorker.getFailure()).isInstanceOf(ScreenMediaAssetNotFoundException.class);
+        assertThat(jdbcTemplate.queryForObject("SELECT status FROM media_assets WHERE id = ?", String.class, audioAssetId.toString()))
+                .isEqualTo("DELETED");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM screen_entry_audio_tracks WHERE screen_entry_id = ? AND audio_media_asset_id = ?",
+                Integer.class, entryId.toString(), audioAssetId.toString()
+        )).isEqualTo(0);
+    }
+
+    // =========================================================================
+    // M11a/b: REF-01 Concurrent Subtitle attach vs generic delete on real MySQL 8
+    // =========================================================================
+    @Test
+    @DisplayName("M11a (REF-01): Concurrent attachSubtitle wins over generic delete; contender delete detects reference and throws")
+    void testM11a_concurrentAttachSubtitleWinsOverGenericDelete_safeOrdering() throws Exception {
+        UUID titleId = createTrackedTitle();
+        UUID entryId = createTrackedEntry(titleId, "DRAFT");
+        UUID subtitleAssetId = createTrackedActiveTypedAsset("DOCUMENT", "text/vtt", "race-a.vtt");
+
+        CountDownLatch attachHoldingLatch = new CountDownLatch(1);
+        CountDownLatch attachReleaseLatch = new CountDownLatch(1);
+        CountDownLatch deleteAttemptingLockLatch = new CountDownLatch(1);
+
+        testLockCoordinator.setAfterLockSync("AttachSubtitleWinner", attachHoldingLatch, attachReleaseLatch);
+        testLockCoordinator.setBeforeLockLatch("DeleteSubtitleContender", deleteAttemptingLockLatch);
+
+        GuardTestWorker<Void> attachWorker = new GuardTestWorker<>("AttachSubtitleWinner", () -> {
+            manageTracksUseCase.attachSubtitle(
+                    titleId, entryId, subtitleAssetId, "vi", "Tieng Viet",
+                    ScreenTrackAccessMode.PUBLIC, false, 0
+            );
+            return null;
+        });
+        registeredWorkers.add(attachWorker);
+
+        GuardTestWorker<Void> deleteWorker = new GuardTestWorker<>("DeleteSubtitleContender", () -> {
+            deleteUseCase.execute(new DeleteMediaAssetCommand(subtitleAssetId));
+            return null;
+        });
+        registeredWorkers.add(deleteWorker);
+
+        attachWorker.start();
+        assertThat(attachHoldingLatch.await(WINNER_RELEASE_TIMEOUT_MS, TimeUnit.MILLISECONDS)).isTrue();
+        Long winnerConnId = testLockCoordinator.getContenderConnectionId("AttachSubtitleWinner");
+
+        deleteWorker.start();
+        assertThat(deleteAttemptingLockLatch.await(CONTENDER_LOCK_ENTRY_TIMEOUT_MS, TimeUnit.MILLISECONDS)).isTrue();
+        Long contenderConnId = testLockCoordinator.getContenderConnectionId("DeleteSubtitleContender");
+        assertThat(contenderConnId).isNotNull();
+
+        assertThat(awaitContenderInInnoDBLockWait(contenderConnId, INNODB_WAIT_OBSERVATION_TIMEOUT_MS, deleteWorker, winnerConnId))
+                .as("DeleteSubtitleContender must be observed in InnoDB LOCK WAIT on media_assets").isTrue();
+
+        attachReleaseLatch.countDown();
+        terminateAndVerifyWorkers(attachWorker, deleteWorker);
+
+        assertThat(attachWorker.getFailure()).isNull();
+        assertThat(deleteWorker.getFailure()).isInstanceOf(MediaAssetReferencedException.class);
+        assertThat(jdbcTemplate.queryForObject("SELECT status FROM media_assets WHERE id = ?", String.class, subtitleAssetId.toString()))
+                .isEqualTo("ACTIVE");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM screen_entry_subtitles WHERE screen_entry_id = ? AND subtitle_media_asset_id = ?",
+                Integer.class, entryId.toString(), subtitleAssetId.toString()
+        )).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("M11b (REF-01): Concurrent generic delete wins over attachSubtitle; contender attach detects DELETED and throws")
+    void testM11b_concurrentGenericDeleteWinsOverAttachSubtitle_safeOrdering() throws Exception {
+        UUID titleId = createTrackedTitle();
+        UUID entryId = createTrackedEntry(titleId, "DRAFT");
+        UUID subtitleAssetId = createTrackedActiveTypedAsset("DOCUMENT", "text/vtt", "race-b.vtt");
+
+        CountDownLatch deleteHoldingLatch = new CountDownLatch(1);
+        CountDownLatch deleteReleaseLatch = new CountDownLatch(1);
+        CountDownLatch attachAttemptingLockLatch = new CountDownLatch(1);
+
+        testSyncClock.setSyncForThread("DeleteSubtitleWinner", deleteHoldingLatch, deleteReleaseLatch);
+        testLockCoordinator.setBeforeLockLatch("AttachSubtitleContender", attachAttemptingLockLatch);
+
+        GuardTestWorker<Void> deleteWorker = new GuardTestWorker<>("DeleteSubtitleWinner", () -> {
+            deleteUseCase.execute(new DeleteMediaAssetCommand(subtitleAssetId));
+            return null;
+        });
+        registeredWorkers.add(deleteWorker);
+
+        GuardTestWorker<Void> attachWorker = new GuardTestWorker<>("AttachSubtitleContender", () -> {
+            manageTracksUseCase.attachSubtitle(
+                    titleId, entryId, subtitleAssetId, "vi", "Tieng Viet",
+                    ScreenTrackAccessMode.PUBLIC, false, 0
+            );
+            return null;
+        });
+        registeredWorkers.add(attachWorker);
+
+        deleteWorker.start();
+        assertThat(deleteHoldingLatch.await(WINNER_RELEASE_TIMEOUT_MS, TimeUnit.MILLISECONDS)).isTrue();
+        Long winnerConnId = testLockCoordinator.getContenderConnectionId("DeleteSubtitleWinner");
+
+        attachWorker.start();
+        assertThat(attachAttemptingLockLatch.await(CONTENDER_LOCK_ENTRY_TIMEOUT_MS, TimeUnit.MILLISECONDS)).isTrue();
+        Long contenderConnId = testLockCoordinator.getContenderConnectionId("AttachSubtitleContender");
+        assertThat(contenderConnId).isNotNull();
+
+        assertThat(awaitContenderInInnoDBLockWait(contenderConnId, INNODB_WAIT_OBSERVATION_TIMEOUT_MS, attachWorker, winnerConnId))
+                .as("AttachSubtitleContender must be observed in InnoDB LOCK WAIT on media_assets").isTrue();
+
+        deleteReleaseLatch.countDown();
+        terminateAndVerifyWorkers(deleteWorker, attachWorker);
+
+        assertThat(deleteWorker.getFailure()).isNull();
+        assertThat(attachWorker.getFailure()).isInstanceOf(ScreenMediaAssetNotFoundException.class);
+        assertThat(jdbcTemplate.queryForObject("SELECT status FROM media_assets WHERE id = ?", String.class, subtitleAssetId.toString()))
+                .isEqualTo("DELETED");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM screen_entry_subtitles WHERE screen_entry_id = ? AND subtitle_media_asset_id = ?",
+                Integer.class, entryId.toString(), subtitleAssetId.toString()
+        )).isEqualTo(0);
+    }
+
+    // =========================================================================
+    // M12: IDX-01 Real MySQL 8 EXPLAIN evidence for audio & subtitle reference lookups
+    // =========================================================================
+    @Test
+    @DisplayName("M12 (IDX-01): Captures real MySQL 8 EXPLAIN plans for audio and subtitle reference lookups")
+    void testM12_idx01ExplainAudioAndSubtitleReferenceLookupsOnMySql8() {
+        UUID titleId = createTrackedTitle();
+        UUID entry1 = createTrackedEntry(titleId, "PUBLISHED");
+        UUID entry2 = createTrackedEntry(titleId, "PUBLISHED");
+
+        UUID targetAudioId = createTrackedActiveTypedAsset("AUDIO", "audio/mp4", "explain-target.m4a");
+        UUID targetSubId = createTrackedActiveTypedAsset("DOCUMENT", "text/vtt", "explain-target.vtt");
+        insertAudioTrackRow(entry1, targetAudioId, "PUBLISHED");
+        insertSubtitleRow(entry1, targetSubId, "PUBLISHED");
+        for (int i = 0; i < 4; i++) {
+            insertAudioTrackRow(entry2, createTrackedActiveTypedAsset("AUDIO", "audio/mp4", "bg-" + i + ".m4a"), "PUBLISHED");
+            insertSubtitleRow(entry2, createTrackedActiveTypedAsset("DOCUMENT", "text/vtt", "bg-" + i + ".vtt"), "PUBLISHED");
+        }
+
+        List<Map<String, Object>> audioExplain = jdbcTemplate.queryForList(
+                "EXPLAIN SELECT id FROM screen_entry_audio_tracks WHERE audio_media_asset_id = ? ORDER BY id ASC",
+                targetAudioId.toString()
+        );
+        List<Map<String, Object>> subtitleExplain = jdbcTemplate.queryForList(
+                "EXPLAIN SELECT id FROM screen_entry_subtitles WHERE subtitle_media_asset_id = ? ORDER BY id ASC",
+                targetSubId.toString()
+        );
+
+        System.out.println("IDX01_EXPLAIN_AUDIO=" + audioExplain);
+        System.out.println("IDX01_EXPLAIN_SUBTITLE=" + subtitleExplain);
+
+        assertThat(audioExplain).isNotEmpty();
+        assertThat(subtitleExplain).isNotEmpty();
     }
 
     // =========================================================================
@@ -957,6 +1431,11 @@ class ScreenMediaLifecycleReferenceGuardMySQLIntegrationTest {
         }
 
         @Bean
+        public ScreenHlsTrackTransitionPort screenHlsTrackTransitionPort() {
+            return mock(ScreenHlsTrackTransitionPort.class);
+        }
+
+        @Bean
         public TestLockCoordinator testLockCoordinator() {
             return new TestLockCoordinator();
         }
@@ -975,12 +1454,13 @@ class ScreenMediaLifecycleReferenceGuardMySQLIntegrationTest {
         @Bean
         @Primary
         public MediaContract mediaContract(
+                GetMediaAssetDetailUseCase getMediaAssetDetailUseCase,
                 ArchiveMediaAssetUseCase archiveMediaAssetUseCase,
                 DeleteMediaAssetUseCase deleteMediaAssetUseCase,
                 LockAndValidateActiveMediaAssetUseCase lockAndValidateActiveMediaAssetUseCase
         ) {
             return new MediaFacade(
-                    mock(GetMediaAssetDetailUseCase.class),
+                    getMediaAssetDetailUseCase,
                     mock(GetMediaAssetCurrentMetadataUseCase.class),
                     mock(ChangeMediaVisibilityUseCase.class),
                     archiveMediaAssetUseCase,
@@ -1007,6 +1487,8 @@ class ScreenMediaLifecycleReferenceGuardMySQLIntegrationTest {
      */
     static class TestLockCoordinator {
         private final Map<String, CountDownLatch> beforeLockLatches = new ConcurrentHashMap<>();
+        private final Map<String, CountDownLatch> afterLockHoldingLatches = new ConcurrentHashMap<>();
+        private final Map<String, CountDownLatch> afterLockReleaseLatches = new ConcurrentHashMap<>();
         private final Map<String, Long> contenderConnectionIds = new ConcurrentHashMap<>();
 
         void releaseAll() {
@@ -1017,7 +1499,23 @@ class ScreenMediaLifecycleReferenceGuardMySQLIntegrationTest {
                     }
                 }
             }
+            for (CountDownLatch latch : afterLockReleaseLatches.values()) {
+                if (latch != null) {
+                    while (latch.getCount() > 0) {
+                        latch.countDown();
+                    }
+                }
+            }
+            for (CountDownLatch latch : afterLockHoldingLatches.values()) {
+                if (latch != null) {
+                    while (latch.getCount() > 0) {
+                        latch.countDown();
+                    }
+                }
+            }
             beforeLockLatches.clear();
+            afterLockHoldingLatches.clear();
+            afterLockReleaseLatches.clear();
             contenderConnectionIds.clear();
         }
 
@@ -1029,6 +1527,11 @@ class ScreenMediaLifecycleReferenceGuardMySQLIntegrationTest {
             beforeLockLatches.put(threadName, latch);
         }
 
+        void setAfterLockSync(String threadName, CountDownLatch holdingLatch, CountDownLatch releaseLatch) {
+            afterLockHoldingLatches.put(threadName, holdingLatch);
+            afterLockReleaseLatches.put(threadName, releaseLatch);
+        }
+
         void onBeforeFindByIdForUpdate(String threadName, UUID assetId, Long connectionId) {
             if (connectionId != null) {
                 contenderConnectionIds.put(threadName, connectionId);
@@ -1036,6 +1539,24 @@ class ScreenMediaLifecycleReferenceGuardMySQLIntegrationTest {
             CountDownLatch latch = beforeLockLatches.remove(threadName);
             if (latch != null) {
                 latch.countDown();
+            }
+        }
+
+        void onAfterFindByIdForUpdate(String threadName) {
+            CountDownLatch holding = afterLockHoldingLatches.remove(threadName);
+            CountDownLatch release = afterLockReleaseLatches.remove(threadName);
+            if (holding != null) {
+                holding.countDown();
+            }
+            if (release != null) {
+                try {
+                    if (!release.await(WINNER_RELEASE_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
+                        throw new IllegalStateException("Timed out waiting for after-lock release latch in thread: " + threadName);
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new RuntimeException(e);
+                }
             }
         }
 
@@ -1113,7 +1634,9 @@ class ScreenMediaLifecycleReferenceGuardMySQLIntegrationTest {
                 }
             }
             coordinator.onBeforeFindByIdForUpdate(Thread.currentThread().getName(), id, connectionId);
-            return delegate.findByIdForUpdate(id);
+            Optional<MediaAsset> result = delegate.findByIdForUpdate(id);
+            coordinator.onAfterFindByIdForUpdate(Thread.currentThread().getName());
+            return result;
         }
 
         @Override
