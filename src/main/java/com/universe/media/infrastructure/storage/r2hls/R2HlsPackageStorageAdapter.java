@@ -430,7 +430,15 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
     }
 
     public HlsTypedPackageVerification verifyTypedRemotePackage(HlsTypedRemoteVerificationCommand command) {
+        return verifyTypedRemotePackage(command, () -> false);
+    }
+
+    public HlsTypedPackageVerification verifyTypedRemotePackage(
+            HlsTypedRemoteVerificationCommand command,
+            BooleanSupplier abortCheck
+    ) {
         Objects.requireNonNull(command, "command cannot be null.");
+        BooleanSupplier effectiveAbort = abortCheck != null ? abortCheck : () -> false;
         String trustedBucket = HlsPackageKeyValidator.validateTrustedDestination(
                 HlsPackageKeyValidator.REQUIRED_PROVIDER_ID,
                 command.bucketName(),
@@ -444,7 +452,7 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
         StorageKey basePrefix = identity.basePrefix();
         admitPackageOperation(basePrefix, PackageOperationType.VERIFY_REMOTE);
         try {
-            return verifyTypedRemoteInternal(trustedBucket, manifest, command.digestAllSegmentsViaGet());
+            return verifyTypedRemoteInternal(trustedBucket, manifest, command.digestAllSegmentsViaGet(), effectiveAbort);
         } finally {
             releasePackageOperation(basePrefix, PackageOperationType.VERIFY_REMOTE);
         }
@@ -601,14 +609,31 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
             StorageKey sourceKey,
             HlsTypedArtifactDescriptor targetDescriptor
     ) {
+        copyArtifactFromAdapterStreaming(
+                sourceAdapter,
+                sourceKey,
+                targetDescriptor,
+                () -> isClosed.get() || Thread.currentThread().isInterrupted()
+        );
+    }
+
+    public void copyArtifactFromAdapterStreaming(
+            R2HlsPackageStorageAdapter sourceAdapter,
+            StorageKey sourceKey,
+            HlsTypedArtifactDescriptor targetDescriptor,
+            BooleanSupplier abortCheck
+    ) {
         Objects.requireNonNull(sourceAdapter, "sourceAdapter cannot be null.");
         Objects.requireNonNull(sourceKey, "sourceKey cannot be null.");
         Objects.requireNonNull(targetDescriptor, "targetDescriptor cannot be null.");
+        BooleanSupplier combinedAbort = abortCheck != null
+                ? () -> isClosed.get() || Thread.currentThread().isInterrupted() || abortCheck.getAsBoolean()
+                : () -> isClosed.get() || Thread.currentThread().isInterrupted();
         copyArtifactFromAdapterStreaming(
                 sourceAdapter,
                 sourceKey,
                 ArtifactEntry.fromTyped(targetDescriptor),
-                () -> isClosed.get() || Thread.currentThread().isInterrupted()
+                combinedAbort
         );
     }
 
@@ -633,7 +658,8 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
                 sourceAdapter,
                 sourceKey,
                 targetDescriptor.sizeBytes(),
-                targetDescriptor.sha256()
+                targetDescriptor.sha256(),
+                abortCheck
         );
 
         RequestBody requestBody = RequestBody.fromContentProvider(
@@ -649,8 +675,12 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
             R2HlsPackageStorageAdapter sourceAdapter,
             StorageKey sourceKey,
             long expectedSizeBytes,
-            ContentHash expectedSha256
+            ContentHash expectedSha256,
+            BooleanSupplier abortCheck
     ) {
+        if (abortCheck != null && abortCheck.getAsBoolean()) {
+            throw new IllegalStateException("Copy aborted before opening source stream for key: " + sourceKey.value());
+        }
         final ResponseInputStream<GetObjectResponse> rawStream;
         try {
             rawStream = sourceAdapter.s3Client.getObject(
@@ -686,7 +716,9 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
             }
             throw new IllegalStateException("SHA-256 unavailable.", e);
         }
-        return new BoundedDigestVerifyingInputStream(rawStream, sourceKey.value(), expectedSizeBytes, expectedSha256, digest);
+        return new BoundedDigestVerifyingInputStream(
+                rawStream, sourceKey.value(), expectedSizeBytes, expectedSha256, digest, abortCheck
+        );
     }
 
     private static final class BoundedDigestVerifyingInputStream extends FilterInputStream {
@@ -694,6 +726,7 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
         private final long expectedSizeBytes;
         private final ContentHash expectedSha256;
         private final MessageDigest digest;
+        private final BooleanSupplier abortCheck;
         private long totalRead = 0L;
         private boolean verifiedAtEof = false;
 
@@ -702,13 +735,15 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
                 String keyLabel,
                 long expectedSizeBytes,
                 ContentHash expectedSha256,
-                MessageDigest digest
+                MessageDigest digest,
+                BooleanSupplier abortCheck
         ) {
             super(in);
             this.keyLabel = keyLabel;
             this.expectedSizeBytes = expectedSizeBytes;
             this.expectedSha256 = expectedSha256;
             this.digest = digest;
+            this.abortCheck = abortCheck;
         }
 
         @Override
@@ -720,8 +755,22 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
 
         @Override
         public int read(byte[] b, int off, int len) throws IOException {
+            if (abortCheck != null && abortCheck.getAsBoolean()) {
+                try {
+                    super.close();
+                } catch (IOException ignored) {
+                }
+                throw new IOException("Source copy stream aborted due to transition lease loss or cancellation for " + keyLabel);
+            }
             int n = super.read(b, off, len);
             if (n > 0) {
+                if (abortCheck != null && abortCheck.getAsBoolean()) {
+                    try {
+                        super.close();
+                    } catch (IOException ignored) {
+                    }
+                    throw new IOException("Source copy stream aborted after chunk read due to cancellation for " + keyLabel);
+                }
                 totalRead += n;
                 if (totalRead > expectedSizeBytes) {
                     throw new IOException(
@@ -1281,8 +1330,14 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
                 }
 
                 if (isTransientS3Exception(e) && attempt <= properties.maxRetries()) {
+                    if (abortCheck.getAsBoolean()) {
+                        throw new IllegalStateException("Upload/copy aborted after transient S3 error: cancellation or lease loss requested.");
+                    }
                     if (reconcileAmbiguousCompletion(trustedBucket, descriptor)) {
                         return;
+                    }
+                    if (abortCheck.getAsBoolean()) {
+                        throw new IllegalStateException("Upload/copy aborted before retry backoff: cancellation or lease loss requested.");
                     }
                     sleepBackoff(attempt);
                     continue;
@@ -1290,6 +1345,9 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
 
                 throw translateS3Exception("Failed uploading HLS artifact " + descriptor.objectKey().value(), e);
             } catch (SdkClientException e) {
+                if (abortCheck.getAsBoolean()) {
+                    throw new IllegalStateException("Upload/copy aborted after SDK client error: cancellation or lease loss requested.", e);
+                }
                 if (Thread.currentThread().isInterrupted()) {
                     throw new StorageException("Upload interrupted for key: " + descriptor.objectKey().value(), e);
                 }
@@ -1299,6 +1357,9 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
                 }
 
                 if (attempt <= properties.maxRetries()) {
+                    if (abortCheck.getAsBoolean()) {
+                        throw new IllegalStateException("Upload/copy aborted before retry backoff: cancellation or lease loss requested.");
+                    }
                     sleepBackoff(attempt);
                     continue;
                 }
@@ -1416,7 +1477,8 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
                 digestCandidates,
                 manifestAndInitCount,
                 digestAllSegmentsViaGet,
-                HlsArtifactType.MASTER_MANIFEST
+                HlsArtifactType.MASTER_MANIFEST,
+                () -> false
         );
         HlsUploadedPackageVerification.RemoteVerificationEvidence evidence =
                 new HlsUploadedPackageVerification.RemoteVerificationEvidence(
@@ -1441,6 +1503,15 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
             String trustedBucket,
             HlsTypedPackageManifest expectedManifest,
             boolean digestAllSegmentsViaGet
+    ) {
+        return verifyTypedRemoteInternal(trustedBucket, expectedManifest, digestAllSegmentsViaGet, () -> false);
+    }
+
+    private HlsTypedPackageVerification verifyTypedRemoteInternal(
+            String trustedBucket,
+            HlsTypedPackageManifest expectedManifest,
+            boolean digestAllSegmentsViaGet,
+            BooleanSupplier abortCheck
     ) {
         HlsPackageMode mode = expectedManifest.identity().packageMode();
         List<ArtifactEntry> allEntries = expectedManifest.orderedArtifacts().stream().map(ArtifactEntry::fromTyped).toList();
@@ -1471,7 +1542,8 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
                 digestCandidates,
                 manifestAndInitCount,
                 digestAllSegmentsViaGet,
-                entryType
+                entryType,
+                abortCheck != null ? abortCheck : () -> false
         );
         HlsTypedPackageVerification.RemoteVerificationEvidence evidence =
                 new HlsTypedPackageVerification.RemoteVerificationEvidence(
@@ -1502,7 +1574,8 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
             List<ArtifactEntry> artifactsToDigest,
             int manifestAndInitCount,
             boolean digestAllSegmentsViaGet,
-            HlsArtifactType entryArtifactType
+            HlsArtifactType entryArtifactType,
+            BooleanSupplier abortCheck
     ) {
         Map<String, Long> remoteKeySizes = new HashMap<>();
         long remoteTotalBytes = 0L;
@@ -1514,6 +1587,9 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
         long maxDurationNanos = properties.totalAttemptTimeout().toNanos();
 
         do {
+            if (abortCheck.getAsBoolean()) {
+                throw new IllegalStateException("Remote package verification aborted during listing: lease expired or cancelled.");
+            }
             pageCount++;
             if (pageCount > maxPages) {
                 throw new StorageException("Remote listing exceeded maximum pagination page limit: " + maxPages);
@@ -1603,6 +1679,12 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
 
         ContentHash observedEntrySha = null;
         for (ArtifactEntry descriptor : artifactsToDigest) {
+            if (abortCheck.getAsBoolean()) {
+                throw new IllegalStateException(
+                        "Remote package verification aborted before digesting " + descriptor.objectKey().value()
+                                + ": lease expired or cancelled."
+                );
+            }
             try (ResponseInputStream<GetObjectResponse> getResp = s3Client.getObject(
                     GetObjectRequest.builder()
                             .bucket(trustedBucket)
@@ -1617,7 +1699,7 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
                     );
                 }
 
-                ContentHash computedSha = digestStream(getResp, observedSize);
+                ContentHash computedSha = digestStream(getResp, observedSize, abortCheck);
                 if (!descriptor.sha256().equals(computedSha)) {
                     throw new StorageException(
                             "Remote GET SHA-256 mismatch for " + descriptor.objectKey().value()
@@ -1628,7 +1710,7 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
                 if (descriptor.artifactType() == entryArtifactType) {
                     observedEntrySha = computedSha;
                 }
-            } catch (StorageException e) {
+            } catch (IllegalStateException | StorageException e) {
                 throw e;
             } catch (Exception e) {
                 throw new StorageException(
@@ -1667,6 +1749,14 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
     }
 
     private static ContentHash digestStream(InputStream in, long expectedSizeBytes) throws IOException {
+        return digestStream(in, expectedSizeBytes, () -> false);
+    }
+
+    private static ContentHash digestStream(
+            InputStream in,
+            long expectedSizeBytes,
+            BooleanSupplier abortCheck
+    ) throws IOException {
         MessageDigest md;
         try {
             md = MessageDigest.getInstance("SHA-256");
@@ -1677,7 +1767,14 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
         byte[] buffer = new byte[DIGEST_BUFFER_SIZE];
         long totalRead = 0L;
         int read;
-        while ((read = in.read(buffer)) != -1) {
+        while (true) {
+            if (abortCheck != null && abortCheck.getAsBoolean()) {
+                throw new IllegalStateException("Remote GET digest stream aborted: lease expired or cancelled.");
+            }
+            read = in.read(buffer);
+            if (read == -1) {
+                break;
+            }
             md.update(buffer, 0, read);
             totalRead += read;
         }

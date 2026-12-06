@@ -20,6 +20,10 @@ public interface ScreenEntryAudioTrackRepositoryPort {
 
     void clearDefaultForScreenEntry(UUID screenEntryId, UUID excludeTrackId);
 
+    List<UUID> findTrackIdsByAudioMediaAssetIdForUpdate(UUID audioMediaAssetId);
+
+    List<UUID> findTrackIdsByAudioMediaAssetId(UUID audioMediaAssetId);
+
     /**
      * Checks whether any OTHER non-ARCHIVED track across any ScreenEntry references
      * {@code audioMediaAssetId} under {@code accessMode}. Used to prevent superseding

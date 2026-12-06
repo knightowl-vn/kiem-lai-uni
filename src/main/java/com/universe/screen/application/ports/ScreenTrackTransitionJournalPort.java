@@ -110,8 +110,9 @@ public interface ScreenTrackTransitionJournalPort {
 
     /**
      * Moves a {@code STAGED_COPY} record to {@code BLOCKED} strictly when the caller holds
-     * the exact {@code expectedOwnerId} and {@code expectedClaimGeneration}, preventing
-     * stale owners from overwriting recovery evidence.
+     * the exact {@code expectedOwnerId}, {@code expectedClaimGeneration}, and an active
+     * unexpired lease ({@code leaseExpiresAt != null && !authoritativeNow.isAfter(leaseExpiresAt)}),
+     * preventing stale or expired owners from mutating journal state or overwriting recovery evidence.
      */
     Optional<ScreenTrackTransitionRecord> markBlockedWithEvidenceIfClaimHeld(
             UUID transitionId,

@@ -115,11 +115,11 @@ public class ArchiveMediaAssetUseCase {
                 .filter(port -> port.supports(typeDto))
                 .toList();
 
-        if (domainType == MediaType.VIDEO && applicablePorts.isEmpty()) {
+        if (requiresMandatoryReferenceCheck(domainType) && applicablePorts.isEmpty()) {
             throw new MediaReferenceCheckUnavailableException(
                     assetId,
                     typeDto,
-                    "Cannot archive VIDEO asset [" + assetId + "]: "
+                    "Cannot archive " + domainType + " asset [" + assetId + "]: "
                             + "required reference check protection is not registered or unavailable."
             );
         }
@@ -147,5 +147,11 @@ public class ArchiveMediaAssetUseCase {
                     "Asset [" + assetId + "] archived."
             );
         }
+    }
+
+    private static boolean requiresMandatoryReferenceCheck(MediaType domainType) {
+        return domainType == MediaType.VIDEO
+                || domainType == MediaType.AUDIO
+                || domainType == MediaType.DOCUMENT;
     }
 }

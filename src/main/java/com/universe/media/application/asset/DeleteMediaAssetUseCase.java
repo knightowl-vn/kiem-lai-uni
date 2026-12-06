@@ -126,11 +126,11 @@ public class DeleteMediaAssetUseCase {
                 .filter(port -> port.supports(typeDto))
                 .toList();
 
-        if (domainType == MediaType.VIDEO && applicablePorts.isEmpty()) {
+        if (requiresMandatoryReferenceCheck(domainType) && applicablePorts.isEmpty()) {
             throw new MediaReferenceCheckUnavailableException(
                     assetId,
                     typeDto,
-                    "Cannot delete VIDEO asset [" + assetId + "]: "
+                    "Cannot delete " + domainType + " asset [" + assetId + "]: "
                             + "required reference check protection is not registered or unavailable."
             );
         }
@@ -155,6 +155,12 @@ public class DeleteMediaAssetUseCase {
                     "Asset [" + assetId + "] deleted."
             );
         }
+    }
+
+    private static boolean requiresMandatoryReferenceCheck(MediaType domainType) {
+        return domainType == MediaType.VIDEO
+                || domainType == MediaType.AUDIO
+                || domainType == MediaType.DOCUMENT;
     }
 
     private CancelOrSupersedeMediaVideoPackagingUseCase requireVideoCancelUseCase(UUID assetId) {

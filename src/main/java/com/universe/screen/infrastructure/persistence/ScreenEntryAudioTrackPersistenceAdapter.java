@@ -6,6 +6,7 @@ import com.universe.screen.domain.ScreenEntryAudioTrack;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
@@ -127,6 +128,27 @@ public class ScreenEntryAudioTrackPersistenceAdapter implements ScreenEntryAudio
                 screenEntryId.toString(),
                 excludeTrackId != null ? excludeTrackId.toString() : null
         );
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public List<UUID> findTrackIdsByAudioMediaAssetIdForUpdate(UUID audioMediaAssetId) {
+        Objects.requireNonNull(audioMediaAssetId, "Audio media asset ID cannot be null.");
+        return repository.findTrackIdsByAudioMediaAssetIdForUpdate(audioMediaAssetId.toString())
+                .stream()
+                .map(UUID::fromString)
+                .toList();
+    }
+
+    @Override
+    public List<UUID> findTrackIdsByAudioMediaAssetId(UUID audioMediaAssetId) {
+        if (audioMediaAssetId == null) {
+            return List.of();
+        }
+        return repository.findTrackIdsByAudioMediaAssetId(audioMediaAssetId.toString())
+                .stream()
+                .map(UUID::fromString)
+                .toList();
     }
 
     @Override

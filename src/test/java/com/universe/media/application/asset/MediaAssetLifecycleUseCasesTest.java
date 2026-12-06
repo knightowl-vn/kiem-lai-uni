@@ -105,6 +105,15 @@ class MediaAssetLifecycleUseCasesTest {
         );
     }
 
+    private MediaAsset createActiveAssetOfType(MediaType mediaType) {
+        return MediaAsset.registerInitial(
+                ASSET_ID,
+                mediaType,
+                MediaVisibility.PUBLIC,
+                T0
+        );
+    }
+
     @Nested
     @DisplayName("ChangeMediaVisibilityUseCase")
     class ChangeVisibilityTests {
@@ -314,6 +323,45 @@ class MediaAssetLifecycleUseCasesTest {
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessageContaining("CancelOrSupersedeMediaVideoPackagingUseCase");
             verify(mediaAssetRepositoryPort, org.mockito.Mockito.times(1)).save(any());
+        }
+
+        @Test
+        @DisplayName("archive protects referenced AUDIO and DOCUMENT assets, fails closed without checker, and allows unreferenced")
+        void shouldProtectAudioAndDocumentAssetsOnArchiveAndAllowUnreferenced() {
+            for (MediaType type : List.of(MediaType.AUDIO, MediaType.DOCUMENT)) {
+                MediaTypeDTO dto = MediaTypeDTO.valueOf(type.name());
+                MediaAsset missingCheckerAsset = createActiveAssetOfType(type);
+                when(mediaAssetRepositoryPort.findByIdForUpdate(ASSET_ID)).thenReturn(Optional.of(missingCheckerAsset));
+
+                assertThatThrownBy(() -> archiveUseCase.execute(new ArchiveMediaAssetCommand(ASSET_ID)))
+                        .isInstanceOf(MediaReferenceCheckUnavailableException.class)
+                        .satisfies(ex -> assertThat(((MediaReferenceCheckUnavailableException) ex).getMediaType()).isEqualTo(dto));
+
+                MediaAssetReferenceCheckPort typedPort = org.mockito.Mockito.mock(MediaAssetReferenceCheckPort.class);
+                when(typedPort.supports(dto)).thenReturn(true);
+                doThrow(new MediaAssetReferencedException(ASSET_ID)).when(typedPort).ensureNotReferenced(ASSET_ID);
+                ArchiveMediaAssetUseCase guarded = new ArchiveMediaAssetUseCase(
+                        mediaAssetRepositoryPort, FIXED_CLOCK, List.of(typedPort), cancelOrSupersedeUseCase
+                );
+
+                MediaAsset referencedAsset = createActiveAssetOfType(type);
+                when(mediaAssetRepositoryPort.findByIdForUpdate(ASSET_ID)).thenReturn(Optional.of(referencedAsset));
+                assertThatThrownBy(() -> guarded.execute(new ArchiveMediaAssetCommand(ASSET_ID)))
+                        .isInstanceOf(MediaAssetReferencedException.class);
+                assertThat(referencedAsset.getStatus()).isEqualTo(MediaAssetStatus.ACTIVE);
+
+                MediaAssetReferenceCheckPort unreferencedPort = org.mockito.Mockito.mock(MediaAssetReferenceCheckPort.class);
+                when(unreferencedPort.supports(dto)).thenReturn(true);
+                ArchiveMediaAssetUseCase unreferencedGuarded = new ArchiveMediaAssetUseCase(
+                        mediaAssetRepositoryPort, FIXED_CLOCK, List.of(unreferencedPort), cancelOrSupersedeUseCase
+                );
+                MediaAsset unreferencedAsset = createActiveAssetOfType(type);
+                when(mediaAssetRepositoryPort.findByIdForUpdate(ASSET_ID)).thenReturn(Optional.of(unreferencedAsset));
+                unreferencedGuarded.execute(new ArchiveMediaAssetCommand(ASSET_ID));
+                assertThat(unreferencedAsset.getStatus()).isEqualTo(MediaAssetStatus.ARCHIVED);
+                verify(unreferencedPort).ensureNotReferenced(ASSET_ID);
+            }
+            verify(cancelOrSupersedeUseCase, never()).cancelActivePackagingForArchiveInCurrentTransaction(any(), any());
         }
     }
 
@@ -536,6 +584,45 @@ class MediaAssetLifecycleUseCasesTest {
             ArgumentCaptor<MediaAsset> captor = ArgumentCaptor.forClass(MediaAsset.class);
             verify(mediaAssetRepositoryPort).save(captor.capture());
             assertThat(captor.getValue().getStatus()).isEqualTo(MediaAssetStatus.DELETED);
+        }
+
+        @Test
+        @DisplayName("delete protects referenced AUDIO and DOCUMENT assets, fails closed without checker, and allows unreferenced")
+        void shouldProtectAudioAndDocumentAssetsOnDeleteAndAllowUnreferenced() {
+            for (MediaType type : List.of(MediaType.AUDIO, MediaType.DOCUMENT)) {
+                MediaTypeDTO dto = MediaTypeDTO.valueOf(type.name());
+                MediaAsset missingCheckerAsset = createActiveAssetOfType(type);
+                when(mediaAssetRepositoryPort.findByIdForUpdate(ASSET_ID)).thenReturn(Optional.of(missingCheckerAsset));
+
+                assertThatThrownBy(() -> deleteUseCase.execute(new DeleteMediaAssetCommand(ASSET_ID)))
+                        .isInstanceOf(MediaReferenceCheckUnavailableException.class)
+                        .satisfies(ex -> assertThat(((MediaReferenceCheckUnavailableException) ex).getMediaType()).isEqualTo(dto));
+
+                MediaAssetReferenceCheckPort typedPort = org.mockito.Mockito.mock(MediaAssetReferenceCheckPort.class);
+                when(typedPort.supports(dto)).thenReturn(true);
+                doThrow(new MediaAssetReferencedException(ASSET_ID)).when(typedPort).ensureNotReferenced(ASSET_ID);
+                DeleteMediaAssetUseCase guarded = new DeleteMediaAssetUseCase(
+                        mediaAssetRepositoryPort, FIXED_CLOCK, List.of(typedPort), cancelOrSupersedeUseCase
+                );
+
+                MediaAsset referencedAsset = createActiveAssetOfType(type);
+                when(mediaAssetRepositoryPort.findByIdForUpdate(ASSET_ID)).thenReturn(Optional.of(referencedAsset));
+                assertThatThrownBy(() -> guarded.execute(new DeleteMediaAssetCommand(ASSET_ID)))
+                        .isInstanceOf(MediaAssetReferencedException.class);
+                assertThat(referencedAsset.getStatus()).isEqualTo(MediaAssetStatus.ACTIVE);
+
+                MediaAssetReferenceCheckPort unreferencedPort = org.mockito.Mockito.mock(MediaAssetReferenceCheckPort.class);
+                when(unreferencedPort.supports(dto)).thenReturn(true);
+                DeleteMediaAssetUseCase unreferencedGuarded = new DeleteMediaAssetUseCase(
+                        mediaAssetRepositoryPort, FIXED_CLOCK, List.of(unreferencedPort), cancelOrSupersedeUseCase
+                );
+                MediaAsset unreferencedAsset = createActiveAssetOfType(type);
+                when(mediaAssetRepositoryPort.findByIdForUpdate(ASSET_ID)).thenReturn(Optional.of(unreferencedAsset));
+                unreferencedGuarded.execute(new DeleteMediaAssetCommand(ASSET_ID));
+                assertThat(unreferencedAsset.getStatus()).isEqualTo(MediaAssetStatus.DELETED);
+                verify(unreferencedPort).ensureNotReferenced(ASSET_ID);
+            }
+            verify(cancelOrSupersedeUseCase, never()).cancelAllForAssetDeletionInCurrentTransaction(any(), any());
         }
     }
 }

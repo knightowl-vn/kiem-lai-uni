@@ -217,6 +217,37 @@ class ScreenTrackModelAndArchitectureTest {
     }
 
     @Test
+    void attachAudioAndSubtitleAcquireMediaAssetLockBeforeScreenEntryLock() {
+        when(titleRepository.findById(titleId)).thenReturn(Optional.of(publishedTitle()));
+        when(entryRepository.findByIdForUpdate(entryId)).thenReturn(Optional.of(publishedEntry()));
+
+        UUID audioAssetId = UUID.randomUUID();
+        UUID subtitleAssetId = UUID.randomUUID();
+        when(trackMediaContractPort.lockAndValidateAudioAsset(audioAssetId))
+                .thenReturn(new ScreenTrackMediaContractPort.ScreenTrackAssetSnapshot(audioAssetId, 1, "audio/mp4", null, "ACTIVE"));
+        when(trackMediaContractPort.lockAndValidateWebVttSubtitleAsset(subtitleAssetId))
+                .thenReturn(new ScreenTrackMediaContractPort.ScreenTrackAssetSnapshot(subtitleAssetId, 1, "text/vtt", null, "ACTIVE"));
+
+        useCase.attachAudioTrack(
+                titleId, entryId, audioAssetId, ScreenTrackKind.ORIGINAL, "zh", "Original",
+                ScreenTrackAccessMode.PUBLIC, true, 0
+        );
+        org.mockito.InOrder audioOrder = org.mockito.Mockito.inOrder(titleRepository, trackMediaContractPort, entryRepository);
+        audioOrder.verify(titleRepository).findById(titleId);
+        audioOrder.verify(trackMediaContractPort).lockAndValidateAudioAsset(audioAssetId);
+        audioOrder.verify(entryRepository).findByIdForUpdate(entryId);
+
+        useCase.attachSubtitle(
+                titleId, entryId, subtitleAssetId, "vi", "Tieng Viet",
+                ScreenTrackAccessMode.PUBLIC, true, 0
+        );
+        org.mockito.InOrder subtitleOrder = org.mockito.Mockito.inOrder(titleRepository, trackMediaContractPort, entryRepository);
+        subtitleOrder.verify(titleRepository).findById(titleId);
+        subtitleOrder.verify(trackMediaContractPort).lockAndValidateWebVttSubtitleAsset(subtitleAssetId);
+        subtitleOrder.verify(entryRepository).findByIdForUpdate(entryId);
+    }
+
+    @Test
     void migrationV101DeclaresRequiredTablesConstraintsWithoutTouchingEarlierSchema() throws Exception {
         Path v101 = repoResource("db", "migration", "V101__create_screen_hls_tracks_and_media_track_packages.sql");
         String sql = Files.readString(v101, StandardCharsets.UTF_8);
@@ -413,6 +444,23 @@ class ScreenTrackModelAndArchitectureTest {
                             && t.getPublicationStatus() != ScreenTrackPublicationStatus.ARCHIVED
             );
         }
+
+        @Override
+        public List<UUID> findTrackIdsByAudioMediaAssetIdForUpdate(UUID audioMediaAssetId) {
+            return findTrackIdsByAudioMediaAssetId(audioMediaAssetId);
+        }
+
+        @Override
+        public List<UUID> findTrackIdsByAudioMediaAssetId(UUID audioMediaAssetId) {
+            if (audioMediaAssetId == null) {
+                return List.of();
+            }
+            return store.values().stream()
+                    .filter(t -> audioMediaAssetId.equals(t.getAudioMediaAssetId()))
+                    .map(ScreenEntryAudioTrack::getId)
+                    .sorted()
+                    .toList();
+        }
     }
 
     private static final class InMemorySubtitleRepository implements ScreenEntrySubtitleRepositoryPort {
@@ -466,6 +514,23 @@ class ScreenTrackModelAndArchitectureTest {
             for (ScreenEntrySubtitle s : updated) {
                 store.put(s.getId(), s);
             }
+        }
+
+        @Override
+        public List<UUID> findSubtitleIdsBySubtitleMediaAssetIdForUpdate(UUID subtitleMediaAssetId) {
+            return findSubtitleIdsBySubtitleMediaAssetId(subtitleMediaAssetId);
+        }
+
+        @Override
+        public List<UUID> findSubtitleIdsBySubtitleMediaAssetId(UUID subtitleMediaAssetId) {
+            if (subtitleMediaAssetId == null) {
+                return List.of();
+            }
+            return store.values().stream()
+                    .filter(s -> subtitleMediaAssetId.equals(s.getSubtitleMediaAssetId()))
+                    .map(ScreenEntrySubtitle::getId)
+                    .sorted()
+                    .toList();
         }
     }
 }

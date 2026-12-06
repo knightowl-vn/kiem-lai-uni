@@ -3,6 +3,7 @@ package com.universe.screen.infrastructure.persistence;
 import com.universe.screen.application.ports.ScreenEntrySubtitleRepositoryPort;
 import com.universe.screen.domain.ScreenEntrySubtitle;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
@@ -81,5 +82,26 @@ public class ScreenEntrySubtitlePersistenceAdapter implements ScreenEntrySubtitl
                 screenEntryId.toString(),
                 excludeSubtitleId != null ? excludeSubtitleId.toString() : null
         );
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public List<UUID> findSubtitleIdsBySubtitleMediaAssetIdForUpdate(UUID subtitleMediaAssetId) {
+        Objects.requireNonNull(subtitleMediaAssetId, "Subtitle media asset ID cannot be null.");
+        return repository.findSubtitleIdsBySubtitleMediaAssetIdForUpdate(subtitleMediaAssetId.toString())
+                .stream()
+                .map(UUID::fromString)
+                .toList();
+    }
+
+    @Override
+    public List<UUID> findSubtitleIdsBySubtitleMediaAssetId(UUID subtitleMediaAssetId) {
+        if (subtitleMediaAssetId == null) {
+            return List.of();
+        }
+        return repository.findSubtitleIdsBySubtitleMediaAssetId(subtitleMediaAssetId.toString())
+                .stream()
+                .map(UUID::fromString)
+                .toList();
     }
 }

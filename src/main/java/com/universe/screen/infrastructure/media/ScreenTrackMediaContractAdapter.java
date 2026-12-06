@@ -107,12 +107,13 @@ public class ScreenTrackMediaContractAdapter implements ScreenTrackMediaContract
         try {
             detail = mediaContract.lockAndValidateActiveAsset(assetId, null);
         } catch (RuntimeException ex) {
-            if (mediaContract.getAssetDetail(assetId).isEmpty()) {
+            Optional<MediaAssetDetailDTO> fallback = mediaContract.getAssetDetail(assetId);
+            if (fallback.isEmpty() || fallback.get().status() != MediaAssetStatusDTO.ACTIVE) {
                 throw new ScreenMediaAssetNotFoundException(assetId);
             }
             throw ex;
         }
-        if (detail == null || detail.status() == MediaAssetStatusDTO.DELETED) {
+        if (detail == null || detail.status() != MediaAssetStatusDTO.ACTIVE) {
             throw new ScreenMediaAssetNotFoundException(assetId);
         }
         return detail;

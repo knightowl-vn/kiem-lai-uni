@@ -137,6 +137,7 @@ public class R2HlsDualDestinationStorageAdapter implements HlsDualDestinationSto
         Objects.requireNonNull(targetDestination, "targetDestination cannot be null.");
         Objects.requireNonNull(targetPrefix, "targetPrefix cannot be null.");
         BooleanSupplier keepAlive = leaseKeepAlive != null ? leaseKeepAlive : () -> true;
+        BooleanSupplier abortCheck = () -> Thread.currentThread().isInterrupted() || !keepAlive.getAsBoolean();
         requireLeaseAlive(keepAlive, "before source package verification");
 
         HlsTypedPackageIdentity srcIdentity = expectedSourceManifest.identity();
@@ -153,8 +154,10 @@ public class R2HlsDualDestinationStorageAdapter implements HlsDualDestinationSto
 
         // 1. Verify exact source key set, counts, byte sizes, and SHA-256 digests via GET BEFORE copy
         source.verifyTypedRemotePackage(
-                new HlsTypedRemoteVerificationCommand(sourceDestination, sourceBucket, expectedSourceManifest, true)
+                new HlsTypedRemoteVerificationCommand(sourceDestination, sourceBucket, expectedSourceManifest, true),
+                abortCheck
         );
+        requireLeaseAlive(keepAlive, "after source package verification");
 
         // 2. Construct validated destination manifest matching expected target prefix & identity
         var parsedTarget = HlsPackageKeyValidator.parseAndValidateCanonicalPrefix(
@@ -201,23 +204,26 @@ public class R2HlsDualDestinationStorageAdapter implements HlsDualDestinationSto
                 expectedSourceManifest.renditionsSummaryJson()
         );
 
-        // 3. Stream-copy Stage 1 (init + media segments), then Stage 2/3 manifests with lease fencing per artifact
+        // 3. Stream-copy Stage 1 (init + media segments), then Stage 2/3 manifests with lease fencing per artifact and chunk
         for (int i = 0; i < expectedSourceManifest.orderedArtifacts().size(); i++) {
             requireLeaseAlive(keepAlive, "before artifact copy #" + i);
             HlsTypedArtifactDescriptor srcDesc = expectedSourceManifest.orderedArtifacts().get(i);
             HlsTypedArtifactDescriptor dstDesc = targetDescriptors.get(i);
-            target.copyArtifactFromAdapterStreaming(source, srcDesc.objectKey(), dstDesc);
+            target.copyArtifactFromAdapterStreaming(source, srcDesc.objectKey(), dstDesc, abortCheck);
         }
 
         requireLeaseAlive(keepAlive, "before remote destination verification");
         // 4. Independently verify target bucket prefix key set, counts, sizes, and full SHA-256 digests
-        return target.verifyTypedRemotePackage(
-                new HlsTypedRemoteVerificationCommand(targetDestination, targetBucket, targetManifest, true)
+        HlsTypedPackageVerification verified = target.verifyTypedRemotePackage(
+                new HlsTypedRemoteVerificationCommand(targetDestination, targetBucket, targetManifest, true),
+                abortCheck
         );
+        requireLeaseAlive(keepAlive, "after remote destination verification");
+        return verified;
     }
 
     private static void requireLeaseAlive(BooleanSupplier keepAlive, String stage) {
-        if (!keepAlive.getAsBoolean()) {
+        if (Thread.currentThread().isInterrupted() || !keepAlive.getAsBoolean()) {
             throw new IllegalStateException("Transition copy lease expired or superseded " + stage + ".");
         }
     }

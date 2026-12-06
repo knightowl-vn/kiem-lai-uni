@@ -21,16 +21,12 @@ public interface SpringDataMediaHlsTrackRevocationOutboxJpaRepository extends Jp
     @Query("SELECT e FROM MediaHlsTrackRevocationOutboxJpaEntity e WHERE e.eventId = :eventId")
     Optional<MediaHlsTrackRevocationOutboxJpaEntity> findByEventIdForUpdate(@Param("eventId") String eventId);
 
-    @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""
-            SELECT e FROM MediaHlsTrackRevocationOutboxJpaEntity e
+            SELECT COALESCE(MAX(e.scopeSequence), 0)
+              FROM MediaHlsTrackRevocationOutboxJpaEntity e
              WHERE e.scopeKey = :scopeKey
-             ORDER BY e.scopeSequence DESC
             """)
-    List<MediaHlsTrackRevocationOutboxJpaEntity> findLatestByScopeKeyForUpdate(
-            @Param("scopeKey") String scopeKey,
-            Pageable pageable
-    );
+    long findMaxScopeSequenceByScopeKey(@Param("scopeKey") String scopeKey);
 
     boolean existsByScopeKeyAndStatusIn(String scopeKey, java.util.Collection<String> statuses);
 

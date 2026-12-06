@@ -17,10 +17,13 @@ import com.universe.screen.application.ports.ScreenTrackMediaContractPort.Active
 import com.universe.screen.application.ports.ScreenTrackTransitionJournalPort;
 import com.universe.screen.application.ports.ScreenTrackTransitionJournalPort.ScreenTrackTransitionRecord;
 import com.universe.screen.application.ports.ScreenTrackTransitionJournalPort.TransitionPhase;
+import com.universe.screen.application.usecase.ScreenTrackTransitionHeartbeatSupervisor.CancellationCause;
+import com.universe.screen.application.usecase.ScreenTrackTransitionHeartbeatSupervisor.TransitionHeartbeatPolicy;
 import com.universe.screen.domain.ScreenEntry;
 import com.universe.screen.domain.ScreenEntryAudioTrack;
 import com.universe.screen.domain.ScreenTrackAccessMode;
 import com.universe.screen.domain.ScreenTrackPublicationStatus;
+import jakarta.annotation.PreDestroy;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -32,8 +35,12 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
-import java.util.function.BooleanSupplier;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.LongSupplier;
 
 /**
  * Coordinates fail-closed {@code PUBLIC <-> PRIVATE} access-mode transitions on audio tracks
@@ -57,6 +64,7 @@ public class ManageScreenTrackVisibilityTransitionUseCase {
 
     public static final Duration DEFAULT_STAGED_COPY_LEASE = Duration.ofMinutes(2);
     public static final Duration DEFAULT_RECONCILE_LEASE = Duration.ofSeconds(30);
+    public static final int MAX_CONCURRENT_SUPERVISED_TRANSITIONS = 4;
 
     private final ScreenTitleRepositoryPort titleRepository;
     private final ScreenEntryRepositoryPort entryRepository;
@@ -67,6 +75,11 @@ public class ManageScreenTrackVisibilityTransitionUseCase {
     private final TransactionTemplate transactionTemplate;
     private final Clock clock;
     private final String instanceOwnerId;
+    private final TransitionHeartbeatPolicy heartbeatPolicy;
+    private final LongSupplier nanoTimeSupplier;
+    private final Semaphore supervisedTransitionPermits;
+    private final Set<ScreenTrackTransitionHeartbeatSupervisor> activeSupervisors = ConcurrentHashMap.newKeySet();
+    private final AtomicBoolean shuttingDown = new AtomicBoolean(false);
 
     public ManageScreenTrackVisibilityTransitionUseCase(
             ScreenTitleRepositoryPort titleRepository,
@@ -123,6 +136,65 @@ public class ManageScreenTrackVisibilityTransitionUseCase {
             Clock clock,
             String instanceOwnerId
     ) {
+        this(
+                titleRepository,
+                entryRepository,
+                audioTrackRepository,
+                mediaContractPort,
+                hlsTrackTransitionPort,
+                transitionJournalPort,
+                transactionTemplate,
+                clock,
+                instanceOwnerId,
+                TransitionHeartbeatPolicy.defaultPolicy(),
+                System::nanoTime,
+                MAX_CONCURRENT_SUPERVISED_TRANSITIONS
+        );
+    }
+
+    public ManageScreenTrackVisibilityTransitionUseCase(
+            ScreenTitleRepositoryPort titleRepository,
+            ScreenEntryRepositoryPort entryRepository,
+            ScreenEntryAudioTrackRepositoryPort audioTrackRepository,
+            ScreenTrackMediaContractPort mediaContractPort,
+            ScreenHlsTrackTransitionPort hlsTrackTransitionPort,
+            ScreenTrackTransitionJournalPort transitionJournalPort,
+            TransactionTemplate transactionTemplate,
+            Clock clock,
+            String instanceOwnerId,
+            TransitionHeartbeatPolicy heartbeatPolicy,
+            LongSupplier nanoTimeSupplier
+    ) {
+        this(
+                titleRepository,
+                entryRepository,
+                audioTrackRepository,
+                mediaContractPort,
+                hlsTrackTransitionPort,
+                transitionJournalPort,
+                transactionTemplate,
+                clock,
+                instanceOwnerId,
+                heartbeatPolicy,
+                nanoTimeSupplier,
+                MAX_CONCURRENT_SUPERVISED_TRANSITIONS
+        );
+    }
+
+    public ManageScreenTrackVisibilityTransitionUseCase(
+            ScreenTitleRepositoryPort titleRepository,
+            ScreenEntryRepositoryPort entryRepository,
+            ScreenEntryAudioTrackRepositoryPort audioTrackRepository,
+            ScreenTrackMediaContractPort mediaContractPort,
+            ScreenHlsTrackTransitionPort hlsTrackTransitionPort,
+            ScreenTrackTransitionJournalPort transitionJournalPort,
+            TransactionTemplate transactionTemplate,
+            Clock clock,
+            String instanceOwnerId,
+            TransitionHeartbeatPolicy heartbeatPolicy,
+            LongSupplier nanoTimeSupplier,
+            int maxConcurrentSupervisedTransitions
+    ) {
         this.titleRepository = Objects.requireNonNull(titleRepository, "titleRepository cannot be null.");
         this.entryRepository = Objects.requireNonNull(entryRepository, "entryRepository cannot be null.");
         this.audioTrackRepository = Objects.requireNonNull(audioTrackRepository, "audioTrackRepository cannot be null.");
@@ -132,6 +204,35 @@ public class ManageScreenTrackVisibilityTransitionUseCase {
         this.transactionTemplate = transactionTemplate;
         this.clock = Objects.requireNonNull(clock, "clock cannot be null.");
         this.instanceOwnerId = Objects.requireNonNull(instanceOwnerId, "instanceOwnerId cannot be null.");
+        this.heartbeatPolicy = Objects.requireNonNull(heartbeatPolicy, "heartbeatPolicy cannot be null.");
+        this.nanoTimeSupplier = Objects.requireNonNull(nanoTimeSupplier, "nanoTimeSupplier cannot be null.");
+        if (maxConcurrentSupervisedTransitions < 1 || maxConcurrentSupervisedTransitions > MAX_CONCURRENT_SUPERVISED_TRANSITIONS) {
+            throw new IllegalArgumentException(
+                    "maxConcurrentSupervisedTransitions must be between 1 and "
+                            + MAX_CONCURRENT_SUPERVISED_TRANSITIONS + ", got: " + maxConcurrentSupervisedTransitions
+            );
+        }
+        this.supervisedTransitionPermits = new Semaphore(maxConcurrentSupervisedTransitions);
+    }
+
+    @PreDestroy
+    public void shutdown() {
+        shuttingDown.set(true);
+        for (ScreenTrackTransitionHeartbeatSupervisor supervisor : activeSupervisors) {
+            supervisor.cancel(
+                    CancellationCause.SHUTDOWN_REQUESTED,
+                    "Application shutdown requested while visibility transition was active."
+            );
+            supervisor.stop();
+        }
+    }
+
+    public int activeSupervisedTransitionCount() {
+        return activeSupervisors.size();
+    }
+
+    public int availableSupervisedTransitionPermits() {
+        return supervisedTransitionPermits.availablePermits();
     }
 
     public TrackTransitionResponse transitionAudioTrackAccessMode(
@@ -353,6 +454,36 @@ public class ManageScreenTrackVisibilityTransitionUseCase {
                 ? (existingPrivatePkg != null ? existingPrivatePkg.packageId() : null)
                 : (existingPublicPkg != null ? existingPublicPkg.packageId() : null);
 
+        if (shuttingDown.get()) {
+            throw blocked(
+                    "TRANSITION_SHUTDOWN_CANCELLED",
+                    "BLOCKED",
+                    targetAccessMode.name(),
+                    snapshotTrack,
+                    "NONE",
+                    trackPublishedPublic,
+                    "Visibility transition rejected because application shutdown is in progress."
+            );
+        }
+        if (!supervisedTransitionPermits.tryAcquire()) {
+            throw blocked(
+                    "TRANSITION_CONCURRENCY_LIMIT_REACHED",
+                    "BLOCKED",
+                    targetAccessMode.name(),
+                    snapshotTrack,
+                    "NONE",
+                    trackPublishedPublic,
+                    "Maximum concurrent supervised visibility transitions (" + MAX_CONCURRENT_SUPERVISED_TRANSITIONS + ") reached."
+            );
+        }
+
+        final AtomicBoolean permitReleased = new AtomicBoolean(false);
+        final Runnable releasePermitOnce = () -> {
+            if (permitReleased.compareAndSet(false, true)) {
+                supervisedTransitionPermits.release();
+            }
+        };
+
         String claimKey = normalizedIdempKey != null ? normalizedIdempKey : UUID.randomUUID().toString();
         ScreenTrackTransitionRecord stagedRecord;
         try {
@@ -367,10 +498,11 @@ public class ManageScreenTrackVisibilityTransitionUseCase {
                     expectedSourcePackageId,
                     targetDestName,
                     instanceOwnerId,
-                    now.plus(DEFAULT_STAGED_COPY_LEASE),
+                    now.plus(heartbeatPolicy.leaseDuration()),
                     now
             );
         } catch (ScreenTrackConcurrentModificationException ex) {
+            releasePermitOnce.run();
             throw blocked(
                     "CONCURRENT_TRANSITION_IN_PROGRESS",
                     "PENDING",
@@ -380,25 +512,61 @@ public class ManageScreenTrackVisibilityTransitionUseCase {
                     trackPublishedPublic,
                     ex.getMessage()
             );
+        } catch (RuntimeException ex) {
+            releasePermitOnce.run();
+            throw ex;
         }
 
         final UUID stagedId = stagedRecord.transitionId();
         final String stagedOwner = stagedRecord.ownerInstanceId();
         final long stagedClaimGen = stagedRecord.claimGeneration();
+        final Instant initialLeaseExpiresAt = stagedRecord.leaseExpiresAt() != null
+                ? stagedRecord.leaseExpiresAt()
+                : now.plus(heartbeatPolicy.leaseDuration());
 
-        // Bounded heartbeat lease-renewal callback for long remote R2 transfers
-        BooleanSupplier leaseHeartbeat = () -> {
-            Instant beatNow = nowMicros();
-            return transitionJournalPort.renewStagedCopyLease(
+        // Independent bounded background heartbeat supervisor + monotonic watchdog (HB-01).
+        // Permit is released ONLY when physical supervisor threads terminate.
+        final ScreenTrackTransitionHeartbeatSupervisor supervisor = new ScreenTrackTransitionHeartbeatSupervisor(
+                stagedId,
+                stagedOwner,
+                stagedClaimGen,
+                initialLeaseExpiresAt,
+                transitionJournalPort,
+                heartbeatPolicy,
+                clock,
+                nanoTimeSupplier,
+                releasePermitOnce
+        );
+        supervisor.bindExecutionThread(Thread.currentThread());
+        activeSupervisors.add(supervisor);
+        try {
+            supervisor.start();
+        } catch (RuntimeException ex) {
+            activeSupervisors.remove(supervisor);
+            supervisor.markRemoteWorkCompleted();
+            supervisor.stop();
+            safeMarkJournalBlockedIfClaimHeld(
                     stagedId,
                     stagedOwner,
                     stagedClaimGen,
-                    beatNow.plus(DEFAULT_STAGED_COPY_LEASE),
-                    beatNow
+                    null,
+                    null,
+                    targetDestName,
+                    "HEARTBEAT_SUPERVISOR_START_FAILED",
+                    "Transition heartbeat supervisor failed to start: " + ex.getMessage(),
+                    nowMicros()
             );
-        };
+            throw ex;
+        }
 
-        // 2. External non-destructive R2 package copy + target staging with active lease fencing (NO DB lock held)
+        if (shuttingDown.get()) {
+            supervisor.cancel(
+                    CancellationCause.SHUTDOWN_REQUESTED,
+                    "Application shutdown requested prior to remote storage copy."
+            );
+        }
+
+        // 2. External non-destructive R2 package copy + target staging under independent supervision (NO DB lock held)
         ScreenHlsTrackTransitionPort.TransitionOutcome outcome;
         try {
             outcome = hlsTrackTransitionPort.transitionTrackStorage(
@@ -414,10 +582,45 @@ public class ManageScreenTrackVisibilityTransitionUseCase {
                             expectedSourcePackageId,
                             true,
                             trackPublishedPublic,
-                            leaseHeartbeat
+                            supervisor::isLeaseActiveForContinuation
                     )
             );
         } catch (RuntimeException ex) {
+            supervisor.markRemoteWorkCompleted();
+            supervisor.stop();
+            activeSupervisors.remove(supervisor);
+            if (supervisor.isCancelled()) {
+                CancellationCause cause = supervisor.cancellationCause().orElse(CancellationCause.LEASE_DEADLINE_EXCEEDED);
+                if (cause != CancellationCause.EXECUTION_THREAD_INTERRUPTED) {
+                    Thread.interrupted();
+                }
+                boolean publicExposed = "PUBLIC_HLS".equals(targetDestName) || trackPublishedPublic;
+                String errCode = errorCodeForCancellation(cause);
+                String reason = supervisor.cancellationReason().orElse(ex.getMessage());
+                if (shouldAttemptLocalBlockedEvidence(cause)) {
+                    safeMarkJournalBlockedIfClaimHeld(
+                            stagedId,
+                            stagedOwner,
+                            stagedClaimGen,
+                            null,
+                            null,
+                            targetDestName,
+                            errCode,
+                            reason,
+                            nowMicros()
+                    );
+                }
+                throw new ScreenTrackTransitionBlockedException(
+                        errCode,
+                        "BLOCKED",
+                        targetAccessMode.name(),
+                        expectedAccessMode.name(),
+                        expectedPubStatus.name(),
+                        targetDestName,
+                        publicExposed,
+                        reason
+                );
+            }
             safeMarkJournalBlockedIfClaimHeld(
                     stagedId,
                     stagedOwner,
@@ -430,6 +633,47 @@ public class ManageScreenTrackVisibilityTransitionUseCase {
                     nowMicros()
             );
             throw ex;
+        } finally {
+            supervisor.markRemoteWorkCompleted();
+            supervisor.stop();
+            activeSupervisors.remove(supervisor);
+        }
+
+        // Reject any late remote completion observed after supervisor cancellation or lease loss (HB-01).
+        if (supervisor.isCancelled()) {
+            CancellationCause cause = supervisor.cancellationCause().orElse(CancellationCause.LEASE_DEADLINE_EXCEEDED);
+            if (cause != CancellationCause.EXECUTION_THREAD_INTERRUPTED) {
+                Thread.interrupted();
+            }
+            boolean publicExposed = ("PUBLIC_HLS".equals(targetDestName)
+                    && (outcome == null || outcome.activePackageUuid() != null || outcome.priorPublicUrlsRemainAccessible()))
+                    || trackPublishedPublic;
+            String errCode = errorCodeForCancellation(cause);
+            String reason = supervisor.cancellationReason()
+                    .orElse("Transition cancelled during remote storage operation; late completion rejected without deletion.");
+            if (shouldAttemptLocalBlockedEvidence(cause)) {
+                safeMarkJournalBlockedIfClaimHeld(
+                        stagedId,
+                        stagedOwner,
+                        stagedClaimGen,
+                        outcome != null ? outcome.activePackageUuid() : null,
+                        outcome != null ? outcome.activeBasePrefix() : null,
+                        targetDestName,
+                        errCode,
+                        reason,
+                        nowMicros()
+                );
+            }
+            throw new ScreenTrackTransitionBlockedException(
+                    errCode,
+                    "BLOCKED",
+                    targetAccessMode.name(),
+                    expectedAccessMode.name(),
+                    expectedPubStatus.name(),
+                    targetDestName,
+                    publicExposed,
+                    reason
+            );
         }
 
         if (outcome == null
@@ -1448,6 +1692,21 @@ public class ManageScreenTrackVisibilityTransitionUseCase {
 
     private Instant nowMicros() {
         return clock.instant().truncatedTo(ChronoUnit.MICROS);
+    }
+
+    private static String errorCodeForCancellation(CancellationCause cause) {
+        return switch (cause) {
+            case HEARTBEAT_REJECTED, LEASE_DEADLINE_EXCEEDED -> "STAGED_COPY_LEASE_LOST";
+            case ATTEMPT_TIMEOUT -> "TRANSITION_ATTEMPT_TIMEOUT";
+            case SHUTDOWN_REQUESTED -> "TRANSITION_SHUTDOWN_CANCELLED";
+            case EXECUTION_THREAD_INTERRUPTED -> "TRANSITION_INTERRUPTED";
+        };
+    }
+
+    private static boolean shouldAttemptLocalBlockedEvidence(CancellationCause cause) {
+        return cause == CancellationCause.ATTEMPT_TIMEOUT
+                || cause == CancellationCause.SHUTDOWN_REQUESTED
+                || cause == CancellationCause.EXECUTION_THREAD_INTERRUPTED;
     }
 
     private static String destForMode(ScreenTrackAccessMode mode) {

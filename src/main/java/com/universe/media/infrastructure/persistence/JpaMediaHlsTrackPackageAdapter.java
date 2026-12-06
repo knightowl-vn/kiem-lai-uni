@@ -3,30 +3,75 @@ package com.universe.media.infrastructure.persistence;
 import com.universe.media.application.ports.storage.HlsPackageMode;
 import com.universe.media.application.ports.storage.HlsStorageDestination;
 import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.ConcurrencyFailureException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
+import java.sql.SQLException;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
 
 @Component
 @Transactional(readOnly = true)
 public class JpaMediaHlsTrackPackageAdapter implements MediaHlsTrackPackagePort {
 
+    public static final int MAX_ENQUEUE_CONCURRENCY_ATTEMPTS = 5;
+
     private final SpringDataMediaHlsTrackPackageJpaRepository packageRepository;
     private final SpringDataMediaHlsTrackRevocationOutboxJpaRepository outboxRepository;
+    private final TransactionTemplate writeTransactionTemplate;
 
     public JpaMediaHlsTrackPackageAdapter(
             SpringDataMediaHlsTrackPackageJpaRepository packageRepository,
             SpringDataMediaHlsTrackRevocationOutboxJpaRepository outboxRepository
     ) {
+        this(packageRepository, outboxRepository, (PlatformTransactionManager) null);
+    }
+
+    @Autowired
+    public JpaMediaHlsTrackPackageAdapter(
+            SpringDataMediaHlsTrackPackageJpaRepository packageRepository,
+            SpringDataMediaHlsTrackRevocationOutboxJpaRepository outboxRepository,
+            ObjectProvider<PlatformTransactionManager> transactionManagerProvider
+    ) {
+        this(
+                packageRepository,
+                outboxRepository,
+                transactionManagerProvider != null ? transactionManagerProvider.getIfAvailable() : null
+        );
+    }
+
+    public JpaMediaHlsTrackPackageAdapter(
+            SpringDataMediaHlsTrackPackageJpaRepository packageRepository,
+            SpringDataMediaHlsTrackRevocationOutboxJpaRepository outboxRepository,
+            PlatformTransactionManager transactionManager
+    ) {
         this.packageRepository = Objects.requireNonNull(packageRepository, "packageRepository cannot be null.");
         this.outboxRepository = Objects.requireNonNull(outboxRepository, "outboxRepository cannot be null.");
+        if (transactionManager != null) {
+            TransactionTemplate tt = new TransactionTemplate(transactionManager);
+            tt.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
+            this.writeTransactionTemplate = tt;
+        } else {
+            this.writeTransactionTemplate = null;
+        }
     }
 
     /**
@@ -137,12 +182,22 @@ public class JpaMediaHlsTrackPackageAdapter implements MediaHlsTrackPackagePort 
     }
 
     /**
-     * Serializes sequence allocation per {@code scopeKey} via pessimistic lock on the latest
-     * existing row when present, falling back to {@code uq_hls_track_rev_scope_seq} for initial insertion.
-     * Note: real MySQL concurrent-insert gap-locking behavior is unverified offline.
+     * Enqueues a revocation outbox event idempotently without empty-range InnoDB gap locking.
+     *
+     * <p>Uses a non-locking covering-index {@code MAX(scope_sequence)} read paired with database
+     * uniqueness enforcement ({@code uq_hls_track_rev_idemp}, {@code uq_hls_track_rev_scope_seq}):
+     * <ul>
+     *     <li>When called inside an active ambient transaction, participates directly in that
+     *     transaction to preserve strict business-mutation + outbox atomicity (never switches to
+     *     {@code REQUIRES_NEW} or retries inside a failed/rollback-only transaction).</li>
+     *     <li>When called standalone without an ambient transaction, executes a bounded whole-transaction
+     *     retry loop (up to {@link #MAX_ENQUEUE_CONCURRENCY_ATTEMPTS} fresh transactions) on transient
+     *     outbox concurrency conflicts ({@code 1062} on outbox unique keys or {@code 1213}/{@code 1205}
+     *     lock conflicts).</li>
+     * </ul>
      */
     @Override
-    @Transactional
+    @Transactional(propagation = Propagation.SUPPORTS, readOnly = false)
     public RevocationOutboxRecord enqueueRevocationIdempotent(
             String idempotencyKey,
             String scopeType,
@@ -159,14 +214,41 @@ public class JpaMediaHlsTrackPackageAdapter implements MediaHlsTrackPackagePort 
         }
         Instant nowMicros = toDbMicros(now);
 
+        if (TransactionSynchronizationManager.isActualTransactionActive() || writeTransactionTemplate == null) {
+            return enqueueRevocationSingleAttempt(idempotencyKey, scopeType, scopeKey, revokedBeforeEpoch, nowMicros);
+        }
+
+        for (int attempt = 1; attempt <= MAX_ENQUEUE_CONCURRENCY_ATTEMPTS; attempt++) {
+            try {
+                RevocationOutboxRecord result = writeTransactionTemplate.execute(status ->
+                        enqueueRevocationSingleAttempt(idempotencyKey, scopeType, scopeKey, revokedBeforeEpoch, nowMicros));
+                if (result == null) {
+                    throw new IllegalStateException("Revocation outbox enqueue transaction returned null.");
+                }
+                return result;
+            } catch (RuntimeException ex) {
+                if (!isRetryableOutboxConflict(ex) || attempt >= MAX_ENQUEUE_CONCURRENCY_ATTEMPTS) {
+                    throw ex;
+                }
+                pauseBeforeRetry(attempt);
+            }
+        }
+        throw new IllegalStateException("Revocation outbox enqueue retry loop exhausted unexpectedly.");
+    }
+
+    private RevocationOutboxRecord enqueueRevocationSingleAttempt(
+            String idempotencyKey,
+            String scopeType,
+            String scopeKey,
+            long revokedBeforeEpoch,
+            Instant nowMicros
+    ) {
         Optional<MediaHlsTrackRevocationOutboxJpaEntity> existing = outboxRepository.findByIdempotencyKey(idempotencyKey);
         if (existing.isPresent()) {
             return toOutboxRecord(existing.get());
         }
 
-        List<MediaHlsTrackRevocationOutboxJpaEntity> latest =
-                outboxRepository.findLatestByScopeKeyForUpdate(scopeKey, PageRequest.of(0, 1));
-        long maxSeq = latest.isEmpty() ? 0L : latest.get(0).getScopeSequence();
+        long maxSeq = outboxRepository.findMaxScopeSequenceByScopeKey(scopeKey);
         long nextSeq = maxSeq + 1L;
 
         MediaHlsTrackRevocationOutboxJpaEntity created = new MediaHlsTrackRevocationOutboxJpaEntity(
@@ -179,6 +261,46 @@ public class JpaMediaHlsTrackPackageAdapter implements MediaHlsTrackPackagePort 
                 nowMicros
         );
         return toOutboxRecord(outboxRepository.saveAndFlush(created));
+    }
+
+    public static boolean isRetryableOutboxConflict(Throwable ex) {
+        Throwable cursor = ex;
+        while (cursor != null) {
+            if (cursor instanceof ConcurrencyFailureException) {
+                return true;
+            }
+            if (cursor instanceof SQLException sqlEx) {
+                int code = sqlEx.getErrorCode();
+                if (code == 1213 || code == 1205) {
+                    return true;
+                }
+                if (code == 1062 && isOutboxUniqueConstraintMessage(sqlEx.getMessage())) {
+                    return true;
+                }
+            }
+            if (cursor instanceof DataIntegrityViolationException && isOutboxUniqueConstraintMessage(cursor.getMessage())) {
+                return true;
+            }
+            cursor = cursor.getCause();
+        }
+        return false;
+    }
+
+    private static boolean isOutboxUniqueConstraintMessage(String message) {
+        if (message == null) {
+            return false;
+        }
+        String lower = message.toLowerCase(Locale.ROOT);
+        return lower.contains("uq_hls_track_rev_scope_seq") || lower.contains("uq_hls_track_rev_idemp");
+    }
+
+    private static void pauseBeforeRetry(int attempt) {
+        if (Thread.currentThread().isInterrupted()) {
+            return;
+        }
+        long baseMillis = Math.min(40L, 5L * attempt);
+        long jitterMillis = ThreadLocalRandom.current().nextLong(0L, 6L);
+        LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(baseMillis + jitterMillis));
     }
 
     @Override

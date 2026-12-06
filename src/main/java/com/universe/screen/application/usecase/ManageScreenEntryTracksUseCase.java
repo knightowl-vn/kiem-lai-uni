@@ -4,6 +4,7 @@ import com.universe.screen.application.dto.ScreenEntryAudioTrackDTO;
 import com.universe.screen.application.dto.ScreenEntrySubtitleDTO;
 import com.universe.screen.application.exceptions.ScreenEntryNotFoundException;
 import com.universe.screen.application.exceptions.ScreenTitleNotFoundException;
+import com.universe.screen.application.exceptions.ScreenTrackConcurrentModificationException;
 import com.universe.screen.application.ports.ScreenEntryAudioTrackRepositoryPort;
 import com.universe.screen.application.ports.ScreenEntryRepositoryPort;
 import com.universe.screen.application.ports.ScreenEntrySubtitleRepositoryPort;
@@ -15,15 +16,24 @@ import com.universe.screen.domain.ScreenEntryAudioTrack;
 import com.universe.screen.domain.ScreenEntrySubtitle;
 import com.universe.screen.domain.ScreenTrackAccessMode;
 import com.universe.screen.domain.ScreenTrackKind;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
+import java.util.function.Supplier;
 
 /**
  * Application service managing independent audio and WebVTT subtitle track bindings on {@link ScreenEntry}.
@@ -32,12 +42,15 @@ import java.util.UUID;
 @Service
 public class ManageScreenEntryTracksUseCase {
 
+    public static final int MAX_TX_CONCURRENCY_ATTEMPTS = 5;
+
     private final ScreenTitleRepositoryPort titleRepository;
     private final ScreenEntryRepositoryPort entryRepository;
     private final ScreenEntryAudioTrackRepositoryPort audioTrackRepository;
     private final ScreenEntrySubtitleRepositoryPort subtitleRepository;
     private final ScreenTrackMediaContractPort trackMediaContractPort;
     private final ScreenHlsTrackTransitionPort hlsTrackTransitionPort;
+    private final TransactionTemplate transactionTemplate;
 
     public ManageScreenEntryTracksUseCase(
             ScreenTitleRepositoryPort titleRepository,
@@ -52,6 +65,26 @@ public class ManageScreenEntryTracksUseCase {
         this.subtitleRepository = Objects.requireNonNull(subtitleRepository, "subtitleRepository cannot be null.");
         this.trackMediaContractPort = Objects.requireNonNull(trackMediaContractPort, "trackMediaContractPort cannot be null.");
         this.hlsTrackTransitionPort = null;
+        this.transactionTemplate = null;
+    }
+
+    public ManageScreenEntryTracksUseCase(
+            ScreenTitleRepositoryPort titleRepository,
+            ScreenEntryRepositoryPort entryRepository,
+            ScreenEntryAudioTrackRepositoryPort audioTrackRepository,
+            ScreenEntrySubtitleRepositoryPort subtitleRepository,
+            ScreenTrackMediaContractPort trackMediaContractPort,
+            ScreenHlsTrackTransitionPort hlsTrackTransitionPort
+    ) {
+        this(
+                titleRepository,
+                entryRepository,
+                audioTrackRepository,
+                subtitleRepository,
+                trackMediaContractPort,
+                hlsTrackTransitionPort,
+                (PlatformTransactionManager) null
+        );
     }
 
     @Autowired
@@ -61,7 +94,28 @@ public class ManageScreenEntryTracksUseCase {
             ScreenEntryAudioTrackRepositoryPort audioTrackRepository,
             ScreenEntrySubtitleRepositoryPort subtitleRepository,
             ScreenTrackMediaContractPort trackMediaContractPort,
-            ScreenHlsTrackTransitionPort hlsTrackTransitionPort
+            ScreenHlsTrackTransitionPort hlsTrackTransitionPort,
+            ObjectProvider<PlatformTransactionManager> transactionManagerProvider
+    ) {
+        this(
+                titleRepository,
+                entryRepository,
+                audioTrackRepository,
+                subtitleRepository,
+                trackMediaContractPort,
+                hlsTrackTransitionPort,
+                transactionManagerProvider != null ? transactionManagerProvider.getIfAvailable() : null
+        );
+    }
+
+    public ManageScreenEntryTracksUseCase(
+            ScreenTitleRepositoryPort titleRepository,
+            ScreenEntryRepositoryPort entryRepository,
+            ScreenEntryAudioTrackRepositoryPort audioTrackRepository,
+            ScreenEntrySubtitleRepositoryPort subtitleRepository,
+            ScreenTrackMediaContractPort trackMediaContractPort,
+            ScreenHlsTrackTransitionPort hlsTrackTransitionPort,
+            PlatformTransactionManager transactionManager
     ) {
         this.titleRepository = Objects.requireNonNull(titleRepository, "titleRepository cannot be null.");
         this.entryRepository = Objects.requireNonNull(entryRepository, "entryRepository cannot be null.");
@@ -72,6 +126,13 @@ public class ManageScreenEntryTracksUseCase {
                 hlsTrackTransitionPort,
                 "hlsTrackTransitionPort cannot be null in active Spring wiring (fail-closed revocation)."
         );
+        if (transactionManager != null) {
+            TransactionTemplate tt = new TransactionTemplate(transactionManager);
+            tt.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
+            this.transactionTemplate = tt;
+        } else {
+            this.transactionTemplate = null;
+        }
     }
 
     @Transactional(readOnly = true)
@@ -98,10 +159,14 @@ public class ManageScreenEntryTracksUseCase {
             boolean isDefault,
             int displayOrder
     ) {
+        Objects.requireNonNull(titleId, "titleId cannot be null.");
+        Objects.requireNonNull(entryId, "entryId cannot be null.");
         Objects.requireNonNull(audioMediaAssetId, "audioMediaAssetId cannot be null.");
         Objects.requireNonNull(trackKind, "trackKind cannot be null.");
-        requireEntryBelongsToTitle(titleId, entryId, true);
+        titleRepository.findById(titleId).orElseThrow(() -> new ScreenTitleNotFoundException(titleId));
+        // Global Lock Protocol: lock MediaAsset FOR UPDATE FIRST, then lock ScreenEntry FOR UPDATE SECOND
         trackMediaContractPort.lockAndValidateAudioAsset(audioMediaAssetId);
+        requireLockedEntryBelongsToTitle(titleId, entryId);
 
         ScreenTrackAccessMode resolvedMode = accessMode != null
                 ? accessMode
@@ -135,8 +200,11 @@ public class ManageScreenEntryTracksUseCase {
         return ScreenEntryAudioTrackDTO.fromDomain(audioTrackRepository.save(created));
     }
 
-    @Transactional
     public ScreenEntryAudioTrackDTO publishAudioTrack(UUID titleId, UUID entryId, UUID trackId) {
+        return executeAtomicallyWithBoundedRetry(() -> publishAudioTrackInTx(titleId, entryId, trackId));
+    }
+
+    private ScreenEntryAudioTrackDTO publishAudioTrackInTx(UUID titleId, UUID entryId, UUID trackId) {
         requireEntryBelongsToTitle(titleId, entryId, true);
         ScreenEntryAudioTrack track = requireAudioTrackForEntry(entryId, trackId);
         if (track.isDefault() && track.getAccessMode() == ScreenTrackAccessMode.PUBLIC) {
@@ -156,8 +224,11 @@ public class ManageScreenEntryTracksUseCase {
         return ScreenEntryAudioTrackDTO.fromDomain(saved);
     }
 
-    @Transactional
     public ScreenEntryAudioTrackDTO archiveAudioTrack(UUID titleId, UUID entryId, UUID trackId) {
+        return executeAtomicallyWithBoundedRetry(() -> archiveAudioTrackInTx(titleId, entryId, trackId));
+    }
+
+    private ScreenEntryAudioTrackDTO archiveAudioTrackInTx(UUID titleId, UUID entryId, UUID trackId) {
         requireEntryBelongsToTitle(titleId, entryId, true);
         ScreenEntryAudioTrack track = requireAudioTrackForEntry(entryId, trackId);
         Instant now = Instant.now();
@@ -178,6 +249,27 @@ public class ManageScreenEntryTracksUseCase {
             );
         }
         return ScreenEntryAudioTrackDTO.fromDomain(saved);
+    }
+
+    private <T> T executeAtomicallyWithBoundedRetry(Supplier<T> work) {
+        if (TransactionSynchronizationManager.isActualTransactionActive() || transactionTemplate == null) {
+            return work.get();
+        }
+        for (int attempt = 1; attempt <= MAX_TX_CONCURRENCY_ATTEMPTS; attempt++) {
+            try {
+                return transactionTemplate.execute(status -> work.get());
+            } catch (ScreenTrackConcurrentModificationException ex) {
+                if (attempt >= MAX_TX_CONCURRENCY_ATTEMPTS) {
+                    throw ex;
+                }
+                if (!Thread.currentThread().isInterrupted()) {
+                    long baseMillis = Math.min(40L, 5L * attempt);
+                    long jitterMillis = ThreadLocalRandom.current().nextLong(0L, 6L);
+                    LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(baseMillis + jitterMillis));
+                }
+            }
+        }
+        throw new IllegalStateException("Track mutation retry loop exhausted unexpectedly.");
     }
 
     @Transactional
@@ -212,9 +304,13 @@ public class ManageScreenEntryTracksUseCase {
             boolean isDefault,
             int displayOrder
     ) {
+        Objects.requireNonNull(titleId, "titleId cannot be null.");
+        Objects.requireNonNull(entryId, "entryId cannot be null.");
         Objects.requireNonNull(subtitleMediaAssetId, "subtitleMediaAssetId cannot be null.");
-        requireEntryBelongsToTitle(titleId, entryId, true);
+        titleRepository.findById(titleId).orElseThrow(() -> new ScreenTitleNotFoundException(titleId));
+        // Global Lock Protocol: lock MediaAsset FOR UPDATE FIRST, then lock ScreenEntry FOR UPDATE SECOND
         trackMediaContractPort.lockAndValidateWebVttSubtitleAsset(subtitleMediaAssetId);
+        requireLockedEntryBelongsToTitle(titleId, entryId);
 
         ScreenTrackAccessMode resolvedMode = accessMode != null ? accessMode : ScreenTrackAccessMode.PUBLIC;
         if (resolvedMode == ScreenTrackAccessMode.PRIVATE && isDefault) {
@@ -268,7 +364,20 @@ public class ManageScreenEntryTracksUseCase {
         Objects.requireNonNull(titleId, "titleId cannot be null.");
         Objects.requireNonNull(entryId, "entryId cannot be null.");
         titleRepository.findById(titleId).orElseThrow(() -> new ScreenTitleNotFoundException(titleId));
-        ScreenEntry entry = (forUpdate ? entryRepository.findByIdForUpdate(entryId) : entryRepository.findById(entryId))
+        return forUpdate ? requireLockedEntryBelongsToTitle(titleId, entryId) : requireUnlockedEntryBelongsToTitle(titleId, entryId);
+    }
+
+    private ScreenEntry requireLockedEntryBelongsToTitle(UUID titleId, UUID entryId) {
+        ScreenEntry entry = entryRepository.findByIdForUpdate(entryId)
+                .orElseThrow(() -> new ScreenEntryNotFoundException(entryId));
+        if (!titleId.equals(entry.getTitleId())) {
+            throw new ScreenEntryNotFoundException(entryId);
+        }
+        return entry;
+    }
+
+    private ScreenEntry requireUnlockedEntryBelongsToTitle(UUID titleId, UUID entryId) {
+        ScreenEntry entry = entryRepository.findById(entryId)
                 .orElseThrow(() -> new ScreenEntryNotFoundException(entryId));
         if (!titleId.equals(entry.getTitleId())) {
             throw new ScreenEntryNotFoundException(entryId);

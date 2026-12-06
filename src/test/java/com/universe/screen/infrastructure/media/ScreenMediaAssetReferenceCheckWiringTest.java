@@ -13,7 +13,9 @@ import com.universe.media.application.ports.MediaVideoPackagingJobRepositoryPort
 import com.universe.media.application.ports.storage.StorageProviderResolverPort;
 import com.universe.media.contracts.dto.MediaTypeDTO;
 import com.universe.media.contracts.interfaces.MediaAssetReferenceCheckPort;
+import com.universe.screen.application.ports.ScreenEntryAudioTrackRepositoryPort;
 import com.universe.screen.application.ports.ScreenEntryRepositoryPort;
+import com.universe.screen.application.ports.ScreenEntrySubtitleRepositoryPort;
 import com.universe.shared.time.ClockPort;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -63,5 +65,33 @@ class ScreenMediaAssetReferenceCheckWiringTest {
             assertThat(context).hasSingleBean(DeleteMediaAssetUseCase.class);
             assertThat(context).hasSingleBean(PurgeDeletedMediaAssetUseCase.class);
         });
+    }
+
+    @Test
+    @DisplayName("Spring DI wires VIDEO, AUDIO, and DOCUMENT Screen reference checkers into Media lifecycle use cases")
+    void shouldRegisterAndWireAllThreeScreenReferenceCheckers() {
+        contextRunner
+                .withUserConfiguration(
+                        ScreenAudioTrackMediaAssetReferenceCheckAdapter.class,
+                        ScreenSubtitleMediaAssetReferenceCheckAdapter.class
+                )
+                .withBean(ScreenEntryAudioTrackRepositoryPort.class, () -> mock(ScreenEntryAudioTrackRepositoryPort.class))
+                .withBean(ScreenEntrySubtitleRepositoryPort.class, () -> mock(ScreenEntrySubtitleRepositoryPort.class))
+                .run(context -> {
+                    assertThat(context).hasSingleBean(ScreenMediaAssetReferenceCheckAdapter.class);
+                    assertThat(context).hasSingleBean(ScreenAudioTrackMediaAssetReferenceCheckAdapter.class);
+                    assertThat(context).hasSingleBean(ScreenSubtitleMediaAssetReferenceCheckAdapter.class);
+
+                    var ports = context.getBeansOfType(MediaAssetReferenceCheckPort.class).values();
+                    assertThat(ports).hasSize(3);
+                    assertThat(ports.stream().filter(p -> p.supports(MediaTypeDTO.VIDEO)).count()).isEqualTo(1);
+                    assertThat(ports.stream().filter(p -> p.supports(MediaTypeDTO.AUDIO)).count()).isEqualTo(1);
+                    assertThat(ports.stream().filter(p -> p.supports(MediaTypeDTO.DOCUMENT)).count()).isEqualTo(1);
+                    assertThat(ports.stream().filter(p -> p.supports(MediaTypeDTO.IMAGE)).count()).isEqualTo(0);
+
+                    assertThat(context).hasSingleBean(ArchiveMediaAssetUseCase.class);
+                    assertThat(context).hasSingleBean(DeleteMediaAssetUseCase.class);
+                    assertThat(context).hasSingleBean(PurgeDeletedMediaAssetUseCase.class);
+                });
     }
 }

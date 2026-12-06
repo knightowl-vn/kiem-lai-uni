@@ -3,6 +3,9 @@ package com.universe.screen.infrastructure.persistence;
 import com.universe.screen.application.exceptions.ScreenTrackConcurrentModificationException;
 import com.universe.screen.application.ports.ScreenTrackTransitionJournalPort;
 import com.universe.screen.domain.ScreenTrackAccessMode;
+import com.universe.shared.time.ClockPort;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.dao.PessimisticLockingFailureException;
@@ -22,15 +25,49 @@ import java.util.UUID;
 public class ScreenTrackVisibilityTransitionPersistenceAdapter implements ScreenTrackTransitionJournalPort {
 
     private final SpringDataScreenTrackVisibilityTransitionJpaRepository repository;
+    private final ClockPort clockPort;
+
+    @Autowired
+    public ScreenTrackVisibilityTransitionPersistenceAdapter(
+            SpringDataScreenTrackVisibilityTransitionJpaRepository repository,
+            ObjectProvider<ClockPort> clockPortProvider
+    ) {
+        this(
+                repository,
+                clockPortProvider != null ? clockPortProvider.getIfAvailable(() -> Instant::now) : Instant::now
+        );
+    }
 
     public ScreenTrackVisibilityTransitionPersistenceAdapter(
             SpringDataScreenTrackVisibilityTransitionJpaRepository repository
     ) {
+        this(repository, Instant::now);
+    }
+
+    public ScreenTrackVisibilityTransitionPersistenceAdapter(
+            SpringDataScreenTrackVisibilityTransitionJpaRepository repository,
+            ClockPort clockPort
+    ) {
         this.repository = Objects.requireNonNull(repository, "repository cannot be null.");
+        this.clockPort = Objects.requireNonNull(clockPort, "clockPort cannot be null.");
     }
 
     private static Instant toDbMicros(Instant ts) {
         return ts == null ? null : ts.truncatedTo(ChronoUnit.MICROS);
+    }
+
+    /**
+     * Resolves the authoritative UTC microsecond timestamp strictly AFTER acquiring the
+     * pessimistic row lock, ensuring a lock wait that crosses a lease deadline cannot be
+     * authorized by a stale pre-lock caller timestamp while preserving deterministic tests.
+     */
+    private Instant postLockNow(Instant callerNow) {
+        Instant callerMicros = toDbMicros(callerNow);
+        Instant clockMicros = toDbMicros(clockPort.now());
+        if (clockMicros != null && clockMicros.isAfter(callerMicros)) {
+            return clockMicros;
+        }
+        return callerMicros;
     }
 
     @Override
@@ -127,13 +164,13 @@ public class ScreenTrackVisibilityTransitionPersistenceAdapter implements Screen
         Objects.requireNonNull(expectedOwnerId, "expectedOwnerId cannot be null.");
         Objects.requireNonNull(newLeaseExpiresAt, "newLeaseExpiresAt cannot be null.");
         Objects.requireNonNull(now, "now cannot be null.");
-        Instant nowMicros = toDbMicros(now);
         Instant newLeaseMicros = toDbMicros(newLeaseExpiresAt);
-        if (newLeaseMicros.isBefore(nowMicros)) {
-            return false;
-        }
         Optional<ScreenTrackVisibilityTransitionJpaEntity> opt = repository.findByTransitionIdForUpdate(transitionId.toString());
         if (opt.isEmpty()) {
+            return false;
+        }
+        Instant effectiveNow = postLockNow(now);
+        if (newLeaseMicros.isBefore(effectiveNow)) {
             return false;
         }
         ScreenTrackVisibilityTransitionJpaEntity entity = opt.get();
@@ -145,11 +182,11 @@ public class ScreenTrackVisibilityTransitionPersistenceAdapter implements Screen
             return false;
         }
         Instant existingLease = toDbMicros(entity.getLeaseExpiresAt());
-        if (existingLease == null || nowMicros.isAfter(existingLease)) {
+        if (existingLease == null || effectiveNow.isAfter(existingLease)) {
             return false;
         }
         entity.setLeaseExpiresAt(newLeaseMicros);
-        entity.setUpdatedAt(nowMicros);
+        entity.setUpdatedAt(effectiveNow);
         repository.saveAndFlush(entity);
         return true;
     }
@@ -169,10 +206,10 @@ public class ScreenTrackVisibilityTransitionPersistenceAdapter implements Screen
         Objects.requireNonNull(transitionId, "transitionId cannot be null.");
         Objects.requireNonNull(expectedOwnerId, "expectedOwnerId cannot be null.");
         Objects.requireNonNull(now, "now cannot be null.");
-        Instant nowMicros = toDbMicros(now);
         ScreenTrackVisibilityTransitionJpaEntity entity = repository.findByTransitionIdForUpdate(transitionId.toString())
                 .orElseThrow(() -> new IllegalStateException("Transition journal record missing: " + transitionId));
-        assertActiveStagedLeaseHeld(entity, expectedOwnerId, expectedClaimGeneration, nowMicros, "recording staged target");
+        Instant effectiveNow = postLockNow(now);
+        assertActiveStagedLeaseHeld(entity, expectedOwnerId, expectedClaimGeneration, effectiveNow, "recording staged target");
         if (sourcePackageId != null) {
             entity.setSourcePackageId(sourcePackageId.toString());
         }
@@ -185,7 +222,7 @@ public class ScreenTrackVisibilityTransitionPersistenceAdapter implements Screen
         if (targetDestination != null) {
             entity.setTargetDestination(targetDestination);
         }
-        entity.setUpdatedAt(nowMicros);
+        entity.setUpdatedAt(effectiveNow);
         return toRecord(repository.saveAndFlush(entity));
     }
 
@@ -203,11 +240,11 @@ public class ScreenTrackVisibilityTransitionPersistenceAdapter implements Screen
         Objects.requireNonNull(transitionId, "transitionId cannot be null.");
         Objects.requireNonNull(expectedOwnerId, "expectedOwnerId cannot be null.");
         Objects.requireNonNull(now, "now cannot be null.");
-        Instant nowMicros = toDbMicros(now);
         try {
             ScreenTrackVisibilityTransitionJpaEntity entity = repository.findByTransitionIdForUpdate(transitionId.toString())
                     .orElseThrow(() -> new IllegalStateException("Transition journal record missing: " + transitionId));
-            assertActiveStagedLeaseHeld(entity, expectedOwnerId, expectedClaimGeneration, nowMicros, "committing Screen track flip");
+            Instant effectiveNow = postLockNow(now);
+            assertActiveStagedLeaseHeld(entity, expectedOwnerId, expectedClaimGeneration, effectiveNow, "committing Screen track flip");
             entity.setPhase(TransitionPhase.SCREEN_COMMITTED.name());
             entity.setLeaseExpiresAt(null);
             entity.setClaimGeneration(entity.getClaimGeneration() + 1L);
@@ -219,7 +256,7 @@ public class ScreenTrackVisibilityTransitionPersistenceAdapter implements Screen
             }
             entity.setTargetBasePrefix(targetBasePrefix);
             entity.setErrorCode(null);
-            entity.setUpdatedAt(nowMicros);
+            entity.setUpdatedAt(effectiveNow);
             return toRecord(repository.saveAndFlush(entity));
         } catch (OptimisticLockingFailureException | PessimisticLockingFailureException ex) {
             throw new ScreenTrackConcurrentModificationException(
@@ -242,11 +279,14 @@ public class ScreenTrackVisibilityTransitionPersistenceAdapter implements Screen
         Objects.requireNonNull(recoveryOwnerId, "recoveryOwnerId cannot be null.");
         Objects.requireNonNull(leaseUntil, "leaseUntil cannot be null.");
         Objects.requireNonNull(now, "now cannot be null.");
-        Instant nowMicros = toDbMicros(now);
         Instant leaseMicros = toDbMicros(leaseUntil);
 
         Optional<ScreenTrackVisibilityTransitionJpaEntity> opt = repository.findByTransitionIdForUpdate(transitionId.toString());
         if (opt.isEmpty()) {
+            return Optional.empty();
+        }
+        Instant effectiveNow = postLockNow(now);
+        if (leaseMicros.isBefore(effectiveNow)) {
             return Optional.empty();
         }
         ScreenTrackVisibilityTransitionJpaEntity entity = opt.get();
@@ -254,13 +294,13 @@ public class ScreenTrackVisibilityTransitionPersistenceAdapter implements Screen
             return Optional.empty();
         }
         Instant existingLease = toDbMicros(entity.getLeaseExpiresAt());
-        if (existingLease != null && !nowMicros.isAfter(existingLease)) {
+        if (existingLease != null && !effectiveNow.isAfter(existingLease)) {
             return Optional.empty();
         }
         entity.setOwnerInstanceId(recoveryOwnerId);
         entity.setLeaseExpiresAt(leaseMicros);
         entity.setClaimGeneration(entity.getClaimGeneration() + 1L);
-        entity.setUpdatedAt(nowMicros);
+        entity.setUpdatedAt(effectiveNow);
         return Optional.of(toRecord(repository.saveAndFlush(entity)));
     }
 
@@ -276,11 +316,14 @@ public class ScreenTrackVisibilityTransitionPersistenceAdapter implements Screen
         Objects.requireNonNull(reconciliationOwnerId, "reconciliationOwnerId cannot be null.");
         Objects.requireNonNull(leaseUntil, "leaseUntil cannot be null.");
         Objects.requireNonNull(now, "now cannot be null.");
-        Instant nowMicros = toDbMicros(now);
         Instant leaseMicros = toDbMicros(leaseUntil);
 
         Optional<ScreenTrackVisibilityTransitionJpaEntity> opt = repository.findByTransitionIdForUpdate(transitionId.toString());
         if (opt.isEmpty()) {
+            return Optional.empty();
+        }
+        Instant effectiveNow = postLockNow(now);
+        if (leaseMicros.isBefore(effectiveNow)) {
             return Optional.empty();
         }
         ScreenTrackVisibilityTransitionJpaEntity entity = opt.get();
@@ -288,13 +331,13 @@ public class ScreenTrackVisibilityTransitionPersistenceAdapter implements Screen
             return Optional.empty();
         }
         Instant existingLease = toDbMicros(entity.getLeaseExpiresAt());
-        if (existingLease != null && !nowMicros.isAfter(existingLease)) {
+        if (existingLease != null && !effectiveNow.isAfter(existingLease)) {
             return Optional.empty();
         }
         entity.setOwnerInstanceId(reconciliationOwnerId);
         entity.setLeaseExpiresAt(leaseMicros);
         entity.setClaimGeneration(entity.getClaimGeneration() + 1L);
-        entity.setUpdatedAt(nowMicros);
+        entity.setUpdatedAt(effectiveNow);
         return Optional.of(toRecord(repository.saveAndFlush(entity)));
     }
 
@@ -309,13 +352,13 @@ public class ScreenTrackVisibilityTransitionPersistenceAdapter implements Screen
         if (transitionId == null || expectedOwnerId == null || now == null) {
             return;
         }
-        Instant nowMicros = toDbMicros(now);
         repository.findByTransitionIdForUpdate(transitionId.toString()).ifPresent(entity -> {
             if (TransitionPhase.SCREEN_COMMITTED.name().equals(entity.getPhase())
                     && expectedOwnerId.equals(entity.getOwnerInstanceId())
                     && entity.getClaimGeneration() == expectedClaimGeneration) {
+                Instant effectiveNow = postLockNow(now);
                 entity.setLeaseExpiresAt(null);
-                entity.setUpdatedAt(nowMicros);
+                entity.setUpdatedAt(effectiveNow);
                 repository.saveAndFlush(entity);
             }
         });
@@ -332,9 +375,9 @@ public class ScreenTrackVisibilityTransitionPersistenceAdapter implements Screen
         Objects.requireNonNull(transitionId, "transitionId cannot be null.");
         Objects.requireNonNull(expectedOwnerId, "expectedOwnerId cannot be null.");
         Objects.requireNonNull(now, "now cannot be null.");
-        Instant nowMicros = toDbMicros(now);
         ScreenTrackVisibilityTransitionJpaEntity entity = repository.findByTransitionIdForUpdate(transitionId.toString())
                 .orElseThrow(() -> new IllegalStateException("Transition journal record missing: " + transitionId));
+        Instant effectiveNow = postLockNow(now);
         if (!TransitionPhase.SCREEN_COMMITTED.name().equals(entity.getPhase())) {
             throw new ScreenTrackConcurrentModificationException(
                     UUID.fromString(entity.getTrackId()),
@@ -345,7 +388,7 @@ public class ScreenTrackVisibilityTransitionPersistenceAdapter implements Screen
         if (!expectedOwnerId.equals(entity.getOwnerInstanceId())
                 || entity.getClaimGeneration() != expectedClaimGeneration
                 || existingLease == null
-                || nowMicros.isAfter(existingLease)) {
+                || effectiveNow.isAfter(existingLease)) {
             throw new ScreenTrackConcurrentModificationException(
                     UUID.fromString(entity.getTrackId()),
                     "Reconciliation claim expired, superseded, or mismatched before markCompleted."
@@ -355,7 +398,7 @@ public class ScreenTrackVisibilityTransitionPersistenceAdapter implements Screen
         entity.setLeaseExpiresAt(null);
         entity.setClaimGeneration(entity.getClaimGeneration() + 1L);
         entity.setErrorCode(null);
-        entity.setUpdatedAt(nowMicros);
+        entity.setUpdatedAt(effectiveNow);
         return toRecord(repository.saveAndFlush(entity));
     }
 
@@ -375,17 +418,21 @@ public class ScreenTrackVisibilityTransitionPersistenceAdapter implements Screen
         Objects.requireNonNull(transitionId, "transitionId cannot be null.");
         Objects.requireNonNull(expectedOwnerId, "expectedOwnerId cannot be null.");
         Objects.requireNonNull(now, "now cannot be null.");
-        Instant nowMicros = toDbMicros(now);
         Optional<ScreenTrackVisibilityTransitionJpaEntity> opt = repository.findByTransitionIdForUpdate(transitionId.toString());
         if (opt.isEmpty()) {
             return Optional.empty();
         }
+        Instant effectiveNow = postLockNow(now);
         ScreenTrackVisibilityTransitionJpaEntity entity = opt.get();
         if (!TransitionPhase.STAGED_COPY.name().equals(entity.getPhase())) {
             return Optional.empty();
         }
         if (!expectedOwnerId.equals(entity.getOwnerInstanceId())
                 || entity.getClaimGeneration() != expectedClaimGeneration) {
+            return Optional.empty();
+        }
+        Instant existingLease = toDbMicros(entity.getLeaseExpiresAt());
+        if (existingLease == null || effectiveNow.isAfter(existingLease)) {
             return Optional.empty();
         }
         entity.setPhase(TransitionPhase.BLOCKED.name());
@@ -404,7 +451,7 @@ public class ScreenTrackVisibilityTransitionPersistenceAdapter implements Screen
         if (recoveryNote != null) {
             entity.setRecoveryNote(recoveryNote.length() > 500 ? recoveryNote.substring(0, 500) : recoveryNote);
         }
-        entity.setUpdatedAt(nowMicros);
+        entity.setUpdatedAt(effectiveNow);
         return Optional.of(toRecord(repository.saveAndFlush(entity)));
     }
 

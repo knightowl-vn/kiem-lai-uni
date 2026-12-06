@@ -26,6 +26,12 @@ public interface SpringDataScreenEntrySubtitleJpaRepository extends JpaRepositor
             String subtitleMediaAssetId
     );
 
+    @Query(value = "SELECT id FROM screen_entry_subtitles WHERE subtitle_media_asset_id = :subtitleMediaAssetId ORDER BY id ASC FOR UPDATE", nativeQuery = true)
+    List<String> findSubtitleIdsBySubtitleMediaAssetIdForUpdate(@Param("subtitleMediaAssetId") String subtitleMediaAssetId);
+
+    @Query(value = "SELECT id FROM screen_entry_subtitles WHERE subtitle_media_asset_id = :subtitleMediaAssetId ORDER BY id ASC", nativeQuery = true)
+    List<String> findSubtitleIdsBySubtitleMediaAssetId(@Param("subtitleMediaAssetId") String subtitleMediaAssetId);
+
     @Modifying(flushAutomatically = true, clearAutomatically = false)
     @Query("""
             UPDATE ScreenEntrySubtitleJpaEntity s

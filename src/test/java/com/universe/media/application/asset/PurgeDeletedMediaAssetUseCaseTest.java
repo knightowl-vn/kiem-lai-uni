@@ -142,9 +142,13 @@ class PurgeDeletedMediaAssetUseCaseTest {
     }
 
     private MediaAsset createDeletedVideoAsset(Instant deletedAt) {
+        return createDeletedAssetOfType(MediaType.VIDEO, deletedAt);
+    }
+
+    private MediaAsset createDeletedAssetOfType(MediaType mediaType, Instant deletedAt) {
         return MediaAsset.rehydrate(
                 ASSET_ID,
-                MediaType.VIDEO,
+                mediaType,
                 MediaVisibility.PUBLIC,
                 MediaAssetStatus.DELETED,
                 2,
@@ -352,6 +356,45 @@ class PurgeDeletedMediaAssetUseCaseTest {
             PurgeDeletedMediaAssetResult result = unguardedUseCase.execute(new PurgeDeletedMediaAssetCommand(ASSET_ID));
             assertThat(result.assetId()).isEqualTo(ASSET_ID);
             verify(purgeMediaAssetMetadataService).execute(ASSET_ID);
+        }
+
+        @Test
+        @DisplayName("protects referenced AUDIO and DOCUMENT assets on purge, fails closed without checker, and allows unreferenced")
+        void shouldProtectAudioAndDocumentAssetsOnPurgeAndAllowUnreferenced() {
+            for (MediaType type : List.of(MediaType.AUDIO, MediaType.DOCUMENT)) {
+                MediaTypeDTO dto = MediaTypeDTO.valueOf(type.name());
+                MediaAsset deleted = createDeletedAssetOfType(type, DELETED_AT);
+                when(mediaAssetRepositoryPort.findById(ASSET_ID)).thenReturn(Optional.of(deleted));
+
+                assertThatThrownBy(() -> useCase.execute(new PurgeDeletedMediaAssetCommand(ASSET_ID)))
+                        .isInstanceOf(MediaReferenceCheckUnavailableException.class)
+                        .satisfies(ex -> assertThat(((MediaReferenceCheckUnavailableException) ex).getMediaType()).isEqualTo(dto));
+
+                MediaAssetReferenceCheckPort rejectingPort = org.mockito.Mockito.mock(MediaAssetReferenceCheckPort.class);
+                when(rejectingPort.supports(dto)).thenReturn(true);
+                doThrow(new MediaAssetReferencedException(ASSET_ID)).when(rejectingPort).ensureNotReferenced(ASSET_ID);
+                PurgeDeletedMediaAssetUseCase guarded = new PurgeDeletedMediaAssetUseCase(
+                        mediaAssetRepositoryPort, mediaAssetVersionRepositoryPort, mediaImageVariantRepositoryPort,
+                        storageProviderResolverPort, purgeMediaAssetMetadataService, FIXED_CLOCK,
+                        null, null, List.of(rejectingPort), hlsPackageRepositoryPort, packagingJobRepositoryPort
+                );
+
+                assertThatThrownBy(() -> guarded.execute(new PurgeDeletedMediaAssetCommand(ASSET_ID)))
+                        .isInstanceOf(MediaAssetReferencedException.class);
+                verify(binaryStoragePort, never()).purgeExactKey(any());
+
+                MediaAssetReferenceCheckPort allowingPort = org.mockito.Mockito.mock(MediaAssetReferenceCheckPort.class);
+                when(allowingPort.supports(dto)).thenReturn(true);
+                PurgeDeletedMediaAssetUseCase allowed = new PurgeDeletedMediaAssetUseCase(
+                        mediaAssetRepositoryPort, mediaAssetVersionRepositoryPort, mediaImageVariantRepositoryPort,
+                        storageProviderResolverPort, purgeMediaAssetMetadataService, FIXED_CLOCK,
+                        null, null, List.of(allowingPort), hlsPackageRepositoryPort, packagingJobRepositoryPort
+                );
+                when(mediaAssetVersionRepositoryPort.findAllByAssetId(ASSET_ID)).thenReturn(List.of());
+                PurgeDeletedMediaAssetResult res = allowed.execute(new PurgeDeletedMediaAssetCommand(ASSET_ID));
+                assertThat(res.assetId()).isEqualTo(ASSET_ID);
+                verify(allowingPort).ensureNotReferenced(ASSET_ID);
+            }
         }
     }
 

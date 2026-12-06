@@ -2040,6 +2040,23 @@ class ScreenTrackLifecycleAndAdminTest {
         }
 
         @Override
+        public synchronized List<UUID> findTrackIdsByAudioMediaAssetIdForUpdate(UUID audioMediaAssetId) {
+            return findTrackIdsByAudioMediaAssetId(audioMediaAssetId);
+        }
+
+        @Override
+        public synchronized List<UUID> findTrackIdsByAudioMediaAssetId(UUID audioMediaAssetId) {
+            if (audioMediaAssetId == null) {
+                return List.of();
+            }
+            return map.values().stream()
+                    .filter(t -> audioMediaAssetId.equals(t.getAudioMediaAssetId()))
+                    .map(ScreenEntryAudioTrack::getId)
+                    .sorted()
+                    .toList();
+        }
+
+        @Override
         public synchronized boolean existsOtherNonArchivedTrackWithAssetAndAccessMode(
                 UUID excludeTrackId,
                 UUID audioMediaAssetId,
@@ -2526,7 +2543,9 @@ class ScreenTrackLifecycleAndAdminTest {
             if (cur == null
                     || cur.phase() != TransitionPhase.STAGED_COPY
                     || !expectedOwnerId.equals(cur.ownerInstanceId())
-                    || cur.claimGeneration() != expectedClaimGeneration) {
+                    || cur.claimGeneration() != expectedClaimGeneration
+                    || cur.leaseExpiresAt() == null
+                    || now.isAfter(cur.leaseExpiresAt())) {
                 return Optional.empty();
             }
             ScreenTrackTransitionRecord updated = new ScreenTrackTransitionRecord(

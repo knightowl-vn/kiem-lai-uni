@@ -15,16 +15,22 @@ import com.universe.media.domain.StorageKey;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.ConcurrencyFailureException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.sql.SQLException;
 import java.time.Instant;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.LockSupport;
 import java.util.function.BooleanSupplier;
 
 /**
@@ -42,6 +48,8 @@ import java.util.function.BooleanSupplier;
  */
 @Service
 public class HybridHlsTrackLifecycleCoordinator implements MediaHlsHybridTrackContract {
+
+    public static final int MAX_TX_CONCURRENCY_ATTEMPTS = 5;
 
     private final MediaHlsTrackPackagePort trackPackagePort;
     private final HlsDualDestinationStoragePort dualStoragePort;
@@ -239,6 +247,7 @@ public class HybridHlsTrackLifecycleCoordinator implements MediaHlsHybridTrackCo
                 request.audioAssetId(), request.sourceVersionNumber(), HlsPackageMode.AUDIO_ONLY, targetDest
         );
         if (alreadyTargetOpt.isPresent()) {
+            requireLeaseAlive(keepAlive, "before completing already-READY transition");
             TrackPackageRecord existing = alreadyTargetOpt.get();
             if (request.expectedSourcePackageId() != null
                     && sourcePkgOpt.isPresent()
@@ -250,9 +259,16 @@ public class HybridHlsTrackLifecycleCoordinator implements MediaHlsHybridTrackCo
             }
             boolean revoked = false;
             if (toPrivate) {
-                enqueueTrackAndEntryRevocationTx(request.trackId(), request.entryId(), request.newRevocationEpoch(), now);
+                enqueueTrackAndEntryRevocationTx(
+                        request.trackId(),
+                        request.entryId(),
+                        request.newRevocationEpoch(),
+                        now,
+                        keepAlive
+                );
                 revoked = true;
             }
+            requireLeaseAlive(keepAlive, "after already-READY transition preparation");
             return new HlsTrackTransitionResultDTO(
                     true,
                     "COMPLETED",
@@ -375,8 +391,11 @@ public class HybridHlsTrackLifecycleCoordinator implements MediaHlsHybridTrackCo
         );
 
         final AtomicReference<TrackPackageRecord> activeTargetRef = new AtomicReference<>(newRecord);
+        final boolean transactionalPostCopy =
+                transactionTemplate != null && !TransactionSynchronizationManager.isActualTransactionActive();
 
         Runnable commitUnit = () -> {
+            requireLeaseAlive(keepAlive, "inside post-copy persistence transaction");
             TrackPackageRecord currentSource = trackPackagePort.findReadyPackage(
                     sourcePkg.assetId(),
                     sourcePkg.sourceVersionNumber(),
@@ -391,28 +410,48 @@ public class HybridHlsTrackLifecycleCoordinator implements MediaHlsHybridTrackCo
                                 + sourcePkg.id() + " to " + currentSource.id()
                 );
             }
-            try {
+            Optional<TrackPackageRecord> existingTarget = trackPackagePort.findReadyPackage(
+                    sourcePkg.assetId(),
+                    sourcePkg.sourceVersionNumber(),
+                    HlsPackageMode.AUDIO_ONLY,
+                    targetDest
+            );
+            if (existingTarget.isPresent()) {
+                activeTargetRef.set(existingTarget.get());
+            } else if (transactionalPostCopy || TransactionSynchronizationManager.isActualTransactionActive()) {
+                // Never catch DataIntegrityViolationException and continue inside an active/rollback-only JPA TX.
+                // A uq_hls_track_pkg_one_ready collision rolls back this attempt cleanly so the outer retry
+                // adopts the committed winner in a brand-new transaction.
                 activeTargetRef.set(trackPackagePort.saveNewReadyPackage(newRecord));
-            } catch (DataIntegrityViolationException raceEx) {
-                TrackPackageRecord winner = trackPackagePort.findReadyPackage(
-                        sourcePkg.assetId(),
-                        sourcePkg.sourceVersionNumber(),
-                        HlsPackageMode.AUDIO_ONLY,
-                        targetDest
-                ).orElseThrow(() -> raceEx);
-                activeTargetRef.set(winner);
+            } else {
+                try {
+                    activeTargetRef.set(trackPackagePort.saveNewReadyPackage(newRecord));
+                } catch (DataIntegrityViolationException raceEx) {
+                    TrackPackageRecord winner = trackPackagePort.findReadyPackage(
+                            sourcePkg.assetId(),
+                            sourcePkg.sourceVersionNumber(),
+                            HlsPackageMode.AUDIO_ONLY,
+                            targetDest
+                    ).orElseThrow(() -> raceEx);
+                    activeTargetRef.set(winner);
+                }
             }
             // Non-destructive preserve-source policy (Section 5): NEVER auto-supersede global reusable AUDIO_ONLY source packages!
             if (toPrivate) {
+                requireLeaseAlive(keepAlive, "before post-copy revocation outbox enqueue");
                 enqueueTrackAndEntryRevocationInternal(request.trackId(), request.entryId(), request.newRevocationEpoch(), now);
             }
         };
 
-        if (transactionTemplate != null) {
-            transactionTemplate.executeWithoutResult(status -> commitUnit.run());
+        if (transactionalPostCopy) {
+            executeTransactionWithBoundedRetry(keepAlive, true, () -> {
+                activeTargetRef.set(newRecord);
+                commitUnit.run();
+            });
         } else {
             commitUnit.run();
         }
+        requireLeaseAlive(keepAlive, "after post-copy READY persistence");
 
         TrackPackageRecord persistedTarget = activeTargetRef.get();
         String note = toPrivate
@@ -527,12 +566,93 @@ public class HybridHlsTrackLifecycleCoordinator implements MediaHlsHybridTrackCo
     }
 
     private void enqueueTrackAndEntryRevocationTx(UUID trackId, UUID entryId, long newRevocationEpoch, Instant now) {
-        if (transactionTemplate != null) {
-            transactionTemplate.executeWithoutResult(status ->
-                    enqueueTrackAndEntryRevocationInternal(trackId, entryId, newRevocationEpoch, now));
+        enqueueTrackAndEntryRevocationTx(trackId, entryId, newRevocationEpoch, now, () -> true);
+    }
+
+    private void enqueueTrackAndEntryRevocationTx(
+            UUID trackId,
+            UUID entryId,
+            long newRevocationEpoch,
+            Instant now,
+            BooleanSupplier keepAlive
+    ) {
+        BooleanSupplier effectiveKeepAlive = keepAlive != null ? keepAlive : () -> true;
+        if (transactionTemplate != null && !TransactionSynchronizationManager.isActualTransactionActive()) {
+            executeTransactionWithBoundedRetry(effectiveKeepAlive, false, () -> {
+                requireLeaseAlive(effectiveKeepAlive, "before revocation outbox enqueue");
+                enqueueTrackAndEntryRevocationInternal(trackId, entryId, newRevocationEpoch, now);
+            });
         } else {
+            requireLeaseAlive(effectiveKeepAlive, "before revocation outbox enqueue");
             enqueueTrackAndEntryRevocationInternal(trackId, entryId, newRevocationEpoch, now);
         }
+    }
+
+    private void executeTransactionWithBoundedRetry(
+            BooleanSupplier keepAlive,
+            boolean allowReadyPackageCollisionRetry,
+            Runnable work
+    ) {
+        BooleanSupplier effectiveKeepAlive = keepAlive != null ? keepAlive : () -> true;
+        for (int attempt = 1; attempt <= MAX_TX_CONCURRENCY_ATTEMPTS; attempt++) {
+            requireLeaseAlive(effectiveKeepAlive, "before DB commit attempt #" + attempt);
+            try {
+                transactionTemplate.executeWithoutResult(status -> work.run());
+                return;
+            } catch (RuntimeException ex) {
+                if (!isRetryableTransactionConflict(ex, allowReadyPackageCollisionRetry)
+                        || attempt >= MAX_TX_CONCURRENCY_ATTEMPTS) {
+                    throw ex;
+                }
+                requireLeaseAlive(effectiveKeepAlive, "after retryable DB conflict on attempt #" + attempt);
+                if (!Thread.currentThread().isInterrupted()) {
+                    long baseMillis = Math.min(40L, 5L * attempt);
+                    long jitterMillis = ThreadLocalRandom.current().nextLong(0L, 6L);
+                    LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(baseMillis + jitterMillis));
+                }
+            }
+        }
+    }
+
+    private static void requireLeaseAlive(BooleanSupplier keepAlive, String stage) {
+        if (Thread.currentThread().isInterrupted() || (keepAlive != null && !keepAlive.getAsBoolean())) {
+            throw new IllegalStateException("Transition copy lease expired or superseded " + stage + ".");
+        }
+    }
+
+    private static boolean isRetryableTransactionConflict(Throwable ex, boolean allowReadyPackageCollisionRetry) {
+        Throwable cursor = ex;
+        while (cursor != null) {
+            if (cursor instanceof ConcurrencyFailureException) {
+                return true;
+            }
+            if (cursor instanceof SQLException sqlEx) {
+                int code = sqlEx.getErrorCode();
+                if (code == 1213 || code == 1205) {
+                    return true;
+                }
+                if (code == 1062 && isRetryableUniqueConstraintMessage(sqlEx.getMessage(), allowReadyPackageCollisionRetry)) {
+                    return true;
+                }
+            }
+            if (cursor instanceof DataIntegrityViolationException
+                    && isRetryableUniqueConstraintMessage(cursor.getMessage(), allowReadyPackageCollisionRetry)) {
+                return true;
+            }
+            cursor = cursor.getCause();
+        }
+        return false;
+    }
+
+    private static boolean isRetryableUniqueConstraintMessage(String message, boolean allowReadyPackageCollisionRetry) {
+        if (message == null) {
+            return false;
+        }
+        String lower = message.toLowerCase(Locale.ROOT);
+        if (lower.contains("uq_hls_track_rev_scope_seq") || lower.contains("uq_hls_track_rev_idemp")) {
+            return true;
+        }
+        return allowReadyPackageCollisionRetry && lower.contains("uq_hls_track_pkg_one_ready");
     }
 
     private void enqueueTrackAndEntryRevocationInternal(UUID trackId, UUID entryId, long newRevocationEpoch, Instant now) {

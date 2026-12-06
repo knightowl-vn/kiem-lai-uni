@@ -33,6 +33,12 @@ public interface SpringDataScreenEntryAudioTrackJpaRepository extends JpaReposit
             String excludedPublicationStatus
     );
 
+    @Query(value = "SELECT id FROM screen_entry_audio_tracks WHERE audio_media_asset_id = :audioMediaAssetId ORDER BY id ASC FOR UPDATE", nativeQuery = true)
+    List<String> findTrackIdsByAudioMediaAssetIdForUpdate(@Param("audioMediaAssetId") String audioMediaAssetId);
+
+    @Query(value = "SELECT id FROM screen_entry_audio_tracks WHERE audio_media_asset_id = :audioMediaAssetId ORDER BY id ASC", nativeQuery = true)
+    List<String> findTrackIdsByAudioMediaAssetId(@Param("audioMediaAssetId") String audioMediaAssetId);
+
     @Modifying(flushAutomatically = true, clearAutomatically = false)
     @Query("""
             UPDATE ScreenEntryAudioTrackJpaEntity t

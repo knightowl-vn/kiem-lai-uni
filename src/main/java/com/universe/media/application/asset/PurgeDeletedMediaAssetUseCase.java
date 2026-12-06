@@ -160,11 +160,11 @@ public class PurgeDeletedMediaAssetUseCase {
                 .filter(port -> port.supports(typeDto))
                 .toList();
 
-        if (domainType == MediaType.VIDEO && applicablePorts.isEmpty()) {
+        if (requiresMandatoryReferenceCheck(domainType) && applicablePorts.isEmpty()) {
             throw new MediaReferenceCheckUnavailableException(
                     assetId,
                     typeDto,
-                    "Cannot purge VIDEO asset [" + assetId + "]: "
+                    "Cannot purge " + domainType + " asset [" + assetId + "]: "
                             + "required reference check protection is not registered or unavailable."
             );
         }
@@ -227,5 +227,11 @@ public class PurgeDeletedMediaAssetUseCase {
                 variants.size(),
                 now
         );
+    }
+
+    private static boolean requiresMandatoryReferenceCheck(MediaType domainType) {
+        return domainType == MediaType.VIDEO
+                || domainType == MediaType.AUDIO
+                || domainType == MediaType.DOCUMENT;
     }
 }

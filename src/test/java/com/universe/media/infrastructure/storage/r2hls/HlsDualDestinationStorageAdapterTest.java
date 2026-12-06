@@ -282,6 +282,72 @@ class HlsDualDestinationStorageAdapterTest {
         }
     }
 
+    @Test
+    @DisplayName("HB-01 Remote Cancellation: aborts during source verification, streaming copy, and post-verification late completion with zero DELETEs")
+    void shouldObserveCancellationAcrossSourceVerifyStreamingCopyAndPostVerify() {
+        HybridR2HlsStorageProperties hybridProps = new HybridR2HlsStorageProperties(
+                true, baseProps(PUBLIC_BUCKET), baseProps(PRIVATE_BUCKET), "https://cdn-media.kiemlai.example/", false
+        );
+        UUID assetId = UUID.randomUUID();
+        TypedPackageFixture srcFixture = createAudioOnlyFixture(HlsStorageDestination.PRIVATE_HLS, assetId);
+        InMemoryS3Store pub = new InMemoryS3Store(PUBLIC_BUCKET);
+        InMemoryS3Store priv = new InMemoryS3Store(PRIVATE_BUCKET);
+
+        try (R2HlsDualDestinationStorageAdapter adapter = new R2HlsDualDestinationStorageAdapter(hybridProps, pub.client, priv.client)) {
+            adapter.uploadAndVerifyTypedPackage(
+                    new HlsTypedPackageUploadCommand(HlsStorageDestination.PRIVATE_HLS, PRIVATE_BUCKET, srcFixture.manifest, srcFixture.source)
+            );
+
+            // 1. Cancellation fires during source verification GET -> aborts before copying any artifact to PUBLIC_HLS
+            AtomicInteger srcChecks = new AtomicInteger(0);
+            StorageKey target1 = HlsPackageKeyValidator.buildCanonicalPrefix(HlsPackageMode.AUDIO_ONLY, assetId, 1, UUID.randomUUID());
+            assertThatThrownBy(() -> adapter.copyTypedPackageNonDestructively(
+                    srcFixture.manifest,
+                    HlsStorageDestination.PUBLIC_HLS,
+                    target1,
+                    () -> srcChecks.incrementAndGet() <= 2
+            )).isInstanceOf(IllegalStateException.class);
+            assertThat(pub.stored).isEmpty();
+            assertThat(pub.deleteCalls.get()).isZero();
+            assertThat(priv.deleteCalls.get()).isZero();
+
+            // 2. Cancellation fires strictly AFTER final destination verification finishes (late completion rejection!)
+            AtomicBoolean alive = new AtomicBoolean(true);
+            StorageKey target2 = HlsPackageKeyValidator.buildCanonicalPrefix(HlsPackageMode.AUDIO_ONLY, assetId, 1, UUID.randomUUID());
+            AtomicInteger totalCalls = new AtomicInteger(0);
+            // Count how many keepAlive checks a full healthy copy makes on this 3-artifact package, then cancel on the very last check
+            StorageKey probeTarget = HlsPackageKeyValidator.buildCanonicalPrefix(HlsPackageMode.AUDIO_ONLY, assetId, 1, UUID.randomUUID());
+            adapter.copyTypedPackageNonDestructively(
+                    srcFixture.manifest,
+                    HlsStorageDestination.PUBLIC_HLS,
+                    probeTarget,
+                    () -> {
+                        totalCalls.incrementAndGet();
+                        return true;
+                    }
+            );
+            int finalCheckIndex = totalCalls.get();
+            assertThat(finalCheckIndex).isGreaterThan(5);
+
+            AtomicInteger lateCalls = new AtomicInteger(0);
+            assertThatThrownBy(() -> adapter.copyTypedPackageNonDestructively(
+                    srcFixture.manifest,
+                    HlsStorageDestination.PUBLIC_HLS,
+                    target2,
+                    () -> {
+                        if (lateCalls.incrementAndGet() >= finalCheckIndex) {
+                            alive.set(false);
+                            return false;
+                        }
+                        return alive.get();
+                    }
+            )).isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("after remote destination verification");
+            assertThat(pub.deleteCalls.get()).isZero();
+            assertThat(priv.deleteCalls.get()).isZero();
+        }
+    }
+
     private static R2HlsStorageProperties baseProps(String bucket) {
         return new R2HlsStorageProperties(
                 bucket, ENDPOINT, "ak-test", "sk-test", "auto",
