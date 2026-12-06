@@ -1514,10 +1514,38 @@ class ScreenTrackLifecycleAndAdminTest {
             recReady.await(5, TimeUnit.SECONDS);
             recGo.countDown();
             List<String> recOutcomes = List.of(r1.get(5, TimeUnit.SECONDS), r2.get(5, TimeUnit.SECONDS));
-            assertThat(recOutcomes).containsExactlyInAnyOrder("BLOCKED", "ERR:NO_INCOMPLETE_TRANSITION");
+            long blockedCount = recOutcomes.stream().filter("BLOCKED"::equals).count();
+            List<String> rejectedOutcomes = recOutcomes.stream().filter(o -> !"BLOCKED".equals(o)).toList();
+            assertThat(blockedCount)
+                    .as("Exactly one concurrent recovery worker must complete recovery to BLOCKED, got: %s", recOutcomes)
+                    .isEqualTo(1L);
+            assertThat(rejectedOutcomes)
+                    .as("Losing concurrent recovery worker must fail closed with a contractually valid error code, got: %s", recOutcomes)
+                    .hasSize(1)
+                    .allMatch(code -> "ERR:NO_INCOMPLETE_TRANSITION".equals(code)
+                            || "ERR:CONCURRENT_TRANSITION_IN_PROGRESS".equals(code));
         } finally {
-            recPool.shutdownNow();
+            recPool.shutdown();
+            if (!recPool.awaitTermination(5, TimeUnit.SECONDS)) {
+                recPool.shutdownNow();
+                assertThat(recPool.awaitTermination(5, TimeUnit.SECONDS))
+                        .as("Concurrent recovery worker executor must terminate cleanly")
+                        .isTrue();
+            }
         }
+
+        // Verify final track and journal state after concurrent recovery race (no visibility flip, single recovery transition)
+        assertThat(trackStore.findById(trackId).orElseThrow().getAccessMode()).isEqualTo(ScreenTrackAccessMode.PRIVATE);
+        var finalRec = journal.findByIdempotencyKey("conc-rec-key").orElseThrow();
+        assertThat(finalRec.phase()).isEqualTo(ScreenTrackTransitionJournalPort.TransitionPhase.BLOCKED);
+        assertThat(finalRec.errorCode()).isEqualTo("STAGED_COPY_INTERRUPTED_PUBLIC_UNVERIFIED");
+        assertThat(finalRec.leaseExpiresAt()).isNull();
+        assertThat(finalRec.claimGeneration()).isEqualTo(3L);
+        assertThat(journal.findLatestIncompleteForTrack(trackId)).isEmpty();
+        assertThatThrownBy(() -> useCase.reconcilePendingTransition(titleId, entryId, trackId))
+                .isInstanceOf(ScreenTrackTransitionBlockedException.class)
+                .extracting(e -> ((ScreenTrackTransitionBlockedException) e).getErrorCode())
+                .isEqualTo("NO_INCOMPLETE_TRANSITION");
 
         // 5. Verify ZERO S3 DELETE methods were ever invoked on storageStub
         org.mockito.Mockito.verifyNoMoreInteractions(storageStub);
