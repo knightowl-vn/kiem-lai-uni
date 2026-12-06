@@ -45,6 +45,17 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import javax.xml.XMLConstants;
+import javax.xml.parsers.DocumentBuilder;
+import javax.xml.parsers.DocumentBuilderFactory;
+import javax.xml.parsers.ParserConfigurationException;
+import org.w3c.dom.Document;
+import org.w3c.dom.Element;
+import org.w3c.dom.Node;
+import org.w3c.dom.NodeList;
+import org.xml.sax.ErrorHandler;
+import org.xml.sax.SAXException;
+import org.xml.sax.SAXParseException;
 import java.nio.file.FileVisitOption;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
@@ -1725,10 +1736,11 @@ final class HybridR2HlsSmokeFixture {
                 }
                 HttpProbeResponse privResp = httpProbeClient.getNoRedirects(rawPrivateOriginUri, privateHost);
                 privateProbeHttpStatus = privResp.statusCode();
-                if (privateProbeHttpStatus != 401 && privateProbeHttpStatus != 403) {
+                if (!isAcceptedUnauthenticatedPrivateOriginRejection(privResp)) {
                     throw new IllegalStateException(
                             "SECURITY STOP: Unauthenticated private R2 origin probe returned unexpected HTTP "
-                                    + privateProbeHttpStatus + " (expected 401 or 403)."
+                                    + privateProbeHttpStatus
+                                    + " (expected 401, 403, or exact R2 400 InvalidArgument/Authorization XML)."
                     );
                 }
                 privateProbeStatus = PrivateOriginProbeStatus.REJECTED_UNAUTHENTICATED;
@@ -1792,6 +1804,147 @@ final class HybridR2HlsSmokeFixture {
                     failureResiduals
             );
         }
+    }
+
+    /**
+     * Evaluates whether an unauthenticated HTTPS GET response from the private Cloudflare R2 S3
+     * origin proves unauthenticated request rejection.
+     *
+     * <p>Accepts strictly:
+     * <ul>
+     *   <li>HTTP {@code 401} or {@code 403}, OR</li>
+     *   <li>HTTP {@code 400} ONLY when the response carries an XML content type
+     *       ({@code application/xml} or {@code text/xml}) and parses via a hardened DTD/XXE-disabled
+     *       XML DOM parser as an {@code <Error>} document with exactly one leaf {@code <Code>}
+     *       strictly equal to {@code InvalidArgument} and exactly one leaf {@code <Message>}
+     *       strictly equal to {@code Authorization} (matching observed live Cloudflare R2 S3 API
+     *       rejection of unauthenticated requests).</li>
+     * </ul>
+     *
+     * <p>Note: rejecting an unauthenticated S3-origin request does NOT prove the absence of
+     * alternative public exposure paths (e.g., an attached custom domain or {@code r2.dev});
+     * owner Cloudflare Dashboard verification of the private bucket remains mandatory.
+     */
+    static boolean isAcceptedUnauthenticatedPrivateOriginRejection(HttpProbeResponse response) {
+        if (response == null) {
+            return false;
+        }
+        int status = response.statusCode();
+        if (status == 401 || status == 403) {
+            return true;
+        }
+        if (status != 400) {
+            return false;
+        }
+        if (!isXmlContentType(response.contentType())) {
+            return false;
+        }
+        byte[] body = response.body();
+        if (body == null || body.length == 0 || body.length > MAX_HTTP_PROBE_BODY_BYTES) {
+            return false;
+        }
+        return matchesExactR2MissingAuthorizationErrorXml(body);
+    }
+
+    private static boolean isXmlContentType(String rawContentType) {
+        if (rawContentType == null || rawContentType.isBlank()) {
+            return false;
+        }
+        String mediaType = rawContentType.trim();
+        int semicolon = mediaType.indexOf(';');
+        if (semicolon >= 0) {
+            mediaType = mediaType.substring(0, semicolon).trim();
+        }
+        String lower = mediaType.toLowerCase(Locale.ROOT);
+        return "application/xml".equals(lower) || "text/xml".equals(lower);
+    }
+
+    private static boolean matchesExactR2MissingAuthorizationErrorXml(byte[] xmlBytes) {
+        try {
+            DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+            factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+            factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+            factory.setFeature("http://xml.org/sax/features/external-general-entities", false);
+            factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+            factory.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false);
+            factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+            factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
+            factory.setXIncludeAware(false);
+            factory.setExpandEntityReferences(false);
+            factory.setNamespaceAware(false);
+
+            DocumentBuilder builder = factory.newDocumentBuilder();
+            builder.setEntityResolver((publicId, systemId) -> {
+                throw new SAXException("External XML entity resolution is forbidden.");
+            });
+            builder.setErrorHandler(new ErrorHandler() {
+                @Override
+                public void warning(SAXParseException exception) throws SAXException {
+                    throw exception;
+                }
+
+                @Override
+                public void error(SAXParseException exception) throws SAXException {
+                    throw exception;
+                }
+
+                @Override
+                public void fatalError(SAXParseException exception) throws SAXException {
+                    throw exception;
+                }
+            });
+
+            Document doc = builder.parse(new ByteArrayInputStream(xmlBytes));
+            Element root = doc.getDocumentElement();
+            if (root == null || !"Error".equals(root.getTagName())) {
+                return false;
+            }
+
+            String observedCode = null;
+            int codeCount = 0;
+            String observedMessage = null;
+            int messageCount = 0;
+
+            NodeList children = root.getChildNodes();
+            for (int i = 0; i < children.getLength(); i++) {
+                Node child = children.item(i);
+                if (child.getNodeType() != Node.ELEMENT_NODE) {
+                    continue;
+                }
+                Element elem = (Element) child;
+                String tag = elem.getTagName();
+                if ("Code".equals(tag)) {
+                    codeCount++;
+                    if (codeCount > 1 || hasNestedElementChild(elem)) {
+                        return false;
+                    }
+                    observedCode = elem.getTextContent() != null ? elem.getTextContent().trim() : null;
+                } else if ("Message".equals(tag)) {
+                    messageCount++;
+                    if (messageCount > 1 || hasNestedElementChild(elem)) {
+                        return false;
+                    }
+                    observedMessage = elem.getTextContent() != null ? elem.getTextContent().trim() : null;
+                }
+            }
+
+            return codeCount == 1
+                    && messageCount == 1
+                    && "InvalidArgument".equals(observedCode)
+                    && "Authorization".equals(observedMessage);
+        } catch (ParserConfigurationException | SAXException | IOException | RuntimeException ex) {
+            return false;
+        }
+    }
+
+    private static boolean hasNestedElementChild(Element element) {
+        NodeList nodes = element.getChildNodes();
+        for (int i = 0; i < nodes.getLength(); i++) {
+            if (nodes.item(i).getNodeType() == Node.ELEMENT_NODE) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static void probeAndAssertPublicCdnObject(

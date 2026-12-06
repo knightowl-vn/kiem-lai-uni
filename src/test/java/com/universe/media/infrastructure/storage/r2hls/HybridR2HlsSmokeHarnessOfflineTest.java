@@ -718,6 +718,173 @@ class HybridR2HlsSmokeHarnessOfflineTest {
         }
     }
 
+    @Test
+    @DisplayName("R2-LIVE-CORRECTIVE01: Private-origin probe accepts 401, 403, or exact R2 400 InvalidArgument/Authorization XML and fails closed on all other responses and XXE/DTD payloads")
+    void privateOriginProbeAccepts401Or403OrExactR2MissingAuthorizationXmlAndFailsClosedOtherwise() {
+        String exactR2Xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+                + "<Error><Code>InvalidArgument</Code><Message>Authorization</Message></Error>";
+        byte[] exactR2XmlBytes = exactR2Xml.getBytes(StandardCharsets.UTF_8);
+        assertThat(exactR2XmlBytes).hasSize(113);
+
+        // 1 & 2. HTTP 401 and HTTP 403 are accepted
+        assertThat(HybridR2HlsSmokeFixture.isAcceptedUnauthenticatedPrivateOriginRejection(
+                new HybridR2HlsSmokeFixture.HttpProbeResponse(401, "application/xml", new byte[0]))).isTrue();
+        assertThat(HybridR2HlsSmokeFixture.isAcceptedUnauthenticatedPrivateOriginRejection(
+                new HybridR2HlsSmokeFixture.HttpProbeResponse(403, "application/xml", "<Error/>".getBytes(StandardCharsets.UTF_8)))).isTrue();
+
+        // 3. HTTP 400 with application/xml (with or without charset) or text/xml and exact R2 InvalidArgument/Authorization XML is accepted
+        assertThat(HybridR2HlsSmokeFixture.isAcceptedUnauthenticatedPrivateOriginRejection(
+                new HybridR2HlsSmokeFixture.HttpProbeResponse(400, "application/xml", exactR2XmlBytes))).isTrue();
+        assertThat(HybridR2HlsSmokeFixture.isAcceptedUnauthenticatedPrivateOriginRejection(
+                new HybridR2HlsSmokeFixture.HttpProbeResponse(400, "application/xml; charset=utf-8", exactR2XmlBytes))).isTrue();
+        assertThat(HybridR2HlsSmokeFixture.isAcceptedUnauthenticatedPrivateOriginRejection(
+                new HybridR2HlsSmokeFixture.HttpProbeResponse(400, "text/xml; charset=UTF-8", exactR2XmlBytes))).isTrue();
+
+        // End-to-end protocol execution with exact live R2 HTTP 400 XML response succeeds and preserves http=400 in summary
+        var cfgR2400 = HybridR2HlsSmokeFixture.validateAndBuildLiveConfig(validInputs(null, null));
+        var pubBudgetR2400 = HybridR2HlsSmokeFixture.newDefaultPublicBudgetInterceptor();
+        var privBudgetR2400 = HybridR2HlsSmokeFixture.newDefaultPrivateBudgetInterceptor();
+        SimulatedDualBucketS3 pubS3R2400 = new SimulatedDualBucketS3(PUBLIC_BUCKET, pubBudgetR2400);
+        SimulatedDualBucketS3 privS3R2400 = new SimulatedDualBucketS3(PRIVATE_BUCKET, privBudgetR2400);
+        var pairR2400 = HybridR2HlsSmokeFixture.buildDeterministicOfflineBundles(
+                cfgR2400.videoAssetId(), cfgR2400.videoPackageUuid(), cfgR2400.audioAssetId(), cfgR2400.privateAudioPackageUuid());
+        HybridR2HlsSmokeFixture.HttpProbeClient exactR2400Probe = (uri, allowedHost) -> {
+            assertThat(uri.getHost()).isEqualTo(allowedHost);
+            return new HybridR2HlsSmokeFixture.HttpProbeResponse(400, "application/xml", exactR2XmlBytes);
+        };
+        try (R2HlsDualDestinationStorageAdapter adapter = new R2HlsDualDestinationStorageAdapter(
+                cfgR2400.storageProperties(), pubS3R2400.client, privS3R2400.client)) {
+            var summary = HybridR2HlsSmokeFixture.executeHybridSmokeProtocol(
+                    cfgR2400, adapter, pubS3R2400.client, privS3R2400.client,
+                    pubBudgetR2400, privBudgetR2400, pairR2400, exactR2400Probe
+            );
+            assertThat(summary.privateOriginProbeStatus())
+                    .isEqualTo(HybridR2HlsSmokeFixture.PrivateOriginProbeStatus.REJECTED_UNAUTHENTICATED);
+            assertThat(summary.privateOriginHttpStatus()).isEqualTo(400);
+            assertThat(summary.httpProbeCount()).isEqualTo(1);
+            assertThat(summary.totalDeleteOps()).isZero();
+            assertThat(summary.totalForbiddenOps()).isZero();
+            assertThat(summary.formatSummaryLine())
+                    .contains("privOriginProbe=REJECTED_UNAUTHENTICATED(http=400)")
+                    .doesNotContain(ACCOUNT_ID)
+                    .doesNotContain(PUB_SK)
+                    .doesNotContain(PRIV_SK);
+        }
+
+        // 4. HTTP 400 with InvalidArgument + different Message is rejected
+        for (String badMessageXml : List.of(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>InvalidArgument</Code><Message>Invalid bucket name</Message></Error>",
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>InvalidArgument</Code><Message>Authorization header malformed</Message></Error>",
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>InvalidArgument</Code><Message>authorization</Message></Error>",
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>InvalidArgument</Code><Message></Message></Error>",
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>InvalidArgument</Code></Error>"
+        )) {
+            assertThat(HybridR2HlsSmokeFixture.isAcceptedUnauthenticatedPrivateOriginRejection(
+                    new HybridR2HlsSmokeFixture.HttpProbeResponse(
+                            400, "application/xml", badMessageXml.getBytes(StandardCharsets.UTF_8))))
+                    .as("Must reject HTTP 400 XML with unexpected Message: %s", badMessageXml)
+                    .isFalse();
+        }
+
+        // 5. HTTP 400 with different Code + Authorization Message is rejected
+        for (String badCodeXml : List.of(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>MalformedXML</Code><Message>Authorization</Message></Error>",
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>BadRequest</Code><Message>Authorization</Message></Error>",
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>MissingSecurityHeader</Code><Message>Authorization</Message></Error>",
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>invalidargument</Code><Message>Authorization</Message></Error>",
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Message>Authorization</Message></Error>"
+        )) {
+            assertThat(HybridR2HlsSmokeFixture.isAcceptedUnauthenticatedPrivateOriginRejection(
+                    new HybridR2HlsSmokeFixture.HttpProbeResponse(
+                            400, "application/xml", badCodeXml.getBytes(StandardCharsets.UTF_8))))
+                    .as("Must reject HTTP 400 XML with unexpected Code: %s", badCodeXml)
+                    .isFalse();
+        }
+
+        // 6. HTTP 400 with malformed XML, non-XML content type, empty/null/oversized body, or wrong root element is rejected
+        assertThat(HybridR2HlsSmokeFixture.isAcceptedUnauthenticatedPrivateOriginRejection(null)).isFalse();
+        assertThat(HybridR2HlsSmokeFixture.isAcceptedUnauthenticatedPrivateOriginRejection(
+                new HybridR2HlsSmokeFixture.HttpProbeResponse(400, "application/xml", "<Error><Code>InvalidArgument".getBytes(StandardCharsets.UTF_8)))).isFalse();
+        assertThat(HybridR2HlsSmokeFixture.isAcceptedUnauthenticatedPrivateOriginRejection(
+                new HybridR2HlsSmokeFixture.HttpProbeResponse(400, "application/xml", new byte[0]))).isFalse();
+        assertThat(HybridR2HlsSmokeFixture.isAcceptedUnauthenticatedPrivateOriginRejection(
+                new HybridR2HlsSmokeFixture.HttpProbeResponse(400, "application/xml", null))).isFalse();
+        assertThat(HybridR2HlsSmokeFixture.isAcceptedUnauthenticatedPrivateOriginRejection(
+                new HybridR2HlsSmokeFixture.HttpProbeResponse(400, "application/xml", new byte[HybridR2HlsSmokeFixture.MAX_HTTP_PROBE_BODY_BYTES + 1]))).isFalse();
+        assertThat(HybridR2HlsSmokeFixture.isAcceptedUnauthenticatedPrivateOriginRejection(
+                new HybridR2HlsSmokeFixture.HttpProbeResponse(
+                        400, "application/xml",
+                        "<Response><Code>InvalidArgument</Code><Message>Authorization</Message></Response>".getBytes(StandardCharsets.UTF_8)))).isFalse();
+        for (String nonXmlContentType : List.of("text/plain", "application/json", "text/html", "application/octet-stream", "")) {
+            assertThat(HybridR2HlsSmokeFixture.isAcceptedUnauthenticatedPrivateOriginRejection(
+                    new HybridR2HlsSmokeFixture.HttpProbeResponse(400, nonXmlContentType, exactR2XmlBytes)))
+                    .as("Must reject HTTP 400 with non-XML Content-Type [%s]", nonXmlContentType)
+                    .isFalse();
+        }
+        assertThat(HybridR2HlsSmokeFixture.isAcceptedUnauthenticatedPrivateOriginRejection(
+                new HybridR2HlsSmokeFixture.HttpProbeResponse(400, null, exactR2XmlBytes))).isFalse();
+
+        // 7. HTTP 400 XML with DOCTYPE/XXE, parameter entities, duplicate Code/Message, or nested child elements is rejected fail-closed
+        for (String hostileOrAmbiguousXml : List.of(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?><!DOCTYPE Error [<!ENTITY xxe SYSTEM \"file:///etc/passwd\">]><Error><Code>InvalidArgument</Code><Message>Authorization</Message></Error>",
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?><!DOCTYPE Error [<!ENTITY auth \"Authorization\">]><Error><Code>InvalidArgument</Code><Message>&auth;</Message></Error>",
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?><!DOCTYPE Error SYSTEM \"http://127.0.0.1:9/forbidden.dtd\"><Error><Code>InvalidArgument</Code><Message>Authorization</Message></Error>",
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>InvalidArgument</Code><Code>Other</Code><Message>Authorization</Message></Error>",
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>InvalidArgument</Code><Message>Authorization</Message><Message>Other</Message></Error>",
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code><span>InvalidArgument</span></Code><Message>Authorization</Message></Error>",
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>InvalidArgument</Code><Message><span>Authorization</span></Message></Error>"
+        )) {
+            assertThat(HybridR2HlsSmokeFixture.isAcceptedUnauthenticatedPrivateOriginRejection(
+                    new HybridR2HlsSmokeFixture.HttpProbeResponse(
+                            400, "application/xml", hostileOrAmbiguousXml.getBytes(StandardCharsets.UTF_8))))
+                    .as("Must reject hostile or ambiguous XML fail-closed: %s", hostileOrAmbiguousXml)
+                    .isFalse();
+        }
+
+        // 8 & 9. HTTP 200, 206, 3xx, 404, 429, 5xx are ALWAYS rejected even if body contains the exact R2 XML
+        for (int disallowedStatus : List.of(200, 206, 301, 302, 307, 404, 429, 500, 503)) {
+            assertThat(HybridR2HlsSmokeFixture.isAcceptedUnauthenticatedPrivateOriginRejection(
+                    new HybridR2HlsSmokeFixture.HttpProbeResponse(disallowedStatus, "application/xml", exactR2XmlBytes)))
+                    .as("Must reject HTTP %d even with matching XML body", disallowedStatus)
+                    .isFalse();
+        }
+
+        // End-to-end fail-closed check: arbitrary HTTP 400 and HTTP 206 trigger SECURITY STOP without printing raw response body
+        for (HybridR2HlsSmokeFixture.HttpProbeResponse rejectedResp : List.of(
+                new HybridR2HlsSmokeFixture.HttpProbeResponse(
+                        400,
+                        "application/xml",
+                        "<Error><Code>InvalidArgument</Code><Message>RAW_SENSITIVE_BODY_MARKER_400</Message></Error>".getBytes(StandardCharsets.UTF_8)),
+                new HybridR2HlsSmokeFixture.HttpProbeResponse(
+                        206,
+                        "application/vnd.apple.mpegurl",
+                        "#EXTM3U\nRAW_SENSITIVE_BODY_MARKER_206\n".getBytes(StandardCharsets.UTF_8))
+        )) {
+            var cfgFail = HybridR2HlsSmokeFixture.validateAndBuildLiveConfig(validInputs(null, null));
+            var pubBudgetFail = HybridR2HlsSmokeFixture.newDefaultPublicBudgetInterceptor();
+            var privBudgetFail = HybridR2HlsSmokeFixture.newDefaultPrivateBudgetInterceptor();
+            SimulatedDualBucketS3 pubS3Fail = new SimulatedDualBucketS3(PUBLIC_BUCKET, pubBudgetFail);
+            SimulatedDualBucketS3 privS3Fail = new SimulatedDualBucketS3(PRIVATE_BUCKET, privBudgetFail);
+            var pairFail = HybridR2HlsSmokeFixture.buildDeterministicOfflineBundles(
+                    cfgFail.videoAssetId(), cfgFail.videoPackageUuid(), cfgFail.audioAssetId(), cfgFail.privateAudioPackageUuid());
+            try (R2HlsDualDestinationStorageAdapter adapter = new R2HlsDualDestinationStorageAdapter(
+                    cfgFail.storageProperties(), pubS3Fail.client, privS3Fail.client)) {
+                assertThatThrownBy(() -> HybridR2HlsSmokeFixture.executeHybridSmokeProtocol(
+                        cfgFail, adapter, pubS3Fail.client, privS3Fail.client,
+                        pubBudgetFail, privBudgetFail, pairFail, (uri, host) -> rejectedResp))
+                        .isInstanceOf(HybridR2HlsSmokeFixture.HybridSmokeExecutionException.class)
+                        .hasMessageContaining("STEP_G_NEGATIVE_PRIVATE_ORIGIN_PROBE")
+                        .hasMessageContaining("SECURITY STOP")
+                        .hasMessageContaining("HTTP " + rejectedResp.statusCode())
+                        .hasMessageNotContaining("RAW_SENSITIVE_BODY_MARKER_400")
+                        .hasMessageNotContaining("RAW_SENSITIVE_BODY_MARKER_206")
+                        .hasMessageNotContaining(ACCOUNT_ID)
+                        .hasMessageNotContaining(PUB_SK)
+                        .hasMessageNotContaining(PRIV_SK);
+            }
+        }
+    }
+
     private static void serveSingleRawHttpResponse(
             ServerSocket server,
             String rawHeaders,
