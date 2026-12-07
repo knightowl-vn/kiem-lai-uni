@@ -64,11 +64,11 @@
 
 				<input th:if="${activeNav != 'novel'}"
 					type="hidden" name="scope"
-					th:value="${navbarSearchScope != null and !navbarSearchScope.isBlank() ? navbarSearchScope : (activeNav == 'wiki' ? 'wiki' : (activeNav == 'community' ? 'community' : 'all'))}">
+					th:value="${navbarSearchScope != null and !navbarSearchScope.isBlank() ? navbarSearchScope : (activeNav == 'wiki' ? 'wiki' : (activeNav == 'screen' ? 'screen' : (activeNav == 'community' ? 'community' : 'all')))}">
 
 				<input id="navbarWikiKeyword"
 					class="navbar-wiki-search-input" type="search" name="q"
-					autocomplete="off" placeholder="Tìm kiếm Wiki, Novel chương..."
+					autocomplete="off" placeholder="Tìm kiếm Wiki, Novel, Phim..."
 					th:value="${navbarSearchQuery != null ? navbarSearchQuery : ''}">
 
 				<button class="navbar-wiki-search-submit" type="submit"

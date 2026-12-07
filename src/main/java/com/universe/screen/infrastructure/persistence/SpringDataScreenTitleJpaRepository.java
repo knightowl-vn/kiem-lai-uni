@@ -52,5 +52,40 @@ public interface SpringDataScreenTitleJpaRepository extends JpaRepository<Screen
     )
     Page<ScreenTitleJpaEntity> findPublishedTitles(Pageable pageable);
 
+    @Query("""
+            SELECT t FROM ScreenTitleJpaEntity t
+            WHERE t.status = 'PUBLISHED'
+              AND (
+                  LOWER(REPLACE(REPLACE(t.title, 'Đ', 'd'), 'đ', 'd'))
+                      LIKE LOWER(CONCAT('%', :escapedFoldedQuery, '%')) ESCAPE '\\'
+                  OR (
+                      t.originalTitle IS NOT NULL
+                      AND LOWER(REPLACE(REPLACE(t.originalTitle, 'Đ', 'd'), 'đ', 'd'))
+                          LIKE LOWER(CONCAT('%', :escapedFoldedQuery, '%')) ESCAPE '\\'
+                  )
+              )
+            ORDER BY
+              CASE
+                WHEN LOWER(REPLACE(REPLACE(t.title, 'Đ', 'd'), 'đ', 'd')) = LOWER(:foldedQuery) THEN 1
+                WHEN t.originalTitle IS NOT NULL
+                     AND LOWER(REPLACE(REPLACE(t.originalTitle, 'Đ', 'd'), 'đ', 'd')) = LOWER(:foldedQuery) THEN 2
+                WHEN LOWER(REPLACE(REPLACE(t.title, 'Đ', 'd'), 'đ', 'd'))
+                     LIKE LOWER(CONCAT(:escapedFoldedQuery, '%')) ESCAPE '\\' THEN 3
+                WHEN t.originalTitle IS NOT NULL
+                     AND LOWER(REPLACE(REPLACE(t.originalTitle, 'Đ', 'd'), 'đ', 'd'))
+                         LIKE LOWER(CONCAT(:escapedFoldedQuery, '%')) ESCAPE '\\' THEN 4
+                WHEN LOWER(REPLACE(REPLACE(t.title, 'Đ', 'd'), 'đ', 'd'))
+                     LIKE LOWER(CONCAT('%', :escapedFoldedQuery, '%')) ESCAPE '\\' THEN 5
+                ELSE 6
+              END ASC,
+              t.publishedAt DESC,
+              t.id ASC
+            """)
+    List<ScreenTitleJpaEntity> findPublishedSearchCandidates(
+            @Param("foldedQuery") String foldedQuery,
+            @Param("escapedFoldedQuery") String escapedFoldedQuery,
+            Pageable pageable
+    );
+
     boolean existsBySlug(String slug);
 }

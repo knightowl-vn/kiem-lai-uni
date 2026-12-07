@@ -45,6 +45,10 @@
                    class="search-scope-tab"
                    th:classappend="${scope == 'novel'} ? ' is-active' : ''"
                    th:attr="aria-current=${scope == 'novel' ? 'page' : null}">Novel</a>
+                <a th:href="@{/search(q=${query}, scope='screen')}"
+                   class="search-scope-tab"
+                   th:classappend="${scope == 'screen'} ? ' is-active' : ''"
+                   th:attr="aria-current=${scope == 'screen' ? 'page' : null}">Phim</a>
                 <a th:href="@{/search(q=${query}, scope='community')}"
                    class="search-scope-tab"
                    th:classappend="${scope == 'community'} ? ' is-active' : ''"
@@ -64,12 +68,12 @@
         <div th:if="${query != null and !query.isBlank()}" class="search-results-area">
 
             <!-- EMPTY STATE FOR SCOPE ALL -->
-            <section th:if="${scope == 'all' and searchResult.wiki.items.isEmpty() and searchResult.novel.items.isEmpty() and searchResult.community.items.isEmpty()}"
+            <section th:if="${scope == 'all' and searchResult.wiki.items.isEmpty() and searchResult.novel.items.isEmpty() and searchResult.screen.items.isEmpty() and searchResult.community.items.isEmpty()}"
                      class="search-empty-state">
                 <div class="search-empty-icon" aria-hidden="true">∅</div>
                 <span class="search-empty-eyebrow">KHÔNG CÓ KẾT QUẢ</span>
                 <h2>Không tìm thấy kết quả phù hợp</h2>
-                <p>Không tìm thấy bài viết Wiki, chương truyện Novel hoặc người dùng Cộng đồng nào khớp với từ khóa “<strong th:text="${query}">từ khóa</strong>”.</p>
+                <p>Không tìm thấy bài viết Wiki, chương truyện Novel, tác phẩm Phim hoặc người dùng Cộng đồng nào khớp với từ khóa “<strong th:text="${query}">từ khóa</strong>”.</p>
             </section>
 
             <!-- EMPTY STATE FOR SCOPE WIKI -->
@@ -88,6 +92,15 @@
                 <span class="search-empty-eyebrow">KHÔNG CÓ KẾT QUẢ</span>
                 <h2>Không tìm thấy chương truyện phù hợp</h2>
                 <p>Không tìm thấy chương truyện nào khớp với từ khóa “<strong th:text="${query}">từ khóa</strong>”.</p>
+            </section>
+
+            <!-- EMPTY STATE FOR SCOPE SCREEN -->
+            <section th:if="${scope == 'screen' and searchResult.screen.items.isEmpty()}"
+                     class="search-empty-state">
+                <div class="search-empty-icon" aria-hidden="true">∅</div>
+                <span class="search-empty-eyebrow">KHÔNG CÓ KẾT QUẢ</span>
+                <h2>Không tìm thấy tác phẩm phim phù hợp</h2>
+                <p>Không tìm thấy tác phẩm Phim nào khớp với từ khóa “<strong th:text="${query}">từ khóa</strong>”.</p>
             </section>
 
             <!-- EMPTY STATE FOR SCOPE COMMUNITY -->
@@ -238,6 +251,54 @@
                         <span class="novel-reader-chapter-title"
                               th:text="${ch.title}">Tên chương</span>
                     </a>
+                </div>
+            </section>
+
+            <!-- GROUP 3: SCREEN TITLE RESULTS -->
+            <section th:if="${(scope == 'all' or scope == 'screen') and !searchResult.screen.items.isEmpty()}"
+                     class="search-group search-group-screen">
+                <header class="search-group-header">
+                    <h2 class="search-group-title">
+                        <span class="search-group-badge">Phim</span>
+                        Tác phẩm Phim &amp; Hoạt hình
+                    </h2>
+                    <span class="search-group-count"
+                          th:text="${searchResult.screen.items.size() + ' kết quả'}">0 kết quả</span>
+                </header>
+
+                <div class="screen-search-card-grid">
+                    <article th:each="item : ${searchResult.screen.items}"
+                             class="screen-search-card">
+                        <a class="screen-search-card-link"
+                           th:href="${item.canonicalUrl}">
+                            <div class="screen-search-card-poster-wrap" aria-hidden="true">
+                                <img th:if="${item.posterMediaAssetId != null}"
+                                     class="screen-search-card-poster"
+                                     th:src="${item.displayPosterUrl()}"
+                                     th:data-fallback-src="${item.fallbackPosterUrl()}"
+                                     th:alt="${item.title}"
+                                     loading="lazy"
+                                     onerror="if (!this.getAttribute('data-tried-fallback') &amp;&amp; this.getAttribute('data-fallback-src')) { this.setAttribute('data-tried-fallback', 'true'); this.src = this.getAttribute('data-fallback-src'); } else { this.style.display='none'; if (this.nextElementSibling) this.nextElementSibling.style.display='flex'; }">
+                                <div class="screen-search-card-poster-placeholder"
+                                     th:style="${item.posterMediaAssetId != null ? 'display: none;' : ''}">
+                                    <span>Phim</span>
+                                </div>
+                            </div>
+                            <div class="screen-search-card-info">
+                                <div class="screen-search-card-meta-badges">
+                                    <span class="screen-search-card-badge" th:text="${item.structureLabel()}">Phim bộ</span>
+                                    <span class="screen-search-card-badge" th:text="${item.presentationLabel()}">Hoạt hình 3D</span>
+                                    <span th:if="${item.releaseYear != null}"
+                                          class="screen-search-card-badge"
+                                          th:text="${item.releaseYear}">2026</span>
+                                </div>
+                                <h3 class="screen-search-card-title" th:text="${item.title}">Kiếm Lai Phần 1</h3>
+                                <p th:if="${item.originalTitle != null and !item.originalTitle.isBlank()}"
+                                   class="screen-search-card-original"
+                                   th:text="${item.originalTitle}">剑来</p>
+                            </div>
+                        </a>
+                    </article>
                 </div>
             </section>
 

@@ -9,6 +9,7 @@ public enum SearchScope {
     ALL,
     WIKI,
     NOVEL,
+    SCREEN,
     COMMUNITY;
 
     /**

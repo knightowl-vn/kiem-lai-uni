@@ -320,3 +320,113 @@ html[data-theme="dark"] .search-scope-tab.is-active {
     overflow: hidden;
     text-overflow: ellipsis;
 }
+
+/* =========================================================
+   SCREEN PUBLISHED TITLE SEARCH CARDS
+   ========================================================= */
+
+.screen-search-card-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 16px;
+}
+
+.screen-search-card {
+    background-color: var(--surface-bg);
+    border: 1px solid var(--border-color);
+    border-radius: 12px;
+    overflow: hidden;
+    transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+}
+
+.screen-search-card:hover {
+    transform: translateY(-2px);
+    border-color: var(--text-secondary);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.06);
+}
+
+.screen-search-card-link {
+    display: flex;
+    align-items: stretch;
+    gap: 14px;
+    padding: 12px;
+    text-decoration: none;
+    color: inherit;
+}
+
+.screen-search-card-poster-wrap {
+    width: 64px;
+    min-width: 64px;
+    aspect-ratio: 2 / 3;
+    border-radius: 8px;
+    overflow: hidden;
+    background-color: var(--surface-secondary);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.screen-search-card-poster {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.screen-search-card-poster-placeholder {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: var(--text-secondary);
+    text-transform: uppercase;
+}
+
+.screen-search-card-info {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.screen-search-card-meta-badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.screen-search-card-badge {
+    font-size: 0.68rem;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background-color: var(--surface-secondary);
+    color: var(--text-secondary);
+}
+
+.screen-search-card-title {
+    margin: 0;
+    font-size: 0.98rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+}
+
+.screen-search-card-original {
+    margin: 0;
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+@media (max-width: 480px) {
+    .screen-search-card-grid {
+        grid-template-columns: 1fr;
+    }
+}

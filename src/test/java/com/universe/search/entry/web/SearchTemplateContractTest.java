@@ -100,11 +100,13 @@ class SearchTemplateContractTest {
         assertThat(template).contains("th:href=\"@{/search(q=${query}, scope='all')}\"");
         assertThat(template).contains("th:href=\"@{/search(q=${query}, scope='wiki')}\"");
         assertThat(template).contains("th:href=\"@{/search(q=${query}, scope='novel')}\"");
+        assertThat(template).contains("th:href=\"@{/search(q=${query}, scope='screen')}\"");
         assertThat(template).contains("th:href=\"@{/search(q=${query}, scope='community')}\"");
 
         assertThat(template).contains("th:attr=\"aria-current=${scope == 'all' ? 'page' : null}\"");
         assertThat(template).contains("th:attr=\"aria-current=${scope == 'wiki' ? 'page' : null}\"");
         assertThat(template).contains("th:attr=\"aria-current=${scope == 'novel' ? 'page' : null}\"");
+        assertThat(template).contains("th:attr=\"aria-current=${scope == 'screen' ? 'page' : null}\"");
         assertThat(template).contains("th:attr=\"aria-current=${scope == 'community' ? 'page' : null}\"");
     }
 
@@ -120,6 +122,7 @@ class SearchTemplateContractTest {
         // Non-blank area
         assertThat(template).contains("th:if=\"${query != null and !query.isBlank()}\"");
         assertThat(template).contains("class=\"search-empty-state\"");
+        assertThat(template).contains("th:if=\"${scope == 'screen' and searchResult.screen.items.isEmpty()}\"");
         assertThat(template).contains("th:if=\"${scope == 'community' and searchResult.community.items.isEmpty()}\"");
     }
 
@@ -135,6 +138,11 @@ class SearchTemplateContractTest {
         // Novel section
         assertThat(template).contains("search-group-novel");
         assertThat(template).contains("th:href=\"@{/novel/chapters/{slug}(slug=${ch.slug})}\"");
+
+        // Screen section
+        assertThat(template).contains("search-group-screen");
+        assertThat(template).contains("class=\"screen-search-card-grid\"");
+        assertThat(template).contains("class=\"screen-search-card\"");
 
         // Community section
         assertThat(template).contains("search-group-community");
@@ -152,7 +160,7 @@ class SearchTemplateContractTest {
         assertThat(navbar).contains("name=\"q\"");
         assertThat(navbar).contains("th:if=\"${activeNav != 'novel'}\"");
         assertThat(navbar).contains("name=\"scope\"");
-        assertThat(navbar).contains("th:value=\"${navbarSearchScope != null and !navbarSearchScope.isBlank() ? navbarSearchScope : (activeNav == 'wiki' ? 'wiki' : (activeNav == 'community' ? 'community' : 'all'))}\"");
+        assertThat(navbar).contains("th:value=\"${navbarSearchScope != null and !navbarSearchScope.isBlank() ? navbarSearchScope : (activeNav == 'wiki' ? 'wiki' : (activeNav == 'screen' ? 'screen' : (activeNav == 'community' ? 'community' : 'all')))}\"");
         assertThat(navbar).contains("th:value=\"${navbarSearchQuery != null ? navbarSearchQuery : ''}\"");
     }
 

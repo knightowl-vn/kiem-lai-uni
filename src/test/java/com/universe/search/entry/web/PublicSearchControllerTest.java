@@ -2,6 +2,8 @@ package com.universe.search.entry.web;
 
 import com.universe.novel.contracts.dto.locator.NovelChapterLocatorItemDTO;
 import com.universe.novel.contracts.dto.locator.NovelChapterLocatorResultDTO;
+import com.universe.screen.contracts.dto.search.ScreenTitleSearchItemDTO;
+import com.universe.screen.contracts.dto.search.ScreenTitleSearchResultDTO;
 import com.universe.search.contracts.dto.CommunityProfileSearchItemDTO;
 import com.universe.search.contracts.dto.CommunityProfileSearchResultDTO;
 import com.universe.search.contracts.dto.SearchAggregationResultDTO;
@@ -224,6 +226,46 @@ class PublicSearchControllerTest {
         assertThat(model.get("appreciationSummaries")).isEqualTo(Map.of());
 
         verify(searchAggregationContract).aggregate("cohuynh", SearchScope.COMMUNITY, 20);
+        verifyNoInteractions(wikiAppreciationContract);
+    }
+
+    @Test
+    @DisplayName("GET /search khi scope='screen' -> SearchScope.SCREEN và KHÔNG gọi appreciation contract")
+    void searchWithScopeScreen() {
+        ScreenTitleSearchItemDTO screenItem = new ScreenTitleSearchItemDTO(
+                UUID.randomUUID(),
+                "Kiếm Lai Phần 1",
+                "剑来",
+                "kiem-lai-phan-1",
+                "/screen/kiem-lai-phan-1",
+                "SERIES",
+                "ANIMATION_3D",
+                2026,
+                null,
+                null
+        );
+        SearchAggregationResultDTO mockResult = new SearchAggregationResultDTO(
+                "kiem lai",
+                SearchScope.SCREEN,
+                new WikiNavigationalSearchResultDTO("", List.of()),
+                new NovelChapterLocatorResultDTO("", null, List.of()),
+                new CommunityProfileSearchResultDTO("", List.of()),
+                new ScreenTitleSearchResultDTO("kiem lai", List.of(screenItem))
+        );
+
+        when(searchAggregationContract.aggregate(eq("kiem lai"), eq(SearchScope.SCREEN), eq(20)))
+                .thenReturn(mockResult);
+
+        ExtendedModelMap model = new ExtendedModelMap();
+        String view = controller.search("kiem lai", "screen", model);
+
+        assertThat(view).isEqualTo("search/index");
+        assertThat(model.get("scope")).isEqualTo("screen");
+        assertThat(model.get("navbarSearchScope")).isEqualTo("screen");
+        assertThat(model.get("navbarSearchQuery")).isEqualTo("kiem lai");
+        assertThat(model.get("appreciationSummaries")).isEqualTo(Map.of());
+
+        verify(searchAggregationContract).aggregate("kiem lai", SearchScope.SCREEN, 20);
         verifyNoInteractions(wikiAppreciationContract);
     }
 

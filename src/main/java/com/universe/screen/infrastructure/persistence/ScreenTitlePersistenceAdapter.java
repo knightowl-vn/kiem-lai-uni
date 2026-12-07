@@ -191,6 +191,18 @@ public class ScreenTitlePersistenceAdapter implements ScreenTitleRepositoryPort 
     }
 
     @Override
+    public List<ScreenTitle> findPublishedSearchCandidates(String foldedQuery, String escapedFoldedQuery, int limit) {
+        if (foldedQuery == null || foldedQuery.isBlank() || escapedFoldedQuery == null || escapedFoldedQuery.isBlank()) {
+            return Collections.emptyList();
+        }
+        int bounded = Math.max(1, Math.min(limit, 50));
+        return repository.findPublishedSearchCandidates(foldedQuery, escapedFoldedQuery, PageRequest.of(0, bounded))
+                .stream()
+                .map(ScreenTitlePersistenceMapper::toDomain)
+                .toList();
+    }
+
+    @Override
     public boolean existsById(UUID id) {
         if (id == null) {
             return false;

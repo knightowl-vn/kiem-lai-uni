@@ -35,6 +35,14 @@ class SearchScopeTest {
     }
 
     @Test
+    @DisplayName("fromNullable converts valid 'screen' and 'SCREEN' to SearchScope.SCREEN")
+    void fromNullable_whenScreen_returnsScreen() {
+        assertThat(SearchScope.fromNullable("screen")).isEqualTo(SearchScope.SCREEN);
+        assertThat(SearchScope.fromNullable("SCREEN")).isEqualTo(SearchScope.SCREEN);
+        assertThat(SearchScope.fromNullable("  Screen  ")).isEqualTo(SearchScope.SCREEN);
+    }
+
+    @Test
     @DisplayName("fromNullable converts valid 'community' and 'COMMUNITY' to SearchScope.COMMUNITY")
     void fromNullable_whenCommunity_returnsCommunity() {
         assertThat(SearchScope.fromNullable("community")).isEqualTo(SearchScope.COMMUNITY);
@@ -66,6 +74,7 @@ class SearchScopeTest {
             assertThat(SearchScope.fromNullable("wiki")).isEqualTo(SearchScope.WIKI);
             assertThat(SearchScope.fromNullable("all")).isEqualTo(SearchScope.ALL);
             assertThat(SearchScope.fromNullable("novel")).isEqualTo(SearchScope.NOVEL);
+            assertThat(SearchScope.fromNullable("screen")).isEqualTo(SearchScope.SCREEN);
             assertThat(SearchScope.fromNullable("community")).isEqualTo(SearchScope.COMMUNITY);
         } finally {
             java.util.Locale.setDefault(originalLocale);

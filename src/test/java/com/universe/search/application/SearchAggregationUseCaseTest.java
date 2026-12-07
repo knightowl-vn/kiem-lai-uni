@@ -5,6 +5,9 @@ import com.universe.identity.contracts.interfaces.UserIdentityContract;
 import com.universe.novel.contracts.dto.locator.NovelChapterLocatorItemDTO;
 import com.universe.novel.contracts.dto.locator.NovelChapterLocatorResultDTO;
 import com.universe.novel.contracts.interfaces.NovelChapterLocatorContract;
+import com.universe.screen.contracts.dto.search.ScreenTitleSearchItemDTO;
+import com.universe.screen.contracts.dto.search.ScreenTitleSearchResultDTO;
+import com.universe.screen.contracts.interfaces.ScreenPublicSearchContract;
 import com.universe.search.contracts.dto.CommunityProfileSearchItemDTO;
 import com.universe.search.contracts.dto.CommunityProfileSearchResultDTO;
 import com.universe.search.contracts.dto.SearchAggregationResultDTO;
@@ -172,6 +175,36 @@ class SearchAggregationUseCaseTest {
             assertThat(result.wiki().query()).isEqualTo("");
             assertThat(result.novel().items()).isEmpty();
             assertThat(result.novel().query()).isEqualTo("");
+        }
+
+        @Test
+        @DisplayName("4b. SCREEN invokes only ScreenPublicSearchContract and returns explicit empty Wiki, Novel, and Community groups")
+        void aggregate_whenScopeIsScreen_invokesOnlyScreenContract() {
+            ScreenPublicSearchContract screenContract = org.mockito.Mockito.mock(ScreenPublicSearchContract.class);
+            SearchAggregationUseCase useCaseWithScreen = new SearchAggregationUseCase(
+                    wikiNavigationalSearchContract,
+                    novelChapterLocatorContract,
+                    userIdentityContract,
+                    screenContract
+            );
+            ScreenTitleSearchItemDTO screenItem = new ScreenTitleSearchItemDTO(
+                    UUID.randomUUID(), "Kiếm Lai Phần 1", "剑来", "kiem-lai-phan-1",
+                    "/screen/kiem-lai-phan-1", "SERIES", "ANIMATION_3D", 2026, null, null
+            );
+            when(screenContract.searchPublishedTitles("kiem lai", 15))
+                    .thenReturn(new ScreenTitleSearchResultDTO("kiem lai", List.of(screenItem)));
+
+            SearchAggregationResultDTO result = useCaseWithScreen.aggregate("kiem lai", SearchScope.SCREEN, 15);
+
+            verify(screenContract, times(1)).searchPublishedTitles("kiem lai", 15);
+            verifyNoInteractions(wikiNavigationalSearchContract);
+            verifyNoInteractions(novelChapterLocatorContract);
+            verifyNoInteractions(userIdentityContract);
+            assertThat(result.scope()).isEqualTo(SearchScope.SCREEN);
+            assertThat(result.screen().items()).containsExactly(screenItem);
+            assertThat(result.wiki().items()).isEmpty();
+            assertThat(result.novel().items()).isEmpty();
+            assertThat(result.community().items()).isEmpty();
         }
 
         @Test

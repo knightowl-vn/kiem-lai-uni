@@ -47,6 +47,10 @@ public interface ScreenTitleRepositoryPort {
 
     ScreenTitlePage findPublishedTitles(int page, int size);
 
+    default List<ScreenTitle> findPublishedSearchCandidates(String foldedQuery, String escapedFoldedQuery, int limit) {
+        return List.of();
+    }
+
     boolean existsById(UUID id);
 
     boolean existsBySlug(String slug);
