@@ -33,6 +33,22 @@ public interface DownloadedSourceScope extends AutoCloseable {
 
     boolean isClosed();
 
+    /**
+     * Returns {@code true} when this scope reads directly from an externally hosted local-first
+     * file (zero-copy) that requires post-encode identity and SHA-256 stability re-verification
+     * before remote artifact upload and fenced READY publication (LF-02).
+     */
+    default boolean requiresPostEncodeStabilityCheck() {
+        return false;
+    }
+
+    /**
+     * Re-verifies source confinement, file identity, exact size, and SHA-256 content integrity
+     * strictly outside any database transaction. No-op for worker-owned isolated temp files.
+     */
+    default void verifySourceUnchanged() {
+    }
+
     @Override
     void close() throws IOException;
 }

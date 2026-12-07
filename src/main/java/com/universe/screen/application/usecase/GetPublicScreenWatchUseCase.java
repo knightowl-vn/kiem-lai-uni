@@ -54,6 +54,7 @@ public class GetPublicScreenWatchUseCase {
     private final ScreenStageImageDeliveryPort stageImageDeliveryPort;
     private final ScreenEntrySubtitleRepositoryPort subtitleRepositoryPort;
     private final ScreenTrackMediaContractPort trackMediaContractPort;
+    private final GetScreenHybridPlaybackUseCase hybridPlaybackUseCase;
 
     public GetPublicScreenWatchUseCase(
             ScreenTitleRepositoryPort titleRepositoryPort,
@@ -66,7 +67,8 @@ public class GetPublicScreenWatchUseCase {
                 videoDeliveryPort,
                 (assetId, targetWidth) -> Optional.empty(),
                 (ScreenEntrySubtitleRepositoryPort) null,
-                (ScreenTrackMediaContractPort) null
+                (ScreenTrackMediaContractPort) null,
+                (GetScreenHybridPlaybackUseCase) null
         );
     }
 
@@ -82,7 +84,8 @@ public class GetPublicScreenWatchUseCase {
                 videoDeliveryPort,
                 stageImageDeliveryPort,
                 (ScreenEntrySubtitleRepositoryPort) null,
-                (ScreenTrackMediaContractPort) null
+                (ScreenTrackMediaContractPort) null,
+                (GetScreenHybridPlaybackUseCase) null
         );
     }
 
@@ -93,7 +96,8 @@ public class GetPublicScreenWatchUseCase {
             ScreenVideoDeliveryPort videoDeliveryPort,
             ScreenStageImageDeliveryPort stageImageDeliveryPort,
             ObjectProvider<ScreenEntrySubtitleRepositoryPort> subtitleRepositoryProvider,
-            ObjectProvider<ScreenTrackMediaContractPort> trackMediaContractProvider
+            ObjectProvider<ScreenTrackMediaContractPort> trackMediaContractProvider,
+            ObjectProvider<GetScreenHybridPlaybackUseCase> hybridPlaybackUseCaseProvider
     ) {
         this(
                 titleRepositoryPort,
@@ -101,7 +105,8 @@ public class GetPublicScreenWatchUseCase {
                 videoDeliveryPort,
                 stageImageDeliveryPort,
                 subtitleRepositoryProvider != null ? subtitleRepositoryProvider.getIfAvailable() : null,
-                trackMediaContractProvider != null ? trackMediaContractProvider.getIfAvailable() : null
+                trackMediaContractProvider != null ? trackMediaContractProvider.getIfAvailable() : null,
+                hybridPlaybackUseCaseProvider != null ? hybridPlaybackUseCaseProvider.getIfAvailable() : null
         );
     }
 
@@ -113,12 +118,33 @@ public class GetPublicScreenWatchUseCase {
             ScreenEntrySubtitleRepositoryPort subtitleRepositoryPort,
             ScreenTrackMediaContractPort trackMediaContractPort
     ) {
+        this(
+                titleRepositoryPort,
+                entryRepositoryPort,
+                videoDeliveryPort,
+                stageImageDeliveryPort,
+                subtitleRepositoryPort,
+                trackMediaContractPort,
+                null
+        );
+    }
+
+    public GetPublicScreenWatchUseCase(
+            ScreenTitleRepositoryPort titleRepositoryPort,
+            ScreenEntryRepositoryPort entryRepositoryPort,
+            ScreenVideoDeliveryPort videoDeliveryPort,
+            ScreenStageImageDeliveryPort stageImageDeliveryPort,
+            ScreenEntrySubtitleRepositoryPort subtitleRepositoryPort,
+            ScreenTrackMediaContractPort trackMediaContractPort,
+            GetScreenHybridPlaybackUseCase hybridPlaybackUseCase
+    ) {
         this.titleRepositoryPort = Objects.requireNonNull(titleRepositoryPort, "ScreenTitleRepositoryPort cannot be null.");
         this.entryRepositoryPort = Objects.requireNonNull(entryRepositoryPort, "ScreenEntryRepositoryPort cannot be null.");
         this.videoDeliveryPort = Objects.requireNonNull(videoDeliveryPort, "ScreenVideoDeliveryPort cannot be null.");
         this.stageImageDeliveryPort = Objects.requireNonNull(stageImageDeliveryPort, "ScreenStageImageDeliveryPort cannot be null.");
         this.subtitleRepositoryPort = subtitleRepositoryPort;
         this.trackMediaContractPort = trackMediaContractPort;
+        this.hybridPlaybackUseCase = hybridPlaybackUseCase;
     }
 
     public PublicScreenWatchDTO execute(String titleSlug, String entrySlug) {
@@ -138,7 +164,7 @@ public class GetPublicScreenWatchUseCase {
         ScreenEntry entry = entryRepositoryPort.findPublishedByTitleIdAndSlug(title.getId(), normalizedEntrySlug)
                 .orElseThrow(() -> new PublishedScreenEntryNotFoundException(entrySlug));
 
-        // 1. Playable video reference resolution
+        // 1. Playable video reference resolution (MP4-backed OR verified HLS-only)
         boolean isPlayable = false;
         String videoDeliveryUrl = null;
         String videoMimeType = null;
@@ -150,6 +176,10 @@ public class GetPublicScreenWatchUseCase {
                 isPlayable = true;
                 videoDeliveryUrl = deliveryInfo.deliveryUrl();
                 videoMimeType = deliveryInfo.mimeType();
+            } else if (hybridPlaybackUseCase != null
+                    && hybridPlaybackUseCase.getPlaybackConfig(entry.getId(), null).isPresent()) {
+                // HLS-only playback (e.g., Local-First source): playable via Hybrid HLS with ZERO cloud MP4 URL.
+                isPlayable = true;
             }
         }
 

@@ -2,6 +2,8 @@ package com.universe.screen.entry.admin;
 
 import com.universe.media.contracts.dto.MediaAssetDetailDTO;
 import com.universe.media.contracts.interfaces.MediaContract;
+import com.universe.media.contracts.interfaces.MediaHlsLocalFirstContract;
+import com.universe.media.contracts.interfaces.MediaHlsLocalFirstContract.LocalFirstAssetInfoDTO;
 import com.universe.screen.application.dto.ScreenEntryDTO;
 import com.universe.screen.application.dto.ScreenTitleDTO;
 import com.universe.screen.application.exceptions.ScreenEntryNotFoundException;
@@ -44,13 +46,23 @@ public class AdminScreenEntryPageController {
     private final GetScreenEntryListUseCase getScreenEntryListUseCase;
     private final GetScreenEntryDetailUseCase getScreenEntryDetailUseCase;
     private final MediaContract mediaContract;
+    private final MediaHlsLocalFirstContract mediaHlsLocalFirstContract;
 
     public AdminScreenEntryPageController(
             GetScreenTitleDetailUseCase getScreenTitleDetailUseCase,
             GetScreenEntryListUseCase getScreenEntryListUseCase,
             GetScreenEntryDetailUseCase getScreenEntryDetailUseCase
     ) {
-        this(getScreenTitleDetailUseCase, getScreenEntryListUseCase, getScreenEntryDetailUseCase, null);
+        this(getScreenTitleDetailUseCase, getScreenEntryListUseCase, getScreenEntryDetailUseCase, null, null);
+    }
+
+    public AdminScreenEntryPageController(
+            GetScreenTitleDetailUseCase getScreenTitleDetailUseCase,
+            GetScreenEntryListUseCase getScreenEntryListUseCase,
+            GetScreenEntryDetailUseCase getScreenEntryDetailUseCase,
+            MediaContract mediaContract
+    ) {
+        this(getScreenTitleDetailUseCase, getScreenEntryListUseCase, getScreenEntryDetailUseCase, mediaContract, null);
     }
 
     @Autowired
@@ -58,12 +70,14 @@ public class AdminScreenEntryPageController {
             GetScreenTitleDetailUseCase getScreenTitleDetailUseCase,
             GetScreenEntryListUseCase getScreenEntryListUseCase,
             GetScreenEntryDetailUseCase getScreenEntryDetailUseCase,
-            @Autowired(required = false) MediaContract mediaContract
+            @Autowired(required = false) MediaContract mediaContract,
+            @Autowired(required = false) MediaHlsLocalFirstContract mediaHlsLocalFirstContract
     ) {
         this.getScreenTitleDetailUseCase = Objects.requireNonNull(getScreenTitleDetailUseCase, "GetScreenTitleDetailUseCase cannot be null.");
         this.getScreenEntryListUseCase = Objects.requireNonNull(getScreenEntryListUseCase, "GetScreenEntryListUseCase cannot be null.");
         this.getScreenEntryDetailUseCase = Objects.requireNonNull(getScreenEntryDetailUseCase, "GetScreenEntryDetailUseCase cannot be null.");
         this.mediaContract = mediaContract;
+        this.mediaHlsLocalFirstContract = mediaHlsLocalFirstContract;
     }
 
     @GetMapping({"", "/"})
@@ -147,6 +161,11 @@ public class AdminScreenEntryPageController {
 
             String videoVisibility = null;
             String videoAssetStatus = null;
+            boolean localFirstEnabled = mediaHlsLocalFirstContract != null && mediaHlsLocalFirstContract.isLocalFirstEnabled();
+            boolean videoIsLocalFirst = false;
+            String videoLocalRelativePath = null;
+            String videoLocalFilename = null;
+            Long videoLocalSizeBytes = null;
             if (entry.videoMediaAssetId() != null) {
                 if (mediaContract != null) {
                     try {
@@ -166,12 +185,33 @@ public class AdminScreenEntryPageController {
                 } else {
                     videoVisibility = "UNKNOWN";
                 }
+                if (mediaHlsLocalFirstContract != null) {
+                    try {
+                        Optional<LocalFirstAssetInfoDTO> localOpt =
+                                mediaHlsLocalFirstContract.inspectLocalFirstAsset(entry.videoMediaAssetId());
+                        if (localOpt.isPresent()) {
+                            LocalFirstAssetInfoDTO localInfo = localOpt.get();
+                            videoIsLocalFirst = true;
+                            videoLocalRelativePath = localInfo.relativePath();
+                            videoLocalFilename = localInfo.originalFilename();
+                            videoLocalSizeBytes = localInfo.sizeBytes();
+                        }
+                    } catch (Exception e) {
+                        log.warn("Failed to inspect local-first metadata for asset {}: {}",
+                                entry.videoMediaAssetId(), e.getMessage());
+                    }
+                }
             }
 
             model.addAttribute("title", title);
             model.addAttribute("entry", entry);
             model.addAttribute("videoVisibility", videoVisibility);
             model.addAttribute("videoAssetStatus", videoAssetStatus);
+            model.addAttribute("localFirstEnabled", localFirstEnabled);
+            model.addAttribute("videoIsLocalFirst", videoIsLocalFirst);
+            model.addAttribute("videoLocalRelativePath", videoLocalRelativePath);
+            model.addAttribute("videoLocalFilename", videoLocalFilename);
+            model.addAttribute("videoLocalSizeBytes", videoLocalSizeBytes);
             model.addAttribute("pageTitle", "Chi tiết Screen Entry - " + entry.title());
             model.addAttribute("activeMenu", ACTIVE_MENU);
             model.addAttribute("activeSubMenu", ACTIVE_SUB_MENU);

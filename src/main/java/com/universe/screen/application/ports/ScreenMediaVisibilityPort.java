@@ -73,6 +73,15 @@ public interface ScreenMediaVisibilityPort {
     void makeVideoPrivate(UUID videoMediaAssetId, UUID targetEntryId);
 
     /**
+     * Returns {@code true} when the given video media asset is a Local-First (HLS-only) source
+     * residing solely on the owner's workstation ({@code storage_provider_id = local-source})
+     * that must NEVER be exposed publicly via cloud MP4 URLs.
+     */
+    default boolean isLocalFirstHlsOnlyVideo(UUID videoMediaAssetId) {
+        return false;
+    }
+
+    /**
      * Reconciles the access visibility level of an active video media asset to PRIVATE.
      *
      * @param videoMediaAssetId UUID of the video media asset

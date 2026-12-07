@@ -216,6 +216,56 @@
         return Boolean(parsed && parsed.trackId && state && state.exhaustedTracks[parsed.trackId]);
     }
 
+    function formatQualityLabel(lvl, idx) {
+        if (!lvl) {
+            return 'Mức ' + ((idx || 0) + 1);
+        }
+        var width = typeof lvl.width === 'number' && isFinite(lvl.width) ? lvl.width : 0;
+        var height = typeof lvl.height === 'number' && isFinite(lvl.height) ? lvl.height : 0;
+        var longEdge = Math.max(width, height);
+        if (longEdge >= 3840 || height >= 2160) {
+            return '4K (2160p)';
+        }
+        if (longEdge >= 1920 || height >= 1080) {
+            return '1080p';
+        }
+        if (longEdge >= 1280 || height >= 720) {
+            return '720p';
+        }
+        if (height > 0) {
+            return height + 'p';
+        }
+        return 'Mức ' + ((idx || 0) + 1);
+    }
+
+    function hasMp4Fallback(wrap) {
+        if (!wrap || typeof wrap.getAttribute !== 'function') {
+            return false;
+        }
+        var src = wrap.getAttribute('data-video-src');
+        return typeof src === 'string' && src.trim().length > 0;
+    }
+
+    function showHlsUnavailableState(doc, wrap, hybridPanel, message) {
+        if (hybridPanel) {
+            hybridPanel.hidden = true;
+        }
+        if (wrap && typeof wrap.setAttribute === 'function') {
+            wrap.setAttribute('data-playback-mode', 'HLS_UNAVAILABLE');
+        }
+        if (doc && typeof doc.getElementById === 'function') {
+            var errorCard = doc.getElementById('screenPlayerError');
+            var errorMsg = doc.getElementById('screenPlayerErrorMessage');
+            if (errorMsg) {
+                errorMsg.textContent = message || 'Không thể tải luồng phát HLS cho video này. Vui lòng thử lại sau.';
+            }
+            if (errorCard) {
+                errorCard.hidden = false;
+            }
+        }
+        return 'HLS_UNAVAILABLE';
+    }
+
     function renderQualityOptions(doc, container, hls) {
         if (!doc || !container || !hls || !Array.isArray(hls.levels) || hls.levels.length === 0) {
             return;
@@ -235,7 +285,7 @@
             var btn = doc.createElement('button');
             btn.type = 'button';
             btn.className = 'screen-player-speed-option' + (hls.currentLevel === idx ? ' is-active' : '');
-            btn.textContent = lvl.height ? (lvl.height + 'p') : ('Mức ' + (idx + 1));
+            btn.textContent = formatQualityLabel(lvl, idx);
             btn.addEventListener('click', function () {
                 hls.currentLevel = idx;
                 renderQualityOptions(doc, container, hls);
@@ -407,7 +457,7 @@
         });
     }
 
-    function restoreProgressiveMp4Fallback(hls, video, wrap, hybridPanel, modeLabel) {
+    function restoreProgressiveMp4Fallback(doc, hls, video, wrap, hybridPanel, modeLabel) {
         var resumeTime = (video && typeof video.currentTime === 'number' && isFinite(video.currentTime))
             ? video.currentTime
             : 0;
@@ -416,6 +466,14 @@
         }
         if (hybridPanel) {
             hybridPanel.hidden = true;
+        }
+        if (!hasMp4Fallback(wrap)) {
+            return showHlsUnavailableState(
+                doc,
+                wrap,
+                hybridPanel,
+                'Không thể phát luồng video HLS. Video này phát trực tuyến hoàn toàn bằng HLS và không có bản MP4 dự phòng.'
+            );
         }
         if (wrap && typeof wrap.setAttribute === 'function') {
             wrap.setAttribute('data-playback-mode', modeLabel || 'MP4_FALLBACK');
@@ -427,9 +485,10 @@
                 try { video.currentTime = resumeTime; } catch (_) {}
             }
         }
+        return modeLabel || 'MP4_FALLBACK';
     }
 
-    function switchToSafePublicAudioOrMp4(hls, video, cfg, state, wrap, hybridPanel) {
+    function switchToSafePublicAudioOrMp4(doc, hls, video, cfg, state, wrap, hybridPanel) {
         var tracks = (hls && Array.isArray(hls.audioTracks)) ? hls.audioTracks : [];
         for (var i = 0; i < tracks.length; i++) {
             var url = tracks[i] && tracks[i].url ? tracks[i].url : '';
@@ -438,8 +497,8 @@
                 return 'SWITCHED_PUBLIC_AUDIO';
             }
         }
-        restoreProgressiveMp4Fallback(hls, video, wrap, hybridPanel, 'MP4_FALLBACK');
-        return 'FELL_BACK_TO_MP4';
+        var outcome = restoreProgressiveMp4Fallback(doc, hls, video, wrap, hybridPanel, 'MP4_FALLBACK');
+        return outcome === 'HLS_UNAVAILABLE' ? 'HLS_UNAVAILABLE' : 'FELL_BACK_TO_MP4';
     }
 
     async function init(rootDoc, deps) {
@@ -456,10 +515,22 @@
         var subtitleContainer = doc.getElementById('screenPlayerSubtitleOptions');
         renderSubtitleOptions(doc, subtitleSection, subtitleContainer, video);
 
-        var entryId = wrap.getAttribute('data-entry-id');
-        if (!entryId) {
+        var hybridPanel = doc.getElementById('screenPlayerHybridSettings');
+        var audioContainer = doc.getElementById('screenPlayerAudioOptions');
+        var qualityContainer = doc.getElementById('screenPlayerQualityOptions');
+
+        function handleUnavailableOrFallback(reasonMessage) {
+            if (!hasMp4Fallback(wrap)) {
+                showHlsUnavailableState(doc, wrap, hybridPanel, reasonMessage);
+                return { mode: 'HLS_UNAVAILABLE' };
+            }
             wrap.setAttribute('data-playback-mode', 'MP4_FALLBACK');
             return { mode: 'MP4_FALLBACK' };
+        }
+
+        var entryId = wrap.getAttribute('data-entry-id');
+        if (!entryId) {
+            return handleUnavailableOrFallback('Thiếu mã tập phim để khởi tạo trình phát HLS.');
         }
 
         var fetchFn = (deps && deps.fetch) ? deps.fetch : (typeof fetch === 'function' ? fetch : null);
@@ -467,8 +538,7 @@
             ? deps.nowSeconds
             : function () { return Math.floor(Date.now() / 1000); };
         if (!fetchFn) {
-            wrap.setAttribute('data-playback-mode', 'MP4_FALLBACK');
-            return { mode: 'MP4_FALLBACK' };
+            return handleUnavailableOrFallback('Trình duyệt không hỗ trợ tải cấu hình phát HLS.');
         }
 
         var configResp;
@@ -477,25 +547,19 @@
                 credentials: 'same-origin'
             });
         } catch (_) {
-            wrap.setAttribute('data-playback-mode', 'MP4_FALLBACK');
-            return { mode: 'MP4_FALLBACK' };
+            return handleUnavailableOrFallback('Không thể kết nối máy chủ để tải luồng phát HLS.');
         }
 
         if (!configResp || !configResp.ok) {
-            wrap.setAttribute('data-playback-mode', 'MP4_FALLBACK');
-            return { mode: 'MP4_FALLBACK' };
+            return handleUnavailableOrFallback('Luồng phát HLS hiện chưa sẵn sàng cho tập phim này.');
         }
 
         var cfg = await configResp.json();
         if (!cfg || !cfg.enabled || !cfg.manifestUrl) {
-            wrap.setAttribute('data-playback-mode', 'MP4_FALLBACK');
-            return { mode: 'MP4_FALLBACK' };
+            return handleUnavailableOrFallback('Luồng phát HLS chưa được kích hoạt cho tập phim này.');
         }
 
         var HlsCtor = await loadPinnedHlsLibraryIfNeeded(doc, deps);
-        var hybridPanel = doc.getElementById('screenPlayerHybridSettings');
-        var audioContainer = doc.getElementById('screenPlayerAudioOptions');
-        var qualityContainer = doc.getElementById('screenPlayerQualityOptions');
 
         if (HlsCtor && typeof HlsCtor.isSupported === 'function' && HlsCtor.isSupported()) {
             attachWebVttSubtitles(doc, video, cfg.subtitles);
@@ -528,7 +592,7 @@
                     return inflightRefresh[trackId];
                 },
                 onTrackDenied: function () {
-                    var action = switchToSafePublicAudioOrMp4(hlsRef, video, cfg, state, wrap, hybridPanel);
+                    var action = switchToSafePublicAudioOrMp4(doc, hlsRef, video, cfg, state, wrap, hybridPanel);
                     renderAudioOptions(doc, audioContainer, hlsRef, state);
                     return action;
                 }
@@ -572,7 +636,7 @@
                 hls.on(HlsCtor.Events ? HlsCtor.Events.ERROR : 'hlsError', function (_ev, data) {
                     if (data && data.fatal && !fellBackOnFatalError) {
                         fellBackOnFatalError = true;
-                        restoreProgressiveMp4Fallback(hls, video, wrap, hybridPanel, 'MP4_FALLBACK_AFTER_HLS_ERROR');
+                        restoreProgressiveMp4Fallback(doc, hls, video, wrap, hybridPanel, 'MP4_FALLBACK_AFTER_HLS_ERROR');
                     }
                 });
             }
@@ -592,8 +656,7 @@
             // Safari native HLS fallback: cannot refresh private Worker signed URLs via custom MSE loader.
             // Only activate when session has no private token renewal requirement; otherwise preserve MP4 fallback.
             if (cfg.tokenRenewalUrl) {
-                wrap.setAttribute('data-playback-mode', 'MP4_FALLBACK');
-                return { mode: 'MP4_FALLBACK' };
+                return handleUnavailableOrFallback('Trình duyệt hiện tại không hỗ trợ làm mới phiên âm thanh bảo vệ qua HLS gốc.');
             }
             attachWebVttSubtitles(doc, video, cfg.subtitles);
             renderSubtitleOptions(doc, subtitleSection, subtitleContainer, video);
@@ -602,14 +665,16 @@
             return { mode: 'NATIVE_HLS_SAFARI' };
         }
 
-        wrap.setAttribute('data-playback-mode', 'MP4_FALLBACK');
-        return { mode: 'MP4_FALLBACK' };
+        return handleUnavailableOrFallback('Trình duyệt của bạn không hỗ trợ phát trực tuyến HLS.');
     }
 
     return {
         PINNED_HLS_JS_URL: PINNED_HLS_JS_URL,
         MAX_AUTH_RETRIES_PER_TRACK: MAX_AUTH_RETRIES_PER_TRACK,
         init: init,
+        formatQualityLabel: formatQualityLabel,
+        hasMp4Fallback: hasMp4Fallback,
+        renderQualityOptions: renderQualityOptions,
         renewPrivateAudioToken: renewPrivateAudioToken,
         attachWebVttSubtitles: attachWebVttSubtitles,
         renderSubtitleOptions: renderSubtitleOptions,

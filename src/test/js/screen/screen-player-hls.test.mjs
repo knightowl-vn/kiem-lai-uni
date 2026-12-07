@@ -358,3 +358,83 @@ test('renderSubtitleOptions toggles textTracks between Off and language tracks w
     assert.equal(elements.screenWatchVideo.textTracks[0].mode, 'disabled');
     assert.equal(elements.screenWatchVideo.textTracks[1].mode, 'disabled');
 });
+
+test('formatQualityLabel and renderQualityOptions display 4K/1080p/720p + Auto cleanly for cinematic 3840x1608 and standard tiers', () => {
+    const { doc } = makeDoc();
+    const container = makeNode('div', 'screenPlayerQualityOptions');
+    const hls = {
+        currentLevel: -1,
+        levels: [
+            { width: 1280, height: 536 },
+            { width: 1920, height: 804 },
+            { width: 3840, height: 1608 }
+        ]
+    };
+
+    ScreenPlayerHls.renderQualityOptions(doc, container, hls);
+    assert.deepEqual(
+        container.children.map((b) => b.textContent),
+        ['Tự động', '720p', '1080p', '4K (2160p)']
+    );
+    assert.match(container.children[0].className, /is-active/);
+
+    // Select 4K manually
+    container.children[3].click();
+    assert.equal(hls.currentLevel, 2);
+
+    // 720p-only source shows only Tự động + 720p (no 4K/1080p/480p/360p)
+    const hls720 = { currentLevel: -1, levels: [{ width: 1280, height: 720 }] };
+    ScreenPlayerHls.renderQualityOptions(doc, container, hls720);
+    assert.deepEqual(container.children.map((b) => b.textContent), ['Tự động', '720p']);
+});
+
+test('HLS-only entry (blank data-video-src) displays clear unavailable error instead of bogus MP4 fallback on 404 or fatal HLS error', async () => {
+    // 1. Config 404 on HLS-only entry
+    const { doc, elements } = makeDoc();
+    elements.screenPlayerWrap.setAttribute('data-video-src', '');
+    elements.screenPlayerWrap.setAttribute('data-hls-only', 'true');
+    const errorCard = makeNode('div', 'screenPlayerError');
+    errorCard.hidden = true;
+    const errorMsg = makeNode('p', 'screenPlayerErrorMessage');
+    elements.screenPlayerError = errorCard;
+    elements.screenPlayerErrorMessage = errorMsg;
+
+    const res404 = await ScreenPlayerHls.init(doc, {
+        fetch: async () => ({ ok: false, status: 404, json: async () => ({}) })
+    });
+    assert.equal(res404.mode, 'HLS_UNAVAILABLE');
+    assert.equal(elements.screenPlayerWrap.getAttribute('data-playback-mode'), 'HLS_UNAVAILABLE');
+    assert.equal(errorCard.hidden, false);
+    assert.match(errorMsg.textContent, /HLS/);
+    assert.equal(elements.screenWatchVideo.src || '', '');
+
+    // 2. Fatal HLS error on HLS-only entry does NOT set nonexistent MP4 src
+    const { doc: doc2, elements: el2 } = makeDoc();
+    el2.screenPlayerWrap.setAttribute('data-video-src', '');
+    const errCard2 = makeNode('div', 'screenPlayerError');
+    errCard2.hidden = true;
+    const errMsg2 = makeNode('p', 'screenPlayerErrorMessage');
+    el2.screenPlayerError = errCard2;
+    el2.screenPlayerErrorMessage = errMsg2;
+    const { FakeHls } = buildMockHlsEnv((_ctx, _cfg, cb) => cb.onSuccess({ data: new Uint8Array([1]) }, { total: 1 }, _ctx, null));
+
+    const resFatal = await ScreenPlayerHls.init(doc2, {
+        fetch: async () => ({
+            ok: true,
+            status: 200,
+            json: async () => ({
+                enabled: true,
+                manifestUrl: `/api/screen/entries/${ENTRY_ID}/playback-manifest.m3u8`,
+                tokenRenewalUrl: null,
+                subtitles: []
+            })
+        }),
+        Hls: FakeHls
+    });
+    assert.equal(resFatal.mode, 'HLS_JS');
+    resFatal.hls.emit('hlsError', 'hlsError', { fatal: true, type: 'mediaError' });
+    assert.equal(resFatal.hls.destroyed, true);
+    assert.equal(el2.screenPlayerWrap.getAttribute('data-playback-mode'), 'HLS_UNAVAILABLE');
+    assert.equal(errCard2.hidden, false);
+    assert.equal(el2.screenWatchVideo.src || '', '');
+});

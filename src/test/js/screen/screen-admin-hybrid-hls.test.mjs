@@ -549,3 +549,53 @@ test('resolveAudioReadinessBadge classifies archived, ready, incompatible, and u
         'Cần đóng gói lại'
     );
 });
+
+test('local-first helpers format 503 LOCAL_FIRST_DISABLED, file sizes, and 3-rendition probe summary cleanly', () => {
+    const lfDisabled = adminHls.formatPackagingActionError(503, { code: 'LOCAL_FIRST_DISABLED' });
+    assert.equal(lfDisabled.disabled, true);
+    assert.match(lfDisabled.message, /Local-First chưa được bật/);
+
+    assert.equal(adminHls.formatFileSizeBytes(512), '512 B');
+    assert.equal(adminHls.formatFileSizeBytes(1024 * 1024 * 2), '2.0 MiB');
+    assert.equal(adminHls.formatFileSizeBytes(1024 * 1024 * 1024 * 4), '4.00 GiB');
+
+    const lines4k = adminHls.formatProbeSummaryLines({
+        relativePath: 'movies/kiem-lai-4k.mp4',
+        sizeBytes: 4 * 1024 * 1024 * 1024,
+        displayWidth: 3840,
+        displayHeight: 1608,
+        videoCodec: 'h264',
+        durationSeconds: 1320.5,
+        hasEmbeddedAudio: true,
+        embeddedAudioCodec: 'aac',
+        embeddedAudioChannels: 2,
+        embeddedAudioSampleRateHz: 48000,
+        embeddedAudioLanguage: 'zh',
+        eligibleForThreeRenditionPolicy: true,
+        eligibleTiers: [
+            { tierName: '720p', displayLabel: '720p — 1280x536', width: 1280, height: 536 },
+            { tierName: '1080p', displayLabel: '1080p — 1920x804', width: 1920, height: 804 },
+            { tierName: '2160p', displayLabel: '4K (2160p) — 3840x1608', width: 3840, height: 1608 }
+        ]
+    });
+    assert.equal(lines4k.length, 4);
+    assert.match(lines4k[0], /movies\/kiem-lai-4k\.mp4/);
+    assert.match(lines4k[1], /3840x1608/);
+    assert.match(lines4k[2], /Âm thanh gốc nhúng sẵn: Có/);
+    assert.match(lines4k[3], /4K \(2160p\) — 3840x1608/);
+
+    const lines480 = adminHls.formatProbeSummaryLines({
+        relativePath: 'movies/small-480p.mp4',
+        sizeBytes: 25 * 1024 * 1024,
+        displayWidth: 854,
+        displayHeight: 480,
+        videoCodec: 'h264',
+        durationSeconds: 60,
+        hasEmbeddedAudio: false,
+        eligibleForThreeRenditionPolicy: false,
+        eligibleTiers: [],
+        policyRejectionReason: 'Source below 720p rejected.'
+    });
+    assert.match(lines480[3], /Không đạt chính sách 3 mức chất lượng/);
+    assert.match(lines480[3], /Source below 720p rejected/);
+});

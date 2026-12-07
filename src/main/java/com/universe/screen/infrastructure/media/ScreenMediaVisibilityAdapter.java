@@ -10,6 +10,8 @@ import com.universe.media.contracts.dto.MediaUploadSessionResponseDTO;
 import com.universe.media.contracts.dto.MediaVersionDTO;
 import com.universe.media.contracts.dto.MediaVisibilityDTO;
 import com.universe.media.contracts.interfaces.MediaContract;
+import com.universe.media.contracts.interfaces.MediaHlsLocalFirstContract;
+import com.universe.media.contracts.interfaces.MediaHlsLocalFirstContract.LocalFirstAssetInfoDTO;
 import com.universe.screen.application.dto.ScreenMediaAssetInspectionDTO;
 import com.universe.screen.application.exceptions.InvalidScreenMediaAssetTypeException;
 import com.universe.screen.application.exceptions.ScreenMediaAssetNotFoundException;
@@ -43,9 +45,10 @@ public class ScreenMediaVisibilityAdapter implements ScreenMediaVisibilityPort {
     private final ScreenEntryRepositoryPort entryRepository;
     private final ScreenTitleRepositoryPort titleRepository;
     private final ScreenFranchiseMembershipRepositoryPort franchiseMembershipRepository;
+    private final MediaHlsLocalFirstContract localFirstContract;
 
     public ScreenMediaVisibilityAdapter(MediaContract mediaContract) {
-        this(mediaContract, null, null, null);
+        this(mediaContract, null, null, null, null);
     }
 
     public ScreenMediaVisibilityAdapter(
@@ -53,7 +56,16 @@ public class ScreenMediaVisibilityAdapter implements ScreenMediaVisibilityPort {
             ScreenEntryRepositoryPort entryRepository,
             ScreenTitleRepositoryPort titleRepository
     ) {
-        this(mediaContract, entryRepository, titleRepository, null);
+        this(mediaContract, entryRepository, titleRepository, null, null);
+    }
+
+    public ScreenMediaVisibilityAdapter(
+            MediaContract mediaContract,
+            ScreenEntryRepositoryPort entryRepository,
+            ScreenTitleRepositoryPort titleRepository,
+            ScreenFranchiseMembershipRepositoryPort franchiseMembershipRepository
+    ) {
+        this(mediaContract, entryRepository, titleRepository, franchiseMembershipRepository, null);
     }
 
     @Autowired
@@ -61,12 +73,14 @@ public class ScreenMediaVisibilityAdapter implements ScreenMediaVisibilityPort {
             MediaContract mediaContract,
             @Autowired(required = false) ScreenEntryRepositoryPort entryRepository,
             @Autowired(required = false) ScreenTitleRepositoryPort titleRepository,
-            @Autowired(required = false) ScreenFranchiseMembershipRepositoryPort franchiseMembershipRepository
+            @Autowired(required = false) ScreenFranchiseMembershipRepositoryPort franchiseMembershipRepository,
+            @Autowired(required = false) MediaHlsLocalFirstContract localFirstContract
     ) {
         this.mediaContract = Objects.requireNonNull(mediaContract, "MediaContract cannot be null.");
         this.entryRepository = entryRepository;
         this.titleRepository = titleRepository;
         this.franchiseMembershipRepository = franchiseMembershipRepository;
+        this.localFirstContract = localFirstContract;
     }
 
     @Override
@@ -157,10 +171,8 @@ public class ScreenMediaVisibilityAdapter implements ScreenMediaVisibilityPort {
 
         Optional<MediaUploadSessionResponseDTO> sessionOpt = mediaContract.findCompletedSessionByAssetId(videoMediaAssetId);
         if (sessionOpt.isEmpty()) {
-            throw new ScreenVideoProvenanceException(
-                    "Không thể xác thực nguồn gốc video: Không tìm thấy phiên tải lên hoàn tất cho MediaAsset ID ["
-                            + videoMediaAssetId + "]."
-            );
+            validateLocalFirstVideoProvenance(videoMediaAssetId, expectedEntryId);
+            return;
         }
 
         MediaUploadSessionResponseDTO session = sessionOpt.get();
@@ -244,13 +256,75 @@ public class ScreenMediaVisibilityAdapter implements ScreenMediaVisibilityPort {
     }
 
     @Override
+    public boolean isLocalFirstHlsOnlyVideo(UUID videoMediaAssetId) {
+        if (videoMediaAssetId == null || localFirstContract == null) {
+            return false;
+        }
+        return localFirstContract.inspectLocalFirstAsset(videoMediaAssetId).isPresent();
+    }
+
+    @Override
     public void makeVideoPublic(UUID videoMediaAssetId, UUID targetEntryId) {
         Objects.requireNonNull(videoMediaAssetId, "Video media asset ID cannot be null.");
         validateVideoProvenance(videoMediaAssetId, targetEntryId);
+        // Local-First (HLS-only) originals reside exclusively on the owner's workstation
+        // and MUST stay PRIVATE permanently so /media/assets/{id}/content never exposes them.
+        if (isLocalFirstHlsOnlyVideo(videoMediaAssetId)) {
+            mediaContract.changeVisibility(new ChangeMediaVisibilityRequestDTO(
+                    videoMediaAssetId,
+                    MediaVisibilityDTO.PRIVATE
+            ));
+            return;
+        }
         mediaContract.changeVisibility(new ChangeMediaVisibilityRequestDTO(
                 videoMediaAssetId,
                 MediaVisibilityDTO.PUBLIC
         ));
+    }
+
+    private void validateLocalFirstVideoProvenance(UUID videoMediaAssetId, UUID expectedEntryId) {
+        Optional<LocalFirstAssetInfoDTO> localOpt = localFirstContract != null
+                ? localFirstContract.inspectLocalFirstAsset(videoMediaAssetId)
+                : Optional.empty();
+        if (localOpt.isEmpty()) {
+            throw new ScreenVideoProvenanceException(
+                    "Không thể xác thực nguồn gốc video: Không tìm thấy phiên tải lên hoàn tất cho MediaAsset ID ["
+                            + videoMediaAssetId + "]."
+            );
+        }
+        LocalFirstAssetInfoDTO localInfo = localOpt.get();
+        if (localInfo.status() != MediaAssetStatusDTO.ACTIVE || localInfo.mediaType() != MediaTypeDTO.VIDEO) {
+            throw new ScreenVideoProvenanceException(
+                    "Vi phạm nguồn gốc video Local-First: MediaAsset ID [" + videoMediaAssetId
+                            + "] không ở trạng thái VIDEO ACTIVE."
+            );
+        }
+        String clientTag = localInfo.clientTag();
+        String prefix = ScreenLocalFirstSourceAdapter.LOCAL_VIDEO_CLIENT_TAG_PREFIX;
+        if (clientTag == null || !clientTag.startsWith(prefix)) {
+            throw new ScreenVideoProvenanceException(
+                    "Vi phạm nguồn gốc video Local-First: clientTag không thuộc ngữ cảnh Screen Entry cho MediaAsset ID ["
+                            + videoMediaAssetId + "]."
+            );
+        }
+        UUID originalTargetEntryId;
+        try {
+            originalTargetEntryId = UUID.fromString(clientTag.substring(prefix.length()).trim());
+        } catch (IllegalArgumentException ex) {
+            throw new ScreenVideoProvenanceException(
+                    "Vi phạm nguồn gốc video Local-First: clientTag chứa UUID đích không hợp lệ cho MediaAsset ID ["
+                            + videoMediaAssetId + "]."
+            );
+        }
+        if (expectedEntryId != null && !expectedEntryId.equals(originalTargetEntryId)) {
+            boolean isAuthorizedReuse = isAuthorizedServerReuse(originalTargetEntryId, expectedEntryId);
+            if (!isAuthorizedReuse) {
+                throw new ScreenVideoProvenanceException(
+                        "Vi phạm nguồn gốc video Local-First: Tái sử dụng asset không được phép giữa entry ["
+                                + originalTargetEntryId + "] và [" + expectedEntryId + "]."
+                );
+            }
+        }
     }
 
     @Override

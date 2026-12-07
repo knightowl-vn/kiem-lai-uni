@@ -564,7 +564,7 @@ public class LocalFfmpegHlsPackagingEngine {
         return packageVideoOnlySource(
                 sourceFile,
                 properties.defaultSegmentDurationSeconds(),
-                HlsLadderPlanner.Below720Policy.SOURCE_FALLBACK_NO_UPSCALE,
+                HlsLadderPlanner.Below720Policy.REJECT_BELOW_720P,
                 HlsLadderPlanner.HdrPolicy.REJECT_EXPLICIT
         );
     }

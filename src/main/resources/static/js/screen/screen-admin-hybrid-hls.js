@@ -113,6 +113,13 @@
 
     function formatPackagingActionError(httpStatus, payload) {
         var code = payload && payload.code ? payload.code : '';
+        if (httpStatus === 503 && code === 'LOCAL_FIRST_DISABLED') {
+            return {
+                disabled: true,
+                level: 'warning',
+                message: 'Tính năng Local-First chưa được bật (media.hls.local-first.enabled=false).'
+            };
+        }
         if (httpStatus === 503 || code === 'HYBRID_PACKAGING_DISABLED') {
             return {
                 disabled: true,
@@ -215,6 +222,40 @@
         return { label: 'Chưa sẵn sàng', cls: 'hls-badge-warning' };
     }
 
+    function formatFileSizeBytes(bytes) {
+        if (typeof bytes !== 'number' || !isFinite(bytes) || bytes < 0) return '—';
+        if (bytes < 1024) return bytes + ' B';
+        if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KiB';
+        if (bytes < 1024 * 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(1) + ' MiB';
+        return (bytes / (1024 * 1024 * 1024)).toFixed(2) + ' GiB';
+    }
+
+    function formatProbeSummaryLines(probe) {
+        if (!probe) return [];
+        var lines = [];
+        lines.push('Tệp nguồn nội bộ: ' + (probe.relativePath || probe.filename || '—') + ' (' + formatFileSizeBytes(probe.sizeBytes) + ')');
+        lines.push('Độ phân giải phát hiện: ' + probe.displayWidth + 'x' + probe.displayHeight
+            + ' • Codec: ' + (probe.videoCodec || '—')
+            + ' • Thời lượng: ' + (typeof probe.durationSeconds === 'number' ? probe.durationSeconds.toFixed(1) + 's' : '—'));
+        if (probe.hasEmbeddedAudio) {
+            lines.push('Âm thanh gốc nhúng sẵn: Có (' + (probe.embeddedAudioCodec || 'audio')
+                + ', ' + (probe.embeddedAudioChannels || 0) + ' kênh, '
+                + (probe.embeddedAudioSampleRateHz || 0) + ' Hz, ngôn ngữ: ' + (probe.embeddedAudioLanguage || 'und') + ')');
+        } else {
+            lines.push('Âm thanh gốc nhúng sẵn: Không có (cần gắn luồng âm thanh độc lập)');
+        }
+        if (probe.eligibleForThreeRenditionPolicy && Array.isArray(probe.eligibleTiers) && probe.eligibleTiers.length > 0) {
+            var tierLabels = probe.eligibleTiers.map(function (t) {
+                return t.displayLabel || (t.tierName + ' (' + t.width + 'x' + t.height + ')');
+            });
+            lines.push('Các mức chất lượng sẽ đóng gói (3-rendition policy): ' + tierLabels.join(' • '));
+        } else {
+            lines.push('Không đạt chính sách 3 mức chất lượng (4K / 1080p / 720p): '
+                + (probe.policyRejectionReason || 'Độ phân giải dưới 720p không được hỗ trợ.'));
+        }
+        return lines;
+    }
+
     function initHybridHlsAdmin() {
         var section = document.getElementById('hybridTracksSection');
         if (!section) return;
@@ -222,6 +263,9 @@
         var tracksApi = section.getAttribute('data-tracks-api');
         if (!tracksApi) return;
         var hasVideo = section.getAttribute('data-has-video') === 'true';
+        var currentVideoAssetId = section.getAttribute('data-current-video-asset-id') || '';
+        var localFirstApi = section.getAttribute('data-local-first-api') || '';
+        var localFirstEnabled = section.getAttribute('data-local-first-enabled') === 'true';
 
         // Elements
         var alertBox = document.getElementById('hybridTracksAlert');
@@ -233,10 +277,26 @@
         var lastErrorBox = document.getElementById('hybridLastErrorBox');
         var pollingHint = document.getElementById('hybridPollingHint');
 
+        var refreshLocalSourcesBtn = document.getElementById('refreshLocalSourcesBtn');
+        var localFirstVideoForm = document.getElementById('localFirstVideoForm');
+        var localFirstVideoSelect = document.getElementById('localFirstVideoSelect');
+        var localFirstVideoPathInput = document.getElementById('localFirstVideoPathInput');
+        var localFirstOrigAudioLang = document.getElementById('localFirstOrigAudioLang');
+        var localFirstOrigAudioLabel = document.getElementById('localFirstOrigAudioLabel');
+        var localFirstExtractAudioCheckbox = document.getElementById('localFirstExtractAudioCheckbox');
+        var localFirstAutoEnqueueCheckbox = document.getElementById('localFirstAutoEnqueueCheckbox');
+        var localFirstProbeBox = document.getElementById('localFirstProbeBox');
+        var probeLocalVideoBtn = document.getElementById('probeLocalVideoBtn');
+        var ingestLocalVideoBtn = document.getElementById('ingestLocalVideoBtn');
+
         var audioModeUploadRadio = document.getElementById('audioAttachModeUpload');
         var audioModeAssetRadio = document.getElementById('audioAttachModeAsset');
+        var audioModeLocalFirstRadio = document.getElementById('audioAttachModeLocalFirst');
         var audioFileGroup = document.getElementById('audioUploadFileGroup');
         var audioAssetGroup = document.getElementById('audioAssetIdGroup');
+        var audioLocalFirstGroup = document.getElementById('audioLocalFirstGroup');
+        var hybridAudioLocalSelect = document.getElementById('hybridAudioLocalSelect');
+        var hybridAudioLocalPathInput = document.getElementById('hybridAudioLocalPathInput');
         var audioForm = document.getElementById('hybridAudioAttachForm');
         var audioSubmitBtn = document.getElementById('hybridAudioSubmitBtn');
         var audioAccessSelect = document.getElementById('hybridAudioAccessMode');
@@ -932,9 +992,236 @@
         }
 
         function syncAudioAttachModeUI() {
-            var isUpload = !audioModeAssetRadio || !audioModeAssetRadio.checked;
+            var isAsset = !!(audioModeAssetRadio && audioModeAssetRadio.checked);
+            var isLocalFirst = !!(audioModeLocalFirstRadio && audioModeLocalFirstRadio.checked);
+            var isUpload = !isAsset && !isLocalFirst;
             if (audioFileGroup) audioFileGroup.style.display = isUpload ? 'block' : 'none';
-            if (audioAssetGroup) audioAssetGroup.style.display = isUpload ? 'none' : 'block';
+            if (audioAssetGroup) audioAssetGroup.style.display = isAsset ? 'block' : 'none';
+            if (audioLocalFirstGroup) audioLocalFirstGroup.style.display = isLocalFirst ? 'block' : 'none';
+            if (audioSubmitBtn) {
+                audioSubmitBtn.textContent = isLocalFirst
+                    ? 'Gắn âm thanh Local-First'
+                    : (isAsset ? 'Gắn Media Asset âm thanh' : 'Tải lên & Gắn âm thanh');
+            }
+        }
+
+        function resolveSelectedLocalVideoPath() {
+            var manual = localFirstVideoPathInput ? localFirstVideoPathInput.value.trim() : '';
+            if (manual) return manual;
+            return localFirstVideoSelect ? localFirstVideoSelect.value.trim() : '';
+        }
+
+        function renderLocalProbeBox(probe) {
+            if (!localFirstProbeBox) return;
+            localFirstProbeBox.replaceChildren();
+            if (!probe) {
+                localFirstProbeBox.style.display = 'none';
+                return;
+            }
+            var lines = formatProbeSummaryLines(probe);
+            lines.forEach(function (line, idx) {
+                var div = document.createElement('div');
+                if (idx === lines.length - 1) {
+                    div.style.fontWeight = '600';
+                    div.style.color = probe.eligibleForThreeRenditionPolicy ? '#137333' : '#c5221f';
+                }
+                div.textContent = line;
+                localFirstProbeBox.appendChild(div);
+            });
+            localFirstProbeBox.style.display = 'block';
+        }
+
+        function loadLocalFirstCandidates() {
+            if (!localFirstEnabled || !localFirstApi || state.loading) return;
+            if (refreshLocalSourcesBtn) refreshLocalSourcesBtn.disabled = true;
+            hideAlert();
+            fetch(localFirstApi + '/sources?kind=ALL', {
+                credentials: 'same-origin',
+                headers: { 'Accept': 'application/json' }
+            }).then(function (resp) {
+                return parseJsonSafely(resp).then(function (data) {
+                    if (!resp.ok) {
+                        var err = formatPackagingActionError(resp.status, data);
+                        showAlert(err.level, err.message);
+                        return;
+                    }
+                    var sources = (data && Array.isArray(data.sources)) ? data.sources : [];
+                    if (localFirstVideoSelect) {
+                        localFirstVideoSelect.replaceChildren();
+                        var defOpt = document.createElement('option');
+                        defOpt.value = '';
+                        defOpt.textContent = '-- Chọn tệp MP4 nội bộ (' + sources.filter(function (s) { return s.mediaKind === 'VIDEO'; }).length + ' tệp) --';
+                        localFirstVideoSelect.appendChild(defOpt);
+                        sources.forEach(function (item) {
+                            if (item.mediaKind === 'VIDEO') {
+                                var opt = document.createElement('option');
+                                opt.value = item.relativePath;
+                                opt.textContent = item.relativePath + ' (' + formatFileSizeBytes(item.sizeBytes) + ')';
+                                localFirstVideoSelect.appendChild(opt);
+                            }
+                        });
+                    }
+                    if (hybridAudioLocalSelect) {
+                        hybridAudioLocalSelect.replaceChildren();
+                        var defAudioOpt = document.createElement('option');
+                        defAudioOpt.value = '';
+                        defAudioOpt.textContent = '-- Chọn tệp âm thanh nội bộ (' + sources.length + ' tệp) --';
+                        hybridAudioLocalSelect.appendChild(defAudioOpt);
+                        sources.forEach(function (item) {
+                            var opt = document.createElement('option');
+                            opt.value = item.relativePath;
+                            opt.textContent = item.relativePath + ' (' + formatFileSizeBytes(item.sizeBytes) + ')';
+                            hybridAudioLocalSelect.appendChild(opt);
+                        });
+                    }
+                    showAlert('info', 'Đã tải ' + sources.length + ' tệp hợp lệ trong thư mục Local-First.');
+                });
+            }).catch(function () {
+                showAlert('error', 'Không thể kết nối máy chủ để liệt kê thư mục Local-First.');
+            }).finally(function () {
+                if (refreshLocalSourcesBtn) refreshLocalSourcesBtn.disabled = false;
+            });
+        }
+
+        function probeSelectedLocalVideo() {
+            if (!localFirstEnabled || !localFirstApi || state.mutating) return;
+            var relPath = resolveSelectedLocalVideoPath();
+            if (!relPath) {
+                showAlert('error', 'Vui lòng chọn hoặc nhập đường dẫn tương đối của tệp MP4 nội bộ.');
+                return;
+            }
+            state.mutating = true;
+            if (probeLocalVideoBtn) probeLocalVideoBtn.disabled = true;
+            if (ingestLocalVideoBtn) ingestLocalVideoBtn.disabled = true;
+            hideAlert();
+
+            var headers = getCsrfHeaders();
+            headers['Accept'] = 'application/json';
+            headers['Content-Type'] = 'application/json';
+
+            fetch(localFirstApi + '/probe-video', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: headers,
+                body: JSON.stringify({ relativePath: relPath })
+            }).then(function (resp) {
+                return parseJsonSafely(resp).then(function (data) {
+                    if (!resp.ok) {
+                        var err = formatPackagingActionError(resp.status, data);
+                        showAlert(err.level, err.message);
+                        renderLocalProbeBox(null);
+                        return;
+                    }
+                    renderLocalProbeBox(data);
+                    if (data && data.eligibleForThreeRenditionPolicy) {
+                        showAlert('success', 'Tệp MP4 hợp lệ và đạt chính sách 3 mức chất lượng (4K / 1080p / 720p).');
+                    } else {
+                        showAlert('warning', 'Tệp MP4 không đạt chính sách 3 mức chất lượng (4K / 1080p / 720p).');
+                    }
+                });
+            }).catch(function () {
+                showAlert('error', 'Lỗi mạng khi kiểm tra thông số video nội bộ.');
+            }).finally(function () {
+                state.mutating = false;
+                if (probeLocalVideoBtn) probeLocalVideoBtn.disabled = false;
+                if (ingestLocalVideoBtn) ingestLocalVideoBtn.disabled = false;
+            });
+        }
+
+        if (localFirstVideoSelect && localFirstVideoPathInput) {
+            localFirstVideoSelect.addEventListener('change', function () {
+                if (localFirstVideoSelect.value) {
+                    localFirstVideoPathInput.value = localFirstVideoSelect.value;
+                }
+            });
+        }
+        if (hybridAudioLocalSelect && hybridAudioLocalPathInput) {
+            hybridAudioLocalSelect.addEventListener('change', function () {
+                if (hybridAudioLocalSelect.value) {
+                    hybridAudioLocalPathInput.value = hybridAudioLocalSelect.value;
+                }
+            });
+        }
+        if (refreshLocalSourcesBtn) {
+            refreshLocalSourcesBtn.addEventListener('click', loadLocalFirstCandidates);
+        }
+        if (probeLocalVideoBtn) {
+            probeLocalVideoBtn.addEventListener('click', probeSelectedLocalVideo);
+        }
+        if (localFirstVideoForm) {
+            localFirstVideoForm.addEventListener('submit', function (e) {
+                e.preventDefault();
+                if (!localFirstEnabled || !localFirstApi || state.mutating) return;
+                var relPath = resolveSelectedLocalVideoPath();
+                if (!relPath) {
+                    showAlert('error', 'Vui lòng chọn hoặc nhập đường dẫn tương đối của tệp MP4 nội bộ.');
+                    return;
+                }
+                var replaceExisting = hasVideo && !!currentVideoAssetId;
+                var extractAudio = !!(localFirstExtractAudioCheckbox && localFirstExtractAudioCheckbox.checked);
+                var autoEnqueue = !!(localFirstAutoEnqueueCheckbox && localFirstAutoEnqueueCheckbox.checked);
+                var origLang = localFirstOrigAudioLang ? localFirstOrigAudioLang.value.trim() : 'und';
+                var origLabel = localFirstOrigAudioLabel ? localFirstOrigAudioLabel.value.trim() : 'Âm thanh gốc';
+
+                state.mutating = true;
+                if (probeLocalVideoBtn) probeLocalVideoBtn.disabled = true;
+                if (ingestLocalVideoBtn) ingestLocalVideoBtn.disabled = true;
+                hideAlert();
+
+                var headers = getCsrfHeaders();
+                headers['Accept'] = 'application/json';
+                headers['Content-Type'] = 'application/json';
+
+                fetch(localFirstApi + '/ingest-video', {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: headers,
+                    body: JSON.stringify({
+                        relativePath: relPath,
+                        replaceExisting: replaceExisting,
+                        expectedCurrentVideoMediaAssetId: replaceExisting ? currentVideoAssetId : null,
+                        extractEmbeddedOriginalAudio: extractAudio,
+                        originalAudioLanguage: origLang || 'und',
+                        originalAudioLabel: origLabel || 'Âm thanh gốc',
+                        publishOriginalAudioTrack: true,
+                        enqueueHybridPackaging: autoEnqueue
+                    })
+                }).then(function (resp) {
+                    return parseJsonSafely(resp).then(function (data) {
+                        if (!resp.ok) {
+                            var err = formatPackagingActionError(resp.status, data);
+                            showAlert(err.level, err.message);
+                            return;
+                        }
+                        hasVideo = true;
+                        if (data && data.videoMediaAssetId) {
+                            currentVideoAssetId = data.videoMediaAssetId;
+                            section.setAttribute('data-has-video', 'true');
+                            section.setAttribute('data-current-video-asset-id', currentVideoAssetId);
+                        }
+                        if (data && data.probe) {
+                            renderLocalProbeBox(data.probe);
+                        }
+                        var msg = 'Đã gắn nguồn video Local-First (bản gốc giữ tại máy, không upload lên Cloud).';
+                        if (data && data.packagingNotice) {
+                            msg += ' ' + data.packagingNotice;
+                        } else if (data && data.packagingOutcome) {
+                            msg += ' Đã đưa yêu cầu đóng gói Hybrid HLS vào hàng đợi.';
+                        }
+                        showAlert('success', msg);
+                        state.pollAttempts = 0;
+                        state.consecutivePollErrors = 0;
+                        return refreshAll();
+                    });
+                }).catch(function () {
+                    showAlert('error', 'Lỗi mạng khi gắn nguồn Local-First.');
+                }).finally(function () {
+                    state.mutating = false;
+                    if (probeLocalVideoBtn) probeLocalVideoBtn.disabled = false;
+                    if (ingestLocalVideoBtn) ingestLocalVideoBtn.disabled = false;
+                    renderStatusSummary();
+                });
+            });
         }
 
         function syncPrivateDefaultConstraint() {
@@ -952,6 +1239,7 @@
 
         if (audioModeUploadRadio) audioModeUploadRadio.addEventListener('change', syncAudioAttachModeUI);
         if (audioModeAssetRadio) audioModeAssetRadio.addEventListener('change', syncAudioAttachModeUI);
+        if (audioModeLocalFirstRadio) audioModeLocalFirstRadio.addEventListener('change', syncAudioAttachModeUI);
         if (audioAccessSelect) audioAccessSelect.addEventListener('change', syncPrivateDefaultConstraint);
         syncAudioAttachModeUI();
         syncPrivateDefaultConstraint();
@@ -961,7 +1249,9 @@
                 e.preventDefault();
                 if (state.mutating) return;
 
-                var isUpload = !audioModeAssetRadio || !audioModeAssetRadio.checked;
+                var isAsset = !!(audioModeAssetRadio && audioModeAssetRadio.checked);
+                var isLocalFirstAudio = !!(audioModeLocalFirstRadio && audioModeLocalFirstRadio.checked);
+                var isUpload = !isAsset && !isLocalFirstAudio;
                 var trackKind = document.getElementById('hybridAudioTrackKind').value;
                 var languageCode = document.getElementById('hybridAudioLanguageCode').value.trim();
                 var displayLabel = document.getElementById('hybridAudioDisplayLabel').value.trim();
@@ -1006,6 +1296,34 @@
                         credentials: 'same-origin',
                         headers: headers,
                         body: formData
+                    });
+                } else if (isLocalFirstAudio) {
+                    var localAudioPath = hybridAudioLocalPathInput ? hybridAudioLocalPathInput.value.trim() : '';
+                    if (!localAudioPath && hybridAudioLocalSelect) {
+                        localAudioPath = hybridAudioLocalSelect.value.trim();
+                    }
+                    if (!localAudioPath) {
+                        showAlert('error', 'Vui lòng chọn hoặc nhập đường dẫn tương đối của tệp âm thanh Local-First.');
+                        return;
+                    }
+                    headers['Content-Type'] = 'application/json';
+                    state.mutating = true;
+                    if (audioSubmitBtn) audioSubmitBtn.disabled = true;
+                    hideAlert();
+                    fetchPromise = fetch(localFirstApi + '/attach-audio', {
+                        method: 'POST',
+                        credentials: 'same-origin',
+                        headers: headers,
+                        body: JSON.stringify({
+                            relativePath: localAudioPath,
+                            trackKind: trackKind,
+                            languageCode: languageCode,
+                            displayLabel: displayLabel,
+                            accessMode: accessMode,
+                            isDefault: isDefault,
+                            displayOrder: displayOrder,
+                            enqueueHybridPackaging: false
+                        })
                     });
                 } else {
                     var assetInput = document.getElementById('hybridAudioAssetIdInput');
@@ -1106,6 +1424,8 @@
         resolveOverallPackagingDisplay: resolveOverallPackagingDisplay,
         resolveAudioReadinessBadge: resolveAudioReadinessBadge,
         formatPackagingActionError: formatPackagingActionError,
+        formatFileSizeBytes: formatFileSizeBytes,
+        formatProbeSummaryLines: formatProbeSummaryLines,
         sanitizeErrorText: sanitizeErrorText,
         initHybridHlsAdmin: initHybridHlsAdmin
     };

@@ -12,6 +12,7 @@ import com.universe.media.application.hls.MediaVideoSourceDownloadPort;
 import com.universe.media.application.hls.MediaVideoSourceSnapshot;
 import com.universe.media.application.hls.ResolveMediaAudioSourceSnapshotUseCase;
 import com.universe.media.application.ports.storage.BinaryStoragePort;
+import com.universe.media.application.ports.storage.DirectLocalSourceFileResolver;
 import com.universe.media.application.ports.storage.StorageProviderResolverPort;
 import com.universe.media.domain.ContentHash;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -300,6 +301,12 @@ public class MediaVideoSourceDownloader implements MediaVideoSourceDownloadPort,
 
         // Fail fast if provider is unknown before touching disk
         BinaryStoragePort storagePort = storageProviderResolverPort.resolve(snapshot.storageProviderId());
+
+        // Zero-copy local-first path: verify confined owner file in place without duplicating multi-GB media
+        // into temporary staging files, and return a non-deleting scope that NEVER mutates/deletes originals.
+        if (storagePort instanceof DirectLocalSourceFileResolver directResolver) {
+            return verifyDirectLocalSourceInPlace(directResolver, snapshot);
+        }
 
         final Path realTempRoot;
         try {
@@ -1111,6 +1118,340 @@ public class MediaVideoSourceDownloader implements MediaVideoSourceDownloadPort,
                 }
                 cleanupCompleted.set(true);
             }
+        }
+    }
+
+    private DownloadedSourceScope verifyDirectLocalSourceInPlace(
+            DirectLocalSourceFileResolver directResolver,
+            MediaVideoSourceSnapshot snapshot
+    ) {
+        Path directFile = directResolver.resolveDirectReadableFile(snapshot.storageKey());
+        long deadlineNanos = addNanosCapped(nanoTimeSupplier.getAsLong(), properties.totalTimeout().toNanos());
+        long expectedTotal = snapshot.expectedSizeBytes();
+
+        try {
+            Path initialRealPath = directFile.toRealPath();
+            BasicFileAttributes initialAttrs = Files.readAttributes(
+                    initialRealPath, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS
+            );
+            if (!initialAttrs.isRegularFile() || Files.isSymbolicLink(initialRealPath)) {
+                throw new StorageException(
+                        "Local-first source is not a safe regular file for asset [" + snapshot.assetId() + "]."
+                );
+            }
+            if (initialAttrs.size() != expectedTotal) {
+                throw new StorageException(
+                        "Local-first source file size mismatch for asset [" + snapshot.assetId()
+                                + "]: expected=" + expectedTotal + ", actual=" + initialAttrs.size()
+                );
+            }
+
+            ContentHash computedSha256 = streamHashDirectLocalFile(
+                    initialRealPath, expectedTotal, snapshot, deadlineNanos
+            );
+            if (!snapshot.expectedContentHash().equals(computedSha256)) {
+                throw new MediaAssetVersionContentHashMismatchException(
+                        snapshot.assetId(),
+                        snapshot.sourceVersionNumber()
+                );
+            }
+
+            // Re-check file attributes immediately after initial read to catch mutations during hashing
+            BasicFileAttributes postReadAttrs = Files.readAttributes(
+                    initialRealPath, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS
+            );
+            if (!matchesCapturedFileIdentity(initialAttrs, postReadAttrs, expectedTotal)) {
+                throw new MediaAssetVersionContentHashMismatchException(
+                        snapshot.assetId(),
+                        snapshot.sourceVersionNumber()
+                );
+            }
+
+            return new ReadOnlyDirectLocalSourceScope(
+                    directResolver,
+                    initialRealPath,
+                    initialAttrs.fileKey(),
+                    initialAttrs.lastModifiedTime(),
+                    snapshot,
+                    computedSha256,
+                    expectedTotal,
+                    directResolver.preserveOriginalOnClose(),
+                    properties.totalTimeout(),
+                    nanoTimeSupplier
+            );
+        } catch (MediaAssetVersionContentHashMismatchException | StorageException e) {
+            throw e;
+        } catch (IOException e) {
+            throw new StorageException(
+                    "Local I/O failure verifying local-first source media for asset [" + snapshot.assetId() + "]: "
+                            + e.getMessage(),
+                    e
+            );
+        }
+    }
+
+    private ContentHash streamHashDirectLocalFile(
+            Path directFile,
+            long expectedTotal,
+            MediaVideoSourceSnapshot snapshot,
+            long deadlineNanos
+    ) throws IOException {
+        MessageDigest digest = createSha256Digest();
+        byte[] buffer = new byte[COPY_BUFFER_SIZE];
+        long totalRead = 0L;
+
+        try (InputStream in = Files.newInputStream(directFile, StandardOpenOption.READ)) {
+            int read;
+            while ((read = in.read(buffer)) != -1) {
+                checkInterruptedAndDeadline(snapshot, deadlineNanos);
+                digest.update(buffer, 0, read);
+                totalRead += read;
+                if (totalRead > expectedTotal) {
+                    throw new MediaAssetVersionContentHashMismatchException(
+                            snapshot.assetId(),
+                            snapshot.sourceVersionNumber()
+                    );
+                }
+            }
+        }
+
+        if (totalRead != expectedTotal) {
+            throw new MediaAssetVersionContentHashMismatchException(
+                    snapshot.assetId(),
+                    snapshot.sourceVersionNumber()
+            );
+        }
+
+        return ContentHash.of(HexFormat.of().formatHex(digest.digest()).toLowerCase(Locale.ROOT));
+    }
+
+    private static boolean matchesCapturedFileIdentity(
+            BasicFileAttributes initialAttrs,
+            BasicFileAttributes currentAttrs,
+            long expectedSizeBytes
+    ) {
+        if (currentAttrs == null || !currentAttrs.isRegularFile()) {
+            return false;
+        }
+        if (currentAttrs.size() != expectedSizeBytes) {
+            return false;
+        }
+        if (initialAttrs.fileKey() != null && !Objects.equals(initialAttrs.fileKey(), currentAttrs.fileKey())) {
+            return false;
+        }
+        return Objects.equals(initialAttrs.lastModifiedTime(), currentAttrs.lastModifiedTime());
+    }
+
+    /**
+     * Non-deleting {@link DownloadedSourceScope} pointing directly at an owner-managed local-first
+     * source file. Closing this scope marks it closed and NEVER mutates or deletes the owner file.
+     *
+     * <p>Implements post-encode stability verification (LF-02): re-verifies confinement (rejecting
+     * symlink/junction substitution or deletion), real path, file identity ({@code fileKey},
+     * {@code lastModifiedTime}, exact byte length), and full streaming 8 KiB SHA-256 against the
+     * pinned immutable snapshot before remote artifact upload and fenced READY commit.
+     */
+    static final class ReadOnlyDirectLocalSourceScope implements DownloadedSourceScope {
+
+        private final DirectLocalSourceFileResolver directResolver;
+        private final Path sourceFile;
+        private final Object initialFileKey;
+        private final java.nio.file.attribute.FileTime initialLastModifiedTime;
+        private final MediaVideoSourceSnapshot snapshot;
+        private final ContentHash verifiedSha256;
+        private final long verifiedSizeBytes;
+        private final boolean preserveOriginalOnClose;
+        private final java.time.Duration verificationTimeout;
+        private final LongSupplier nanoTimeSupplier;
+        private final AtomicBoolean closed = new AtomicBoolean(false);
+
+        ReadOnlyDirectLocalSourceScope(
+                DirectLocalSourceFileResolver directResolver,
+                Path sourceFile,
+                Object initialFileKey,
+                java.nio.file.attribute.FileTime initialLastModifiedTime,
+                MediaVideoSourceSnapshot snapshot,
+                ContentHash verifiedSha256,
+                long verifiedSizeBytes,
+                boolean preserveOriginalOnClose,
+                java.time.Duration verificationTimeout,
+                LongSupplier nanoTimeSupplier
+        ) {
+            this.directResolver = Objects.requireNonNull(directResolver, "directResolver cannot be null.");
+            this.sourceFile = Objects.requireNonNull(sourceFile, "sourceFile cannot be null.");
+            this.initialFileKey = initialFileKey;
+            this.initialLastModifiedTime = Objects.requireNonNull(
+                    initialLastModifiedTime, "initialLastModifiedTime cannot be null."
+            );
+            this.snapshot = Objects.requireNonNull(snapshot, "snapshot cannot be null.");
+            this.verifiedSha256 = Objects.requireNonNull(verifiedSha256, "verifiedSha256 cannot be null.");
+            this.verifiedSizeBytes = verifiedSizeBytes;
+            if (!preserveOriginalOnClose) {
+                throw new IllegalArgumentException(
+                        "ReadOnlyDirectLocalSourceScope requires preserveOriginalOnClose=true."
+                );
+            }
+            this.preserveOriginalOnClose = true;
+            this.verificationTimeout = Objects.requireNonNull(verificationTimeout, "verificationTimeout cannot be null.");
+            this.nanoTimeSupplier = Objects.requireNonNull(nanoTimeSupplier, "nanoTimeSupplier cannot be null.");
+        }
+
+        @Override
+        public Path sourceFile() {
+            if (closed.get()) {
+                throw new IllegalStateException("DownloadedSourceScope has already been closed.");
+            }
+            return sourceFile;
+        }
+
+        @Override
+        public MediaVideoSourceSnapshot snapshot() {
+            return snapshot;
+        }
+
+        @Override
+        public ContentHash verifiedSha256() {
+            return verifiedSha256;
+        }
+
+        @Override
+        public long verifiedSizeBytes() {
+            return verifiedSizeBytes;
+        }
+
+        @Override
+        public boolean isClosed() {
+            return closed.get();
+        }
+
+        @Override
+        public boolean requiresPostEncodeStabilityCheck() {
+            return true;
+        }
+
+        @Override
+        public void verifySourceUnchanged() {
+            if (closed.get()) {
+                throw new IllegalStateException("DownloadedSourceScope has already been closed.");
+            }
+            if (TransactionSynchronizationManager.isActualTransactionActive()) {
+                throw new IllegalStateException(
+                        "Post-encode local-first source verification must run strictly outside any DB transaction."
+                );
+            }
+
+            final Path currentFile;
+            try {
+                currentFile = directResolver.resolveDirectReadableFile(snapshot.storageKey());
+            } catch (StorageObjectNotFoundException notFound) {
+                throw notFound;
+            } catch (IllegalArgumentException unsafePathOrLink) {
+                // Symlink / NTFS junction substitution or root escape detected during encoding -> permanent fail closed
+                throw new MediaAssetVersionContentHashMismatchException(
+                        snapshot.assetId(),
+                        snapshot.sourceVersionNumber()
+                );
+            }
+
+            long deadlineNanos = addNanosCapped(nanoTimeSupplier.getAsLong(), verificationTimeout.toNanos());
+            try {
+                Path currentReal = currentFile.toRealPath();
+                if (!currentReal.equals(sourceFile)) {
+                    throw new MediaAssetVersionContentHashMismatchException(
+                            snapshot.assetId(),
+                            snapshot.sourceVersionNumber()
+                    );
+                }
+
+                BasicFileAttributes currentAttrs = Files.readAttributes(
+                        currentReal, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS
+                );
+                if (!currentAttrs.isRegularFile()
+                        || Files.isSymbolicLink(currentReal)
+                        || currentAttrs.size() != verifiedSizeBytes
+                        || (initialFileKey != null && !Objects.equals(initialFileKey, currentAttrs.fileKey()))
+                        || !Objects.equals(initialLastModifiedTime, currentAttrs.lastModifiedTime())) {
+                    throw new MediaAssetVersionContentHashMismatchException(
+                            snapshot.assetId(),
+                            snapshot.sourceVersionNumber()
+                    );
+                }
+
+                // Re-verify full SHA-256 in bounded 8 KiB streaming reads (zero copy, zero heap buffering)
+                MessageDigest digest = createSha256Digest();
+                byte[] buffer = new byte[COPY_BUFFER_SIZE];
+                long totalRead = 0L;
+                try (InputStream in = Files.newInputStream(currentReal, StandardOpenOption.READ)) {
+                    int read;
+                    while ((read = in.read(buffer)) != -1) {
+                        if (Thread.currentThread().isInterrupted()) {
+                            throw new StorageException(
+                                    "Post-encode local-first source verification interrupted for asset ["
+                                            + snapshot.assetId() + "]."
+                            );
+                        }
+                        if (nanoTimeSupplier.getAsLong() >= deadlineNanos) {
+                            throw new StorageException(
+                                    "Post-encode local-first source verification timed out for asset ["
+                                            + snapshot.assetId() + "]."
+                            );
+                        }
+                        digest.update(buffer, 0, read);
+                        totalRead += read;
+                        if (totalRead > verifiedSizeBytes) {
+                            throw new MediaAssetVersionContentHashMismatchException(
+                                    snapshot.assetId(),
+                                    snapshot.sourceVersionNumber()
+                            );
+                        }
+                    }
+                }
+
+                if (totalRead != verifiedSizeBytes) {
+                    throw new MediaAssetVersionContentHashMismatchException(
+                            snapshot.assetId(),
+                            snapshot.sourceVersionNumber()
+                    );
+                }
+
+                ContentHash rehashed = ContentHash.of(
+                        HexFormat.of().formatHex(digest.digest()).toLowerCase(Locale.ROOT)
+                );
+                if (!verifiedSha256.equals(rehashed)) {
+                    throw new MediaAssetVersionContentHashMismatchException(
+                            snapshot.assetId(),
+                            snapshot.sourceVersionNumber()
+                    );
+                }
+
+                // Final attribute check to catch writes occurring during the post-encode re-hash
+                BasicFileAttributes finalAttrs = Files.readAttributes(
+                        currentReal, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS
+                );
+                if (!finalAttrs.isRegularFile()
+                        || finalAttrs.size() != verifiedSizeBytes
+                        || (initialFileKey != null && !Objects.equals(initialFileKey, finalAttrs.fileKey()))
+                        || !Objects.equals(initialLastModifiedTime, finalAttrs.lastModifiedTime())) {
+                    throw new MediaAssetVersionContentHashMismatchException(
+                            snapshot.assetId(),
+                            snapshot.sourceVersionNumber()
+                    );
+                }
+            } catch (MediaAssetVersionContentHashMismatchException | StorageException e) {
+                throw e;
+            } catch (IOException e) {
+                throw new StorageException(
+                        "Local I/O failure re-verifying local-first source media for asset [" + snapshot.assetId()
+                                + "]: " + e.getMessage(),
+                        e
+                );
+            }
+        }
+
+        @Override
+        public void close() {
+            // Owner-managed original files are NEVER deleted when packaging scopes close.
+            closed.set(true);
         }
     }
 }

@@ -54,7 +54,8 @@
                           data-entry-type=${watchView.entryType.name()},
                           data-entry-label=${watchView.displayHeading()},
                           data-entry-title=${watchView.entryTitle},
-                          data-video-src=${watchView.videoDeliveryUrl},
+                          data-video-src=${watchView.videoDeliveryUrl != null ? watchView.videoDeliveryUrl : ''},
+                          data-hls-only=${watchView.isPlayable() and (watchView.videoDeliveryUrl == null or watchView.videoDeliveryUrl.isBlank()) ? 'true' : 'false'},
                           data-duration-seconds=${watchView.durationSeconds != null ? watchView.durationSeconds : ''},
                           data-next-url=${watchView.hasNext() ? watchView.nextWatchUrl() : ''},
                           data-next-label=${watchView.hasNext() ? watchView.nextEntry().displayHeading() : ''},
@@ -85,7 +86,9 @@
                        class="screen-watch-video"
                        id="screenWatchVideo"
                        aria-label="Trình phát video">
-                    <source th:src="${watchView.videoDeliveryUrl}" th:type="${watchView.videoMimeType}">
+                    <source th:if="${watchView.videoDeliveryUrl != null and !watchView.videoDeliveryUrl.isBlank()}"
+                            th:src="${watchView.videoDeliveryUrl}"
+                            th:type="${watchView.videoMimeType}">
                     <track th:each="sub : ${watchView.subtitles}"
                            kind="subtitles"
                            th:src="${sub.url}"

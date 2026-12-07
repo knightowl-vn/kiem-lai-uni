@@ -5,6 +5,7 @@ import com.universe.media.contracts.dto.ClaimCompletionIntentRequestDTO;
 import com.universe.media.contracts.dto.CompleteMultipartUploadRequestDTO;
 import com.universe.media.contracts.dto.MediaUploadSessionResponseDTO;
 import com.universe.media.contracts.interfaces.MediaContract;
+import com.universe.media.contracts.interfaces.MediaHlsLocalFirstContract;
 import com.universe.screen.application.dto.DiscardScreenEntryVideoUploadCommand;
 import com.universe.screen.application.dto.DiscardScreenEntryVideoUploadResult;
 import com.universe.screen.application.dto.ScreenEntryDTO;
@@ -39,6 +40,7 @@ import com.universe.screen.entry.admin.dto.VideoUploadSessionView;
 import com.universe.shared.exceptions.BaseApplicationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -155,6 +157,7 @@ public class AdminScreenEntryVideoController {
     private final MediaContract mediaContract;
     private final DiscardScreenEntryVideoUploadUseCase discardScreenEntryVideoUploadUseCase;
     private final ReconcileScreenEntryVideoVisibilityUseCase reconcileScreenEntryVideoVisibilityUseCase;
+    private final MediaHlsLocalFirstContract mediaHlsLocalFirstContract;
 
     public AdminScreenEntryVideoController(
             GetScreenTitleDetailUseCase getScreenTitleDetailUseCase,
@@ -166,6 +169,31 @@ public class AdminScreenEntryVideoController {
             DiscardScreenEntryVideoUploadUseCase discardScreenEntryVideoUploadUseCase,
             ReconcileScreenEntryVideoVisibilityUseCase reconcileScreenEntryVideoVisibilityUseCase
     ) {
+        this(
+                getScreenTitleDetailUseCase,
+                getScreenEntryDetailUseCase,
+                attachScreenEntryVideoUseCase,
+                detachScreenEntryVideoUseCase,
+                replaceScreenEntryVideoUseCase,
+                mediaContract,
+                discardScreenEntryVideoUploadUseCase,
+                reconcileScreenEntryVideoVisibilityUseCase,
+                null
+        );
+    }
+
+    @Autowired
+    public AdminScreenEntryVideoController(
+            GetScreenTitleDetailUseCase getScreenTitleDetailUseCase,
+            GetScreenEntryDetailUseCase getScreenEntryDetailUseCase,
+            AttachScreenEntryVideoUseCase attachScreenEntryVideoUseCase,
+            DetachScreenEntryVideoUseCase detachScreenEntryVideoUseCase,
+            ReplaceScreenEntryVideoUseCase replaceScreenEntryVideoUseCase,
+            MediaContract mediaContract,
+            DiscardScreenEntryVideoUploadUseCase discardScreenEntryVideoUploadUseCase,
+            ReconcileScreenEntryVideoVisibilityUseCase reconcileScreenEntryVideoVisibilityUseCase,
+            @Autowired(required = false) MediaHlsLocalFirstContract mediaHlsLocalFirstContract
+    ) {
         this.getScreenTitleDetailUseCase = Objects.requireNonNull(getScreenTitleDetailUseCase, "GetScreenTitleDetailUseCase cannot be null.");
         this.getScreenEntryDetailUseCase = Objects.requireNonNull(getScreenEntryDetailUseCase, "GetScreenEntryDetailUseCase cannot be null.");
         this.attachScreenEntryVideoUseCase = Objects.requireNonNull(attachScreenEntryVideoUseCase, "AttachScreenEntryVideoUseCase cannot be null.");
@@ -174,6 +202,7 @@ public class AdminScreenEntryVideoController {
         this.mediaContract = Objects.requireNonNull(mediaContract, "MediaContract cannot be null.");
         this.discardScreenEntryVideoUploadUseCase = Objects.requireNonNull(discardScreenEntryVideoUploadUseCase, "DiscardScreenEntryVideoUploadUseCase cannot be null.");
         this.reconcileScreenEntryVideoVisibilityUseCase = Objects.requireNonNull(reconcileScreenEntryVideoVisibilityUseCase, "ReconcileScreenEntryVideoVisibilityUseCase cannot be null.");
+        this.mediaHlsLocalFirstContract = mediaHlsLocalFirstContract;
     }
 
     /**
@@ -804,6 +833,11 @@ public class AdminScreenEntryVideoController {
 
         UUID videoAssetId = entry.videoMediaAssetId();
         if (videoAssetId == null) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).build();
+        }
+        // Local-first originals remain on the owner's workstation and are never streamed over HTTP.
+        if (mediaHlsLocalFirstContract != null
+                && mediaHlsLocalFirstContract.inspectLocalFirstAsset(videoAssetId).isPresent()) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).build();
         }
 

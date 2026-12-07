@@ -97,6 +97,19 @@ public class ReconcileScreenEntryVideoVisibilityUseCase {
         }
 
         // STEP 5: Reconcile visibility according to publication status and shared-reference rules
+        if (mediaVisibilityPort.isLocalFirstHlsOnlyVideo(videoMediaAssetId)) {
+            mediaVisibilityPort.makeVideoPrivate(videoMediaAssetId, entryId);
+            return new ReconcileScreenVideoVisibilityResult(
+                    titleId,
+                    entryId,
+                    videoMediaAssetId,
+                    null,
+                    "PRIVATE",
+                    ReconcileScreenVideoVisibilityResult.Outcome.KEPT_PRIVATE,
+                    "Video nguồn Local-First (HLS-only) luôn được giữ ở trạng thái PRIVATE trên máy quản trị; phát công khai qua gói Hybrid HLS."
+            );
+        }
+
         boolean isCurrentPublished = entry.getStatus() == ScreenPublicationStatus.PUBLISHED
                 && title.getStatus() == ScreenPublicationStatus.PUBLISHED;
 

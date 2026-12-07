@@ -6,12 +6,14 @@ import com.universe.media.contracts.dto.MediaTypeDTO;
 import com.universe.media.contracts.dto.MediaVersionDTO;
 import com.universe.media.contracts.dto.MediaVisibilityDTO;
 import com.universe.media.contracts.interfaces.MediaContract;
+import com.universe.media.contracts.interfaces.MediaHlsLocalFirstContract;
 import com.universe.media.contracts.support.MediaDeliveryUrlSupport;
 import com.universe.screen.application.dto.ScreenPlaybackDeliveryInfo;
 import com.universe.screen.application.ports.ScreenVideoDeliveryPort;
 import com.universe.shared.exceptions.BaseApplicationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.Locale;
@@ -43,14 +45,29 @@ public class ScreenVideoDeliveryAdapter implements ScreenVideoDeliveryPort {
     public static final String CANONICAL_VIDEO_MIME_TYPE = "video/mp4";
 
     private final MediaContract mediaContract;
+    private final MediaHlsLocalFirstContract localFirstContract;
 
     public ScreenVideoDeliveryAdapter(MediaContract mediaContract) {
+        this(mediaContract, null);
+    }
+
+    @Autowired
+    public ScreenVideoDeliveryAdapter(
+            MediaContract mediaContract,
+            @Autowired(required = false) MediaHlsLocalFirstContract localFirstContract
+    ) {
         this.mediaContract = Objects.requireNonNull(mediaContract, "MediaContract cannot be null.");
+        this.localFirstContract = localFirstContract;
     }
 
     @Override
     public Optional<ScreenPlaybackDeliveryInfo> resolvePlaybackDelivery(UUID videoMediaAssetId) {
         if (videoMediaAssetId == null) {
+            return Optional.empty();
+        }
+
+        // Fail closed: local-first (HLS-only) originals NEVER receive a public cloud MP4 delivery URL.
+        if (localFirstContract != null && localFirstContract.inspectLocalFirstAsset(videoMediaAssetId).isPresent()) {
             return Optional.empty();
         }
 

@@ -1,0 +1,207 @@
+package com.universe.screen.infrastructure.media;
+
+import com.universe.media.contracts.dto.MediaVisibilityDTO;
+import com.universe.media.contracts.exceptions.MediaHlsLocalFirstDisabledException;
+import com.universe.media.contracts.interfaces.MediaHlsLocalFirstContract;
+import com.universe.media.contracts.interfaces.MediaHlsLocalFirstContract.LocalAudioSourceProbeDTO;
+import com.universe.media.contracts.interfaces.MediaHlsLocalFirstContract.LocalFirstAssetInfoDTO;
+import com.universe.media.contracts.interfaces.MediaHlsLocalFirstContract.LocalSourceFileCandidateDTO;
+import com.universe.media.contracts.interfaces.MediaHlsLocalFirstContract.LocalSourceMediaFilter;
+import com.universe.media.contracts.interfaces.MediaHlsLocalFirstContract.LocalVideoSourceProbeDTO;
+import com.universe.media.contracts.interfaces.MediaHlsLocalFirstContract.RegisteredLocalSourceDTO;
+import com.universe.screen.application.exceptions.ScreenLocalFirstDisabledException;
+import com.universe.screen.application.ports.ScreenLocalFirstSourcePort;
+import com.universe.screen.domain.ScreenTrackAccessMode;
+import org.springframework.stereotype.Component;
+
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+
+/**
+ * Infrastructure adapter bridging {@link ScreenLocalFirstSourcePort} strictly to
+ * Media's public {@link MediaHlsLocalFirstContract}.
+ */
+@Component
+public class ScreenLocalFirstSourceAdapter implements ScreenLocalFirstSourcePort {
+
+    public static final String LOCAL_VIDEO_CLIENT_TAG_PREFIX = "screen.local-video:";
+    public static final String LOCAL_AUDIO_CLIENT_TAG_PREFIX = "screen.local-audio:";
+
+    private final MediaHlsLocalFirstContract localFirstContract;
+
+    public ScreenLocalFirstSourceAdapter(MediaHlsLocalFirstContract localFirstContract) {
+        this.localFirstContract = Objects.requireNonNull(
+                localFirstContract, "MediaHlsLocalFirstContract cannot be null."
+        );
+    }
+
+    @Override
+    public boolean isLocalFirstEnabled() {
+        return localFirstContract.isLocalFirstEnabled();
+    }
+
+    @Override
+    public List<LocalSourceCandidateView> listLocalSources(String mediaKindFilter) {
+        LocalSourceMediaFilter filter = parseFilter(mediaKindFilter);
+        try {
+            List<LocalSourceFileCandidateDTO> items = localFirstContract.listLocalSources(filter);
+            return items.stream()
+                    .map(i -> new LocalSourceCandidateView(
+                            i.relativePath(),
+                            i.filename(),
+                            i.sizeBytes(),
+                            i.mediaKind(),
+                            i.lastModifiedAt()
+                    ))
+                    .toList();
+        } catch (MediaHlsLocalFirstDisabledException ex) {
+            throw new ScreenLocalFirstDisabledException(ex.getMessage(), ex);
+        }
+    }
+
+    @Override
+    public LocalVideoProbeView probeLocalVideo(String relativePath) {
+        try {
+            LocalVideoSourceProbeDTO dto = localFirstContract.probeLocalVideoSource(relativePath);
+            List<LocalVideoTierView> tiers = dto.eligibleTiers().stream()
+                    .map(t -> new LocalVideoTierView(
+                            t.tierName(),
+                            t.displayLabel(),
+                            t.width(),
+                            t.height(),
+                            t.crf(),
+                            t.maxrateKbps()
+                    ))
+                    .toList();
+            return new LocalVideoProbeView(
+                    dto.relativePath(),
+                    dto.filename(),
+                    dto.sizeBytes(),
+                    dto.rawWidth(),
+                    dto.rawHeight(),
+                    dto.displayWidth(),
+                    dto.displayHeight(),
+                    dto.durationSeconds(),
+                    dto.videoCodec(),
+                    dto.hasEmbeddedAudio(),
+                    dto.embeddedAudioStreamCount(),
+                    dto.embeddedAudioCodec(),
+                    dto.embeddedAudioChannels(),
+                    dto.embeddedAudioSampleRateHz(),
+                    dto.embeddedAudioLanguage(),
+                    tiers,
+                    dto.eligibleForThreeRenditionPolicy(),
+                    dto.policyRejectionReason()
+            );
+        } catch (MediaHlsLocalFirstDisabledException ex) {
+            throw new ScreenLocalFirstDisabledException(ex.getMessage(), ex);
+        }
+    }
+
+    @Override
+    public LocalAudioProbeView probeLocalAudio(String relativePath) {
+        try {
+            LocalAudioSourceProbeDTO dto = localFirstContract.probeLocalAudioSource(relativePath);
+            return new LocalAudioProbeView(
+                    dto.relativePath(),
+                    dto.filename(),
+                    dto.sizeBytes(),
+                    dto.audioCodec(),
+                    dto.channels(),
+                    dto.sampleRateHz(),
+                    dto.durationSeconds(),
+                    dto.language(),
+                    dto.hasVideoStream()
+            );
+        } catch (MediaHlsLocalFirstDisabledException ex) {
+            throw new ScreenLocalFirstDisabledException(ex.getMessage(), ex);
+        }
+    }
+
+    @Override
+    public RegisteredLocalMediaView registerLocalVideo(String relativePath, UUID entryId) {
+        Objects.requireNonNull(entryId, "entryId cannot be null.");
+        String clientTag = LOCAL_VIDEO_CLIENT_TAG_PREFIX + entryId;
+        try {
+            RegisteredLocalSourceDTO dto = localFirstContract.registerLocalVideoSource(relativePath, clientTag);
+            return toRegisteredView(dto);
+        } catch (MediaHlsLocalFirstDisabledException ex) {
+            throw new ScreenLocalFirstDisabledException(ex.getMessage(), ex);
+        }
+    }
+
+    @Override
+    public RegisteredLocalMediaView registerLocalAudio(
+            String relativePath,
+            ScreenTrackAccessMode accessMode,
+            UUID entryId
+    ) {
+        Objects.requireNonNull(entryId, "entryId cannot be null.");
+        ScreenTrackAccessMode effectiveMode = accessMode != null ? accessMode : ScreenTrackAccessMode.PUBLIC;
+        MediaVisibilityDTO visibility = effectiveMode == ScreenTrackAccessMode.PUBLIC
+                ? MediaVisibilityDTO.PUBLIC
+                : MediaVisibilityDTO.PRIVATE;
+        String clientTag = LOCAL_AUDIO_CLIENT_TAG_PREFIX + entryId;
+        try {
+            RegisteredLocalSourceDTO dto = localFirstContract.registerLocalAudioSource(
+                    relativePath, visibility, clientTag
+            );
+            return toRegisteredView(dto);
+        } catch (MediaHlsLocalFirstDisabledException ex) {
+            throw new ScreenLocalFirstDisabledException(ex.getMessage(), ex);
+        }
+    }
+
+    @Override
+    public Optional<LocalFirstAssetSnapshot> inspectLocalFirstAsset(UUID mediaAssetId) {
+        if (mediaAssetId == null) {
+            return Optional.empty();
+        }
+        return localFirstContract.inspectLocalFirstAsset(mediaAssetId)
+                .map(ScreenLocalFirstSourceAdapter::toAssetSnapshot);
+    }
+
+    private static RegisteredLocalMediaView toRegisteredView(RegisteredLocalSourceDTO dto) {
+        return new RegisteredLocalMediaView(
+                dto.assetId(),
+                dto.versionNumber(),
+                dto.mediaType() != null ? dto.mediaType().name() : null,
+                dto.visibility() != null ? dto.visibility().name() : null,
+                dto.originalFilename(),
+                dto.relativePath(),
+                dto.sizeBytes(),
+                dto.contentHash(),
+                dto.mimeType()
+        );
+    }
+
+    private static LocalFirstAssetSnapshot toAssetSnapshot(LocalFirstAssetInfoDTO dto) {
+        return new LocalFirstAssetSnapshot(
+                dto.assetId(),
+                dto.mediaType() != null ? dto.mediaType().name() : null,
+                dto.status() != null ? dto.status().name() : null,
+                dto.visibility() != null ? dto.visibility().name() : null,
+                dto.currentVersionNumber(),
+                dto.clientTag(),
+                dto.originalFilename(),
+                dto.relativePath(),
+                dto.sizeBytes(),
+                dto.mimeType()
+        );
+    }
+
+    private static LocalSourceMediaFilter parseFilter(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return LocalSourceMediaFilter.ALL;
+        }
+        return switch (raw.trim().toUpperCase(Locale.ROOT)) {
+            case "VIDEO" -> LocalSourceMediaFilter.VIDEO;
+            case "AUDIO" -> LocalSourceMediaFilter.AUDIO;
+            case "ALL" -> LocalSourceMediaFilter.ALL;
+            default -> throw new IllegalArgumentException("Unsupported local-first media filter: " + raw);
+        };
+    }
+}

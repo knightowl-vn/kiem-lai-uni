@@ -5,22 +5,35 @@ import com.universe.screen.application.exceptions.InvalidScreenTitleTotalEpisode
 import com.universe.screen.application.exceptions.ScreenEntryNotFoundException;
 import com.universe.screen.application.exceptions.ScreenEntryVideoConflictException;
 import com.universe.screen.application.exceptions.ScreenTitleNotFoundException;
+import com.universe.screen.application.ports.ScreenEntryAudioTrackRepositoryPort;
 import com.universe.screen.application.ports.ScreenEntryRepositoryPort;
+import com.universe.screen.application.ports.ScreenHybridPackagingPort;
+import com.universe.screen.application.ports.ScreenHybridPackagingPort.AudioTrackPackagingExpectation;
+import com.universe.screen.application.ports.ScreenHybridPackagingPort.AudioTrackPackagingStatusView;
+import com.universe.screen.application.ports.ScreenHybridPackagingPort.HybridPackagingStatusView;
 import com.universe.screen.application.ports.ScreenMediaVisibilityPort;
 import com.universe.screen.application.ports.ScreenTitleRepositoryPort;
 import com.universe.screen.domain.ScreenEntry;
+import com.universe.screen.domain.ScreenEntryAudioTrack;
 import com.universe.screen.domain.ScreenEntryType;
 import com.universe.screen.domain.ScreenPublicationStatus;
 import com.universe.screen.domain.ScreenStructure;
 import com.universe.screen.domain.ScreenTitle;
+import com.universe.screen.domain.ScreenTrackAccessMode;
+import com.universe.screen.domain.ScreenTrackPublicationStatus;
 import com.universe.shared.time.ClockPort;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @Service
 @Transactional
@@ -30,6 +43,8 @@ public class PublishScreenEntryUseCase {
     private final ScreenEntryRepositoryPort entryRepository;
     private final ScreenMediaVisibilityPort mediaVisibilityPort;
     private final ClockPort clockPort;
+    private final ScreenEntryAudioTrackRepositoryPort audioTrackRepository;
+    private final ScreenHybridPackagingPort hybridPackagingPort;
 
     public PublishScreenEntryUseCase(
             ScreenTitleRepositoryPort titleRepository,
@@ -37,10 +52,43 @@ public class PublishScreenEntryUseCase {
             ScreenMediaVisibilityPort mediaVisibilityPort,
             ClockPort clockPort
     ) {
+        this(titleRepository, entryRepository, mediaVisibilityPort, clockPort,
+                (ScreenEntryAudioTrackRepositoryPort) null, (ScreenHybridPackagingPort) null);
+    }
+
+    @Autowired
+    public PublishScreenEntryUseCase(
+            ScreenTitleRepositoryPort titleRepository,
+            ScreenEntryRepositoryPort entryRepository,
+            ScreenMediaVisibilityPort mediaVisibilityPort,
+            ClockPort clockPort,
+            ObjectProvider<ScreenEntryAudioTrackRepositoryPort> audioTrackRepositoryProvider,
+            ObjectProvider<ScreenHybridPackagingPort> hybridPackagingPortProvider
+    ) {
+        this(
+                titleRepository,
+                entryRepository,
+                mediaVisibilityPort,
+                clockPort,
+                audioTrackRepositoryProvider != null ? audioTrackRepositoryProvider.getIfAvailable() : null,
+                hybridPackagingPortProvider != null ? hybridPackagingPortProvider.getIfAvailable() : null
+        );
+    }
+
+    public PublishScreenEntryUseCase(
+            ScreenTitleRepositoryPort titleRepository,
+            ScreenEntryRepositoryPort entryRepository,
+            ScreenMediaVisibilityPort mediaVisibilityPort,
+            ClockPort clockPort,
+            ScreenEntryAudioTrackRepositoryPort audioTrackRepository,
+            ScreenHybridPackagingPort hybridPackagingPort
+    ) {
         this.titleRepository = Objects.requireNonNull(titleRepository, "ScreenTitleRepositoryPort cannot be null.");
         this.entryRepository = Objects.requireNonNull(entryRepository, "ScreenEntryRepositoryPort cannot be null.");
         this.mediaVisibilityPort = Objects.requireNonNull(mediaVisibilityPort, "ScreenMediaVisibilityPort cannot be null.");
         this.clockPort = Objects.requireNonNull(clockPort, "ClockPort cannot be null.");
+        this.audioTrackRepository = audioTrackRepository;
+        this.hybridPackagingPort = hybridPackagingPort;
     }
 
     public ScreenEntryDTO execute(UUID titleId, UUID entryId) {
@@ -80,6 +128,15 @@ public class PublishScreenEntryUseCase {
 
         if (authoritativeVideoAssetId != null) {
             mediaVisibilityPort.validateVideoProvenance(authoritativeVideoAssetId, entryId);
+            if (mediaVisibilityPort.isLocalFirstHlsOnlyVideo(authoritativeVideoAssetId)) {
+                verifyLocalFirstPublicHlsReadiness(
+                        entryId,
+                        authoritativeVideoAssetId,
+                        audioTrackRepository,
+                        hybridPackagingPort,
+                        "xuất bản công khai tập phim Local-First (HLS-only)"
+                );
+            }
         }
 
         if (entry.getType() == ScreenEntryType.EPISODE && entry.getNumber() != null) {
@@ -110,6 +167,69 @@ public class PublishScreenEntryUseCase {
         }
 
         return toDTO(saved);
+    }
+
+    /**
+     * Authoritative LF-03 readiness gate for Local-First (HLS-only) public playback lifecycle:
+     * requires a verified READY {@code VIDEO_ONLY} package for the current video source version
+     * AND at least one compatible READY {@code PUBLISHED} {@code PUBLIC} {@code AUDIO_ONLY} package
+     * in {@code PUBLIC_HLS}. PRIVATE-only audio readiness is explicitly rejected for public publication.
+     */
+    static void verifyLocalFirstPublicHlsReadiness(
+            UUID entryId,
+            UUID videoMediaAssetId,
+            ScreenEntryAudioTrackRepositoryPort audioTrackRepository,
+            ScreenHybridPackagingPort hybridPackagingPort,
+            String actionDescription
+    ) {
+        if (audioTrackRepository == null || hybridPackagingPort == null) {
+            throw new IllegalStateException(
+                    "Không thể xác minh trạng thái Hybrid HLS để " + actionDescription + " [" + entryId + "]."
+            );
+        }
+        List<ScreenEntryAudioTrack> tracks = audioTrackRepository.findByScreenEntryId(entryId);
+        List<ScreenEntryAudioTrack> nonArchived = tracks.stream()
+                .filter(t -> t.getPublicationStatus() != ScreenTrackPublicationStatus.ARCHIVED)
+                .toList();
+        Set<UUID> publishedPublicAudioAssetIds = nonArchived.stream()
+                .filter(t -> t.getPublicationStatus() == ScreenTrackPublicationStatus.PUBLISHED
+                        && t.getAccessMode() == ScreenTrackAccessMode.PUBLIC)
+                .map(ScreenEntryAudioTrack::getAudioMediaAssetId)
+                .collect(Collectors.toSet());
+        if (publishedPublicAudioAssetIds.isEmpty()) {
+            throw new IllegalStateException(
+                    "Không thể " + actionDescription
+                            + " khi chưa có luồng âm thanh PUBLIC nào được xuất bản (PUBLISHED); âm thanh PRIVATE đơn lẻ không đủ điều kiện phát công khai."
+            );
+        }
+        List<AudioTrackPackagingExpectation> expectations = nonArchived.stream()
+                .map(t -> new AudioTrackPackagingExpectation(t.getAudioMediaAssetId(), t.getAccessMode()))
+                .toList();
+        HybridPackagingStatusView status = hybridPackagingPort.getHybridPackagingStatus(videoMediaAssetId, expectations);
+        boolean hasReadyCompatiblePublishedPublicAudio = status != null
+                && status.audioTracks() != null
+                && status.audioTracks().stream().anyMatch(a ->
+                        a != null
+                                && a.ready()
+                                && a.compatibleWithReadyVideo()
+                                && a.readyPackageId() != null
+                                && a.currentAudioVersionNumber() != null
+                                && a.currentAudioVersionNumber() >= 1
+                                && "PUBLIC".equalsIgnoreCase(a.accessMode())
+                                && "PUBLIC_HLS".equalsIgnoreCase(a.expectedDestination())
+                                && publishedPublicAudioAssetIds.contains(a.audioMediaAssetId())
+                );
+        boolean videoReady = status != null
+                && status.videoOnlyReady()
+                && status.readyVideoPackageId() != null
+                && status.currentVideoVersionNumber() != null
+                && status.currentVideoVersionNumber() >= 1;
+        if (!videoReady || !hasReadyCompatiblePublishedPublicAudio) {
+            throw new IllegalStateException(
+                    "Không thể " + actionDescription
+                            + " trước khi gói Hybrid HLS (VIDEO_ONLY và ít nhất một luồng AUDIO_ONLY PUBLIC đã xuất bản tương thích trong PUBLIC_HLS) đạt trạng thái Sẵn sàng (READY)."
+            );
+        }
     }
 
     private static ScreenEntryDTO toDTO(ScreenEntry entry) {

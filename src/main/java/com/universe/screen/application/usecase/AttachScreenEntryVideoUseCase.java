@@ -4,7 +4,9 @@ import com.universe.screen.application.dto.ScreenEntryDTO;
 import com.universe.screen.application.exceptions.ScreenEntryNotFoundException;
 import com.universe.screen.application.exceptions.ScreenEntryVideoAlreadyAttachedException;
 import com.universe.screen.application.exceptions.ScreenTitleNotFoundException;
+import com.universe.screen.application.ports.ScreenEntryAudioTrackRepositoryPort;
 import com.universe.screen.application.ports.ScreenEntryRepositoryPort;
+import com.universe.screen.application.ports.ScreenHybridPackagingPort;
 import com.universe.screen.application.ports.ScreenMediaValidationPort;
 import com.universe.screen.application.ports.ScreenMediaVisibilityPort;
 import com.universe.screen.application.ports.ScreenTitleRepositoryPort;
@@ -12,6 +14,8 @@ import com.universe.screen.domain.ScreenEntry;
 import com.universe.screen.domain.ScreenPublicationStatus;
 import com.universe.screen.domain.ScreenTitle;
 import com.universe.shared.time.ClockPort;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -29,6 +33,8 @@ public class AttachScreenEntryVideoUseCase {
     private final ScreenMediaValidationPort mediaValidationPort;
     private final ScreenMediaVisibilityPort mediaVisibilityPort;
     private final ClockPort clockPort;
+    private final ScreenEntryAudioTrackRepositoryPort audioTrackRepository;
+    private final ScreenHybridPackagingPort hybridPackagingPort;
 
     public AttachScreenEntryVideoUseCase(
             ScreenTitleRepositoryPort titleRepository,
@@ -37,11 +43,47 @@ public class AttachScreenEntryVideoUseCase {
             ScreenMediaVisibilityPort mediaVisibilityPort,
             ClockPort clockPort
     ) {
+        this(titleRepository, entryRepository, mediaValidationPort, mediaVisibilityPort, clockPort,
+                (ScreenEntryAudioTrackRepositoryPort) null, (ScreenHybridPackagingPort) null);
+    }
+
+    @Autowired
+    public AttachScreenEntryVideoUseCase(
+            ScreenTitleRepositoryPort titleRepository,
+            ScreenEntryRepositoryPort entryRepository,
+            ScreenMediaValidationPort mediaValidationPort,
+            ScreenMediaVisibilityPort mediaVisibilityPort,
+            ClockPort clockPort,
+            ObjectProvider<ScreenEntryAudioTrackRepositoryPort> audioTrackRepositoryProvider,
+            ObjectProvider<ScreenHybridPackagingPort> hybridPackagingPortProvider
+    ) {
+        this(
+                titleRepository,
+                entryRepository,
+                mediaValidationPort,
+                mediaVisibilityPort,
+                clockPort,
+                audioTrackRepositoryProvider != null ? audioTrackRepositoryProvider.getIfAvailable() : null,
+                hybridPackagingPortProvider != null ? hybridPackagingPortProvider.getIfAvailable() : null
+        );
+    }
+
+    public AttachScreenEntryVideoUseCase(
+            ScreenTitleRepositoryPort titleRepository,
+            ScreenEntryRepositoryPort entryRepository,
+            ScreenMediaValidationPort mediaValidationPort,
+            ScreenMediaVisibilityPort mediaVisibilityPort,
+            ClockPort clockPort,
+            ScreenEntryAudioTrackRepositoryPort audioTrackRepository,
+            ScreenHybridPackagingPort hybridPackagingPort
+    ) {
         this.titleRepository = Objects.requireNonNull(titleRepository, "ScreenTitleRepositoryPort cannot be null.");
         this.entryRepository = Objects.requireNonNull(entryRepository, "ScreenEntryRepositoryPort cannot be null.");
         this.mediaValidationPort = Objects.requireNonNull(mediaValidationPort, "ScreenMediaValidationPort cannot be null.");
         this.mediaVisibilityPort = Objects.requireNonNull(mediaVisibilityPort, "ScreenMediaVisibilityPort cannot be null.");
         this.clockPort = Objects.requireNonNull(clockPort, "ClockPort cannot be null.");
+        this.audioTrackRepository = audioTrackRepository;
+        this.hybridPackagingPort = hybridPackagingPort;
     }
 
     public ScreenEntryDTO execute(UUID titleId, UUID entryId, UUID videoMediaAssetId) {
@@ -78,6 +120,18 @@ public class AttachScreenEntryVideoUseCase {
         // Reject silent replacement/overwrite in V1
         if (entry.getVideoMediaAssetId() != null) {
             throw new ScreenEntryVideoAlreadyAttachedException(entryId, entry.getVideoMediaAssetId());
+        }
+
+        // LF-03: Never attach an unready Local-First (HLS-only) video to an already-PUBLISHED entry
+        if (entry.getStatus() == ScreenPublicationStatus.PUBLISHED
+                && mediaVisibilityPort.isLocalFirstHlsOnlyVideo(videoMediaAssetId)) {
+            PublishScreenEntryUseCase.verifyLocalFirstPublicHlsReadiness(
+                    entryId,
+                    videoMediaAssetId,
+                    audioTrackRepository,
+                    hybridPackagingPort,
+                    "gắn nguồn Local-First (HLS-only) vào tập phim đang PUBLISHED"
+            );
         }
 
         // STEP 4: Mutate and save ScreenEntry

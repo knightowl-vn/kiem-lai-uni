@@ -7,6 +7,7 @@ import com.universe.media.application.ports.MediaAssetContentDeliveryQueryPort;
 import com.universe.media.application.ports.MediaAssetContentDeliveryQueryPort.MediaAssetContentDeliverySnapshot;
 import com.universe.media.application.ports.storage.BinaryStoragePort;
 import com.universe.media.application.ports.storage.StorageProviderResolverPort;
+import com.universe.media.contracts.interfaces.MediaHlsLocalFirstContract;
 import com.universe.media.domain.ContentHash;
 import com.universe.media.domain.MediaAssetStatus;
 import com.universe.media.domain.MediaVisibility;
@@ -141,6 +142,12 @@ public class GetMediaAssetContentUseCase {
         }
 
         ResolvedTechnicalMetadata technicalMetadata = resolveTechnicalMetadata(snapshot, assetId);
+
+        // Fail closed: local-first source binaries reside exclusively on the owner's workstation
+        // and must NEVER be publicly delivered over /media/assets/{id}/content.
+        if (MediaHlsLocalFirstContract.LOCAL_FIRST_PROVIDER_ID.equals(technicalMetadata.storageProviderId().value())) {
+            throw new MediaAssetNotFoundException(assetId);
+        }
 
         String publicUrl = snapshot.publicUrl();
         if (publicUrl != null && !publicUrl.isBlank()) {

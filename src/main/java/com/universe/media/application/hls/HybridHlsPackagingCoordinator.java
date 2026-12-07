@@ -111,6 +111,30 @@ public class HybridHlsPackagingCoordinator {
             HlsPhysicalUploadLifecycleObserver uploadLifecycleObserver,
             ReadyTrackPackagePublisher readyPublisher
     ) {
+        return ensureVideoOnlyPackagedOnce(
+                videoAssetId,
+                sourceVersionId,
+                sourceVersionNumber,
+                localVideoSourcePath,
+                leaseToken,
+                leaseCheck,
+                uploadLifecycleObserver,
+                readyPublisher,
+                SourceStabilityCheck.NO_OP
+        );
+    }
+
+    public TrackPackageRecord ensureVideoOnlyPackagedOnce(
+            UUID videoAssetId,
+            UUID sourceVersionId,
+            int sourceVersionNumber,
+            Path localVideoSourcePath,
+            String leaseToken,
+            LeaseFencingCheck leaseCheck,
+            HlsPhysicalUploadLifecycleObserver uploadLifecycleObserver,
+            ReadyTrackPackagePublisher readyPublisher,
+            SourceStabilityCheck sourceStabilityCheck
+    ) {
         Objects.requireNonNull(videoAssetId, "videoAssetId cannot be null.");
         Objects.requireNonNull(sourceVersionId, "sourceVersionId cannot be null.");
         if (sourceVersionNumber < 1) {
@@ -139,6 +163,11 @@ public class HybridHlsPackagingCoordinator {
         int segDur;
         try (LocalHlsPackagingResult local = packagingEngine.packageVideoOnlySource(localVideoSourcePath)) {
             requireLeaseStillHeld(leaseToken, leaseCheck);
+            // LF-02: Re-verify direct local-first source identity & SHA-256 AFTER FFmpeg reads
+            // and BEFORE uploading any artifact to cloud storage or committing READY metadata.
+            if (sourceStabilityCheck != null) {
+                sourceStabilityCheck.verifySourceUnchanged();
+            }
             durationSeconds = local.probedSource().durationSeconds();
             segDur = local.plan().segmentDurationSeconds();
             var inv = LocalHlsPackageInventory.fromVerifiedVideoResult(
@@ -292,6 +321,42 @@ public class HybridHlsPackagingCoordinator {
             HlsPhysicalUploadLifecycleObserver uploadLifecycleObserver,
             ReadyTrackPackagePublisher readyPublisher
     ) {
+        return packageAudioOnlyTrack(
+                audioAssetId,
+                sourceVersionId,
+                sourceVersionNumber,
+                localAudioSourcePath,
+                destination,
+                targetVideoPackageId,
+                audioStreamIndex,
+                referenceDurationSeconds,
+                maxDurationDriftSeconds,
+                segmentDurationSeconds,
+                leaseToken,
+                leaseCheck,
+                uploadLifecycleObserver,
+                readyPublisher,
+                SourceStabilityCheck.NO_OP
+        );
+    }
+
+    public TrackPackageRecord packageAudioOnlyTrack(
+            UUID audioAssetId,
+            UUID sourceVersionId,
+            int sourceVersionNumber,
+            Path localAudioSourcePath,
+            HlsStorageDestination destination,
+            UUID targetVideoPackageId,
+            int audioStreamIndex,
+            Double referenceDurationSeconds,
+            double maxDurationDriftSeconds,
+            int segmentDurationSeconds,
+            String leaseToken,
+            LeaseFencingCheck leaseCheck,
+            HlsPhysicalUploadLifecycleObserver uploadLifecycleObserver,
+            ReadyTrackPackagePublisher readyPublisher,
+            SourceStabilityCheck sourceStabilityCheck
+    ) {
         Objects.requireNonNull(audioAssetId, "audioAssetId cannot be null.");
         Objects.requireNonNull(sourceVersionId, "sourceVersionId cannot be null.");
         if (sourceVersionNumber < 1) {
@@ -331,6 +396,11 @@ public class HybridHlsPackagingCoordinator {
                 maxDurationDriftSeconds
         )) {
             requireLeaseStillHeld(leaseToken, leaseCheck);
+            // LF-02: Re-verify direct local-first audio source identity & SHA-256 AFTER FFmpeg reads
+            // and BEFORE uploading any artifact to cloud storage or committing READY metadata.
+            if (sourceStabilityCheck != null) {
+                sourceStabilityCheck.verifySourceUnchanged();
+            }
             durationSeconds = local.verificationReport().probedDurationSeconds();
             sampleRateHz = local.verificationReport().sampleRateHz();
             channels = local.verificationReport().channels();
@@ -451,6 +521,16 @@ public class HybridHlsPackagingCoordinator {
     @FunctionalInterface
     public interface ReadyTrackPackagePublisher {
         TrackPackageRecord publish(TrackPackageRecord candidate);
+    }
+
+    /**
+     * Post-encode, pre-upload source stability check for zero-copy local-first sources (LF-02).
+     */
+    @FunctionalInterface
+    public interface SourceStabilityCheck {
+        SourceStabilityCheck NO_OP = () -> {};
+
+        void verifySourceUnchanged();
     }
 
     public static final class StalePackagingLeaseException extends RuntimeException {

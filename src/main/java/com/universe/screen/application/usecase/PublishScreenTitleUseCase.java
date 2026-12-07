@@ -3,7 +3,9 @@ package com.universe.screen.application.usecase;
 import com.universe.screen.application.dto.ScreenTitleDTO;
 import com.universe.screen.application.exceptions.ScreenTitleNotFoundException;
 import com.universe.screen.application.exceptions.ScreenTitleVideoConflictException;
+import com.universe.screen.application.ports.ScreenEntryAudioTrackRepositoryPort;
 import com.universe.screen.application.ports.ScreenEntryRepositoryPort;
+import com.universe.screen.application.ports.ScreenHybridPackagingPort;
 import com.universe.screen.application.ports.ScreenMediaVisibilityPort;
 import com.universe.screen.application.ports.ScreenTitleRepositoryPort;
 import com.universe.screen.domain.ScreenEntry;
@@ -11,6 +13,7 @@ import com.universe.screen.domain.ScreenTitle;
 import com.universe.shared.time.ClockPort;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -33,6 +36,8 @@ public class PublishScreenTitleUseCase {
     private final ScreenMediaVisibilityPort mediaVisibilityPort;
     private final ClockPort clockPort;
     private final TransactionTemplate transactionTemplate;
+    private final ScreenEntryAudioTrackRepositoryPort audioTrackRepository;
+    private final ScreenHybridPackagingPort hybridPackagingPort;
 
     public PublishScreenTitleUseCase(
             ScreenTitleRepositoryPort titleRepository,
@@ -40,7 +45,8 @@ public class PublishScreenTitleUseCase {
             ScreenMediaVisibilityPort mediaVisibilityPort,
             ClockPort clockPort
     ) {
-        this(titleRepository, entryRepository, mediaVisibilityPort, clockPort, (TransactionTemplate) null);
+        this(titleRepository, entryRepository, mediaVisibilityPort, clockPort,
+                (TransactionTemplate) null, null, null);
     }
 
     @Autowired
@@ -49,10 +55,14 @@ public class PublishScreenTitleUseCase {
             ScreenEntryRepositoryPort entryRepository,
             ScreenMediaVisibilityPort mediaVisibilityPort,
             ClockPort clockPort,
-            @Autowired(required = false) PlatformTransactionManager transactionManager
+            @Autowired(required = false) PlatformTransactionManager transactionManager,
+            ObjectProvider<ScreenEntryAudioTrackRepositoryPort> audioTrackRepositoryProvider,
+            ObjectProvider<ScreenHybridPackagingPort> hybridPackagingPortProvider
     ) {
         this(titleRepository, entryRepository, mediaVisibilityPort, clockPort,
-                transactionManager != null ? new TransactionTemplate(transactionManager) : null);
+                transactionManager != null ? new TransactionTemplate(transactionManager) : null,
+                audioTrackRepositoryProvider != null ? audioTrackRepositoryProvider.getIfAvailable() : null,
+                hybridPackagingPortProvider != null ? hybridPackagingPortProvider.getIfAvailable() : null);
     }
 
     public PublishScreenTitleUseCase(
@@ -62,11 +72,25 @@ public class PublishScreenTitleUseCase {
             ClockPort clockPort,
             TransactionTemplate transactionTemplate
     ) {
+        this(titleRepository, entryRepository, mediaVisibilityPort, clockPort, transactionTemplate, null, null);
+    }
+
+    public PublishScreenTitleUseCase(
+            ScreenTitleRepositoryPort titleRepository,
+            ScreenEntryRepositoryPort entryRepository,
+            ScreenMediaVisibilityPort mediaVisibilityPort,
+            ClockPort clockPort,
+            TransactionTemplate transactionTemplate,
+            ScreenEntryAudioTrackRepositoryPort audioTrackRepository,
+            ScreenHybridPackagingPort hybridPackagingPort
+    ) {
         this.titleRepository = Objects.requireNonNull(titleRepository, "ScreenTitleRepositoryPort cannot be null.");
         this.entryRepository = Objects.requireNonNull(entryRepository, "ScreenEntryRepositoryPort cannot be null.");
         this.mediaVisibilityPort = Objects.requireNonNull(mediaVisibilityPort, "ScreenMediaVisibilityPort cannot be null.");
         this.clockPort = Objects.requireNonNull(clockPort, "ClockPort cannot be null.");
         this.transactionTemplate = transactionTemplate;
+        this.audioTrackRepository = audioTrackRepository;
+        this.hybridPackagingPort = hybridPackagingPort;
         if (this.transactionTemplate != null) {
             this.transactionTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         }
@@ -128,6 +152,20 @@ public class PublishScreenTitleUseCase {
                     preliminaryBindings,
                     authoritativeBindings
             );
+        }
+
+        // LF-03: Verify every PUBLISHED Local-First (HLS-only) child entry has READY VIDEO_ONLY + READY PUBLISHED PUBLIC AUDIO_ONLY
+        for (ScreenEntryRepositoryPort.EntryVideoBinding binding : authoritativeBindings) {
+            if (binding.videoMediaAssetId() != null
+                    && mediaVisibilityPort.isLocalFirstHlsOnlyVideo(binding.videoMediaAssetId())) {
+                PublishScreenEntryUseCase.verifyLocalFirstPublicHlsReadiness(
+                        binding.entryId(),
+                        binding.videoMediaAssetId(),
+                        audioTrackRepository,
+                        hybridPackagingPort,
+                        "xuất bản tựa phim có tập phim Local-First (HLS-only)"
+                );
+            }
         }
 
         Instant publishedAt = clockPort.now();
