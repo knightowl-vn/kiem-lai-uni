@@ -1270,4 +1270,55 @@ class RunOneHlsPackagingJobUseCaseTest {
             excRuntime.shutdown();
         }
     }
+
+    @Test
+    @DisplayName("CI-01 regression: tight back-to-back runOnce() on single-concurrency pool never rejects with CLAIM_OR_RUNTIME_ERROR")
+    void backToBackRunOnceOnSingleConcurrencyPoolNeverRejectsWithClaimOrRuntimeError(@TempDir Path tmp) throws Exception {
+        InMemoryStores stores = new InMemoryStores();
+        SimpleAdmissionPort admission = new SimpleAdmissionPort();
+
+        RunOneHlsPackagingJobUseCase runtime = new RunOneHlsPackagingJobUseCase(
+                admission,
+                stores.claimUseCase(),
+                stores.heartbeatUseCase(),
+                stores.coreUseCase(
+                        snap -> {
+                            try {
+                                Path src = Files.write(tmp.resolve("src-" + snap.assetId() + ".mp4"), SOURCE_BYTES);
+                                return simpleSourceScope(src, snap);
+                            } catch (IOException e) {
+                                throw new java.io.UncheckedIOException(e);
+                            }
+                        },
+                        cmd -> simplePreparedScope(cmd, new AtomicBoolean(true), new AtomicBoolean(false)),
+                        new HlsPackageArtifactStoragePort() {
+                            @Override public HlsUploadedPackageVerification uploadAndVerifyPackage(HlsPackageUploadCommand cmd) {
+                                return validVerification(cmd, T0.plusSeconds(1));
+                            }
+                            @Override public HlsUploadedPackageVerification verifyRemotePackage(HlsRemotePackageVerificationCommand cmd) {
+                                throw new AssertionError();
+                            }
+                            @Override public void purgePackagePrefix(StorageProviderId p, String b, StorageKey k) {}
+                        }
+                ),
+                testPolicy("ci01-handoff-stress", Duration.ofSeconds(30), Duration.ofSeconds(10), Duration.ofMinutes(5), Duration.ofSeconds(1)),
+                stores.clockPort
+        );
+
+        int iterations = 50;
+        try {
+            for (int i = 0; i < iterations; i++) {
+                seedPendingJob(stores);
+                HlsWorkerRunOutcome out = runtime.runOnce();
+                assertThat(out.status())
+                        .as("Back-to-back runOnce iteration %d must never suffer pool handoff rejection", i)
+                        .isEqualTo(HlsWorkerRuntimeStatus.SUCCESS);
+                assertThat(out.safelyDrained()).isTrue();
+            }
+            assertThat(admission.availablePermits()).isEqualTo(1);
+            assertThat(admission.releaseCalls()).isEqualTo(iterations);
+        } finally {
+            runtime.shutdown();
+        }
+    }
 }

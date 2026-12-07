@@ -9,10 +9,10 @@ import java.time.Duration;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -753,12 +753,16 @@ public class RunOneHlsPackagingJobUseCase {
             t.setDaemon(true);
             return t;
         };
+        // Bounded workQueue (capacity = maxConcurrentJobs) eliminates the microsecond handoff race
+        // where a finishing worker thread releases its admission permit and counts down
+        // allPhysicalDrainedLatch just before returning from Runnable.run() into getTask().
+        // Concurrency remains strictly capped at maxConcurrentJobs by admissionPort + core/max pool size.
         ThreadPoolExecutor executor = new ThreadPoolExecutor(
                 maxConcurrentJobs,
                 maxConcurrentJobs,
                 60L,
                 TimeUnit.SECONDS,
-                new SynchronousQueue<>(),
+                new ArrayBlockingQueue<>(maxConcurrentJobs),
                 factory,
                 new ThreadPoolExecutor.AbortPolicy()
         );
