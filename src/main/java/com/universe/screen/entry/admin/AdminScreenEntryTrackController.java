@@ -4,10 +4,15 @@ import com.universe.screen.application.dto.ScreenEntryAudioTrackDTO;
 import com.universe.screen.application.dto.ScreenEntrySubtitleDTO;
 import com.universe.screen.application.exceptions.InvalidScreenMediaAssetTypeException;
 import com.universe.screen.application.exceptions.ScreenEntryNotFoundException;
+import com.universe.screen.application.exceptions.ScreenHybridPackagingConflictException;
+import com.universe.screen.application.exceptions.ScreenHybridPackagingDisabledException;
 import com.universe.screen.application.exceptions.ScreenMediaAssetNotFoundException;
 import com.universe.screen.application.exceptions.ScreenTitleNotFoundException;
 import com.universe.screen.application.exceptions.ScreenTrackConcurrentModificationException;
 import com.universe.screen.application.exceptions.ScreenTrackTransitionBlockedException;
+import com.universe.screen.application.ports.ScreenHybridPackagingPort.HybridPackagingRequestOutcomeView;
+import com.universe.screen.application.ports.ScreenHybridPackagingPort.HybridPackagingStatusView;
+import com.universe.screen.application.usecase.ManageScreenEntryHybridPackagingUseCase;
 import com.universe.screen.application.usecase.ManageScreenEntryTracksUseCase;
 import com.universe.screen.application.usecase.ManageScreenEntryTracksUseCase.EntryTracksSnapshot;
 import com.universe.screen.application.usecase.ManageScreenTrackVisibilityTransitionUseCase;
@@ -16,6 +21,7 @@ import com.universe.screen.domain.ScreenTrackKind;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -25,8 +31,14 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.MultipartException;
+import org.springframework.web.multipart.MultipartFile;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -40,6 +52,7 @@ public class AdminScreenEntryTrackController {
 
     private final ManageScreenEntryTracksUseCase tracksUseCase;
     private final ManageScreenTrackVisibilityTransitionUseCase visibilityTransitionUseCase;
+    private final ManageScreenEntryHybridPackagingUseCase hybridPackagingUseCase;
 
     public AdminScreenEntryTrackController(
             ManageScreenEntryTracksUseCase tracksUseCase,
@@ -49,6 +62,24 @@ public class AdminScreenEntryTrackController {
         this.visibilityTransitionUseCase = Objects.requireNonNull(
                 visibilityTransitionUseCase,
                 "visibilityTransitionUseCase cannot be null."
+        );
+        this.hybridPackagingUseCase = null;
+    }
+
+    @Autowired
+    public AdminScreenEntryTrackController(
+            ManageScreenEntryTracksUseCase tracksUseCase,
+            ManageScreenTrackVisibilityTransitionUseCase visibilityTransitionUseCase,
+            ManageScreenEntryHybridPackagingUseCase hybridPackagingUseCase
+    ) {
+        this.tracksUseCase = Objects.requireNonNull(tracksUseCase, "tracksUseCase cannot be null.");
+        this.visibilityTransitionUseCase = Objects.requireNonNull(
+                visibilityTransitionUseCase,
+                "visibilityTransitionUseCase cannot be null."
+        );
+        this.hybridPackagingUseCase = Objects.requireNonNull(
+                hybridPackagingUseCase,
+                "hybridPackagingUseCase cannot be null."
         );
     }
 
@@ -78,6 +109,46 @@ public class AdminScreenEntryTrackController {
                 request.displayOrder()
         );
         return ResponseEntity.status(HttpStatus.CREATED).body(dto);
+    }
+
+    @PostMapping(
+            value = "/audio/upload",
+            consumes = MediaType.MULTIPART_FORM_DATA_VALUE,
+            produces = MediaType.APPLICATION_JSON_VALUE
+    )
+    public ResponseEntity<ScreenEntryAudioTrackDTO> uploadAndAttachAudioTrack(
+            @PathVariable UUID titleId,
+            @PathVariable UUID entryId,
+            @RequestParam("file") MultipartFile file,
+            @RequestParam("trackKind") ScreenTrackKind trackKind,
+            @RequestParam("languageCode") String languageCode,
+            @RequestParam("displayLabel") String displayLabel,
+            @RequestParam(value = "accessMode", required = false) ScreenTrackAccessMode accessMode,
+            @RequestParam(value = "isDefault", defaultValue = "false") boolean isDefault,
+            @RequestParam(value = "displayOrder", defaultValue = "0") int displayOrder
+    ) {
+        if (file == null || file.isEmpty()) {
+            throw new IllegalArgumentException("Audio file cannot be empty.");
+        }
+        try (InputStream content = file.getInputStream()) {
+            ScreenEntryAudioTrackDTO dto = tracksUseCase.uploadAndAttachAudioTrack(
+                    titleId,
+                    entryId,
+                    content,
+                    file.getSize(),
+                    file.getContentType(),
+                    file.getOriginalFilename(),
+                    trackKind,
+                    languageCode,
+                    displayLabel,
+                    accessMode,
+                    isDefault,
+                    displayOrder
+            );
+            return ResponseEntity.status(HttpStatus.CREATED).body(dto);
+        } catch (IOException ex) {
+            throw new IllegalArgumentException("Unable to read uploaded audio stream.", ex);
+        }
     }
 
     @PostMapping(value = "/audio/{trackId}/publish", produces = MediaType.APPLICATION_JSON_VALUE)
@@ -138,6 +209,74 @@ public class AdminScreenEntryTrackController {
         return ResponseEntity.status(HttpStatus.CREATED).body(dto);
     }
 
+    @PostMapping(
+            value = "/subtitles/upload",
+            consumes = MediaType.MULTIPART_FORM_DATA_VALUE,
+            produces = MediaType.APPLICATION_JSON_VALUE
+    )
+    public ResponseEntity<ScreenEntrySubtitleDTO> uploadAndAttachSubtitle(
+            @PathVariable UUID titleId,
+            @PathVariable UUID entryId,
+            @RequestParam("file") MultipartFile file,
+            @RequestParam("languageCode") String languageCode,
+            @RequestParam("displayLabel") String displayLabel,
+            @RequestParam(value = "accessMode", required = false) ScreenTrackAccessMode accessMode,
+            @RequestParam(value = "isDefault", defaultValue = "false") boolean isDefault,
+            @RequestParam(value = "displayOrder", defaultValue = "0") int displayOrder
+    ) {
+        if (file == null || file.isEmpty()) {
+            throw new IllegalArgumentException("WebVTT subtitle file cannot be empty.");
+        }
+        try (InputStream content = file.getInputStream()) {
+            ScreenEntrySubtitleDTO dto = tracksUseCase.uploadAndAttachSubtitle(
+                    titleId,
+                    entryId,
+                    content,
+                    file.getSize(),
+                    file.getContentType(),
+                    file.getOriginalFilename(),
+                    languageCode,
+                    displayLabel,
+                    accessMode,
+                    isDefault,
+                    displayOrder
+            );
+            return ResponseEntity.status(HttpStatus.CREATED).body(dto);
+        } catch (IOException ex) {
+            throw new IllegalArgumentException("Unable to read uploaded WebVTT subtitle stream.", ex);
+        }
+    }
+
+    @PostMapping(
+            value = "/subtitles/{subtitleId}/replace",
+            consumes = MediaType.MULTIPART_FORM_DATA_VALUE,
+            produces = MediaType.APPLICATION_JSON_VALUE
+    )
+    public ResponseEntity<ScreenEntrySubtitleDTO> replaceSubtitleFile(
+            @PathVariable UUID titleId,
+            @PathVariable UUID entryId,
+            @PathVariable UUID subtitleId,
+            @RequestParam("file") MultipartFile file
+    ) {
+        if (file == null || file.isEmpty()) {
+            throw new IllegalArgumentException("Replacement WebVTT subtitle file cannot be empty.");
+        }
+        try (InputStream content = file.getInputStream()) {
+            ScreenEntrySubtitleDTO dto = tracksUseCase.replaceSubtitleFile(
+                    titleId,
+                    entryId,
+                    subtitleId,
+                    content,
+                    file.getSize(),
+                    file.getContentType(),
+                    file.getOriginalFilename()
+            );
+            return ResponseEntity.ok(dto);
+        } catch (IOException ex) {
+            throw new IllegalArgumentException("Unable to read replacement WebVTT subtitle stream.", ex);
+        }
+    }
+
     @PostMapping(value = "/subtitles/{subtitleId}/publish", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<ScreenEntrySubtitleDTO> publishSubtitle(
             @PathVariable UUID titleId,
@@ -154,6 +293,30 @@ public class AdminScreenEntryTrackController {
             @PathVariable UUID subtitleId
     ) {
         return ResponseEntity.ok(tracksUseCase.archiveSubtitle(titleId, entryId, subtitleId));
+    }
+
+    @PostMapping(value = "/hybrid-packaging", produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<HybridPackagingRequestOutcomeView> requestHybridPackaging(
+            @PathVariable UUID titleId,
+            @PathVariable UUID entryId
+    ) {
+        if (hybridPackagingUseCase == null) {
+            throw new IllegalStateException("Hybrid packaging service is unavailable.");
+        }
+        HybridPackagingRequestOutcomeView result = hybridPackagingUseCase.requestHybridPackaging(titleId, entryId);
+        HttpStatus status = "ALREADY_READY".equals(result.outcome()) ? HttpStatus.OK : HttpStatus.ACCEPTED;
+        return ResponseEntity.status(status).body(result);
+    }
+
+    @GetMapping(value = "/hybrid-packaging/status", produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<HybridPackagingStatusView> getHybridPackagingStatus(
+            @PathVariable UUID titleId,
+            @PathVariable UUID entryId
+    ) {
+        if (hybridPackagingUseCase == null) {
+            throw new IllegalStateException("Hybrid packaging service is unavailable.");
+        }
+        return ResponseEntity.ok(hybridPackagingUseCase.getHybridPackagingStatus(titleId, entryId));
     }
 
     @ExceptionHandler({ScreenTitleNotFoundException.class, ScreenEntryNotFoundException.class, ScreenMediaAssetNotFoundException.class})
@@ -178,6 +341,30 @@ public class AdminScreenEntryTrackController {
     @ExceptionHandler(ScreenTrackConcurrentModificationException.class)
     public ResponseEntity<TrackApiError> handleConcurrencyConflict(ScreenTrackConcurrentModificationException ex) {
         return ResponseEntity.status(HttpStatus.CONFLICT).body(new TrackApiError("CONCURRENT_STATE_MISMATCH", ex.getMessage()));
+    }
+
+    @ExceptionHandler(ScreenHybridPackagingDisabledException.class)
+    public ResponseEntity<TrackApiError> handleHybridPackagingDisabled(ScreenHybridPackagingDisabledException ex) {
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .body(new TrackApiError("HYBRID_PACKAGING_DISABLED", ex.getMessage()));
+    }
+
+    @ExceptionHandler(ScreenHybridPackagingConflictException.class)
+    public ResponseEntity<TrackApiError> handleHybridPackagingConflict(ScreenHybridPackagingConflictException ex) {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(new TrackApiError("PACKAGING_MODE_CONFLICT", ex.getMessage()));
+    }
+
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ResponseEntity<TrackApiError> handleMaxUploadSize(MaxUploadSizeExceededException ex) {
+        return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE)
+                .body(new TrackApiError("UPLOAD_TOO_LARGE", "Tệp tải lên vượt quá giới hạn dung lượng cho phép."));
+    }
+
+    @ExceptionHandler(MultipartException.class)
+    public ResponseEntity<TrackApiError> handleMultipartError(MultipartException ex) {
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .body(new TrackApiError("INVALID_UPLOAD_REQUEST", "Yêu cầu tải tệp lên không hợp lệ."));
     }
 
     @ExceptionHandler({InvalidScreenMediaAssetTypeException.class, IllegalArgumentException.class, IllegalStateException.class})

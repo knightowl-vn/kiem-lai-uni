@@ -9,6 +9,7 @@ import com.universe.media.domain.MediaAssetStatus;
 import com.universe.media.domain.MediaVideoHlsPackage;
 import com.universe.media.domain.MediaVideoHlsPackageStatus;
 import com.universe.media.domain.MediaVideoPackagingJob;
+import com.universe.media.domain.MediaVideoPackagingMode;
 import com.universe.media.domain.StorageKey;
 import com.universe.media.domain.StorageProviderId;
 import com.universe.shared.time.ClockPort;
@@ -79,6 +80,24 @@ public class ClaimMediaVideoPackagingJobUseCase {
             String outputBucketName,
             int segmentDurationSeconds
     ) {
+        return claimNext(
+                workerId,
+                leaseDuration,
+                outputProviderId,
+                outputBucketName,
+                segmentDurationSeconds,
+                MediaVideoPackagingMode.LEGACY
+        );
+    }
+
+    public Optional<ClaimedVideoPackagingLease> claimNext(
+            String workerId,
+            Duration leaseDuration,
+            StorageProviderId outputProviderId,
+            String outputBucketName,
+            int segmentDurationSeconds,
+            MediaVideoPackagingMode expectedPackagingMode
+    ) {
         Objects.requireNonNull(workerId, "workerId cannot be null.");
         if (workerId.isBlank()) {
             throw new IllegalArgumentException("workerId cannot be blank.");
@@ -89,10 +108,11 @@ public class ClaimMediaVideoPackagingJobUseCase {
             throw new IllegalArgumentException("outputBucketName cannot be blank.");
         }
         validateSegmentDurationSeconds(segmentDurationSeconds);
+        Objects.requireNonNull(expectedPackagingMode, "expectedPackagingMode cannot be null.");
 
         Instant scanNow = clockPort.now();
         List<MediaVideoPackagingJobCandidate> candidates =
-                packagingJobRepositoryPort.findClaimableCandidates(scanNow, DEFAULT_CANDIDATE_BATCH_SIZE);
+                packagingJobRepositoryPort.findClaimableCandidates(expectedPackagingMode, scanNow, DEFAULT_CANDIDATE_BATCH_SIZE);
 
         for (MediaVideoPackagingJobCandidate candidate : candidates) {
             Optional<ClaimedVideoPackagingLease> claimed = requiresNewTransactionTemplate.execute(status ->
@@ -102,7 +122,8 @@ public class ClaimMediaVideoPackagingJobUseCase {
                             leaseDuration,
                             outputProviderId,
                             outputBucketName.trim(),
-                            segmentDurationSeconds
+                            segmentDurationSeconds,
+                            expectedPackagingMode
                     )
             );
             if (claimed != null && claimed.isPresent()) {
@@ -129,7 +150,8 @@ public class ClaimMediaVideoPackagingJobUseCase {
             Duration leaseDuration,
             StorageProviderId outputProviderId,
             String outputBucketName,
-            int segmentDurationSeconds
+            int segmentDurationSeconds,
+            MediaVideoPackagingMode expectedPackagingMode
     ) {
         // STEP 1: MediaAsset lock FIRST (eliminates implicit InnoDB FK S-lock cycle on Package INSERT)
         Optional<MediaAsset> assetOpt = mediaAssetRepositoryPort.findByIdForUpdate(candidate.assetId());
@@ -144,6 +166,11 @@ public class ClaimMediaVideoPackagingJobUseCase {
             return Optional.empty();
         }
         MediaVideoPackagingJob job = jobOpt.get();
+
+        // Mode isolation gate under row lock: never consume or mutate a job belonging to the opposite mode
+        if (job.getPackagingMode() != expectedPackagingMode) {
+            return Optional.empty();
+        }
 
         // Capture authoritative time STRICTLY AFTER acquiring both DB row locks so lock waits
         // never issue already-shortened/expired leases or evaluate stale eligibility timestamps.
@@ -212,7 +239,8 @@ public class ClaimMediaVideoPackagingJobUseCase {
                 savedPackage.getBasePrefix(),
                 savedPackage.getMasterManifestKey(),
                 savedJob.getLeaseExpiresAt(),
-                savedPackage.getSegmentDurationSeconds()
+                savedPackage.getSegmentDurationSeconds(),
+                savedJob.getPackagingMode()
         ));
     }
 

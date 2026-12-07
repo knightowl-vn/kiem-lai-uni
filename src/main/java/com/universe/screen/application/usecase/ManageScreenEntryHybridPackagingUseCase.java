@@ -1,0 +1,107 @@
+package com.universe.screen.application.usecase;
+
+import com.universe.screen.application.exceptions.ScreenEntryNotFoundException;
+import com.universe.screen.application.exceptions.ScreenTitleNotFoundException;
+import com.universe.screen.application.ports.ScreenEntryAudioTrackRepositoryPort;
+import com.universe.screen.application.ports.ScreenEntryRepositoryPort;
+import com.universe.screen.application.ports.ScreenHybridPackagingPort;
+import com.universe.screen.application.ports.ScreenHybridPackagingPort.AudioTrackPackagingExpectation;
+import com.universe.screen.application.ports.ScreenHybridPackagingPort.HybridPackagingRequestOutcomeView;
+import com.universe.screen.application.ports.ScreenHybridPackagingPort.HybridPackagingStatusView;
+import com.universe.screen.application.ports.ScreenTitleRepositoryPort;
+import com.universe.screen.domain.ScreenEntry;
+import com.universe.screen.domain.ScreenEntryAudioTrack;
+import com.universe.screen.domain.ScreenTrackPublicationStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.List;
+import java.util.Objects;
+import java.util.UUID;
+
+/**
+ * Application use case allowing Admin workflows to request asynchronous Hybrid HLS packaging
+ * and inspect durable job/package readiness for a {@link ScreenEntry} without executing FFmpeg
+ * synchronously or exposing storage credentials/buckets.
+ */
+@Service
+public class ManageScreenEntryHybridPackagingUseCase {
+
+    private final ScreenTitleRepositoryPort titleRepository;
+    private final ScreenEntryRepositoryPort entryRepository;
+    private final ScreenEntryAudioTrackRepositoryPort audioTrackRepository;
+    private final ScreenHybridPackagingPort hybridPackagingPort;
+
+    public ManageScreenEntryHybridPackagingUseCase(
+            ScreenTitleRepositoryPort titleRepository,
+            ScreenEntryRepositoryPort entryRepository,
+            ScreenEntryAudioTrackRepositoryPort audioTrackRepository,
+            ScreenHybridPackagingPort hybridPackagingPort
+    ) {
+        this.titleRepository = Objects.requireNonNull(titleRepository, "ScreenTitleRepositoryPort cannot be null.");
+        this.entryRepository = Objects.requireNonNull(entryRepository, "ScreenEntryRepositoryPort cannot be null.");
+        this.audioTrackRepository = Objects.requireNonNull(
+                audioTrackRepository, "ScreenEntryAudioTrackRepositoryPort cannot be null."
+        );
+        this.hybridPackagingPort = Objects.requireNonNull(
+                hybridPackagingPort, "ScreenHybridPackagingPort cannot be null."
+        );
+    }
+
+    /**
+     * Requests asynchronous Hybrid HLS packaging for the entry's attached video asset and all
+     * authoritative non-archived audio tracks. Keeps Screen metadata lookup and Media job enqueue
+     * cleanly separated across bounded transactions.
+     */
+    public HybridPackagingRequestOutcomeView requestHybridPackaging(UUID titleId, UUID entryId) {
+        EntryPackagingContext context = loadEntryContext(titleId, entryId);
+        if (context.videoMediaAssetId() == null) {
+            throw new IllegalStateException(
+                    "ScreenEntry [" + entryId + "] has no attached video media asset for Hybrid HLS packaging."
+            );
+        }
+        return hybridPackagingPort.requestHybridPackaging(
+                context.videoMediaAssetId(),
+                context.audioExpectations()
+        );
+    }
+
+    @Transactional(readOnly = true)
+    public HybridPackagingStatusView getHybridPackagingStatus(UUID titleId, UUID entryId) {
+        EntryPackagingContext context = loadEntryContext(titleId, entryId);
+        if (context.videoMediaAssetId() == null) {
+            return new HybridPackagingStatusView(
+                    null, null, false, null,
+                    null, "NONE", 0, 0, null, null,
+                    List.of(), false
+            );
+        }
+        return hybridPackagingPort.getHybridPackagingStatus(
+                context.videoMediaAssetId(),
+                context.audioExpectations()
+        );
+    }
+
+    private EntryPackagingContext loadEntryContext(UUID titleId, UUID entryId) {
+        Objects.requireNonNull(titleId, "titleId cannot be null.");
+        Objects.requireNonNull(entryId, "entryId cannot be null.");
+        titleRepository.findById(titleId).orElseThrow(() -> new ScreenTitleNotFoundException(titleId));
+        ScreenEntry entry = entryRepository.findById(entryId)
+                .orElseThrow(() -> new ScreenEntryNotFoundException(entryId));
+        if (!titleId.equals(entry.getTitleId())) {
+            throw new ScreenEntryNotFoundException(entryId);
+        }
+        List<ScreenEntryAudioTrack> tracks = audioTrackRepository.findByScreenEntryId(entryId);
+        List<AudioTrackPackagingExpectation> expectations = tracks.stream()
+                .filter(t -> t.getPublicationStatus() != ScreenTrackPublicationStatus.ARCHIVED)
+                .map(t -> new AudioTrackPackagingExpectation(t.getAudioMediaAssetId(), t.getAccessMode()))
+                .toList();
+        return new EntryPackagingContext(entry.getVideoMediaAssetId(), expectations);
+    }
+
+    private record EntryPackagingContext(
+            UUID videoMediaAssetId,
+            List<AudioTrackPackagingExpectation> audioExpectations
+    ) {
+    }
+}

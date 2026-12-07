@@ -92,11 +92,33 @@
         if (!doc || !video || !Array.isArray(subtitles) || subtitles.length === 0) {
             return [];
         }
+        var existingSrcs = {};
+        if (typeof video.querySelectorAll === 'function') {
+            var existingTracks = video.querySelectorAll('track');
+            for (var i = 0; i < existingTracks.length; i++) {
+                var existingSrc = existingTracks[i] && typeof existingTracks[i].getAttribute === 'function'
+                    ? existingTracks[i].getAttribute('src')
+                    : null;
+                if (existingSrc) {
+                    existingSrcs[existingSrc] = true;
+                }
+            }
+        } else if (Array.isArray(video.children)) {
+            video.children.forEach(function (child) {
+                if (child && child.tagName === 'TRACK' && typeof child.getAttribute === 'function') {
+                    var s = child.getAttribute('src');
+                    if (s) {
+                        existingSrcs[s] = true;
+                    }
+                }
+            });
+        }
         var created = [];
         subtitles.forEach(function (sub) {
-            if (!sub || !sub.url) {
+            if (!sub || !sub.url || existingSrcs[sub.url]) {
                 return;
             }
+            existingSrcs[sub.url] = true;
             var trackEl = doc.createElement('track');
             trackEl.setAttribute('kind', 'subtitles');
             trackEl.setAttribute('src', sub.url);
@@ -109,6 +131,54 @@
             created.push(trackEl);
         });
         return created;
+    }
+
+    function renderSubtitleOptions(doc, sectionEl, container, video) {
+        if (!doc || !container || !video) {
+            return;
+        }
+        var textTracks = video.textTracks;
+        var trackList = [];
+        if (textTracks && typeof textTracks.length === 'number') {
+            for (var i = 0; i < textTracks.length; i++) {
+                var tt = textTracks[i];
+                if (tt && (tt.kind === 'subtitles' || tt.kind === 'captions' || !tt.kind)) {
+                    trackList.push({ index: i, label: tt.label || tt.language || ('Phụ đề ' + (i + 1)), mode: tt.mode, ref: tt });
+                }
+            }
+        }
+        container.replaceChildren();
+        if (trackList.length === 0) {
+            if (sectionEl) sectionEl.hidden = true;
+            return;
+        }
+        if (sectionEl) sectionEl.hidden = false;
+
+        var anyShowing = trackList.some(function (t) { return t.mode === 'showing'; });
+
+        var offBtn = doc.createElement('button');
+        offBtn.type = 'button';
+        offBtn.className = 'screen-player-speed-option' + (!anyShowing ? ' is-active' : '');
+        offBtn.textContent = 'Tắt';
+        offBtn.addEventListener('click', function () {
+            trackList.forEach(function (t) { t.ref.mode = 'disabled'; });
+            renderSubtitleOptions(doc, sectionEl, container, video);
+        });
+        container.appendChild(offBtn);
+
+        trackList.forEach(function (item) {
+            var btn = doc.createElement('button');
+            btn.type = 'button';
+            btn.className = 'screen-player-speed-option' + (item.mode === 'showing' ? ' is-active' : '');
+            btn.textContent = item.label;
+            btn.addEventListener('click', function () {
+                trackList.forEach(function (t) {
+                    t.ref.mode = (t.index === item.index) ? 'showing' : 'disabled';
+                });
+                renderSubtitleOptions(doc, sectionEl, container, video);
+            });
+            container.appendChild(btn);
+        });
     }
 
     function renderAudioOptions(doc, container, hls, state) {
@@ -337,21 +407,18 @@
         });
     }
 
-    function switchToSafePublicAudioOrMp4(hls, video, cfg, state, wrap) {
-        var tracks = (hls && Array.isArray(hls.audioTracks)) ? hls.audioTracks : [];
-        for (var i = 0; i < tracks.length; i++) {
-            var url = tracks[i] && tracks[i].url ? tracks[i].url : '';
-            if (!TOKEN_PATH_RE.test(url)) {
-                hls.audioTrack = i;
-                return 'SWITCHED_PUBLIC_AUDIO';
-            }
-        }
-        // No public audio rendition available -> preserve position & restore progressive MP4 source
+    function restoreProgressiveMp4Fallback(hls, video, wrap, hybridPanel, modeLabel) {
         var resumeTime = (video && typeof video.currentTime === 'number' && isFinite(video.currentTime))
             ? video.currentTime
             : 0;
         if (hls && typeof hls.destroy === 'function') {
             try { hls.destroy(); } catch (_) {}
+        }
+        if (hybridPanel) {
+            hybridPanel.hidden = true;
+        }
+        if (wrap && typeof wrap.setAttribute === 'function') {
+            wrap.setAttribute('data-playback-mode', modeLabel || 'MP4_FALLBACK');
         }
         var mp4Src = wrap ? wrap.getAttribute('data-video-src') : null;
         if (video && mp4Src) {
@@ -360,6 +427,18 @@
                 try { video.currentTime = resumeTime; } catch (_) {}
             }
         }
+    }
+
+    function switchToSafePublicAudioOrMp4(hls, video, cfg, state, wrap, hybridPanel) {
+        var tracks = (hls && Array.isArray(hls.audioTracks)) ? hls.audioTracks : [];
+        for (var i = 0; i < tracks.length; i++) {
+            var url = tracks[i] && tracks[i].url ? tracks[i].url : '';
+            if (!TOKEN_PATH_RE.test(url)) {
+                hls.audioTrack = i;
+                return 'SWITCHED_PUBLIC_AUDIO';
+            }
+        }
+        restoreProgressiveMp4Fallback(hls, video, wrap, hybridPanel, 'MP4_FALLBACK');
         return 'FELL_BACK_TO_MP4';
     }
 
@@ -373,8 +452,13 @@
         if (!wrap || !video) {
             return { mode: 'NO_PLAYER' };
         }
+        var subtitleSection = doc.getElementById('screenPlayerSubtitleSettings');
+        var subtitleContainer = doc.getElementById('screenPlayerSubtitleOptions');
+        renderSubtitleOptions(doc, subtitleSection, subtitleContainer, video);
+
         var entryId = wrap.getAttribute('data-entry-id');
         if (!entryId) {
+            wrap.setAttribute('data-playback-mode', 'MP4_FALLBACK');
             return { mode: 'MP4_FALLBACK' };
         }
 
@@ -383,6 +467,7 @@
             ? deps.nowSeconds
             : function () { return Math.floor(Date.now() / 1000); };
         if (!fetchFn) {
+            wrap.setAttribute('data-playback-mode', 'MP4_FALLBACK');
             return { mode: 'MP4_FALLBACK' };
         }
 
@@ -392,15 +477,18 @@
                 credentials: 'same-origin'
             });
         } catch (_) {
+            wrap.setAttribute('data-playback-mode', 'MP4_FALLBACK');
             return { mode: 'MP4_FALLBACK' };
         }
 
         if (!configResp || !configResp.ok) {
+            wrap.setAttribute('data-playback-mode', 'MP4_FALLBACK');
             return { mode: 'MP4_FALLBACK' };
         }
 
         var cfg = await configResp.json();
         if (!cfg || !cfg.enabled || !cfg.manifestUrl) {
+            wrap.setAttribute('data-playback-mode', 'MP4_FALLBACK');
             return { mode: 'MP4_FALLBACK' };
         }
 
@@ -411,6 +499,7 @@
 
         if (HlsCtor && typeof HlsCtor.isSupported === 'function' && HlsCtor.isSupported()) {
             attachWebVttSubtitles(doc, video, cfg.subtitles);
+            renderSubtitleOptions(doc, subtitleSection, subtitleContainer, video);
 
             var inflightRefresh = {};
             var hlsRef = null;
@@ -439,7 +528,7 @@
                     return inflightRefresh[trackId];
                 },
                 onTrackDenied: function () {
-                    var action = switchToSafePublicAudioOrMp4(hlsRef, video, cfg, state, wrap);
+                    var action = switchToSafePublicAudioOrMp4(hlsRef, video, cfg, state, wrap, hybridPanel);
                     renderAudioOptions(doc, audioContainer, hlsRef, state);
                     return action;
                 }
@@ -455,6 +544,7 @@
             }
             var hls = new HlsCtor(hlsConfig);
             hlsRef = hls;
+            var fellBackOnFatalError = false;
 
             var preservedPosition = (typeof video.currentTime === 'number' && isFinite(video.currentTime) && video.currentTime > 0)
                 ? video.currentTime
@@ -462,6 +552,7 @@
 
             hls.loadSource(cfg.manifestUrl);
             hls.attachMedia(video);
+            wrap.setAttribute('data-playback-mode', 'HLS_JS');
 
             if (hybridPanel) {
                 hybridPanel.hidden = false;
@@ -477,6 +568,12 @@
                 });
                 hls.on(HlsCtor.Events ? HlsCtor.Events.AUDIO_TRACKS_UPDATED : 'hlsAudioTracksUpdated', function () {
                     renderAudioOptions(doc, audioContainer, hls, state);
+                });
+                hls.on(HlsCtor.Events ? HlsCtor.Events.ERROR : 'hlsError', function (_ev, data) {
+                    if (data && data.fatal && !fellBackOnFatalError) {
+                        fellBackOnFatalError = true;
+                        restoreProgressiveMp4Fallback(hls, video, wrap, hybridPanel, 'MP4_FALLBACK_AFTER_HLS_ERROR');
+                    }
                 });
             }
 
@@ -495,13 +592,17 @@
             // Safari native HLS fallback: cannot refresh private Worker signed URLs via custom MSE loader.
             // Only activate when session has no private token renewal requirement; otherwise preserve MP4 fallback.
             if (cfg.tokenRenewalUrl) {
+                wrap.setAttribute('data-playback-mode', 'MP4_FALLBACK');
                 return { mode: 'MP4_FALLBACK' };
             }
             attachWebVttSubtitles(doc, video, cfg.subtitles);
+            renderSubtitleOptions(doc, subtitleSection, subtitleContainer, video);
             video.src = cfg.manifestUrl;
+            wrap.setAttribute('data-playback-mode', 'NATIVE_HLS_SAFARI');
             return { mode: 'NATIVE_HLS_SAFARI' };
         }
 
+        wrap.setAttribute('data-playback-mode', 'MP4_FALLBACK');
         return { mode: 'MP4_FALLBACK' };
     }
 
@@ -511,6 +612,7 @@
         init: init,
         renewPrivateAudioToken: renewPrivateAudioToken,
         attachWebVttSubtitles: attachWebVttSubtitles,
+        renderSubtitleOptions: renderSubtitleOptions,
         renderAudioOptions: renderAudioOptions,
         createTokenAwareLoaderClass: createTokenAwareLoaderClass,
         parseWorkerTokenUrl: parseWorkerTokenUrl

@@ -7,6 +7,48 @@
     <meta name="_csrf_header" th:content="${_csrf?.headerName}" />
     <title>Chi tiết Screen Entry | Kiếm Lai Universe</title>
     <link rel="stylesheet" th:href="@{/css/admin/dashboard.css}">
+    <style>
+        .hybrid-hls-panel { margin-top: 24px; padding-top: 20px; border-top: 1px solid #dadce0; }
+        .hybrid-hls-panel summary { cursor: pointer; font-size: 15px; font-weight: 600; color: #202124; }
+        .hls-card { background: #f8f9fa; border: 1px solid #dadce0; border-radius: 8px; padding: 16px; margin-top: 14px; }
+        .hls-card-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+        .hls-card-title { margin: 0 0 4px; font-size: 14px; font-weight: 600; color: #202124; }
+        .hls-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+        .hls-badge { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; line-height: 1.4; }
+        .hls-badge-neutral { background: #e8eaed; color: #3c4043; }
+        .hls-badge-info { background: #e8f0fe; color: #1967d2; }
+        .hls-badge-success { background: #e6f4ea; color: #137333; }
+        .hls-badge-warning { background: #fef7e0; color: #b06000; }
+        .hls-badge-danger { background: #fce8e6; color: #c5221f; }
+        .hls-badge-muted { background: #f1f3f4; color: #5f6368; }
+        .hls-alert { padding: 10px 14px; border-radius: 6px; margin-top: 12px; font-size: 13px; font-weight: 500; }
+        .hls-alert-success { background: #e6f4ea; color: #137333; border: 1px solid #ceead6; }
+        .hls-alert-info { background: #e8f0fe; color: #1967d2; border: 1px solid #d2e3fc; }
+        .hls-alert-warning { background: #fef7e0; color: #b06000; border: 1px solid #feefc3; }
+        .hls-alert-error { background: #fce8e6; color: #c5221f; border: 1px solid #fad2cf; }
+        .hls-subtext { font-size: 12px; color: #5f6368; margin-top: 4px; word-break: break-word; }
+        .hls-note-box { background: #fff; border: 1px solid #d2e3fc; border-left: 3px solid #1a73e8; border-radius: 6px; padding: 10px 12px; font-size: 12px; color: #3c4043; margin-top: 12px; }
+        .hls-code-snippet { display: block; margin-top: 6px; padding: 6px 8px; background: #202124; color: #e8eaed; border-radius: 4px; font-family: monospace; font-size: 11px; overflow-x: auto; white-space: nowrap; }
+        .hls-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin-top: 10px; }
+        .hls-field { display: flex; flex-direction: column; gap: 4px; }
+        .hls-field label { font-size: 12px; font-weight: 600; color: #3c4043; }
+        .hls-field input[type="text"], .hls-field input[type="number"], .hls-field input[type="file"], .hls-field select {
+            width: 100%; box-sizing: border-box; padding: 7px 9px; border: 1px solid #dadce0; border-radius: 6px; font-size: 13px; background: #fff;
+        }
+        .hls-table-wrap { width: 100%; overflow-x: auto; margin-top: 10px; }
+        .hls-table { width: 100%; border-collapse: collapse; font-size: 13px; background: #fff; border: 1px solid #dadce0; border-radius: 6px; }
+        .hls-table th, .hls-table td { text-align: left; padding: 9px 10px; border-bottom: 1px solid #e8eaed; vertical-align: top; }
+        .hls-table th { background: #f1f3f4; font-size: 12px; color: #3c4043; white-space: nowrap; }
+        .hls-row-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+        .hls-btn-sm { padding: 5px 10px; font-size: 12px; cursor: pointer; }
+        .hls-btn-warn { color: #b06000; border-color: #b06000; }
+        @media (max-width: 640px) {
+            .hls-card { padding: 12px; }
+            .hls-form-grid { grid-template-columns: 1fr; }
+            .hls-actions { width: 100%; }
+            .hls-actions button { flex: 1 1 auto; }
+        }
+    </style>
 </head>
 <body>
 <div class="admin-layout">
@@ -488,26 +530,206 @@
                     <div id="recoverySessionList" style="display: flex; flex-direction: column; gap: 12px;"></div>
                 </div>
 
-                <!-- Hybrid HLS Multi-Audio & WebVTT Track Management (Dormant / Progressive Enhancement) -->
+                <!-- Hybrid HLS Packaging, Multi-Audio & WebVTT Track Management -->
                 <details id="hybridTracksSection"
-                         style="margin-top: 24px; padding-top: 20px; border-top: 1px solid #dadce0;"
+                         class="hybrid-hls-panel"
+                         th:open="${entry.videoMediaAssetId != null}"
+                         th:data-has-video="${entry.videoMediaAssetId != null}"
                          th:data-tracks-api="@{/admin/screen/titles/{titleId}/entries/{entryId}/tracks(titleId=${title.id}, entryId=${entry.id})}">
-                    <summary style="cursor: pointer; font-size: 15px; font-weight: 600; color: #202124;">
-                        Âm thanh độc lập &amp; Phụ đề WebVTT (Hybrid HLS — Thử nghiệm/Quản trị)
+                    <summary>
+                        Đóng gói Hybrid HLS, Âm thanh độc lập &amp; Phụ đề WebVTT
                     </summary>
-                    <div style="margin-top: 12px; font-size: 13px; color: #5f6368;">
-                        <p style="margin: 0 0 12px;">
-                            Gắn nhiều luồng âm thanh (<code>ORIGINAL</code>, <code>VOICE_OVER</code>, <code>DUBBED</code>) và phụ đề <code>WEBVTT</code>.
-                            Luồng <code>PRIVATE</code> không hiển thị URL công khai trên giao diện quản trị và yêu cầu Worker xác thực.
-                            Chuyển đổi trạng thái công khai/riêng tư hiện đang bị khóa mặc định (<code>BLOCKED</code>) cho đến khi quy trình thu hồi/dọn dẹp R2 được cấp phép.
-                        </p>
-                        <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px;">
-                            <button type="button" id="loadEntryTracksBtn" class="admin-secondary-button" style="padding: 6px 12px; font-size: 12px;">
-                                Tải danh sách track
-                            </button>
+
+                    <div id="hybridTracksAlert" style="display: none;"></div>
+
+                    <!-- Card 1: Packaging Status & Control -->
+                    <div class="hls-card">
+                        <div class="hls-card-header">
+                            <div>
+                                <h4 class="hls-card-title">
+                                    Trạng thái đóng gói Hybrid HLS
+                                    <span id="hybridOverallBadge" class="hls-badge hls-badge-neutral" style="margin-left: 6px;">Chưa đóng gói</span>
+                                </h4>
+                                <div id="hybridVideoStatusText" class="hls-subtext">Đang tải thông tin đóng gói...</div>
+                                <div id="hybridJobMetaText" class="hls-subtext"></div>
+                                <div id="hybridPollingHint" class="hls-subtext" style="display: none; color: #1967d2;"></div>
+                            </div>
+                            <div class="hls-actions">
+                                <button type="button" id="requestHybridPackagingBtn" class="admin-primary-button hls-btn-sm" disabled>
+                                    Đóng gói Hybrid HLS
+                                </button>
+                                <button type="button" id="refreshHybridHlsBtn" class="admin-secondary-button hls-btn-sm">
+                                    Làm mới trạng thái
+                                </button>
+                            </div>
                         </div>
-                        <div id="hybridTracksAlert" style="display: none; padding: 8px 12px; border-radius: 6px; margin-bottom: 10px;"></div>
-                        <div id="hybridTracksContainer" style="display: flex; flex-direction: column; gap: 8px;"></div>
+                        <div id="hybridLastErrorBox" class="hls-alert hls-alert-error" style="display: none;"></div>
+                        <div class="hls-note-box">
+                            <strong>Lưu ý âm thanh Video-Only:</strong> Trình đóng gói Hybrid HLS luôn tách phần hình ảnh không âm thanh (<code>VIDEO_ONLY</code>, <code>-an</code>) khỏi tệp MP4 nguồn và <em>không tự động trích xuất</em> luồng âm thanh thành Media Asset độc lập. Để trình phát Hybrid HLS có âm thanh, hãy tải lên hoặc gắn ít nhất một luồng âm thanh độc lập bên dưới và nhấn <strong>Xuất bản</strong>.
+                            <code class="hls-code-snippet">ffmpeg -i video.mp4 -vn -c:a aac -b:a 192k soundtrack.m4a</code>
+                        </div>
+                    </div>
+
+                    <!-- Card 2: Independent Audio Tracks -->
+                    <div class="hls-card">
+                        <h4 class="hls-card-title">Luồng âm thanh độc lập (Multi-Audio)</h4>
+                        <div class="hls-subtext">
+                            Luồng <code>PRIVATE</code> không hiển thị URL gốc/riêng tư trên giao diện quản trị và yêu cầu Worker xác thực.
+                            Chuyển đổi trạng thái <code>PUBLIC</code>/<code>PRIVATE</code> bị khóa mặc định (<code>BLOCKED</code>) cho đến khi quy trình thu hồi &amp; dọn dẹp R2 được bật.
+                        </div>
+
+                        <form id="hybridAudioAttachForm" style="margin-top: 12px; padding-top: 12px; border-top: 1px solid #e8eaed;">
+                            <div style="display: flex; gap: 16px; flex-wrap: wrap; font-size: 13px;">
+                                <label style="cursor: pointer;">
+                                    <input type="radio" id="audioAttachModeUpload" name="audioAttachMode" value="upload" checked>
+                                    Tải tệp âm thanh lên (≤ 50 MiB)
+                                </label>
+                                <label style="cursor: pointer;">
+                                    <input type="radio" id="audioAttachModeAsset" name="audioAttachMode" value="asset">
+                                    Gắn Media Asset ID có sẵn
+                                </label>
+                            </div>
+
+                            <div class="hls-form-grid">
+                                <div class="hls-field" id="audioUploadFileGroup">
+                                    <label for="hybridAudioFileInput">Tệp âm thanh (MP3, M4A, AAC, WAV, OGG, FLAC, WEBM)</label>
+                                    <input type="file" id="hybridAudioFileInput" accept="audio/*,.mp3,.m4a,.aac,.wav,.ogg,.opus,.flac,.webm">
+                                </div>
+
+                                <div class="hls-field" id="audioAssetIdGroup" style="display: none;">
+                                    <label for="hybridAudioAssetIdInput">Audio Media Asset ID (UUID)</label>
+                                    <input type="text" id="hybridAudioAssetIdInput" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx">
+                                </div>
+
+                                <div class="hls-field">
+                                    <label for="hybridAudioTrackKind">Loại luồng âm thanh</label>
+                                    <select id="hybridAudioTrackKind">
+                                        <option value="ORIGINAL">Âm thanh gốc (ORIGINAL)</option>
+                                        <option value="VOICE_OVER">Thuyết minh (VOICE_OVER)</option>
+                                        <option value="DUBBED">Lồng tiếng (DUBBED)</option>
+                                    </select>
+                                </div>
+
+                                <div class="hls-field">
+                                    <label for="hybridAudioLanguageCode">Mã ngôn ngữ (vd: vi, zh, en)</label>
+                                    <input type="text" id="hybridAudioLanguageCode" value="vi" maxlength="16" required>
+                                </div>
+
+                                <div class="hls-field">
+                                    <label for="hybridAudioDisplayLabel">Tên hiển thị</label>
+                                    <input type="text" id="hybridAudioDisplayLabel" placeholder="Tiếng Việt - Thuyết minh" maxlength="120" required>
+                                </div>
+
+                                <div class="hls-field">
+                                    <label for="hybridAudioAccessMode">Quyền truy cập</label>
+                                    <select id="hybridAudioAccessMode">
+                                        <option value="PUBLIC">PUBLIC (Công khai / CDN)</option>
+                                        <option value="PRIVATE">PRIVATE (Bảo vệ / Worker)</option>
+                                    </select>
+                                </div>
+
+                                <div class="hls-field">
+                                    <label for="hybridAudioDisplayOrder">Thứ tự hiển thị</label>
+                                    <input type="number" id="hybridAudioDisplayOrder" value="0" min="0" max="999">
+                                </div>
+                            </div>
+
+                            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 10px;">
+                                <div>
+                                    <label style="font-size: 13px; cursor: pointer;">
+                                        <input type="checkbox" id="hybridAudioIsDefault">
+                                        Đặt làm luồng âm thanh mặc định (chỉ áp dụng cho PUBLIC)
+                                    </label>
+                                    <div id="hybridAudioDefaultHint" class="hls-subtext" style="display: none; color: #b06000;">
+                                        Luồng PRIVATE không thể đặt làm âm thanh công khai mặc định.
+                                    </div>
+                                </div>
+                                <button type="submit" id="hybridAudioSubmitBtn" class="admin-primary-button hls-btn-sm">
+                                    Tải lên &amp; Gắn âm thanh
+                                </button>
+                            </div>
+                        </form>
+
+                        <div id="hybridAudioEmptyState" class="hls-subtext" style="margin-top: 12px; font-style: italic; display: none;">
+                            Chưa có luồng âm thanh độc lập nào cho tập phim này.
+                        </div>
+                        <div class="hls-table-wrap">
+                            <table class="hls-table" aria-label="Danh sách luồng âm thanh Hybrid HLS">
+                                <thead>
+                                <tr>
+                                    <th>Luồng âm thanh</th>
+                                    <th>Quyền &amp; Đích lưu trữ</th>
+                                    <th>Xuất bản</th>
+                                    <th>Sẵn sàng HLS</th>
+                                    <th>Thao tác</th>
+                                </tr>
+                                </thead>
+                                <tbody id="hybridAudioTracksBody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <!-- Card 3: WebVTT Subtitles -->
+                    <div class="hls-card" id="hybridSubtitlesCard">
+                        <h4 class="hls-card-title">Phụ đề WebVTT (.vtt)</h4>
+                        <div class="hls-subtext">
+                            Chỉ hỗ trợ định dạng chuẩn <code>WEBVTT (.vtt)</code> mã hóa UTF-8 (≤ 2 MiB); tệp <code>.srt</code> sẽ bị từ chối.
+                            Khi thay thế tệp phụ đề lỗi, bản phụ đề hiện tại vẫn được giữ nguyên.
+                        </div>
+
+                        <form id="hybridSubtitleUploadForm" style="margin-top: 12px; padding-top: 12px; border-top: 1px solid #e8eaed;">
+                            <div class="hls-form-grid">
+                                <div class="hls-field">
+                                    <label for="hybridSubtitleFileInput">Tệp phụ đề WebVTT (.vtt)</label>
+                                    <input type="file" id="hybridSubtitleFileInput" accept=".vtt,text/vtt" required>
+                                </div>
+                                <div class="hls-field">
+                                    <label for="hybridSubtitleLanguageCode">Mã ngôn ngữ (vd: vi, en, zh)</label>
+                                    <input type="text" id="hybridSubtitleLanguageCode" value="vi" maxlength="16" required>
+                                </div>
+                                <div class="hls-field">
+                                    <label for="hybridSubtitleDisplayLabel">Tên hiển thị</label>
+                                    <input type="text" id="hybridSubtitleDisplayLabel" placeholder="Tiếng Việt" maxlength="100" required>
+                                </div>
+                                <div class="hls-field">
+                                    <label for="hybridSubtitleAccessMode">Quyền truy cập</label>
+                                    <select id="hybridSubtitleAccessMode">
+                                        <option value="PUBLIC">PUBLIC (Công khai)</option>
+                                        <option value="PRIVATE">PRIVATE (Bảo vệ)</option>
+                                    </select>
+                                </div>
+                                <div class="hls-field">
+                                    <label for="hybridSubtitleDisplayOrder">Thứ tự</label>
+                                    <input type="number" id="hybridSubtitleDisplayOrder" value="0" min="0" max="999">
+                                </div>
+                            </div>
+                            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 10px;">
+                                <label style="font-size: 13px; cursor: pointer;">
+                                    <input type="checkbox" id="hybridSubtitleIsDefault">
+                                    Đặt làm phụ đề mặc định (chỉ áp dụng cho PUBLIC)
+                                </label>
+                                <button type="submit" id="hybridSubtitleSubmitBtn" class="admin-primary-button hls-btn-sm">
+                                    Tải lên phụ đề WebVTT
+                                </button>
+                            </div>
+                        </form>
+
+                        <div id="hybridSubtitlesEmptyState" class="hls-subtext" style="margin-top: 12px; font-style: italic; display: none;">
+                            Chưa có phụ đề WebVTT nào cho tập phim này.
+                        </div>
+                        <div class="hls-table-wrap">
+                            <table class="hls-table" aria-label="Danh sách phụ đề WebVTT">
+                                <thead>
+                                <tr>
+                                    <th>Phụ đề</th>
+                                    <th>Quyền truy cập</th>
+                                    <th>Xuất bản</th>
+                                    <th>Thao tác</th>
+                                </tr>
+                                </thead>
+                                <tbody id="hybridSubtitlesBody"></tbody>
+                            </table>
+                        </div>
                     </div>
                 </details>
             </section>
@@ -517,6 +739,7 @@
 
 <script th:src="@{/js/screen/screen-video-uploader.js}"></script>
 <script th:src="@{/js/screen/screen-video-recovery.js}"></script>
+<script th:src="@{/js/screen/screen-admin-hybrid-hls.js}"></script>
 <script>
 document.addEventListener('DOMContentLoaded', function () {
     const uploadView = document.getElementById('uploadVideoView');
@@ -1057,53 +1280,6 @@ document.addEventListener('DOMContentLoaded', function () {
             }
         });
     });
-
-    const tracksSection = document.getElementById('hybridTracksSection');
-    const loadEntryTracksBtn = document.getElementById('loadEntryTracksBtn');
-    const hybridTracksContainer = document.getElementById('hybridTracksContainer');
-    const hybridTracksAlert = document.getElementById('hybridTracksAlert');
-    if (tracksSection && loadEntryTracksBtn && hybridTracksContainer) {
-        const tracksApi = tracksSection.getAttribute('data-tracks-api');
-        loadEntryTracksBtn.addEventListener('click', async function () {
-            loadEntryTracksBtn.disabled = true;
-            try {
-                const resp = await fetch(tracksApi, { credentials: 'same-origin' });
-                if (!resp.ok) throw new Error('HTTP ' + resp.status);
-                const data = await resp.json();
-                hybridTracksContainer.replaceChildren();
-                const audioList = data.audioTracks || [];
-                const subList = data.subtitles || [];
-                if (audioList.length === 0 && subList.length === 0) {
-                    const empty = document.createElement('div');
-                    empty.textContent = 'Chưa có luồng âm thanh hoặc phụ đề WebVTT nào.';
-                    hybridTracksContainer.appendChild(empty);
-                } else {
-                    audioList.forEach(function (t) {
-                        const row = document.createElement('div');
-                        row.style.cssText = 'padding:8px 10px;border:1px solid #dadce0;border-radius:4px;background:#f8f9fa;';
-                        row.textContent = '[AUDIO ' + t.trackKind + ' / ' + t.accessMode + ' / ' + t.publicationStatus + '] '
-                            + t.displayLabel + ' (' + t.languageCode + ') — epoch ' + t.revocationEpoch;
-                        hybridTracksContainer.appendChild(row);
-                    });
-                    subList.forEach(function (s) {
-                        const row = document.createElement('div');
-                        row.style.cssText = 'padding:8px 10px;border:1px solid #dadce0;border-radius:4px;background:#fff;';
-                        row.textContent = '[WEBVTT / ' + s.accessMode + ' / ' + s.publicationStatus + '] '
-                            + s.displayLabel + ' (' + s.languageCode + ')';
-                        hybridTracksContainer.appendChild(row);
-                    });
-                }
-                if (hybridTracksAlert) hybridTracksAlert.style.display = 'none';
-            } catch (e) {
-                if (hybridTracksAlert) {
-                    hybridTracksAlert.style.display = 'block';
-                    hybridTracksAlert.textContent = 'Không thể tải danh sách track: ' + e.message;
-                }
-            } finally {
-                loadEntryTracksBtn.disabled = false;
-            }
-        });
-    }
 });
 </script>
 </body>

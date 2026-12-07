@@ -65,6 +65,8 @@ public final class HlsScratchOwnership {
     static final String PACKAGING_STEM_PREFIX = "hls-pkg-";
     static final String SOURCE_PART_SUFFIX = ".mp4.part";
     static final String SOURCE_VERIFIED_SUFFIX = ".mp4";
+    static final String AUDIO_PART_SUFFIX = ".audio.part";
+    static final String AUDIO_VERIFIED_SUFFIX = ".audio";
     static final String MARKER_PREFIX = ".";
     static final String MARKER_SUFFIX = ".owner.lock";
     static final int MARKER_SCHEMA_VERSION = 1;
@@ -230,13 +232,18 @@ public final class HlsScratchOwnership {
         Objects.requireNonNull(tempRootDir, "tempRootDir cannot be null.");
         Objects.requireNonNull(partFile, "partFile cannot be null.");
         String partName = partFile.getFileName() != null ? partFile.getFileName().toString() : "";
-        if (!partName.startsWith(SOURCE_STEM_PREFIX) || !partName.endsWith(SOURCE_PART_SUFFIX)) {
+        final String matchedSuffix;
+        if (partName.startsWith(SOURCE_STEM_PREFIX) && partName.endsWith(SOURCE_PART_SUFFIX)) {
+            matchedSuffix = SOURCE_PART_SUFFIX;
+        } else if (partName.startsWith(SOURCE_STEM_PREFIX) && partName.endsWith(AUDIO_PART_SUFFIX)) {
+            matchedSuffix = AUDIO_PART_SUFFIX;
+        } else {
             throw new ScratchOwnershipException(
                     FailureReason.UNSAFE_PATH_OR_LINK,
-                    "Source temp file must match hls-src-*.mp4.part: " + partFile
+                    "Source temp file must match hls-src-*.mp4.part or hls-src-*.audio.part: " + partFile
             );
         }
-        String stem = partName.substring(0, partName.length() - SOURCE_PART_SUFFIX.length());
+        String stem = partName.substring(0, partName.length() - matchedSuffix.length());
         return acquireNew(ScratchResourceKind.SOURCE_DOWNLOAD, tempRootDir, stem, assetId);
     }
 

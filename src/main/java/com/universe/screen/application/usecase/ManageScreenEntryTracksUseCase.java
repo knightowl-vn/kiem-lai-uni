@@ -25,6 +25,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.io.InputStream;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
@@ -145,6 +146,79 @@ public class ManageScreenEntryTracksUseCase {
                 .map(ScreenEntrySubtitleDTO::fromDomain)
                 .toList();
         return new EntryTracksSnapshot(audioTracks, subtitles);
+    }
+
+    /**
+     * Streams a validated audio file to Media-owned storage OUTSIDE any Screen database transaction,
+     * then binds the resulting MediaAsset to the ScreenEntry inside a short atomic transaction.
+     */
+    public ScreenEntryAudioTrackDTO uploadAndAttachAudioTrack(
+            UUID titleId,
+            UUID entryId,
+            InputStream audioContent,
+            long sizeBytes,
+            String declaredMimeType,
+            String originalFilename,
+            ScreenTrackKind trackKind,
+            String languageCode,
+            String displayLabel,
+            ScreenTrackAccessMode accessMode,
+            boolean isDefault,
+            int displayOrder
+    ) {
+        Objects.requireNonNull(titleId, "titleId cannot be null.");
+        Objects.requireNonNull(entryId, "entryId cannot be null.");
+        Objects.requireNonNull(audioContent, "audioContent cannot be null.");
+        Objects.requireNonNull(trackKind, "trackKind cannot be null.");
+        if (languageCode == null || languageCode.isBlank()) {
+            throw new IllegalArgumentException("languageCode cannot be blank.");
+        }
+        if (displayLabel == null || displayLabel.isBlank()) {
+            throw new IllegalArgumentException("displayLabel cannot be blank.");
+        }
+        ScreenTrackAccessMode resolvedMode = accessMode != null
+                ? accessMode
+                : ScreenTrackAccessMode.defaultForKind(trackKind);
+        if (resolvedMode == ScreenTrackAccessMode.PRIVATE && isDefault) {
+            throw new IllegalArgumentException("PRIVATE audio track cannot be marked as public default.");
+        }
+
+        // Validate stream header and size before touching DB or remote storage
+        ScreenAudioUploadValidator.ValidatedAudioUpload validated = ScreenAudioUploadValidator.validateAndPrepare(
+                audioContent,
+                sizeBytes,
+                declaredMimeType,
+                originalFilename
+        );
+
+        // Verify ownership before uploading binary to Media
+        requireEntryBelongsToTitle(titleId, entryId, false);
+
+        // Remote upload happens strictly outside any Screen DB transaction
+        UUID uploadedAudioAssetId = trackMediaContractPort.uploadAudioAsset(
+                validated.stream(),
+                sizeBytes,
+                validated.canonicalMimeType(),
+                validated.sanitizedFilename(),
+                resolvedMode,
+                entryId
+        );
+
+        Supplier<ScreenEntryAudioTrackDTO> attachWork = () -> attachAudioTrack(
+                titleId,
+                entryId,
+                uploadedAudioAssetId,
+                trackKind,
+                languageCode,
+                displayLabel,
+                resolvedMode,
+                isDefault,
+                displayOrder
+        );
+        if (transactionTemplate != null && !TransactionSynchronizationManager.isActualTransactionActive()) {
+            return transactionTemplate.execute(status -> attachWork.get());
+        }
+        return attachWork.get();
     }
 
     @Transactional
@@ -291,6 +365,120 @@ public class ManageScreenEntryTracksUseCase {
         }
         track.updatePresentation(displayLabel, isDefault, displayOrder, Instant.now());
         return ScreenEntryAudioTrackDTO.fromDomain(audioTrackRepository.save(track));
+    }
+
+    /**
+     * Validates and uploads a WebVTT subtitle file outside any Screen DB transaction,
+     * then binds it to the ScreenEntry inside a short atomic transaction.
+     */
+    public ScreenEntrySubtitleDTO uploadAndAttachSubtitle(
+            UUID titleId,
+            UUID entryId,
+            InputStream subtitleContent,
+            long sizeBytes,
+            String declaredMimeType,
+            String originalFilename,
+            String languageCode,
+            String displayLabel,
+            ScreenTrackAccessMode accessMode,
+            boolean isDefault,
+            int displayOrder
+    ) {
+        Objects.requireNonNull(titleId, "titleId cannot be null.");
+        Objects.requireNonNull(entryId, "entryId cannot be null.");
+        Objects.requireNonNull(subtitleContent, "subtitleContent cannot be null.");
+        if (languageCode == null || languageCode.isBlank()) {
+            throw new IllegalArgumentException("languageCode cannot be blank.");
+        }
+        if (displayLabel == null || displayLabel.isBlank()) {
+            throw new IllegalArgumentException("displayLabel cannot be blank.");
+        }
+        ScreenTrackAccessMode resolvedMode = accessMode != null ? accessMode : ScreenTrackAccessMode.PUBLIC;
+        if (resolvedMode == ScreenTrackAccessMode.PRIVATE && isDefault) {
+            throw new IllegalArgumentException("PRIVATE subtitle track cannot be marked as public default.");
+        }
+
+        ScreenWebVttUploadValidator.ValidatedWebVttUpload validated = ScreenWebVttUploadValidator.validateAndPrepare(
+                subtitleContent, sizeBytes, declaredMimeType, originalFilename
+        );
+
+        requireEntryBelongsToTitle(titleId, entryId, false);
+
+        UUID uploadedAssetId = trackMediaContractPort.uploadWebVttSubtitleAsset(
+                validated.stream(),
+                validated.sizeBytes(),
+                validated.sanitizedFilename(),
+                resolvedMode,
+                entryId
+        );
+
+        Supplier<ScreenEntrySubtitleDTO> attachWork = () -> attachSubtitle(
+                titleId, entryId, uploadedAssetId, languageCode, displayLabel, resolvedMode, isDefault, displayOrder
+        );
+        if (transactionTemplate != null && !TransactionSynchronizationManager.isActualTransactionActive()) {
+            return transactionTemplate.execute(status -> attachWork.get());
+        }
+        return attachWork.get();
+    }
+
+    /**
+     * Safely replaces an existing subtitle's WebVTT binary. Validates the new file and uploads it
+     * to Media outside any Screen DB transaction; if validation or upload fails, the prior subtitle
+     * binding remains completely intact.
+     */
+    public ScreenEntrySubtitleDTO replaceSubtitleFile(
+            UUID titleId,
+            UUID entryId,
+            UUID subtitleId,
+            InputStream subtitleContent,
+            long sizeBytes,
+            String declaredMimeType,
+            String originalFilename
+    ) {
+        Objects.requireNonNull(titleId, "titleId cannot be null.");
+        Objects.requireNonNull(entryId, "entryId cannot be null.");
+        Objects.requireNonNull(subtitleId, "subtitleId cannot be null.");
+        Objects.requireNonNull(subtitleContent, "subtitleContent cannot be null.");
+
+        ScreenWebVttUploadValidator.ValidatedWebVttUpload validated = ScreenWebVttUploadValidator.validateAndPrepare(
+                subtitleContent, sizeBytes, declaredMimeType, originalFilename
+        );
+
+        requireEntryBelongsToTitle(titleId, entryId, false);
+        ScreenEntrySubtitle existingSnapshot = subtitleRepository.findById(subtitleId)
+                .orElseThrow(() -> new IllegalArgumentException("Subtitle track not found: " + subtitleId));
+        if (!entryId.equals(existingSnapshot.getScreenEntryId())) {
+            throw new IllegalArgumentException("Subtitle track does not belong to ScreenEntry: " + entryId);
+        }
+
+        UUID uploadedAssetId = trackMediaContractPort.uploadWebVttSubtitleAsset(
+                validated.stream(),
+                validated.sizeBytes(),
+                validated.sanitizedFilename(),
+                existingSnapshot.getAccessMode(),
+                entryId
+        );
+
+        Supplier<ScreenEntrySubtitleDTO> swapWork = () -> swapSubtitleAssetInTx(titleId, entryId, subtitleId, uploadedAssetId);
+        if (transactionTemplate != null && !TransactionSynchronizationManager.isActualTransactionActive()) {
+            return transactionTemplate.execute(status -> swapWork.get());
+        }
+        return swapWork.get();
+    }
+
+    private ScreenEntrySubtitleDTO swapSubtitleAssetInTx(
+            UUID titleId,
+            UUID entryId,
+            UUID subtitleId,
+            UUID newSubtitleMediaAssetId
+    ) {
+        titleRepository.findById(titleId).orElseThrow(() -> new ScreenTitleNotFoundException(titleId));
+        // Global Lock Protocol: lock MediaAsset FOR UPDATE FIRST, then lock ScreenEntry FOR UPDATE SECOND
+        trackMediaContractPort.lockAndValidateWebVttSubtitleAsset(newSubtitleMediaAssetId);
+        requireLockedEntryBelongsToTitle(titleId, entryId);
+        ScreenEntrySubtitle subtitle = requireSubtitleForEntry(entryId, subtitleId);
+        subtitle.replaceMediaAsset(newSubtitleMediaAssetId, Instant.now());
+        return ScreenEntrySubtitleDTO.fromDomain(subtitleRepository.save(subtitle));
     }
 
     @Transactional

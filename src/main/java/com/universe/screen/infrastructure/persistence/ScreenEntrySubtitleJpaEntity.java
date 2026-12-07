@@ -112,6 +112,10 @@ public class ScreenEntrySubtitleJpaEntity {
         return subtitleMediaAssetId;
     }
 
+    public void setSubtitleMediaAssetId(String subtitleMediaAssetId) {
+        this.subtitleMediaAssetId = subtitleMediaAssetId;
+    }
+
     public String getLanguageCode() {
         return languageCode;
     }

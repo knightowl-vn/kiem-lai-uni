@@ -1,23 +1,30 @@
 package com.universe.screen.application.usecase;
 
 import com.universe.screen.application.dto.PublicScreenEntryDTO;
+import com.universe.screen.application.dto.PublicScreenSubtitleDTO;
 import com.universe.screen.application.dto.PublicScreenWatchDTO;
 import com.universe.screen.application.dto.ScreenPlaybackDeliveryInfo;
 import com.universe.screen.application.exceptions.PublishedScreenEntryNotFoundException;
 import com.universe.screen.application.exceptions.PublishedScreenTitleNotFoundException;
 import com.universe.screen.application.ports.ScreenEntryRepositoryPort;
+import com.universe.screen.application.ports.ScreenEntrySubtitleRepositoryPort;
 import com.universe.screen.application.ports.ScreenStageImageDeliveryPort;
 import com.universe.screen.application.ports.ScreenTitleRepositoryPort;
+import com.universe.screen.application.ports.ScreenTrackMediaContractPort;
+import com.universe.screen.application.ports.ScreenTrackMediaContractPort.ActiveAssetVersionInfo;
 import com.universe.screen.application.ports.ScreenVideoDeliveryPort;
 import com.universe.screen.domain.EffectiveScreenTimeline;
 import com.universe.screen.domain.ScreenEntry;
+import com.universe.screen.domain.ScreenEntrySubtitle;
 import com.universe.screen.domain.ScreenEntryType;
 import com.universe.screen.domain.ScreenStructure;
 import com.universe.screen.domain.ScreenTitle;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -45,13 +52,38 @@ public class GetPublicScreenWatchUseCase {
     private final ScreenEntryRepositoryPort entryRepositoryPort;
     private final ScreenVideoDeliveryPort videoDeliveryPort;
     private final ScreenStageImageDeliveryPort stageImageDeliveryPort;
+    private final ScreenEntrySubtitleRepositoryPort subtitleRepositoryPort;
+    private final ScreenTrackMediaContractPort trackMediaContractPort;
 
     public GetPublicScreenWatchUseCase(
             ScreenTitleRepositoryPort titleRepositoryPort,
             ScreenEntryRepositoryPort entryRepositoryPort,
             ScreenVideoDeliveryPort videoDeliveryPort
     ) {
-        this(titleRepositoryPort, entryRepositoryPort, videoDeliveryPort, (assetId, targetWidth) -> Optional.empty());
+        this(
+                titleRepositoryPort,
+                entryRepositoryPort,
+                videoDeliveryPort,
+                (assetId, targetWidth) -> Optional.empty(),
+                (ScreenEntrySubtitleRepositoryPort) null,
+                (ScreenTrackMediaContractPort) null
+        );
+    }
+
+    public GetPublicScreenWatchUseCase(
+            ScreenTitleRepositoryPort titleRepositoryPort,
+            ScreenEntryRepositoryPort entryRepositoryPort,
+            ScreenVideoDeliveryPort videoDeliveryPort,
+            ScreenStageImageDeliveryPort stageImageDeliveryPort
+    ) {
+        this(
+                titleRepositoryPort,
+                entryRepositoryPort,
+                videoDeliveryPort,
+                stageImageDeliveryPort,
+                (ScreenEntrySubtitleRepositoryPort) null,
+                (ScreenTrackMediaContractPort) null
+        );
     }
 
     @Autowired
@@ -59,12 +91,34 @@ public class GetPublicScreenWatchUseCase {
             ScreenTitleRepositoryPort titleRepositoryPort,
             ScreenEntryRepositoryPort entryRepositoryPort,
             ScreenVideoDeliveryPort videoDeliveryPort,
-            ScreenStageImageDeliveryPort stageImageDeliveryPort
+            ScreenStageImageDeliveryPort stageImageDeliveryPort,
+            ObjectProvider<ScreenEntrySubtitleRepositoryPort> subtitleRepositoryProvider,
+            ObjectProvider<ScreenTrackMediaContractPort> trackMediaContractProvider
+    ) {
+        this(
+                titleRepositoryPort,
+                entryRepositoryPort,
+                videoDeliveryPort,
+                stageImageDeliveryPort,
+                subtitleRepositoryProvider != null ? subtitleRepositoryProvider.getIfAvailable() : null,
+                trackMediaContractProvider != null ? trackMediaContractProvider.getIfAvailable() : null
+        );
+    }
+
+    public GetPublicScreenWatchUseCase(
+            ScreenTitleRepositoryPort titleRepositoryPort,
+            ScreenEntryRepositoryPort entryRepositoryPort,
+            ScreenVideoDeliveryPort videoDeliveryPort,
+            ScreenStageImageDeliveryPort stageImageDeliveryPort,
+            ScreenEntrySubtitleRepositoryPort subtitleRepositoryPort,
+            ScreenTrackMediaContractPort trackMediaContractPort
     ) {
         this.titleRepositoryPort = Objects.requireNonNull(titleRepositoryPort, "ScreenTitleRepositoryPort cannot be null.");
         this.entryRepositoryPort = Objects.requireNonNull(entryRepositoryPort, "ScreenEntryRepositoryPort cannot be null.");
         this.videoDeliveryPort = Objects.requireNonNull(videoDeliveryPort, "ScreenVideoDeliveryPort cannot be null.");
         this.stageImageDeliveryPort = Objects.requireNonNull(stageImageDeliveryPort, "ScreenStageImageDeliveryPort cannot be null.");
+        this.subtitleRepositoryPort = subtitleRepositoryPort;
+        this.trackMediaContractPort = trackMediaContractPort;
     }
 
     public PublicScreenWatchDTO execute(String titleSlug, String entrySlug) {
@@ -146,6 +200,9 @@ public class GetPublicScreenWatchUseCase {
                     .orElse(null);
         }
 
+        // 5. Public PUBLISHED WebVTT subtitles (fail-closed: PRIVATE/DRAFT/ARCHIVED/non-public Media excluded)
+        List<PublicScreenSubtitleDTO> publicSubtitles = resolvePublicSubtitles(title, entry);
+
         return new PublicScreenWatchDTO(
                 title.getId(),
                 title.getSlug(),
@@ -174,8 +231,40 @@ public class GetPublicScreenWatchUseCase {
                 effectiveTimeline.outroStartSeconds(),
                 effectiveTimeline.outroEndSeconds(),
                 effectiveTimeline.hasOutro(),
-                directStageImageUrl
+                directStageImageUrl,
+                publicSubtitles
         );
+    }
+
+    private List<PublicScreenSubtitleDTO> resolvePublicSubtitles(ScreenTitle title, ScreenEntry entry) {
+        if (subtitleRepositoryPort == null || trackMediaContractPort == null) {
+            return List.of();
+        }
+        List<ScreenEntrySubtitle> raw = subtitleRepositoryPort.findByScreenEntryId(entry.getId());
+        if (raw == null || raw.isEmpty()) {
+            return List.of();
+        }
+        List<PublicScreenSubtitleDTO> result = new ArrayList<>();
+        for (ScreenEntrySubtitle sub : raw) {
+            if (!sub.isPubliclyAvailable(title, entry)) {
+                continue;
+            }
+            boolean mediaPublicAndActive = trackMediaContractPort
+                    .findActiveAssetVersion(sub.getSubtitleMediaAssetId(), "DOCUMENT")
+                    .map(ActiveAssetVersionInfo::publicVisible)
+                    .orElse(false);
+            if (!mediaPublicAndActive) {
+                continue;
+            }
+            result.add(new PublicScreenSubtitleDTO(
+                    sub.getId(),
+                    sub.getLanguageCode(),
+                    sub.getDisplayLabel(),
+                    sub.isDefault(),
+                    "/media/assets/" + sub.getSubtitleMediaAssetId() + "/content"
+            ));
+        }
+        return List.copyOf(result);
     }
 
     private static PublicScreenEntryDTO toEntryDTO(ScreenEntry entry) {

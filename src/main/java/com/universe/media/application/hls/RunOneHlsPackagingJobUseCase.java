@@ -1,5 +1,6 @@
 package com.universe.media.application.hls;
 
+import com.universe.media.domain.MediaVideoPackagingMode;
 import com.universe.shared.time.ClockPort;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -111,7 +112,7 @@ public class RunOneHlsPackagingJobUseCase {
     private final HlsWorkerAdmissionPort admissionPort;
     private final ClaimMediaVideoPackagingJobUseCase claimJobUseCase;
     private final HeartbeatMediaVideoPackagingJobUseCase heartbeatUseCase;
-    private final ProcessClaimedHlsPackagingLeaseUseCase processLeaseUseCase;
+    private final ClaimedHlsPackagingLeaseProcessor processLeaseUseCase;
     private final HlsWorkerRuntimePolicy policy;
     private final ClockPort clockPort;
     private final LongSupplier nanoTimeSupplier;
@@ -134,6 +135,26 @@ public class RunOneHlsPackagingJobUseCase {
                 admissionPort,
                 claimJobUseCase,
                 heartbeatUseCase,
+                (ClaimedHlsPackagingLeaseProcessor) processLeaseUseCase,
+                policy,
+                clockPort,
+                System::nanoTime,
+                null
+        );
+    }
+
+    public RunOneHlsPackagingJobUseCase(
+            HlsWorkerAdmissionPort admissionPort,
+            ClaimMediaVideoPackagingJobUseCase claimJobUseCase,
+            HeartbeatMediaVideoPackagingJobUseCase heartbeatUseCase,
+            ClaimedHlsPackagingLeaseProcessor processLeaseUseCase,
+            HlsWorkerRuntimePolicy policy,
+            ClockPort clockPort
+    ) {
+        this(
+                admissionPort,
+                claimJobUseCase,
+                heartbeatUseCase,
                 processLeaseUseCase,
                 policy,
                 clockPort,
@@ -146,7 +167,7 @@ public class RunOneHlsPackagingJobUseCase {
             HlsWorkerAdmissionPort admissionPort,
             ClaimMediaVideoPackagingJobUseCase claimJobUseCase,
             HeartbeatMediaVideoPackagingJobUseCase heartbeatUseCase,
-            ProcessClaimedHlsPackagingLeaseUseCase processLeaseUseCase,
+            ClaimedHlsPackagingLeaseProcessor processLeaseUseCase,
             HlsWorkerRuntimePolicy policy,
             ClockPort clockPort,
             LongSupplier nanoTimeSupplier
@@ -167,7 +188,7 @@ public class RunOneHlsPackagingJobUseCase {
             HlsWorkerAdmissionPort admissionPort,
             ClaimMediaVideoPackagingJobUseCase claimJobUseCase,
             HeartbeatMediaVideoPackagingJobUseCase heartbeatUseCase,
-            ProcessClaimedHlsPackagingLeaseUseCase processLeaseUseCase,
+            ClaimedHlsPackagingLeaseProcessor processLeaseUseCase,
             HlsWorkerRuntimePolicy policy,
             ClockPort clockPort,
             LongSupplier nanoTimeSupplier,
@@ -176,7 +197,7 @@ public class RunOneHlsPackagingJobUseCase {
         this.admissionPort = Objects.requireNonNull(admissionPort, "HlsWorkerAdmissionPort cannot be null.");
         this.claimJobUseCase = Objects.requireNonNull(claimJobUseCase, "ClaimMediaVideoPackagingJobUseCase cannot be null.");
         this.heartbeatUseCase = Objects.requireNonNull(heartbeatUseCase, "HeartbeatMediaVideoPackagingJobUseCase cannot be null.");
-        this.processLeaseUseCase = Objects.requireNonNull(processLeaseUseCase, "ProcessClaimedHlsPackagingLeaseUseCase cannot be null.");
+        this.processLeaseUseCase = Objects.requireNonNull(processLeaseUseCase, "ClaimedHlsPackagingLeaseProcessor cannot be null.");
         this.policy = Objects.requireNonNull(policy, "HlsWorkerRuntimePolicy cannot be null.");
         this.clockPort = Objects.requireNonNull(clockPort, "clockPort cannot be null.");
         this.nanoTimeSupplier = Objects.requireNonNull(nanoTimeSupplier, "nanoTimeSupplier cannot be null.");
@@ -208,13 +229,22 @@ public class RunOneHlsPackagingJobUseCase {
 
             final Optional<ClaimedVideoPackagingLease> claimedOpt;
             try {
-                claimedOpt = claimJobUseCase.claimNext(
-                        policy.workerId(),
-                        policy.leaseDuration(),
-                        policy.outputProviderId(),
-                        policy.outputBucketName(),
-                        policy.segmentDurationSeconds()
-                );
+                claimedOpt = policy.packagingMode() == MediaVideoPackagingMode.LEGACY
+                        ? claimJobUseCase.claimNext(
+                                policy.workerId(),
+                                policy.leaseDuration(),
+                                policy.outputProviderId(),
+                                policy.outputBucketName(),
+                                policy.segmentDurationSeconds()
+                        )
+                        : claimJobUseCase.claimNext(
+                                policy.workerId(),
+                                policy.leaseDuration(),
+                                policy.outputProviderId(),
+                                policy.outputBucketName(),
+                                policy.segmentDurationSeconds(),
+                                policy.packagingMode()
+                        );
             } catch (Throwable claimEx) {
                 log.warn("HLS worker [{}] failed claiming packaging job: {}", policy.workerId(), claimEx.getMessage());
                 return HlsWorkerRunOutcome.claimOrRuntimeError(
@@ -230,6 +260,15 @@ public class RunOneHlsPackagingJobUseCase {
             }
 
             ClaimedVideoPackagingLease lease = claimedOpt.get();
+            if (lease.packagingMode() != policy.packagingMode()) {
+                return HlsWorkerRunOutcome.claimOrRuntimeError(
+                        policy.workerId(),
+                        "MODE_MISMATCH",
+                        "Claimed job [" + lease.jobId() + "] mode " + lease.packagingMode()
+                                + " does not match worker mode " + policy.packagingMode() + ".",
+                        elapsedSince(runStartNanos)
+                );
+            }
             if (shutdownRequested.get()) {
                 return new HlsWorkerRunOutcome(
                         HlsWorkerRuntimeStatus.SHUTDOWN_REQUESTED,

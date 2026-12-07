@@ -109,6 +109,41 @@ public class JpaMediaHlsTrackPackageAdapter implements MediaHlsTrackPackagePort 
     }
 
     @Override
+    public Optional<TrackPackageRecord> findById(UUID packageId) {
+        if (packageId == null) {
+            return Optional.empty();
+        }
+        return packageRepository.findById(packageId.toString())
+                .map(JpaMediaHlsTrackPackageAdapter::toRecord);
+    }
+
+    @Override
+    @Transactional
+    public Optional<TrackPackageRecord> findReadyPackageForUpdate(
+            UUID assetId,
+            int sourceVersionNumber,
+            HlsPackageMode packageMode,
+            HlsStorageDestination destination
+    ) {
+        if (assetId == null || packageMode == null || destination == null) {
+            return Optional.empty();
+        }
+        if (sourceVersionNumber <= 0) {
+            throw new IllegalArgumentException(
+                    "sourceVersionNumber must be explicitly pinned (>= 1); got: " + sourceVersionNumber
+            );
+        }
+        return packageRepository.findReadyPackagesForUpdate(
+                        assetId.toString(),
+                        sourceVersionNumber,
+                        packageMode.name(),
+                        destination.name()
+                ).stream()
+                .findFirst()
+                .map(JpaMediaHlsTrackPackageAdapter::toRecord);
+    }
+
+    @Override
     public boolean hasAnyPublicPackageExposure(UUID assetId) {
         if (assetId == null) {
             return false;

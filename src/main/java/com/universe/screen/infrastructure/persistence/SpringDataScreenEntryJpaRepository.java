@@ -82,6 +82,9 @@ public interface SpringDataScreenEntryJpaRepository extends JpaRepository<Screen
     @Query("SELECT e.videoMediaAssetId FROM ScreenEntryJpaEntity e WHERE e.id = :id")
     Optional<String> findVideoMediaAssetIdById(@Param("id") String id);
 
+    @Query("SELECT e.id, e.videoMediaAssetId FROM ScreenEntryJpaEntity e WHERE e.id IN :entryIds ORDER BY e.id ASC")
+    List<Object[]> findEntryVideoBindingsByEntryIds(@Param("entryIds") java.util.Collection<String> entryIds);
+
     @Query(value = """
             SELECT COUNT(*) FROM screen_entries e
             JOIN screen_titles t ON e.title_id = t.id

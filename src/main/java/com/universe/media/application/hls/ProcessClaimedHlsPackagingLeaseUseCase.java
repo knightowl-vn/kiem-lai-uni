@@ -11,6 +11,7 @@ import com.universe.media.application.ports.storage.HlsPackageUploadCommand;
 import com.universe.media.application.ports.storage.HlsUploadedPackageVerification;
 import com.universe.media.domain.MediaVideoHlsPackage;
 import com.universe.media.domain.MediaVideoPackagingJob;
+import com.universe.media.domain.MediaVideoPackagingMode;
 import com.universe.media.domain.StorageProviderId;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -28,7 +29,7 @@ import java.util.Objects;
  * operations on startup. Unattended production safety additionally requires B2 periodic lease
  * heartbeating and active interruption backing {@link HlsPackagingLeaseGuard}.
  */
-public class ProcessClaimedHlsPackagingLeaseUseCase {
+public class ProcessClaimedHlsPackagingLeaseUseCase implements ClaimedHlsPackagingLeaseProcessor {
 
     private static final Logger log = LoggerFactory.getLogger(ProcessClaimedHlsPackagingLeaseUseCase.class);
 
@@ -113,6 +114,12 @@ public class ProcessClaimedHlsPackagingLeaseUseCase {
         Throwable packageCleanupFailure = null;
 
         try {
+            if (lease.packagingMode() != MediaVideoPackagingMode.LEGACY) {
+                throw new StalePackagingLeaseException(
+                        "Legacy lease processor cannot execute non-LEGACY job [" + lease.jobId()
+                                + "] (mode=" + lease.packagingMode() + ")."
+                );
+            }
             validateClaimedLeaseDestinationAndIdentity(lease);
 
             // Checkpoint 1: before resolving source metadata

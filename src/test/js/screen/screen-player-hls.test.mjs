@@ -86,7 +86,7 @@ function buildMockHlsEnv(baseLoadBehavior) {
     let createdHls = null;
     class FakeHls {
         static isSupported() { return true; }
-        static Events = { MANIFEST_PARSED: 'hlsManifestParsed', AUDIO_TRACKS_UPDATED: 'hlsAudioTracksUpdated' };
+        static Events = { MANIFEST_PARSED: 'hlsManifestParsed', AUDIO_TRACKS_UPDATED: 'hlsAudioTracksUpdated', ERROR: 'hlsError' };
         static DefaultConfig = { loader: MockBaseLoader };
         constructor(hlsCfg) {
             this.hlsCfg = hlsCfg;
@@ -104,7 +104,7 @@ function buildMockHlsEnv(baseLoadBehavior) {
         loadSource(url) { this.loadedSource = url; }
         attachMedia() {}
         on(ev, fn) { (this.handlers[ev] = this.handlers[ev] || []).push(fn); }
-        emit(ev) { (this.handlers[ev] || []).forEach(fn => fn()); }
+        emit(ev, ...args) { (this.handlers[ev] || []).forEach(fn => fn(...args)); }
         destroy() { this.destroyed = true; }
     }
     return { FakeHls, getHls: () => createdHls };
@@ -286,4 +286,75 @@ test('safari native HLS permits public-only playback and restricts private token
         Hls: null
     });
     assert.equal(resPriv.mode, 'MP4_FALLBACK');
+    assert.equal(elements.screenPlayerWrap.getAttribute('data-playback-mode'), 'MP4_FALLBACK');
+});
+
+test('fatal HLS error falls back to progressive MP4 preserving currentTime and distinct playback mode attribute', async () => {
+    const { doc, elements } = makeDoc();
+    elements.screenWatchVideo.currentTime = 88.25;
+    const { FakeHls } = buildMockHlsEnv((_ctx, _cfg, cb) => cb.onSuccess({ data: new Uint8Array([1]) }, { total: 1 }, _ctx, null));
+
+    const res = await ScreenPlayerHls.init(doc, {
+        fetch: async () => ({
+            ok: true,
+            status: 200,
+            json: async () => ({
+                enabled: true,
+                manifestUrl: `/api/screen/entries/${ENTRY_ID}/playback-manifest.m3u8`,
+                tokenRenewalUrl: null,
+                subtitles: []
+            })
+        }),
+        Hls: FakeHls
+    });
+    assert.equal(res.mode, 'HLS_JS');
+    assert.equal(elements.screenPlayerWrap.getAttribute('data-playback-mode'), 'HLS_JS');
+    assert.equal(elements.screenPlayerHybridSettings.hidden, false);
+
+    res.hls.emit('hlsError', 'hlsError', { fatal: true, type: 'networkError' });
+    assert.equal(res.hls.destroyed, true);
+    assert.equal(elements.screenPlayerHybridSettings.hidden, true);
+    assert.equal(elements.screenPlayerWrap.getAttribute('data-playback-mode'), 'MP4_FALLBACK_AFTER_HLS_ERROR');
+    assert.equal(elements.screenWatchVideo.src, '/media/assets/fallback/content');
+    assert.equal(elements.screenWatchVideo.currentTime, 88.25);
+});
+
+test('attachWebVttSubtitles deduplicates existing track src entries', () => {
+    const { doc, elements } = makeDoc();
+    const subs = [
+        { languageCode: 'vi', displayLabel: 'Tiếng Việt', isDefault: true, url: '/media/assets/sub-vi/content' },
+        { languageCode: 'en', displayLabel: 'English', isDefault: false, url: '/media/assets/sub-en/content' }
+    ];
+    const first = ScreenPlayerHls.attachWebVttSubtitles(doc, elements.screenWatchVideo, subs);
+    const second = ScreenPlayerHls.attachWebVttSubtitles(doc, elements.screenWatchVideo, subs);
+    assert.equal(first.length, 2);
+    assert.equal(second.length, 0);
+    assert.equal(elements.screenWatchVideo.children.length, 2);
+});
+
+test('renderSubtitleOptions toggles textTracks between Off and language tracks without duplicates', () => {
+    const { doc, elements } = makeDoc();
+    const subSection = makeNode('div', 'screenPlayerSubtitleSettings');
+    subSection.hidden = true;
+    const subContainer = makeNode('div', 'screenPlayerSubtitleOptions');
+    elements.screenWatchVideo.textTracks = [
+        { kind: 'subtitles', label: 'Tiếng Việt', language: 'vi', mode: 'showing' },
+        { kind: 'subtitles', label: 'English', language: 'en', mode: 'disabled' }
+    ];
+
+    ScreenPlayerHls.renderSubtitleOptions(doc, subSection, subContainer, elements.screenWatchVideo);
+    assert.equal(subSection.hidden, false);
+    assert.equal(subContainer.children.length, 3); // Tắt + Tiếng Việt + English
+    assert.equal(subContainer.children[0].textContent, 'Tắt');
+    assert.match(subContainer.children[1].className, /is-active/);
+
+    // Switch to English
+    subContainer.children[2].click();
+    assert.equal(elements.screenWatchVideo.textTracks[0].mode, 'disabled');
+    assert.equal(elements.screenWatchVideo.textTracks[1].mode, 'showing');
+
+    // Switch Off
+    subContainer.children[0].click();
+    assert.equal(elements.screenWatchVideo.textTracks[0].mode, 'disabled');
+    assert.equal(elements.screenWatchVideo.textTracks[1].mode, 'disabled');
 });

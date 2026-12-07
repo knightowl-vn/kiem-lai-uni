@@ -86,6 +86,12 @@
                        id="screenWatchVideo"
                        aria-label="Trình phát video">
                     <source th:src="${watchView.videoDeliveryUrl}" th:type="${watchView.videoMimeType}">
+                    <track th:each="sub : ${watchView.subtitles}"
+                           kind="subtitles"
+                           th:src="${sub.url}"
+                           th:srclang="${sub.languageCode}"
+                           th:label="${sub.displayLabel}"
+                           th:default="${sub.isDefault ? 'default' : null}">
                     Trình duyệt của bạn không hỗ trợ phát lại video HTML5.
                 </video>
 
@@ -366,6 +372,12 @@
                                             <button type="button" class="screen-player-speed-option" role="menuitemradio" aria-checked="false" data-speed="1.5">1.5×</button>
                                             <button type="button" class="screen-player-speed-option" role="menuitemradio" aria-checked="false" data-speed="2">2×</button>
                                         </div>
+                                    </div>
+                                    <div id="screenPlayerSubtitleSettings" class="screen-player-settings-section" hidden>
+                                        <div class="screen-player-settings-section-title">
+                                            <span>Phụ đề</span>
+                                        </div>
+                                        <div id="screenPlayerSubtitleOptions" class="screen-player-settings-speed-options" role="group" aria-label="Chọn phụ đề"></div>
                                     </div>
                                     <div id="screenPlayerHybridSettings" hidden>
                                         <div class="screen-player-settings-section">

@@ -1,6 +1,7 @@
 package com.universe.configuration;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -40,7 +41,7 @@ public class SecurityBeanConfig {
     public SecurityBeanConfig(
             AccountStatusFilter accountStatusFilter,
 
-            @Value("${security.remember-me.key}")
+            @Value("${security.remember-me.key:}")
             String rememberMeKey,
 
             @Value("${security.remember-me.secure-cookie:false}")
@@ -114,6 +115,7 @@ public class SecurityBeanConfig {
     }
 
     @Bean
+    @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
     public SecurityFilterChain securityFilterChain(
             HttpSecurity http,
             RequestCache requestCache,
@@ -123,6 +125,11 @@ public class SecurityBeanConfig {
             AuthorizationRequestRepository<OAuth2AuthorizationRequest> oAuth2AuthorizationRequestRepository,
             OAuth2AuthenticationFailureHandler oAuth2AuthenticationFailureHandler
     ) throws Exception {
+        if (rememberMeKey == null || rememberMeKey.isBlank()) {
+            throw new IllegalStateException(
+                    "security.remember-me.key must be configured for servlet web applications."
+            );
+        }
 
         http
                 .requestCache(cache -> cache

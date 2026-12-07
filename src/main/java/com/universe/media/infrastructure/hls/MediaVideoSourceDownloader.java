@@ -6,8 +6,11 @@ import com.universe.media.application.exceptions.StorageException;
 import com.universe.media.application.exceptions.StorageObjectNotFoundException;
 import com.universe.media.application.exceptions.UploadContentMimeMismatchException;
 import com.universe.media.application.hls.DownloadedSourceScope;
+import com.universe.media.application.hls.MediaAudioSourceDownloadPort;
+import com.universe.media.application.hls.MediaAudioSourceSnapshot;
 import com.universe.media.application.hls.MediaVideoSourceDownloadPort;
 import com.universe.media.application.hls.MediaVideoSourceSnapshot;
+import com.universe.media.application.hls.ResolveMediaAudioSourceSnapshotUseCase;
 import com.universe.media.application.ports.storage.BinaryStoragePort;
 import com.universe.media.application.ports.storage.StorageProviderResolverPort;
 import com.universe.media.domain.ContentHash;
@@ -80,13 +83,15 @@ import java.util.function.LongSupplier;
  */
 @Component
 @ConditionalOnProperty(prefix = "media.hls.packaging", name = "enabled", havingValue = "true")
-public class MediaVideoSourceDownloader implements MediaVideoSourceDownloadPort {
+public class MediaVideoSourceDownloader implements MediaVideoSourceDownloadPort, MediaAudioSourceDownloadPort {
 
     private static final int COPY_BUFFER_SIZE = 8192;
     private static final long MAX_BACKOFF_MILLIS = 10_000L;
     private static final String SOURCE_FILE_PREFIX = "hls-src-";
     private static final String PART_FILE_SUFFIX = ".mp4.part";
     private static final String VERIFIED_FILE_SUFFIX = ".mp4";
+    private static final String AUDIO_PART_FILE_SUFFIX = ".audio.part";
+    private static final String AUDIO_VERIFIED_FILE_SUFFIX = ".audio";
 
     @FunctionalInterface
     interface DiskSpaceChecker {
@@ -266,13 +271,32 @@ public class MediaVideoSourceDownloader implements MediaVideoSourceDownloadPort 
     @Override
     public DownloadedSourceScope downloadVerifiedSource(MediaVideoSourceSnapshot snapshot) {
         Objects.requireNonNull(snapshot, "MediaVideoSourceSnapshot cannot be null.");
+        validateVideoSnapshotForDownload(snapshot);
+        return downloadVerifiedInternal(snapshot, PART_FILE_SUFFIX, VERIFIED_FILE_SUFFIX);
+    }
+
+    @Override
+    public DownloadedSourceScope downloadVerifiedAudioSource(MediaAudioSourceSnapshot snapshot) {
+        Objects.requireNonNull(snapshot, "MediaAudioSourceSnapshot cannot be null.");
+        validateAudioSnapshotForDownload(snapshot);
+        return downloadVerifiedInternal(
+                snapshot.toDownloadMetadataSnapshot(),
+                AUDIO_PART_FILE_SUFFIX,
+                AUDIO_VERIFIED_FILE_SUFFIX
+        );
+    }
+
+    private DownloadedSourceScope downloadVerifiedInternal(
+            MediaVideoSourceSnapshot snapshot,
+            String partSuffix,
+            String verifiedSuffix
+    ) {
         if (TransactionSynchronizationManager.isActualTransactionActive()) {
             throw new IllegalStateException(
-                    "MediaVideoSourceDownloader.downloadVerifiedSource must execute strictly outside any active "
+                    "MediaVideoSourceDownloader must execute strictly outside any active "
                             + "database transaction (asset [" + snapshot.assetId() + "])."
             );
         }
-        validateSnapshotForDownload(snapshot);
 
         // Fail fast if provider is unknown before touching disk
         BinaryStoragePort storagePort = storageProviderResolverPort.resolve(snapshot.storageProviderId());
@@ -296,7 +320,7 @@ public class MediaVideoSourceDownloader implements MediaVideoSourceDownloadPort 
         Throwable primaryFailure = null;
 
         try {
-            partFile = createIsolatedTempFile(realTempRoot);
+            partFile = createIsolatedTempFile(realTempRoot, partSuffix);
             ownershipLease = scratchOwnership.acquireForSourcePart(realTempRoot, partFile, snapshot.assetId());
             channel = channelOpener.openWriteChannel(partFile);
 
@@ -353,7 +377,7 @@ public class MediaVideoSourceDownloader implements MediaVideoSourceDownloadPort 
 
             AtomicBoolean movedToVerified = new AtomicBoolean(false);
             try {
-                verifiedFile = promoteVerifiedFile(realTempRoot, partFile, expectedTotal, movedToVerified);
+                verifiedFile = promoteVerifiedFile(realTempRoot, partFile, expectedTotal, movedToVerified, partSuffix, verifiedSuffix);
             } finally {
                 if (movedToVerified.get()) {
                     partFile = null;
@@ -368,7 +392,8 @@ public class MediaVideoSourceDownloader implements MediaVideoSourceDownloadPort 
                     computedSha256,
                     expectedTotal,
                     fileDeleter,
-                    ownershipLease
+                    ownershipLease,
+                    verifiedSuffix
             );
         } catch (MediaAssetVersionContentHashMismatchException | StorageException e) {
             primaryFailure = e;
@@ -388,7 +413,7 @@ public class MediaVideoSourceDownloader implements MediaVideoSourceDownloadPort 
                             e
                     )
                     : new StorageException(
-                            "Local I/O failure downloading source MP4 for asset [" + snapshot.assetId() + "]: "
+                            "Local I/O failure downloading source media for asset [" + snapshot.assetId() + "]: "
                                     + e.getMessage(),
                             e
                     );
@@ -411,7 +436,7 @@ public class MediaVideoSourceDownloader implements MediaVideoSourceDownloadPort 
                 boolean targetCleanupFailed = false;
                 if (partFile != null) {
                     try {
-                        deleteManagedFileIfExists(realTempRoot, partFile, PART_FILE_SUFFIX, fileDeleter);
+                        deleteManagedFileIfExists(realTempRoot, partFile, partSuffix, fileDeleter);
                     } catch (IOException | RuntimeException cleanupEx) {
                         targetCleanupFailed = true;
                         if (primaryFailure != null) {
@@ -421,7 +446,7 @@ public class MediaVideoSourceDownloader implements MediaVideoSourceDownloadPort 
                 }
                 if (verifiedFile != null) {
                     try {
-                        deleteManagedFileIfExists(realTempRoot, verifiedFile, VERIFIED_FILE_SUFFIX, fileDeleter);
+                        deleteManagedFileIfExists(realTempRoot, verifiedFile, verifiedSuffix, fileDeleter);
                     } catch (IOException | RuntimeException cleanupEx) {
                         targetCleanupFailed = true;
                         if (primaryFailure != null) {
@@ -446,7 +471,7 @@ public class MediaVideoSourceDownloader implements MediaVideoSourceDownloadPort 
         }
     }
 
-    private void validateSnapshotForDownload(MediaVideoSourceSnapshot snapshot) {
+    private void validateVideoSnapshotForDownload(MediaVideoSourceSnapshot snapshot) {
         long size = snapshot.expectedSizeBytes();
         if (size <= 0L || size > properties.maxSourceBytes()) {
             throw new IllegalArgumentException(
@@ -459,6 +484,21 @@ public class MediaVideoSourceDownloader implements MediaVideoSourceDownloadPort 
             throw new UploadContentMimeMismatchException(
                     "Unsupported source MIME type '" + snapshot.mimeType().value()
                             + "'; required '" + VideoUploadValidator.CANONICAL_MIME_TYPE + "'."
+            );
+        }
+    }
+
+    private void validateAudioSnapshotForDownload(MediaAudioSourceSnapshot snapshot) {
+        long size = snapshot.expectedSizeBytes();
+        if (size <= 0L || size > properties.maxSourceBytes()) {
+            throw new IllegalArgumentException(
+                    "Source audio size (" + size + " bytes) exceeds configured maxSourceBytes ("
+                            + properties.maxSourceBytes() + ")."
+            );
+        }
+        if (!ResolveMediaAudioSourceSnapshotUseCase.isSupportedAudioMimeType(snapshot.mimeType())) {
+            throw new UploadContentMimeMismatchException(
+                    "Unsupported source audio MIME type '" + snapshot.mimeType().value() + "'."
             );
         }
     }
@@ -796,26 +836,28 @@ public class MediaVideoSourceDownloader implements MediaVideoSourceDownloadPort 
         }
     }
 
-    private static Path createIsolatedTempFile(Path realTempRoot) throws IOException {
+    private static Path createIsolatedTempFile(Path realTempRoot, String partSuffix) throws IOException {
         if (isPosixSupported()) {
             FileAttribute<Set<PosixFilePermission>> attrs =
                     PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"));
-            return Files.createTempFile(realTempRoot, SOURCE_FILE_PREFIX, PART_FILE_SUFFIX, attrs);
+            return Files.createTempFile(realTempRoot, SOURCE_FILE_PREFIX, partSuffix, attrs);
         }
-        return Files.createTempFile(realTempRoot, SOURCE_FILE_PREFIX, PART_FILE_SUFFIX);
+        return Files.createTempFile(realTempRoot, SOURCE_FILE_PREFIX, partSuffix);
     }
 
     private Path promoteVerifiedFile(
             Path realTempRoot,
             Path partFile,
             long expectedSizeBytes,
-            AtomicBoolean movedToVerified
+            AtomicBoolean movedToVerified,
+            String partSuffix,
+            String verifiedSuffix
     ) throws IOException {
         String partName = partFile.getFileName().toString();
-        String baseName = partName.endsWith(PART_FILE_SUFFIX)
-                ? partName.substring(0, partName.length() - PART_FILE_SUFFIX.length())
+        String baseName = partName.endsWith(partSuffix)
+                ? partName.substring(0, partName.length() - partSuffix.length())
                 : SOURCE_FILE_PREFIX + System.nanoTime();
-        Path verifiedFile = realTempRoot.resolve(baseName + VERIFIED_FILE_SUFFIX).normalize();
+        Path verifiedFile = realTempRoot.resolve(baseName + verifiedSuffix).normalize();
         if (!verifiedFile.getParent().equals(realTempRoot)) {
             throw new IOException("Verified source path escapes tempRootDir: " + verifiedFile);
         }
@@ -835,7 +877,7 @@ public class MediaVideoSourceDownloader implements MediaVideoSourceDownloadPort 
             return verifiedFile;
         } catch (IOException | RuntimeException validationEx) {
             try {
-                deleteManagedFileIfExists(realTempRoot, verifiedFile, VERIFIED_FILE_SUFFIX, fileDeleter);
+                deleteManagedFileIfExists(realTempRoot, verifiedFile, verifiedSuffix, fileDeleter);
             } catch (IOException | RuntimeException cleanupEx) {
                 validationEx.addSuppressed(cleanupEx);
             }
@@ -959,6 +1001,7 @@ public class MediaVideoSourceDownloader implements MediaVideoSourceDownloadPort 
         private final long verifiedSizeBytes;
         private final FileDeleter fileDeleter;
         private final HlsScratchOwnership.OwnershipLease ownershipLease;
+        private final String verifiedFileSuffix;
         private final AtomicBoolean closeRequested = new AtomicBoolean(false);
         private final AtomicBoolean cleanupCompleted = new AtomicBoolean(false);
         private final Object closeLock = new Object();
@@ -971,7 +1014,7 @@ public class MediaVideoSourceDownloader implements MediaVideoSourceDownloadPort 
                 ContentHash verifiedSha256,
                 long verifiedSizeBytes
         ) {
-            this(tempRootDir, sourceFile, snapshot, verifiedSha256, verifiedSizeBytes, Files::deleteIfExists, null);
+            this(tempRootDir, sourceFile, snapshot, verifiedSha256, verifiedSizeBytes, Files::deleteIfExists, null, VERIFIED_FILE_SUFFIX);
         }
 
         LocalDownloadedSourceScope(
@@ -982,7 +1025,7 @@ public class MediaVideoSourceDownloader implements MediaVideoSourceDownloadPort 
                 long verifiedSizeBytes,
                 FileDeleter fileDeleter
         ) {
-            this(tempRootDir, sourceFile, snapshot, verifiedSha256, verifiedSizeBytes, fileDeleter, null);
+            this(tempRootDir, sourceFile, snapshot, verifiedSha256, verifiedSizeBytes, fileDeleter, null, VERIFIED_FILE_SUFFIX);
         }
 
         LocalDownloadedSourceScope(
@@ -994,6 +1037,19 @@ public class MediaVideoSourceDownloader implements MediaVideoSourceDownloadPort 
                 FileDeleter fileDeleter,
                 HlsScratchOwnership.OwnershipLease ownershipLease
         ) {
+            this(tempRootDir, sourceFile, snapshot, verifiedSha256, verifiedSizeBytes, fileDeleter, ownershipLease, VERIFIED_FILE_SUFFIX);
+        }
+
+        LocalDownloadedSourceScope(
+                Path tempRootDir,
+                Path sourceFile,
+                MediaVideoSourceSnapshot snapshot,
+                ContentHash verifiedSha256,
+                long verifiedSizeBytes,
+                FileDeleter fileDeleter,
+                HlsScratchOwnership.OwnershipLease ownershipLease,
+                String verifiedFileSuffix
+        ) {
             this.tempRootDir = Objects.requireNonNull(tempRootDir, "tempRootDir cannot be null.");
             this.sourceFile = Objects.requireNonNull(sourceFile, "sourceFile cannot be null.");
             this.snapshot = Objects.requireNonNull(snapshot, "snapshot cannot be null.");
@@ -1001,6 +1057,7 @@ public class MediaVideoSourceDownloader implements MediaVideoSourceDownloadPort 
             this.verifiedSizeBytes = verifiedSizeBytes;
             this.fileDeleter = Objects.requireNonNull(fileDeleter, "fileDeleter cannot be null.");
             this.ownershipLease = ownershipLease;
+            this.verifiedFileSuffix = Objects.requireNonNull(verifiedFileSuffix, "verifiedFileSuffix cannot be null.");
         }
 
         @Override
@@ -1046,7 +1103,7 @@ public class MediaVideoSourceDownloader implements MediaVideoSourceDownloadPort 
                     return;
                 }
                 if (!sourceFileDeleted) {
-                    deleteManagedFileIfExists(tempRootDir, sourceFile, VERIFIED_FILE_SUFFIX, fileDeleter);
+                    deleteManagedFileIfExists(tempRootDir, sourceFile, verifiedFileSuffix, fileDeleter);
                     sourceFileDeleted = true;
                 }
                 if (ownershipLease != null) {

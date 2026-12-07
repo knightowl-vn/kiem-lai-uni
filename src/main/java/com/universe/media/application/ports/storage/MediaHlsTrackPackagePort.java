@@ -18,6 +18,22 @@ public interface MediaHlsTrackPackagePort {
             HlsStorageDestination destination
     );
 
+    /**
+     * Looks up a typed track package by primary key (read-only or within caller transaction).
+     */
+    Optional<TrackPackageRecord> findById(UUID packageId);
+
+    /**
+     * Locking current-read lookup for a READY typed track package inside an active transaction
+     * (Global Lock Order: MediaAsset -> MediaVideoPackagingJob -> media_hls_track_packages).
+     */
+    Optional<TrackPackageRecord> findReadyPackageForUpdate(
+            UUID assetId,
+            int sourceVersionNumber,
+            HlsPackageMode packageMode,
+            HlsStorageDestination destination
+    );
+
     boolean hasAnyPublicPackageExposure(UUID assetId);
 
     TrackPackageRecord saveNewReadyPackage(TrackPackageRecord record);

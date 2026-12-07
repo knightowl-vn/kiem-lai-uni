@@ -262,6 +262,28 @@ public class ScreenEntryPersistenceAdapter implements ScreenEntryRepositoryPort 
     }
 
     @Override
+    public List<EntryVideoBinding> findEntryVideoBindingsByEntryIds(Collection<UUID> entryIds) {
+        if (entryIds == null || entryIds.isEmpty()) {
+            return List.of();
+        }
+        List<String> idStrings = entryIds.stream()
+                .filter(Objects::nonNull)
+                .map(UUID::toString)
+                .distinct()
+                .toList();
+        if (idStrings.isEmpty()) {
+            return List.of();
+        }
+        return repository.findEntryVideoBindingsByEntryIds(idStrings)
+                .stream()
+                .map(row -> new EntryVideoBinding(
+                        UUID.fromString((String) row[0]),
+                        row[1] != null ? UUID.fromString((String) row[1]) : null
+                ))
+                .toList();
+    }
+
+    @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public boolean hasOtherPublishedReference(UUID videoMediaAssetId, UUID excludingEntryId) {
         if (videoMediaAssetId == null) {

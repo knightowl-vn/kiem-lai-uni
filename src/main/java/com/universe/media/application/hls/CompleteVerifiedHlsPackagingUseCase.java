@@ -11,6 +11,7 @@ import com.universe.media.domain.MediaVideoHlsPackage;
 import com.universe.media.domain.MediaVideoHlsPackageStatus;
 import com.universe.media.domain.MediaVideoPackagingJob;
 import com.universe.media.domain.MediaVideoPackagingJobStatus;
+import com.universe.media.domain.MediaVideoPackagingMode;
 import com.universe.shared.time.ClockPort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -79,6 +80,12 @@ public class CompleteVerifiedHlsPackagingUseCase {
 
         if (!asset.getId().equals(job.getAssetId())) {
             throw new IllegalArgumentException("Job [" + jobId + "] does not belong to asset [" + assetId + "].");
+        }
+        if (job.getPackagingMode() != MediaVideoPackagingMode.LEGACY) {
+            throw new StalePackagingLeaseException(
+                    "Legacy completion rejected for non-LEGACY packaging job [" + jobId
+                            + "] (mode=" + job.getPackagingMode() + ")."
+            );
         }
 
         Instant now = clockPort.now();

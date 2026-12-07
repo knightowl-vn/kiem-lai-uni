@@ -50,7 +50,8 @@ public final class HlsPackagingFailureClassifier {
         Objects.requireNonNull(limits, "limits cannot be null.");
 
         Throwable matched;
-        if ((matched = findInChain(failure, StalePackagingLeaseException.class)) != null) {
+        if ((matched = findInChain(failure, StalePackagingLeaseException.class)) != null
+                || (matched = findInChain(failure, HybridHlsPackagingCoordinator.StalePackagingLeaseException.class)) != null) {
             return new Classification(
                     HlsPackagingOutcomeStatus.STALE_OR_CANCELLED,
                     null,
@@ -84,6 +85,9 @@ public final class HlsPackagingFailureClassifier {
         }
         if ((matched = findInChain(failure, UnsupportedHlsSourceMediaException.class)) != null) {
             return permanent("UNSUPPORTED_SOURCE_MEDIA", matched, failure);
+        }
+        if ((matched = findInChain(failure, HybridAudioPackageTargetConflictException.class)) != null) {
+            return permanent("AUDIO_PACKAGE_TARGET_CONFLICT", matched, failure);
         }
         if ((matched = findInChain(failure, MediaAssetVersionContentHashMismatchException.class)) != null) {
             return permanent("SOURCE_CONTENT_HASH_MISMATCH", matched, failure);

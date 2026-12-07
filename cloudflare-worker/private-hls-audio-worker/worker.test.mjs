@@ -281,3 +281,61 @@ test('conservatively disables Cache API writes even if caches.default is present
         }
     }
 });
+
+test('rejects mismatched aid vs pfx, unsupported methods, and handles OPTIONS/HEAD cleanly', async () => {
+    const env = createBaseEnv();
+    const otherAssetId = '99999999-9999-4999-8999-999999999999';
+    const mismatchedTok = await signPayload(validPayload({ aid: otherAssetId }), SECRET_K1);
+
+    const resMismatch = await handlePrivateHlsRequest(
+        new Request(`https://audio.kiemlai.vn/t/${mismatchedTok}/playlist.m3u8`, { headers: { Origin: 'https://kiemlai.vn' } }),
+        env
+    );
+    assert.equal(resMismatch.status, 401);
+    assert.equal(env.PRIVATE_HLS_BUCKET.getBucketGetCalls(), 0);
+
+    // OPTIONS preflight allowed origin
+    const resOptsOk = await handlePrivateHlsRequest(
+        new Request('https://audio.kiemlai.vn/t/any/playlist.m3u8', {
+            method: 'OPTIONS',
+            headers: { Origin: 'https://kiemlai.vn' }
+        }),
+        env
+    );
+    assert.equal(resOptsOk.status, 204);
+    assert.equal(resOptsOk.headers.get('Access-Control-Allow-Origin'), 'https://kiemlai.vn');
+    assert.match(resOptsOk.headers.get('Access-Control-Expose-Headers'), /Content-Range/);
+
+    // OPTIONS preflight disallowed origin
+    const resOptsDenied = await handlePrivateHlsRequest(
+        new Request('https://audio.kiemlai.vn/t/any/playlist.m3u8', {
+            method: 'OPTIONS',
+            headers: { Origin: 'https://attacker.example' }
+        }),
+        env
+    );
+    assert.equal(resOptsDenied.status, 403);
+
+    // POST / DELETE rejected with 405 before R2 read
+    const validTok = await signPayload(validPayload(), SECRET_K1);
+    for (const method of ['POST', 'PUT', 'DELETE']) {
+        const resMethod = await handlePrivateHlsRequest(
+            new Request(`https://audio.kiemlai.vn/t/${validTok}/playlist.m3u8`, { method }),
+            env
+        );
+        assert.equal(resMethod.status, 405);
+    }
+    assert.equal(env.PRIVATE_HLS_BUCKET.getBucketGetCalls(), 0);
+
+    // HEAD request returns 200 with Content-Length and empty body
+    const resHead = await handlePrivateHlsRequest(
+        new Request(`https://audio.kiemlai.vn/t/${validTok}/playlist.m3u8`, {
+            method: 'HEAD',
+            headers: { Origin: 'https://kiemlai.vn' }
+        }),
+        env
+    );
+    assert.equal(resHead.status, 200);
+    assert.equal(await resHead.text(), '');
+    assert.ok(Number(resHead.headers.get('Content-Length')) > 0);
+});

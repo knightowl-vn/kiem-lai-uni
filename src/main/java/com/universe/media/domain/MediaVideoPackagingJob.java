@@ -17,6 +17,7 @@ public final class MediaVideoPackagingJob {
     private final UUID assetId;
     private final UUID sourceVersionId;
     private final int sourceVersionNumber;
+    private final MediaVideoPackagingMode packagingMode;
     private final Instant createdAt;
 
     private MediaVideoPackagingJobStatus status;
@@ -38,6 +39,7 @@ public final class MediaVideoPackagingJob {
             UUID assetId,
             UUID sourceVersionId,
             int sourceVersionNumber,
+            MediaVideoPackagingMode packagingMode,
             MediaVideoPackagingJobStatus status,
             long leaseGeneration,
             UUID currentPackageId,
@@ -60,6 +62,7 @@ public final class MediaVideoPackagingJob {
             throw new IllegalArgumentException("Source version number must be >= 1: " + sourceVersionNumber);
         }
         this.sourceVersionNumber = sourceVersionNumber;
+        this.packagingMode = Objects.requireNonNull(packagingMode, "packagingMode cannot be null.");
         this.status = Objects.requireNonNull(status, "Job status cannot be null.");
         if (leaseGeneration < 0) {
             throw new IllegalArgumentException("leaseGeneration cannot be negative: " + leaseGeneration);
@@ -96,11 +99,32 @@ public final class MediaVideoPackagingJob {
             int maxAttempts,
             Instant now
     ) {
+        return createPending(
+                id,
+                assetId,
+                sourceVersionId,
+                sourceVersionNumber,
+                MediaVideoPackagingMode.LEGACY,
+                maxAttempts,
+                now
+        );
+    }
+
+    public static MediaVideoPackagingJob createPending(
+            UUID id,
+            UUID assetId,
+            UUID sourceVersionId,
+            int sourceVersionNumber,
+            MediaVideoPackagingMode packagingMode,
+            int maxAttempts,
+            Instant now
+    ) {
         return new MediaVideoPackagingJob(
                 id,
                 assetId,
                 sourceVersionId,
                 sourceVersionNumber,
+                packagingMode,
                 MediaVideoPackagingJobStatus.PENDING,
                 0L,
                 null,
@@ -138,11 +162,56 @@ public final class MediaVideoPackagingJob {
             Instant completedAt,
             Long persistenceVersion
     ) {
+        return rehydrate(
+                id,
+                assetId,
+                sourceVersionId,
+                sourceVersionNumber,
+                MediaVideoPackagingMode.LEGACY,
+                status,
+                leaseGeneration,
+                currentPackageId,
+                attemptCount,
+                maxAttempts,
+                leaseOwner,
+                leaseExpiresAt,
+                heartbeatAt,
+                nextAttemptAt,
+                lastError,
+                createdAt,
+                updatedAt,
+                completedAt,
+                persistenceVersion
+        );
+    }
+
+    public static MediaVideoPackagingJob rehydrate(
+            UUID id,
+            UUID assetId,
+            UUID sourceVersionId,
+            int sourceVersionNumber,
+            MediaVideoPackagingMode packagingMode,
+            MediaVideoPackagingJobStatus status,
+            long leaseGeneration,
+            UUID currentPackageId,
+            int attemptCount,
+            int maxAttempts,
+            String leaseOwner,
+            Instant leaseExpiresAt,
+            Instant heartbeatAt,
+            Instant nextAttemptAt,
+            String lastError,
+            Instant createdAt,
+            Instant updatedAt,
+            Instant completedAt,
+            Long persistenceVersion
+    ) {
         return new MediaVideoPackagingJob(
                 id,
                 assetId,
                 sourceVersionId,
                 sourceVersionNumber,
+                packagingMode,
                 status,
                 leaseGeneration,
                 currentPackageId,
@@ -369,6 +438,7 @@ public final class MediaVideoPackagingJob {
     public UUID getAssetId() { return assetId; }
     public UUID getSourceVersionId() { return sourceVersionId; }
     public int getSourceVersionNumber() { return sourceVersionNumber; }
+    public MediaVideoPackagingMode getPackagingMode() { return packagingMode; }
     public MediaVideoPackagingJobStatus getStatus() { return status; }
     public long getLeaseGeneration() { return leaseGeneration; }
     public UUID getCurrentPackageId() { return currentPackageId; }

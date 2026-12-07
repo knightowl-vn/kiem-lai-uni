@@ -6,12 +6,14 @@ import com.universe.media.application.ports.MediaAssetRepositoryPort;
 import com.universe.media.application.ports.MediaAssetVersionRepositoryPort;
 import com.universe.media.application.ports.MediaVideoHlsPackageRepositoryPort;
 import com.universe.media.application.ports.MediaVideoPackagingJobRepositoryPort;
+import com.universe.media.contracts.exceptions.MediaPackagingModeConflictException;
 import com.universe.media.domain.MediaAsset;
 import com.universe.media.domain.MediaAssetStatus;
 import com.universe.media.domain.MediaAssetVersion;
 import com.universe.media.domain.MediaType;
 import com.universe.media.domain.MediaVideoPackagingJob;
 import com.universe.media.domain.MediaVideoPackagingJobStatus;
+import com.universe.media.domain.MediaVideoPackagingMode;
 import com.universe.shared.time.ClockPort;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -92,7 +94,18 @@ public class CreateMediaVideoPackagingJobUseCase {
 
     @Transactional
     public MediaVideoPackagingJob execute(UUID assetId, int maxAttempts) {
+        return execute(assetId, MediaVideoPackagingMode.LEGACY, maxAttempts);
+    }
+
+    @Transactional
+    public MediaVideoPackagingJob execute(UUID assetId, MediaVideoPackagingMode packagingMode) {
+        return execute(assetId, packagingMode, MediaVideoPackagingJob.DEFAULT_MAX_ATTEMPTS);
+    }
+
+    @Transactional
+    public MediaVideoPackagingJob execute(UUID assetId, MediaVideoPackagingMode packagingMode, int maxAttempts) {
         Objects.requireNonNull(assetId, "Asset ID cannot be null.");
+        Objects.requireNonNull(packagingMode, "MediaVideoPackagingMode cannot be null.");
         if (maxAttempts < 1) {
             throw new IllegalArgumentException("maxAttempts must be >= 1: " + maxAttempts);
         }
@@ -113,11 +126,25 @@ public class CreateMediaVideoPackagingJobUseCase {
                 .findByAssetIdAndVersionNumber(assetId, currentVersionNumber)
                 .orElseThrow(() -> new MediaAssetVersionNotFoundException(assetId, currentVersionNumber));
 
-        // STEP 2: Re-use existing active job idempotently if present
+        // STEP 2: Re-use existing active job idempotently ONLY when its persisted packagingMode matches.
+        // Fail closed on opposite-mode active job conflicts (preserves V100 uq_hls_job_one_active).
         Optional<MediaVideoPackagingJob> existingActive =
                 packagingJobRepositoryPort.findActiveBySourceVersionIdForUpdate(currentVersion.getId());
         if (existingActive.isPresent()) {
-            return existingActive.get();
+            MediaVideoPackagingJob active = existingActive.get();
+            if (active.getPackagingMode() != packagingMode) {
+                throw new MediaPackagingModeConflictException(
+                        assetId,
+                        currentVersion.getId(),
+                        packagingMode.name(),
+                        active.getPackagingMode().name(),
+                        active.getId(),
+                        "Cannot enqueue " + packagingMode + " HLS packaging job for asset [" + assetId
+                                + "] v" + currentVersionNumber + ": active " + active.getPackagingMode()
+                                + " job [" + active.getId() + "] (" + active.getStatus() + ") already exists."
+                );
+            }
+            return active;
         }
 
         Instant now = clockPort.now();
@@ -126,6 +153,7 @@ public class CreateMediaVideoPackagingJobUseCase {
                 assetId,
                 currentVersion.getId(),
                 currentVersionNumber,
+                packagingMode,
                 maxAttempts,
                 now
         );
@@ -233,19 +261,28 @@ public class CreateMediaVideoPackagingJobUseCase {
             return AutoPackagingEnqueueResult.skipped(AutoPackagingEnqueueStatus.SKIPPED_READY);
         }
 
-        // STEP 3: Reuse active PENDING/LEASED job idempotently (locked on PackagingJob)
+        // STEP 3: Reuse active LEGACY PENDING/LEASED job idempotently; fail closed on opposite-mode conflict
         Optional<MediaVideoPackagingJob> existingActive =
                 packagingJobRepositoryPort.findActiveBySourceVersionIdForUpdate(currentVersion.getId());
         if (existingActive.isPresent()) {
-            return AutoPackagingEnqueueResult.reusedActive(existingActive.get());
+            MediaVideoPackagingJob active = existingActive.get();
+            if (active.getPackagingMode() != MediaVideoPackagingMode.LEGACY) {
+                log.warn("Skipping LEGACY HLS auto-enqueue due to active {} packaging job [{}] on assetId={}, sourceVersionId={}.",
+                        active.getPackagingMode(), active.getId(), assetId, currentVersion.getId());
+                return AutoPackagingEnqueueResult.skipped(AutoPackagingEnqueueStatus.SKIPPED_MODE_CONFLICT);
+            }
+            return AutoPackagingEnqueueResult.reusedActive(active);
         }
 
-        // STEP 4: Conservative terminal-job guard (SUCCEEDED / FAILED / CANCELLED)
+        // STEP 4: Conservative mode-scoped terminal-job guard (LEGACY SUCCEEDED / FAILED / CANCELLED only)
         Optional<MediaVideoPackagingJobStatus> terminalStatus =
-                packagingJobRepositoryPort.findHighestPriorityTerminalStatusBySourceVersionId(currentVersion.getId());
+                packagingJobRepositoryPort.findHighestPriorityTerminalStatusBySourceVersionIdAndPackagingMode(
+                        currentVersion.getId(),
+                        MediaVideoPackagingMode.LEGACY
+                );
         if (terminalStatus.isPresent()) {
             if (terminalStatus.get() == MediaVideoPackagingJobStatus.SUCCEEDED) {
-                log.warn("Inconsistent HLS state detected during auto-enqueue: SUCCEEDED job exists without READY package for assetId={}, sourceVersionId={}, versionNumber={}. Skipping automatic enqueue for reconciliation.",
+                log.warn("Inconsistent LEGACY HLS state detected during auto-enqueue: SUCCEEDED LEGACY job exists without READY legacy package for assetId={}, sourceVersionId={}, versionNumber={}. Skipping automatic enqueue for reconciliation.",
                         assetId, currentVersion.getId(), currentVersionNumber);
             }
             return AutoPackagingEnqueueResult.skipped(AutoPackagingEnqueueStatus.SKIPPED_TERMINAL_JOB);
@@ -257,6 +294,7 @@ public class CreateMediaVideoPackagingJobUseCase {
                 assetId,
                 currentVersion.getId(),
                 currentVersionNumber,
+                MediaVideoPackagingMode.LEGACY,
                 maxAttempts,
                 now
         );

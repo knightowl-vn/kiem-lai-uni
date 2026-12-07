@@ -54,6 +54,7 @@ function buildSecurityAndCorsHeaders(requestOrigin, allowedOrigins) {
         headers.set('Access-Control-Allow-Origin', requestOrigin);
         headers.set('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
         headers.set('Access-Control-Allow-Headers', 'Range');
+        headers.set('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Accept-Ranges');
         headers.set('Access-Control-Max-Age', '600');
     }
     return headers;
@@ -288,6 +289,7 @@ export async function handlePrivateHlsRequest(request, env) {
         !UUID_RE.test(payload.eid) ||
         typeof payload.aid !== 'string' ||
         !UUID_RE.test(payload.aid) ||
+        !payload.pfx.toLowerCase().startsWith('objects/hls/audio/' + payload.aid.toLowerCase() + '/') ||
         typeof payload.jti !== 'string' ||
         payload.jti.trim().length < 8
     ) {
@@ -348,6 +350,9 @@ export async function handlePrivateHlsRequest(request, env) {
     }
 
     if (request.method === 'HEAD') {
+        if (r2Obj.body && typeof r2Obj.body.cancel === 'function') {
+            try { await r2Obj.body.cancel(); } catch (_) {}
+        }
         return new Response(null, { status: rangeSpec ? 206 : 200, headers });
     }
 

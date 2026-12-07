@@ -188,6 +188,25 @@ public interface ScreenEntryRepositoryPort {
     Optional<UUID> findVideoMediaAssetIdById(UUID id);
 
     /**
+     * Batched scalar projection returning {@code (entryId, videoMediaAssetId)} bindings for
+     * the requested {@code entryIds} without hydrating full aggregates or taking ScreenEntry
+     * row locks (preserving Global Lock Order when called after locking ScreenEntryAudioTrack).
+     */
+    default List<EntryVideoBinding> findEntryVideoBindingsByEntryIds(Collection<UUID> entryIds) {
+        if (entryIds == null || entryIds.isEmpty()) {
+            return List.of();
+        }
+        return entryIds.stream()
+                .filter(Objects::nonNull)
+                .distinct()
+                .map(this::findById)
+                .flatMap(Optional::stream)
+                .sorted(java.util.Comparator.comparing(ScreenEntry::getId))
+                .map(e -> new EntryVideoBinding(e.getId(), e.getVideoMediaAssetId()))
+                .toList();
+    }
+
+    /**
      * Checks whether any ScreenEntry (other than excludingEntryId if non-null)
      * references the specified videoMediaAssetId where both the entry and its parent title are PUBLISHED.
      *

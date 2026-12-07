@@ -1,5 +1,6 @@
 package com.universe.media.application.hls;
 
+import com.universe.media.domain.MediaVideoPackagingMode;
 import com.universe.shared.time.ClockPort;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -197,12 +198,20 @@ public final class HlsPackagingHeartbeatSupervisor {
                 return;
             }
 
-            boolean renewed = heartbeatUseCase.execute(
-                    lease.jobId(),
-                    workerId,
-                    lease.leaseGeneration(),
-                    leaseDuration
-            );
+            boolean renewed = lease.packagingMode() == MediaVideoPackagingMode.LEGACY
+                    ? heartbeatUseCase.execute(
+                            lease.jobId(),
+                            workerId,
+                            lease.leaseGeneration(),
+                            leaseDuration
+                    )
+                    : heartbeatUseCase.execute(
+                            lease.jobId(),
+                            lease.packagingMode(),
+                            workerId,
+                            lease.leaseGeneration(),
+                            leaseDuration
+                    );
             if (renewed) {
                 heartbeatSuccessCount.incrementAndGet();
                 consecutiveFailureCount.set(0);

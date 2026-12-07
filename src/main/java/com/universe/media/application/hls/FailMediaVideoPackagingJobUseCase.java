@@ -11,6 +11,7 @@ import com.universe.media.domain.MediaVideoHlsPackage;
 import com.universe.media.domain.MediaVideoHlsPackageStatus;
 import com.universe.media.domain.MediaVideoPackagingJob;
 import com.universe.media.domain.MediaVideoPackagingJobStatus;
+import com.universe.media.domain.MediaVideoPackagingMode;
 import com.universe.media.domain.PackagingFailureDisposition;
 import com.universe.shared.time.ClockPort;
 import org.springframework.stereotype.Service;
@@ -67,6 +68,7 @@ public class FailMediaVideoPackagingJobUseCase {
                 jobId,
                 workerId,
                 expectedLeaseGeneration,
+                MediaVideoPackagingMode.LEGACY,
                 PackagingFailureDisposition.TRANSIENT_RETRYABLE,
                 errorReason,
                 retryBackoff
@@ -83,6 +85,30 @@ public class FailMediaVideoPackagingJobUseCase {
             String errorReason,
             Duration retryBackoff
     ) {
+        return execute(
+                assetId,
+                jobId,
+                workerId,
+                expectedLeaseGeneration,
+                MediaVideoPackagingMode.LEGACY,
+                disposition,
+                errorReason,
+                retryBackoff
+        );
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public MediaVideoPackagingJob execute(
+            UUID assetId,
+            UUID jobId,
+            String workerId,
+            long expectedLeaseGeneration,
+            MediaVideoPackagingMode expectedPackagingMode,
+            PackagingFailureDisposition disposition,
+            String errorReason,
+            Duration retryBackoff
+    ) {
+        Objects.requireNonNull(expectedPackagingMode, "MediaVideoPackagingMode cannot be null.");
         Objects.requireNonNull(disposition, "PackagingFailureDisposition cannot be null.");
         if (disposition == PackagingFailureDisposition.TRANSIENT_RETRYABLE) {
             Objects.requireNonNull(retryBackoff, "retryBackoff cannot be null for transient failures.");
@@ -92,6 +118,7 @@ public class FailMediaVideoPackagingJobUseCase {
                 jobId,
                 workerId,
                 expectedLeaseGeneration,
+                expectedPackagingMode,
                 disposition,
                 errorReason,
                 retryBackoff
@@ -111,6 +138,7 @@ public class FailMediaVideoPackagingJobUseCase {
                 jobId,
                 workerId,
                 expectedLeaseGeneration,
+                MediaVideoPackagingMode.LEGACY,
                 PackagingFailureDisposition.PERMANENT_NON_RETRYABLE,
                 errorReason,
                 null
@@ -122,6 +150,7 @@ public class FailMediaVideoPackagingJobUseCase {
             UUID jobId,
             String workerId,
             long expectedLeaseGeneration,
+            MediaVideoPackagingMode expectedPackagingMode,
             PackagingFailureDisposition disposition,
             String errorReason,
             Duration retryBackoff
@@ -140,6 +169,12 @@ public class FailMediaVideoPackagingJobUseCase {
 
         if (!asset.getId().equals(job.getAssetId())) {
             throw new IllegalArgumentException("Job [" + jobId + "] does not belong to asset [" + assetId + "].");
+        }
+        if (job.getPackagingMode() != expectedPackagingMode) {
+            throw new StalePackagingLeaseException(
+                    "Packaging mode mismatch failing job [" + jobId + "]: expected=" + expectedPackagingMode
+                            + ", actual=" + job.getPackagingMode() + "."
+            );
         }
         Instant now = clockPort.now();
         String trimmedWorker = workerId.trim();

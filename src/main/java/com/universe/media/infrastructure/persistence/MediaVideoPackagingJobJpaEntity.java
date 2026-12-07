@@ -1,6 +1,7 @@
 package com.universe.media.infrastructure.persistence;
 
 import com.universe.media.domain.MediaVideoPackagingJobStatus;
+import com.universe.media.domain.MediaVideoPackagingMode;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -31,6 +32,10 @@ public class MediaVideoPackagingJobJpaEntity implements Persistable<String> {
 
     @Column(name = "source_version_number", nullable = false, updatable = false)
     private int sourceVersionNumber;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "packaging_mode", nullable = false, updatable = false, length = 20)
+    private MediaVideoPackagingMode packagingMode = MediaVideoPackagingMode.LEGACY;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 20)
@@ -108,6 +113,8 @@ public class MediaVideoPackagingJobJpaEntity implements Persistable<String> {
     public void setSourceVersionId(String sourceVersionId) { this.sourceVersionId = sourceVersionId; }
     public int getSourceVersionNumber() { return sourceVersionNumber; }
     public void setSourceVersionNumber(int sourceVersionNumber) { this.sourceVersionNumber = sourceVersionNumber; }
+    public MediaVideoPackagingMode getPackagingMode() { return packagingMode; }
+    public void setPackagingMode(MediaVideoPackagingMode packagingMode) { this.packagingMode = packagingMode; }
     public MediaVideoPackagingJobStatus getStatus() { return status; }
     public void setStatus(MediaVideoPackagingJobStatus status) { this.status = status; }
     public long getLeaseGeneration() { return leaseGeneration; }

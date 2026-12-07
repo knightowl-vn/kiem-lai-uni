@@ -2,12 +2,14 @@ package com.universe.media.application.hls;
 
 import com.universe.media.application.ports.storage.HlsDualDestinationStoragePort;
 import com.universe.media.application.ports.storage.HlsPackageMode;
+import com.universe.media.application.ports.storage.HlsPhysicalUploadLifecycleObserver;
 import com.universe.media.application.ports.storage.HlsStorageDestination;
 import com.universe.media.application.ports.storage.HlsTypedPackageUploadCommand;
 import com.universe.media.application.ports.storage.HlsTypedPackageVerification;
 import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort;
 import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort.TrackPackageRecord;
 import com.universe.media.domain.StorageProviderId;
+import com.universe.media.infrastructure.hls.HlsLadderPlanner;
 import com.universe.media.infrastructure.hls.LocalFfmpegHlsPackagingEngine;
 import com.universe.media.infrastructure.hls.LocalFfmpegHlsPackagingEngine.LocalHlsAudioPackagingResult;
 import com.universe.media.infrastructure.hls.LocalFfmpegHlsPackagingEngine.LocalHlsPackagingResult;
@@ -17,9 +19,10 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -42,6 +45,7 @@ import java.util.concurrent.TimeoutException;
 public class HybridHlsPackagingCoordinator {
 
     private static final StorageProviderId PROVIDER_R2_HLS = StorageProviderId.of("r2-hls");
+    private static final Duration SUPERSEDED_RETENTION_GRACE = Duration.ofDays(7);
 
     private final LocalFfmpegHlsPackagingEngine packagingEngine;
     private final HlsDualDestinationStoragePort storagePort;
@@ -65,6 +69,48 @@ public class HybridHlsPackagingCoordinator {
             String leaseToken,
             LeaseFencingCheck leaseCheck
     ) {
+        return ensureVideoOnlyPackagedOnce(
+                videoAssetId,
+                sourceVersionId,
+                sourceVersionNumber,
+                localVideoSourcePath,
+                leaseToken,
+                leaseCheck,
+                HlsPhysicalUploadLifecycleObserver.NO_OP
+        );
+    }
+
+    public TrackPackageRecord ensureVideoOnlyPackagedOnce(
+            UUID videoAssetId,
+            UUID sourceVersionId,
+            int sourceVersionNumber,
+            Path localVideoSourcePath,
+            String leaseToken,
+            LeaseFencingCheck leaseCheck,
+            HlsPhysicalUploadLifecycleObserver uploadLifecycleObserver
+    ) {
+        return ensureVideoOnlyPackagedOnce(
+                videoAssetId,
+                sourceVersionId,
+                sourceVersionNumber,
+                localVideoSourcePath,
+                leaseToken,
+                leaseCheck,
+                uploadLifecycleObserver,
+                null
+        );
+    }
+
+    public TrackPackageRecord ensureVideoOnlyPackagedOnce(
+            UUID videoAssetId,
+            UUID sourceVersionId,
+            int sourceVersionNumber,
+            Path localVideoSourcePath,
+            String leaseToken,
+            LeaseFencingCheck leaseCheck,
+            HlsPhysicalUploadLifecycleObserver uploadLifecycleObserver,
+            ReadyTrackPackagePublisher readyPublisher
+    ) {
         Objects.requireNonNull(videoAssetId, "videoAssetId cannot be null.");
         Objects.requireNonNull(sourceVersionId, "sourceVersionId cannot be null.");
         if (sourceVersionNumber < 1) {
@@ -76,7 +122,10 @@ public class HybridHlsPackagingCoordinator {
         Optional<TrackPackageRecord> existingOpt = trackPackagePort.findReadyPackage(
                 videoAssetId, sourceVersionNumber, HlsPackageMode.VIDEO_ONLY, HlsStorageDestination.PUBLIC_HLS
         );
-        if (existingOpt.isPresent()) {
+        if (existingOpt.isPresent()
+                && (readyPublisher == null
+                        || CompleteVerifiedHybridHlsPackagingJobUseCase.isCompatibleReadyVideoPackage(
+                                existingOpt.get(), videoAssetId, sourceVersionId, sourceVersionNumber))) {
             return existingOpt.get();
         }
 
@@ -89,6 +138,7 @@ public class HybridHlsPackagingCoordinator {
         String artifactsManifestJson;
         int segDur;
         try (LocalHlsPackagingResult local = packagingEngine.packageVideoOnlySource(localVideoSourcePath)) {
+            requireLeaseStillHeld(leaseToken, leaseCheck);
             durationSeconds = local.probedSource().durationSeconds();
             segDur = local.plan().segmentDurationSeconds();
             var inv = LocalHlsPackageInventory.fromVerifiedVideoResult(
@@ -102,16 +152,19 @@ public class HybridHlsPackagingCoordinator {
                             HlsStorageDestination.PUBLIC_HLS,
                             bucket,
                             manifest,
-                            inv.openArtifactStreamSource()
+                            inv.openArtifactStreamSource(),
+                            uploadLifecycleObserver
                     )
             );
+        } catch (HlsLadderPlanner.UnsupportedHlsSourceException ex) {
+            throw new UnsupportedHlsSourceMediaException("Unsupported VIDEO_ONLY HLS source: " + ex.getMessage(), ex);
         } catch (IOException ex) {
-            throw new UncheckedIOException("VIDEO_ONLY packaging/upload failed.", ex);
+            throw classifyIoFailure("VIDEO_ONLY", ex);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            throw new IllegalStateException("VIDEO_ONLY packaging interrupted.", ex);
+            throw new HlsLocalPackagingException("VIDEO_ONLY packaging interrupted.", ex);
         } catch (TimeoutException ex) {
-            throw new IllegalStateException("VIDEO_ONLY packaging timed out.", ex);
+            throw new HlsLocalPackagingException("VIDEO_ONLY packaging timed out.", ex);
         }
 
         requireLeaseStillHeld(leaseToken, leaseCheck);
@@ -144,13 +197,19 @@ public class HybridHlsPackagingCoordinator {
                 verification.verifiedAt(),
                 now
         );
+        if (readyPublisher != null) {
+            return readyPublisher.publish(record);
+        }
         try {
             return trackPackagePort.saveNewReadyPackage(record);
         } catch (DataIntegrityViolationException raceEx) {
-            // Reconcile benign duplicate completion race against uq_hls_track_pkg_one_ready
+            // Reconcile benign duplicate completion race against uq_hls_track_pkg_one_ready ONLY when fully compatible
+            requireLeaseStillHeld(leaseToken, leaseCheck);
             return trackPackagePort.findReadyPackage(
                     videoAssetId, sourceVersionNumber, HlsPackageMode.VIDEO_ONLY, HlsStorageDestination.PUBLIC_HLS
-            ).orElseThrow(() -> raceEx);
+            ).filter(winner -> CompleteVerifiedHybridHlsPackagingJobUseCase.isCompatibleReadyVideoPackage(
+                    winner, videoAssetId, sourceVersionId, sourceVersionNumber))
+                    .orElseThrow(() -> raceEx);
         }
     }
 
@@ -167,6 +226,72 @@ public class HybridHlsPackagingCoordinator {
             String leaseToken,
             LeaseFencingCheck leaseCheck
     ) {
+        return packageAudioOnlyTrack(
+                audioAssetId,
+                sourceVersionId,
+                sourceVersionNumber,
+                localAudioSourcePath,
+                destination,
+                targetVideoPackageId,
+                audioStreamIndex,
+                Double.valueOf(referenceDurationSeconds),
+                maxDurationDriftSeconds,
+                6,
+                leaseToken,
+                leaseCheck,
+                HlsPhysicalUploadLifecycleObserver.NO_OP
+        );
+    }
+
+    public TrackPackageRecord packageAudioOnlyTrack(
+            UUID audioAssetId,
+            UUID sourceVersionId,
+            int sourceVersionNumber,
+            Path localAudioSourcePath,
+            HlsStorageDestination destination,
+            UUID targetVideoPackageId,
+            int audioStreamIndex,
+            Double referenceDurationSeconds,
+            double maxDurationDriftSeconds,
+            int segmentDurationSeconds,
+            String leaseToken,
+            LeaseFencingCheck leaseCheck,
+            HlsPhysicalUploadLifecycleObserver uploadLifecycleObserver
+    ) {
+        return packageAudioOnlyTrack(
+                audioAssetId,
+                sourceVersionId,
+                sourceVersionNumber,
+                localAudioSourcePath,
+                destination,
+                targetVideoPackageId,
+                audioStreamIndex,
+                referenceDurationSeconds,
+                maxDurationDriftSeconds,
+                segmentDurationSeconds,
+                leaseToken,
+                leaseCheck,
+                uploadLifecycleObserver,
+                null
+        );
+    }
+
+    public TrackPackageRecord packageAudioOnlyTrack(
+            UUID audioAssetId,
+            UUID sourceVersionId,
+            int sourceVersionNumber,
+            Path localAudioSourcePath,
+            HlsStorageDestination destination,
+            UUID targetVideoPackageId,
+            int audioStreamIndex,
+            Double referenceDurationSeconds,
+            double maxDurationDriftSeconds,
+            int segmentDurationSeconds,
+            String leaseToken,
+            LeaseFencingCheck leaseCheck,
+            HlsPhysicalUploadLifecycleObserver uploadLifecycleObserver,
+            ReadyTrackPackagePublisher readyPublisher
+    ) {
         Objects.requireNonNull(audioAssetId, "audioAssetId cannot be null.");
         Objects.requireNonNull(sourceVersionId, "sourceVersionId cannot be null.");
         if (sourceVersionNumber < 1) {
@@ -180,7 +305,11 @@ public class HybridHlsPackagingCoordinator {
         Optional<TrackPackageRecord> existingOpt = trackPackagePort.findReadyPackage(
                 audioAssetId, sourceVersionNumber, HlsPackageMode.AUDIO_ONLY, destination
         );
-        if (existingOpt.isPresent()) {
+        if (existingOpt.isPresent()
+                && targetVideoPackageId.equals(existingOpt.get().targetVideoPackageId())
+                && (readyPublisher == null
+                        || CompleteVerifiedHybridHlsPackagingJobUseCase.isCompatibleReadyAudioPackage(
+                                existingOpt.get(), audioAssetId, sourceVersionId, sourceVersionNumber, destination, targetVideoPackageId))) {
             return existingOpt.get();
         }
 
@@ -196,15 +325,16 @@ public class HybridHlsPackagingCoordinator {
         String artifactsManifestJson;
         try (LocalHlsAudioPackagingResult local = packagingEngine.packageAudioOnlySource(
                 localAudioSourcePath,
-                6,
+                segmentDurationSeconds,
                 audioStreamIndex,
                 referenceDurationSeconds,
                 maxDurationDriftSeconds
         )) {
+            requireLeaseStillHeld(leaseToken, leaseCheck);
             durationSeconds = local.verificationReport().probedDurationSeconds();
             sampleRateHz = local.verificationReport().sampleRateHz();
             channels = local.verificationReport().channels();
-            segDur = 6;
+            segDur = segmentDurationSeconds;
             var inv = LocalHlsPackageInventory.fromVerifiedAudioResult(
                     local, audioAssetId, sourceVersionNumber, packageUuid, PROVIDER_R2_HLS, destination
             );
@@ -216,16 +346,19 @@ public class HybridHlsPackagingCoordinator {
                             destination,
                             bucket,
                             manifest,
-                            inv.openArtifactStreamSource()
+                            inv.openArtifactStreamSource(),
+                            uploadLifecycleObserver
                     )
             );
+        } catch (HlsLadderPlanner.UnsupportedHlsSourceException ex) {
+            throw new UnsupportedHlsSourceMediaException("Unsupported AUDIO_ONLY HLS source: " + ex.getMessage(), ex);
         } catch (IOException ex) {
-            throw new UncheckedIOException("AUDIO_ONLY packaging/upload failed.", ex);
+            throw classifyIoFailure("AUDIO_ONLY", ex);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            throw new IllegalStateException("AUDIO_ONLY packaging interrupted.", ex);
+            throw new HlsLocalPackagingException("AUDIO_ONLY packaging interrupted.", ex);
         } catch (TimeoutException ex) {
-            throw new IllegalStateException("AUDIO_ONLY packaging timed out.", ex);
+            throw new HlsLocalPackagingException("AUDIO_ONLY packaging timed out.", ex);
         }
 
         requireLeaseStillHeld(leaseToken, leaseCheck);
@@ -258,13 +391,50 @@ public class HybridHlsPackagingCoordinator {
                 verification.verifiedAt(),
                 now
         );
+        if (readyPublisher != null) {
+            // Atomic locked fencing, reference validation, optional supersession, and READY commit
+            // execute inside a single short DB transaction owned by readyPublisher.
+            return readyPublisher.publish(record);
+        }
+        if (existingOpt.isPresent() && !targetVideoPackageId.equals(existingOpt.get().targetVideoPackageId())) {
+            // Direct callers without an authoritative locked publisher fail closed instead of performing
+            // an unlocked, non-atomic supersession that could invalidate another active video's audio.
+            throw new HybridAudioPackageTargetConflictException(
+                    audioAssetId,
+                    existingOpt.get().id(),
+                    existingOpt.get().targetVideoPackageId(),
+                    targetVideoPackageId,
+                    "Direct AUDIO_ONLY packaging cannot supersede existing READY package [" + existingOpt.get().id()
+                            + "] targeting video package [" + existingOpt.get().targetVideoPackageId()
+                            + "] without authoritative transactional reference fencing."
+            );
+        }
         try {
             return trackPackagePort.saveNewReadyPackage(record);
         } catch (DataIntegrityViolationException raceEx) {
+            requireLeaseStillHeld(leaseToken, leaseCheck);
             return trackPackagePort.findReadyPackage(
                     audioAssetId, sourceVersionNumber, HlsPackageMode.AUDIO_ONLY, destination
-            ).orElseThrow(() -> raceEx);
+            ).filter(winner -> CompleteVerifiedHybridHlsPackagingJobUseCase.isCompatibleReadyAudioPackage(
+                    winner, audioAssetId, sourceVersionId, sourceVersionNumber, destination, targetVideoPackageId))
+                    .orElseThrow(() -> raceEx);
         }
+    }
+
+    private static RuntimeException classifyIoFailure(String modeLabel, IOException ex) {
+        String msg = ex.getMessage();
+        if (msg != null) {
+            String lower = msg.toLowerCase(Locale.ROOT);
+            if (lower.contains("cannot run program")
+                    || lower.contains("createprocess error=2")
+                    || (lower.contains("no such file or directory")
+                            && (lower.contains("ffmpeg") || lower.contains("ffprobe")))) {
+                return new HlsPackagingOperationalException(
+                        modeLabel + " FFmpeg/ffprobe executable unavailable: " + msg, ex
+                );
+            }
+        }
+        return new HlsLocalPackagingException(modeLabel + " packaging/upload failed: " + ex.getMessage(), ex);
     }
 
     private static void requireLeaseStillHeld(String leaseToken, LeaseFencingCheck leaseCheck) {
@@ -276,6 +446,11 @@ public class HybridHlsPackagingCoordinator {
     @FunctionalInterface
     public interface LeaseFencingCheck {
         boolean isLeaseStillHeld(String leaseToken);
+    }
+
+    @FunctionalInterface
+    public interface ReadyTrackPackagePublisher {
+        TrackPackageRecord publish(TrackPackageRecord candidate);
     }
 
     public static final class StalePackagingLeaseException extends RuntimeException {

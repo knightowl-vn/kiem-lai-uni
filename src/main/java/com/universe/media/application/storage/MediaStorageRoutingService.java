@@ -27,6 +27,8 @@ public class MediaStorageRoutingService {
     public static final String IDENTITY_AVATAR_TAG_PREFIX = "identity.avatar";
     public static final String SCREEN_POSTER_TAG_PREFIX = "screen.poster";
     public static final String SCREEN_BACKDROP_TAG_PREFIX = "screen.backdrop";
+    public static final String SCREEN_AUDIO_TAG_PREFIX = "screen.audio";
+    public static final String SCREEN_SUBTITLE_TAG_PREFIX = "screen.subtitle";
     public static final String SCREEN_TAG_PREFIX = "screen.";
 
     private final String b2Bucket;
@@ -109,9 +111,14 @@ public class MediaStorageRoutingService {
             case IMAGE -> CLOUDINARY_PROVIDER;
             case AUDIO -> R2_PROVIDER;
             case VIDEO -> (movieR2Enabled && isScreenVideo(consumerContext, clientTag)) ? R2_MOVIE_PROVIDER : B2_PROVIDER;
-            case DOCUMENT -> throw new StorageException(
-                    "Unsupported MediaType for storage write routing: " + mediaType
-            );
+            case DOCUMENT -> {
+                if (clientTag != null && clientTag.startsWith(SCREEN_SUBTITLE_TAG_PREFIX)) {
+                    yield R2_PROVIDER;
+                }
+                throw new StorageException(
+                        "Unsupported MediaType for storage write routing: " + mediaType
+                );
+            }
         };
     }
 
@@ -250,8 +257,27 @@ public class MediaStorageRoutingService {
         }
 
         if (mediaType == MediaType.AUDIO) {
-            if (clientTag != null && clientTag.startsWith("novel.")) {
-                return "objects/novel";
+            if (clientTag != null) {
+                if (clientTag.startsWith(SCREEN_AUDIO_TAG_PREFIX)) {
+                    return "objects/screen/audio";
+                }
+                if (clientTag.startsWith("novel.")) {
+                    return "objects/novel";
+                }
+            }
+            if (mediaType == MediaType.DOCUMENT) {
+            if (clientTag != null && clientTag.startsWith(SCREEN_SUBTITLE_TAG_PREFIX)) {
+                return "objects/screen/subtitles";
+            }
+            return "objects";
+        }
+
+        return "objects";
+        }
+
+        if (mediaType == MediaType.DOCUMENT) {
+            if (clientTag != null && clientTag.startsWith(SCREEN_SUBTITLE_TAG_PREFIX)) {
+                return "objects/screen/subtitles";
             }
             return "objects";
         }

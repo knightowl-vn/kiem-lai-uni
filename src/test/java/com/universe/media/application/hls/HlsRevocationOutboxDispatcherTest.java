@@ -285,6 +285,39 @@ class HlsRevocationOutboxDispatcherTest {
         assertThat(store.events.get(e3.eventId()).status()).isEqualTo("FAILED");
     }
 
+    @Test
+    void dispatcherNeverHoldsDatabaseTransactionAcrossKvCallAndFailsClosedOnCorruptKvState() throws Exception {
+        // Structural guarantee: dispatchDueBatch must NOT be @Transactional so no DB connection is held during HTTP calls
+        assertThat(HlsRevocationOutboxDispatcher.class.isAnnotationPresent(org.springframework.transaction.annotation.Transactional.class))
+                .isFalse();
+        assertThat(HlsRevocationOutboxDispatcher.class.getMethod("dispatchDueBatch", int.class, Instant.class)
+                .isAnnotationPresent(org.springframework.transaction.annotation.Transactional.class))
+                .isFalse();
+
+        InMemoryOutboxStore store = new InMemoryOutboxStore();
+        UUID trackId = UUID.randomUUID();
+        UUID entryId = UUID.randomUUID();
+        String scope = "track:" + trackId;
+        store.enqueueRevocationIdempotent("corrupt-1", "TRACK", scope, 1L, t0);
+        store.enqueueRevocationIdempotent("corrupt-2", "TRACK", scope, 2L, t0);
+        store.enqueueRevocationIdempotent("corrupt-entry", "ENTRY", "entry:" + entryId, 1L, t0);
+
+        HlsRevocationKvTargetPort corruptTarget = (scopeKey, seq, epoch, updatedAt) -> {
+            assertThat(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+            if (scope.equals(scopeKey)) {
+                throw new com.universe.media.infrastructure.hls.CloudflareApiHlsRevocationKvAdapter.CloudflareKvCorruptStateException(
+                        "Corrupt existing KV state for " + scopeKey
+                );
+            }
+        };
+
+        HlsRevocationOutboxDispatcher dispatcher = new HlsRevocationOutboxDispatcher(store, corruptTarget, 2);
+        var res = dispatcher.dispatchDueBatch(10, t0.plusSeconds(1));
+        assertThat(res.acknowledgedCount()).isEqualTo(1); // entry:init succeeded independently
+        assertThat(res.scheduledRetryCount()).isEqualTo(1); // track seq 1 failed closed and blocked seq 2
+        assertThat(store.areTrackAndEntryRevocationsSynchronized(trackId, entryId, 1L)).isFalse();
+    }
+
     private static MediaHlsTrackRevocationOutboxJpaEntity ackEntity(String scopeKey, long seq, long epoch, Instant t) {
         MediaHlsTrackRevocationOutboxJpaEntity e = new MediaHlsTrackRevocationOutboxJpaEntity(
                 UUID.randomUUID().toString(), scopeKey + ":" + epoch, "TRACK", scopeKey, seq, epoch, t
@@ -337,6 +370,16 @@ class HlsRevocationOutboxDispatcherTest {
 
         @Override
         public Optional<TrackPackageRecord> findReadyPackage(UUID assetId, int ver, HlsPackageMode mode, HlsStorageDestination dest) {
+            return Optional.empty();
+        }
+
+        @Override
+        public Optional<TrackPackageRecord> findById(UUID packageId) {
+            return Optional.empty();
+        }
+
+        @Override
+        public Optional<TrackPackageRecord> findReadyPackageForUpdate(UUID assetId, int ver, HlsPackageMode mode, HlsStorageDestination dest) {
             return Optional.empty();
         }
 

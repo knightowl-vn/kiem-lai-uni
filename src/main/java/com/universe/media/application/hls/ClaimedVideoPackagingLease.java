@@ -1,6 +1,7 @@
 package com.universe.media.application.hls;
 
 import com.universe.media.domain.MediaVideoHlsPackage;
+import com.universe.media.domain.MediaVideoPackagingMode;
 import com.universe.media.domain.StorageKey;
 import com.universe.media.domain.StorageProviderId;
 
@@ -22,7 +23,8 @@ public record ClaimedVideoPackagingLease(
         StorageKey basePrefix,
         StorageKey masterManifestKey,
         Instant leaseExpiresAt,
-        int segmentDurationSeconds
+        int segmentDurationSeconds,
+        MediaVideoPackagingMode packagingMode
 ) {
 
     public ClaimedVideoPackagingLease {
@@ -55,10 +57,50 @@ public record ClaimedVideoPackagingLease(
                             + MediaVideoHlsPackage.MAX_SEGMENT_DURATION_SECONDS + ", got: " + segmentDurationSeconds
             );
         }
+        Objects.requireNonNull(packagingMode, "packagingMode cannot be null.");
     }
 
     /**
-     * Backward-compatible constructor defaulting {@code segmentDurationSeconds} to 6 seconds.
+     * Backward-compatible constructor defaulting {@code packagingMode} to {@link MediaVideoPackagingMode#LEGACY}.
+     */
+    public ClaimedVideoPackagingLease(
+            UUID jobId,
+            UUID assetId,
+            UUID sourceVersionId,
+            int sourceVersionNumber,
+            UUID packageId,
+            UUID packageUuid,
+            long leaseGeneration,
+            int attemptNumber,
+            StorageProviderId storageProviderId,
+            String storageBucketName,
+            StorageKey basePrefix,
+            StorageKey masterManifestKey,
+            Instant leaseExpiresAt,
+            int segmentDurationSeconds
+    ) {
+        this(
+                jobId,
+                assetId,
+                sourceVersionId,
+                sourceVersionNumber,
+                packageId,
+                packageUuid,
+                leaseGeneration,
+                attemptNumber,
+                storageProviderId,
+                storageBucketName,
+                basePrefix,
+                masterManifestKey,
+                leaseExpiresAt,
+                segmentDurationSeconds,
+                MediaVideoPackagingMode.LEGACY
+        );
+    }
+
+    /**
+     * Backward-compatible constructor defaulting {@code segmentDurationSeconds} to 6 seconds
+     * and {@code packagingMode} to {@link MediaVideoPackagingMode#LEGACY}.
      */
     public ClaimedVideoPackagingLease(
             UUID jobId,
@@ -89,7 +131,8 @@ public record ClaimedVideoPackagingLease(
                 basePrefix,
                 masterManifestKey,
                 leaseExpiresAt,
-                ClaimMediaVideoPackagingJobUseCase.DEFAULT_SEGMENT_DURATION_SECONDS
+                ClaimMediaVideoPackagingJobUseCase.DEFAULT_SEGMENT_DURATION_SECONDS,
+                MediaVideoPackagingMode.LEGACY
         );
     }
 }

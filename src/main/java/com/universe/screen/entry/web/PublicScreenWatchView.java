@@ -1,6 +1,7 @@
 package com.universe.screen.entry.web;
 
 import com.universe.media.contracts.support.MediaDeliveryUrlSupport;
+import com.universe.screen.application.dto.PublicScreenSubtitleDTO;
 import com.universe.screen.application.dto.PublicScreenWatchDTO;
 import com.universe.screen.domain.ScreenEntryType;
 import com.universe.screen.domain.ScreenPresentation;
@@ -45,7 +46,8 @@ public record PublicScreenWatchView(
         Long effectiveOutroStartSeconds,
         Long effectiveOutroEndSeconds,
         boolean hasEffectiveOutro,
-        String directStageImageUrl
+        String directStageImageUrl,
+        List<PublicScreenSubtitleDTO> subtitles
 ) {
 
     public PublicScreenWatchView {
@@ -59,6 +61,51 @@ public record PublicScreenWatchView(
         Objects.requireNonNull(entryType, "Entry type cannot be null.");
         Objects.requireNonNull(entryTitle, "Entry title cannot be null.");
         playlist = playlist != null ? List.copyOf(playlist) : List.of();
+        subtitles = subtitles != null ? List.copyOf(subtitles) : List.of();
+    }
+
+    /**
+     * Backward-compatible convenience constructor omitting public WebVTT subtitles.
+     */
+    public PublicScreenWatchView(
+            UUID titleId,
+            String titleSlug,
+            String titleDisplayName,
+            ScreenStructure titleStructure,
+            ScreenPresentation titlePresentation,
+            UUID posterMediaAssetId,
+            UUID backdropMediaAssetId,
+            UUID entryId,
+            String entrySlug,
+            ScreenEntryType entryType,
+            Integer entryNumber,
+            String entryTitle,
+            String entrySynopsis,
+            Long durationSeconds,
+            UUID thumbnailMediaAssetId,
+            boolean isPlayable,
+            String videoDeliveryUrl,
+            String videoMimeType,
+            PublicScreenEntryView previousEntry,
+            PublicScreenEntryView nextEntry,
+            List<PublicScreenEntryView> playlist,
+            Long effectiveIntroStartSeconds,
+            Long effectiveIntroEndSeconds,
+            boolean hasEffectiveIntro,
+            Long effectiveOutroStartSeconds,
+            Long effectiveOutroEndSeconds,
+            boolean hasEffectiveOutro,
+            String directStageImageUrl
+    ) {
+        this(
+                titleId, titleSlug, titleDisplayName, titleStructure, titlePresentation,
+                posterMediaAssetId, backdropMediaAssetId, entryId, entrySlug, entryType,
+                entryNumber, entryTitle, entrySynopsis, durationSeconds, thumbnailMediaAssetId,
+                isPlayable, videoDeliveryUrl, videoMimeType, previousEntry, nextEntry, playlist,
+                effectiveIntroStartSeconds, effectiveIntroEndSeconds, hasEffectiveIntro,
+                effectiveOutroStartSeconds, effectiveOutroEndSeconds, hasEffectiveOutro,
+                directStageImageUrl, List.of()
+        );
     }
 
     /**
@@ -275,7 +322,8 @@ public record PublicScreenWatchView(
                 dto.effectiveOutroStartSeconds(),
                 dto.effectiveOutroEndSeconds(),
                 dto.hasEffectiveOutro(),
-                dto.directStageImageUrl()
+                dto.directStageImageUrl(),
+                dto.subtitles()
         );
     }
 

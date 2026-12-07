@@ -21,6 +21,9 @@ public interface SpringDataScreenEntryAudioTrackJpaRepository extends JpaReposit
     @Query("SELECT t FROM ScreenEntryAudioTrackJpaEntity t WHERE t.screenEntryId = :entryId ORDER BY t.displayOrder ASC, t.createdAt ASC")
     List<ScreenEntryAudioTrackJpaEntity> findByScreenEntryId(@Param("entryId") String screenEntryId);
 
+    @Query("SELECT t FROM ScreenEntryAudioTrackJpaEntity t WHERE t.screenEntryId IN :entryIds ORDER BY t.screenEntryId ASC, t.displayOrder ASC, t.createdAt ASC")
+    List<ScreenEntryAudioTrackJpaEntity> findByScreenEntryIdIn(@Param("entryIds") java.util.Collection<String> entryIds);
+
     Optional<ScreenEntryAudioTrackJpaEntity> findByScreenEntryIdAndAudioMediaAssetId(
             String screenEntryId,
             String audioMediaAssetId
@@ -35,6 +38,9 @@ public interface SpringDataScreenEntryAudioTrackJpaRepository extends JpaReposit
 
     @Query(value = "SELECT id FROM screen_entry_audio_tracks WHERE audio_media_asset_id = :audioMediaAssetId ORDER BY id ASC FOR UPDATE", nativeQuery = true)
     List<String> findTrackIdsByAudioMediaAssetIdForUpdate(@Param("audioMediaAssetId") String audioMediaAssetId);
+
+    @Query(value = "SELECT * FROM screen_entry_audio_tracks WHERE audio_media_asset_id = :audioMediaAssetId ORDER BY id ASC FOR UPDATE", nativeQuery = true)
+    List<ScreenEntryAudioTrackJpaEntity> findByAudioMediaAssetIdOrderByIdAscForUpdate(@Param("audioMediaAssetId") String audioMediaAssetId);
 
     @Query(value = "SELECT id FROM screen_entry_audio_tracks WHERE audio_media_asset_id = :audioMediaAssetId ORDER BY id ASC", nativeQuery = true)
     List<String> findTrackIdsByAudioMediaAssetId(@Param("audioMediaAssetId") String audioMediaAssetId);

@@ -290,4 +290,27 @@ class MediaStorageRoutingServiceTest {
         assertThat(novelKey.value()).startsWith("kiemlai/novel/" + assetId + "_v1_");
         assertThat(novelKey.value()).doesNotContain("cover");
     }
+
+    @Test
+    @DisplayName("routes screen.audio tags into objects/screen/audio namespace while preserving novel.audio")
+    void shouldRouteScreenAudioIntoDedicatedNamespace() {
+        UUID assetId = UUID.randomUUID();
+        UUID entryId = UUID.randomUUID();
+
+        StorageKey screenAudioKey = routingService.generateStorageKey(
+                MediaType.AUDIO,
+                "screen.audio:" + entryId,
+                assetId,
+                1
+        );
+        assertThat(screenAudioKey.value()).startsWith("objects/screen/audio/");
+
+        StorageKey novelAudioKey = routingService.generateStorageKey(
+                MediaType.AUDIO,
+                "novel.chapter.audio",
+                assetId,
+                1
+        );
+        assertThat(novelAudioKey.value()).startsWith("objects/novel/");
+    }
 }

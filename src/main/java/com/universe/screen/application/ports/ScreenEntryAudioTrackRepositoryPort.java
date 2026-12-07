@@ -16,6 +16,16 @@ public interface ScreenEntryAudioTrackRepositoryPort {
 
     List<ScreenEntryAudioTrack> findByScreenEntryId(UUID screenEntryId);
 
+    default List<ScreenEntryAudioTrack> findByScreenEntryIdIn(java.util.Collection<UUID> screenEntryIds) {
+        if (screenEntryIds == null || screenEntryIds.isEmpty()) {
+            return List.of();
+        }
+        return screenEntryIds.stream()
+                .filter(java.util.Objects::nonNull)
+                .flatMap(id -> findByScreenEntryId(id).stream())
+                .toList();
+    }
+
     Optional<ScreenEntryAudioTrack> findByScreenEntryIdAndAudioMediaAssetId(UUID screenEntryId, UUID audioMediaAssetId);
 
     void clearDefaultForScreenEntry(UUID screenEntryId, UUID excludeTrackId);
@@ -23,6 +33,20 @@ public interface ScreenEntryAudioTrackRepositoryPort {
     List<UUID> findTrackIdsByAudioMediaAssetIdForUpdate(UUID audioMediaAssetId);
 
     List<UUID> findTrackIdsByAudioMediaAssetId(UUID audioMediaAssetId);
+
+    /**
+     * Locking current-read of all ScreenEntryAudioTrack rows referencing {@code audioMediaAssetId}
+     * ordered by {@code id ASC} (Global Lock Order: MediaAsset -> ScreenEntryAudioTrack).
+     */
+    default List<ScreenEntryAudioTrack> findByAudioMediaAssetIdOrderByIdAscForUpdate(UUID audioMediaAssetId) {
+        if (audioMediaAssetId == null) {
+            return List.of();
+        }
+        return findTrackIdsByAudioMediaAssetId(audioMediaAssetId).stream()
+                .map(this::findById)
+                .flatMap(Optional::stream)
+                .toList();
+    }
 
     /**
      * Checks whether any OTHER non-ARCHIVED track across any ScreenEntry references

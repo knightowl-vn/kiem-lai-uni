@@ -60,6 +60,28 @@ public record HlsPackagingAttemptOutcome(
         );
     }
 
+    public static HlsPackagingAttemptOutcome successHybrid(
+            ClaimedVideoPackagingLease lease,
+            MediaVideoPackagingJob completedJob,
+            String diagnosticMessage,
+            Throwable cleanupFailure
+    ) {
+        Objects.requireNonNull(completedJob, "completedJob cannot be null.");
+        return new HlsPackagingAttemptOutcome(
+                HlsPackagingOutcomeStatus.SUCCESS,
+                lease.jobId(),
+                lease.assetId(),
+                lease.packageId(),
+                lease.leaseGeneration(),
+                lease.attemptNumber(),
+                null,
+                completedJob,
+                null,
+                diagnosticMessage,
+                cleanupFailure
+        );
+    }
+
     public static HlsPackagingAttemptOutcome staleOrCancelled(
             ClaimedVideoPackagingLease lease,
             String category,

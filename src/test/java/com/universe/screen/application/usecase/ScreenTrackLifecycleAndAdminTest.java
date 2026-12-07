@@ -2134,6 +2134,16 @@ class ScreenTrackLifecycleAndAdminTest {
         }
 
         @Override
+        public synchronized Optional<TrackPackageRecord> findById(UUID packageId) {
+            return Optional.ofNullable(byId.get(packageId));
+        }
+
+        @Override
+        public synchronized Optional<TrackPackageRecord> findReadyPackageForUpdate(UUID assetId, int sourceVersionNumber, HlsPackageMode packageMode, HlsStorageDestination destination) {
+            return findReadyPackage(assetId, sourceVersionNumber, packageMode, destination);
+        }
+
+        @Override
         public synchronized boolean hasAnyPublicPackageExposure(UUID assetId) {
             return byId.values().stream()
                     .anyMatch(r -> assetId.equals(r.assetId())

@@ -14,7 +14,7 @@ public final class ScreenEntrySubtitle {
 
     private final UUID id;
     private final UUID screenEntryId;
-    private final UUID subtitleMediaAssetId;
+    private UUID subtitleMediaAssetId;
     private final String languageCode;
     private String displayLabel;
     private final String format;
@@ -130,6 +130,13 @@ public final class ScreenEntrySubtitle {
         Objects.requireNonNull(now, "now cannot be null.");
         this.publicationStatus = ScreenTrackPublicationStatus.ARCHIVED;
         this.isDefault = false;
+        touch(now);
+    }
+
+    public void replaceMediaAsset(UUID newSubtitleMediaAssetId, Instant now) {
+        Objects.requireNonNull(newSubtitleMediaAssetId, "newSubtitleMediaAssetId cannot be null.");
+        Objects.requireNonNull(now, "now cannot be null.");
+        this.subtitleMediaAssetId = newSubtitleMediaAssetId;
         touch(now);
     }
 

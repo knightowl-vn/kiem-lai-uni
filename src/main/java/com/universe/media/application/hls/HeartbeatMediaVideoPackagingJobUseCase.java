@@ -1,6 +1,7 @@
 package com.universe.media.application.hls;
 
 import com.universe.media.application.ports.MediaVideoPackagingJobRepositoryPort;
+import com.universe.media.domain.MediaVideoPackagingMode;
 import com.universe.shared.time.ClockPort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -30,7 +31,19 @@ public class HeartbeatMediaVideoPackagingJobUseCase {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean execute(UUID jobId, String workerId, long leaseGeneration, Duration leaseExtension) {
+        return execute(jobId, MediaVideoPackagingMode.LEGACY, workerId, leaseGeneration, leaseExtension);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean execute(
+            UUID jobId,
+            MediaVideoPackagingMode expectedPackagingMode,
+            String workerId,
+            long leaseGeneration,
+            Duration leaseExtension
+    ) {
         Objects.requireNonNull(jobId, "Job ID cannot be null.");
+        Objects.requireNonNull(expectedPackagingMode, "expectedPackagingMode cannot be null.");
         Objects.requireNonNull(workerId, "workerId cannot be null.");
         if (workerId.isBlank()) {
             throw new IllegalArgumentException("workerId cannot be blank.");
@@ -43,6 +56,7 @@ public class HeartbeatMediaVideoPackagingJobUseCase {
         Instant now = clockPort.now();
         int updated = packagingJobRepositoryPort.updateHeartbeatIfLeaseMatches(
                 jobId,
+                expectedPackagingMode,
                 workerId.trim(),
                 leaseGeneration,
                 now,

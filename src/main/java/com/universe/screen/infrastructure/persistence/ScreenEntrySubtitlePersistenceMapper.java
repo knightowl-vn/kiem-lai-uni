@@ -33,6 +33,7 @@ public final class ScreenEntrySubtitlePersistenceMapper {
     public static void updateEntity(ScreenEntrySubtitleJpaEntity entity, ScreenEntrySubtitle domain) {
         Objects.requireNonNull(entity, "ScreenEntrySubtitleJpaEntity cannot be null.");
         Objects.requireNonNull(domain, "subtitle domain object cannot be null.");
+        entity.setSubtitleMediaAssetId(domain.getSubtitleMediaAssetId().toString());
         entity.setDisplayLabel(domain.getDisplayLabel());
         entity.setAccessMode(domain.getAccessMode().name());
         entity.setPublicationStatus(domain.getPublicationStatus().name());

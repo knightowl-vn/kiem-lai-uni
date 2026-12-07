@@ -4,6 +4,7 @@ import com.universe.media.application.ports.MediaVideoPackagingJobCandidate;
 import com.universe.media.application.ports.MediaVideoPackagingJobRepositoryPort;
 import com.universe.media.domain.MediaVideoPackagingJob;
 import com.universe.media.domain.MediaVideoPackagingJobStatus;
+import com.universe.media.domain.MediaVideoPackagingMode;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
@@ -35,11 +36,18 @@ public class MediaVideoPackagingJobPersistenceAdapter implements MediaVideoPacka
             entity.setAssetId(job.getAssetId().toString());
             entity.setSourceVersionId(job.getSourceVersionId().toString());
             entity.setSourceVersionNumber(job.getSourceVersionNumber());
+            entity.setPackagingMode(job.getPackagingMode());
             entity.setMaxAttempts(job.getMaxAttempts());
             entity.setCreatedAt(job.getCreatedAt());
         } else {
             entity = repository.findById(id)
                     .orElseThrow(() -> new OptimisticLockingFailureException("Packaging job not found for update: " + id));
+            if (entity.getPackagingMode() != job.getPackagingMode()) {
+                throw new IllegalStateException(
+                        "Packaging mode is immutable on job [" + id + "]: persisted="
+                                + entity.getPackagingMode() + ", attempted=" + job.getPackagingMode()
+                );
+            }
             if (!Objects.equals(job.getPersistenceVersion(), entity.getPersistenceVersion())) {
                 throw new OptimisticLockingFailureException(
                         "Concurrent modification detected on packaging job [" + id + "]: expected version "
@@ -83,11 +91,53 @@ public class MediaVideoPackagingJobPersistenceAdapter implements MediaVideoPacka
     }
 
     @Override
+    public Optional<MediaVideoPackagingJob> findLatestBySourceVersionId(UUID sourceVersionId) {
+        Objects.requireNonNull(sourceVersionId, "Source version ID cannot be null.");
+        return repository.findFirstBySourceVersionIdOrderByCreatedAtDescIdDesc(sourceVersionId.toString())
+                .map(this::toDomain);
+    }
+
+    @Override
+    public Optional<MediaVideoPackagingJob> findLatestBySourceVersionIdAndPackagingMode(
+            UUID sourceVersionId,
+            MediaVideoPackagingMode packagingMode
+    ) {
+        Objects.requireNonNull(sourceVersionId, "Source version ID cannot be null.");
+        Objects.requireNonNull(packagingMode, "MediaVideoPackagingMode cannot be null.");
+        return repository.findFirstBySourceVersionIdAndPackagingModeOrderByCreatedAtDescIdDesc(
+                        sourceVersionId.toString(),
+                        packagingMode
+                )
+                .map(this::toDomain);
+    }
+
+    @Override
     public Optional<MediaVideoPackagingJobStatus> findHighestPriorityTerminalStatusBySourceVersionId(UUID sourceVersionId) {
         Objects.requireNonNull(sourceVersionId, "Source version ID cannot be null.");
         List<MediaVideoPackagingJobStatus> statuses = repository.findDistinctTerminalStatusesBySourceVersionId(
                 sourceVersionId.toString()
         );
+        return highestPriorityTerminalStatus(statuses);
+    }
+
+    @Override
+    public Optional<MediaVideoPackagingJobStatus> findHighestPriorityTerminalStatusBySourceVersionIdAndPackagingMode(
+            UUID sourceVersionId,
+            MediaVideoPackagingMode packagingMode
+    ) {
+        Objects.requireNonNull(sourceVersionId, "Source version ID cannot be null.");
+        Objects.requireNonNull(packagingMode, "MediaVideoPackagingMode cannot be null.");
+        List<MediaVideoPackagingJobStatus> statuses =
+                repository.findDistinctTerminalStatusesBySourceVersionIdAndPackagingMode(
+                        sourceVersionId.toString(),
+                        packagingMode
+                );
+        return highestPriorityTerminalStatus(statuses);
+    }
+
+    private static Optional<MediaVideoPackagingJobStatus> highestPriorityTerminalStatus(
+            List<MediaVideoPackagingJobStatus> statuses
+    ) {
         if (statuses.contains(MediaVideoPackagingJobStatus.SUCCEEDED)) {
             return Optional.of(MediaVideoPackagingJobStatus.SUCCEEDED);
         }
@@ -111,11 +161,21 @@ public class MediaVideoPackagingJobPersistenceAdapter implements MediaVideoPacka
 
     @Override
     public List<MediaVideoPackagingJobCandidate> findClaimableCandidates(Instant now, int limit) {
+        return findClaimableCandidates(MediaVideoPackagingMode.LEGACY, now, limit);
+    }
+
+    @Override
+    public List<MediaVideoPackagingJobCandidate> findClaimableCandidates(
+            MediaVideoPackagingMode packagingMode,
+            Instant now,
+            int limit
+    ) {
+        Objects.requireNonNull(packagingMode, "MediaVideoPackagingMode cannot be null.");
         Objects.requireNonNull(now, "Timestamp cannot be null.");
         if (limit <= 0 || limit > 100) {
             throw new IllegalArgumentException("Limit must be between 1 and 100: " + limit);
         }
-        return repository.findClaimableCandidates(now, PageRequest.of(0, limit))
+        return repository.findClaimableCandidatesByMode(packagingMode, now, PageRequest.of(0, limit))
                 .stream()
                 .map(p -> new MediaVideoPackagingJobCandidate(UUID.fromString(p.getId()), UUID.fromString(p.getAssetId())))
                 .toList();
@@ -149,6 +209,36 @@ public class MediaVideoPackagingJobPersistenceAdapter implements MediaVideoPacka
     }
 
     @Override
+    public int updateHeartbeatIfLeaseMatches(
+            UUID jobId,
+            MediaVideoPackagingMode packagingMode,
+            String leaseOwner,
+            long leaseGeneration,
+            Instant now,
+            Instant heartbeatAt,
+            Instant leaseExpiresAt,
+            Instant updatedAt
+    ) {
+        Objects.requireNonNull(jobId, "Job ID cannot be null.");
+        Objects.requireNonNull(packagingMode, "MediaVideoPackagingMode cannot be null.");
+        Objects.requireNonNull(leaseOwner, "Lease owner cannot be null.");
+        Objects.requireNonNull(now, "Validation timestamp cannot be null.");
+        Objects.requireNonNull(heartbeatAt, "Heartbeat timestamp cannot be null.");
+        Objects.requireNonNull(leaseExpiresAt, "Lease expiry timestamp cannot be null.");
+        Objects.requireNonNull(updatedAt, "UpdatedAt timestamp cannot be null.");
+        return repository.updateHeartbeatIfLeaseAndModeMatch(
+                jobId.toString(),
+                packagingMode,
+                leaseOwner.trim(),
+                leaseGeneration,
+                now,
+                heartbeatAt,
+                leaseExpiresAt,
+                updatedAt
+        );
+    }
+
+    @Override
     public boolean existsByAssetId(UUID assetId) {
         Objects.requireNonNull(assetId, "Asset ID cannot be null.");
         return repository.existsByAssetId(assetId.toString());
@@ -160,6 +250,7 @@ public class MediaVideoPackagingJobPersistenceAdapter implements MediaVideoPacka
                 UUID.fromString(e.getAssetId()),
                 UUID.fromString(e.getSourceVersionId()),
                 e.getSourceVersionNumber(),
+                e.getPackagingMode() != null ? e.getPackagingMode() : MediaVideoPackagingMode.LEGACY,
                 e.getStatus(),
                 e.getLeaseGeneration(),
                 e.getCurrentPackageId() != null ? UUID.fromString(e.getCurrentPackageId()) : null,

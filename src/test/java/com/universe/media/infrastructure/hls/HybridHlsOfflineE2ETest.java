@@ -355,6 +355,16 @@ class HybridHlsOfflineE2ETest {
         }
 
         @Override
+        public Optional<TrackPackageRecord> findById(UUID packageId) {
+            return Optional.ofNullable(rows.get(packageId));
+        }
+
+        @Override
+        public Optional<TrackPackageRecord> findReadyPackageForUpdate(UUID assetId, int versionNumber, HlsPackageMode mode, HlsStorageDestination dest) {
+            return findReadyPackage(assetId, versionNumber, mode, dest);
+        }
+
+        @Override
         public boolean hasAnyPublicPackageExposure(UUID assetId) {
             return rows.values().stream()
                     .anyMatch(r -> assetId.equals(r.assetId())

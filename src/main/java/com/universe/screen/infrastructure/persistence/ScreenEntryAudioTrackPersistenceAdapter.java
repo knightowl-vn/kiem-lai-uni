@@ -108,6 +108,24 @@ public class ScreenEntryAudioTrackPersistenceAdapter implements ScreenEntryAudio
     }
 
     @Override
+    public List<ScreenEntryAudioTrack> findByScreenEntryIdIn(java.util.Collection<UUID> screenEntryIds) {
+        if (screenEntryIds == null || screenEntryIds.isEmpty()) {
+            return List.of();
+        }
+        List<String> idStrings = screenEntryIds.stream()
+                .filter(Objects::nonNull)
+                .map(UUID::toString)
+                .distinct()
+                .toList();
+        if (idStrings.isEmpty()) {
+            return List.of();
+        }
+        return repository.findByScreenEntryIdIn(idStrings).stream()
+                .map(ScreenEntryAudioTrackPersistenceMapper::toDomain)
+                .toList();
+    }
+
+    @Override
     public Optional<ScreenEntryAudioTrack> findByScreenEntryIdAndAudioMediaAssetId(UUID screenEntryId, UUID audioMediaAssetId) {
         if (screenEntryId == null || audioMediaAssetId == null) {
             return Optional.empty();
@@ -148,6 +166,16 @@ public class ScreenEntryAudioTrackPersistenceAdapter implements ScreenEntryAudio
         return repository.findTrackIdsByAudioMediaAssetId(audioMediaAssetId.toString())
                 .stream()
                 .map(UUID::fromString)
+                .toList();
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public List<ScreenEntryAudioTrack> findByAudioMediaAssetIdOrderByIdAscForUpdate(UUID audioMediaAssetId) {
+        Objects.requireNonNull(audioMediaAssetId, "Audio media asset ID cannot be null.");
+        return repository.findByAudioMediaAssetIdOrderByIdAscForUpdate(audioMediaAssetId.toString())
+                .stream()
+                .map(ScreenEntryAudioTrackPersistenceMapper::toDomain)
                 .toList();
     }
 

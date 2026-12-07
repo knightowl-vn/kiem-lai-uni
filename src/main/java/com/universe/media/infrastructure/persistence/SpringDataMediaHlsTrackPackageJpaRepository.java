@@ -31,6 +31,23 @@ public interface SpringDataMediaHlsTrackPackageJpaRepository extends JpaReposito
             @Param("destination") String destination
     );
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            SELECT p FROM MediaHlsTrackPackageJpaEntity p
+             WHERE p.assetId = :assetId
+               AND p.sourceVersionNumber = :sourceVersionNumber
+               AND p.packageMode = :packageMode
+               AND p.storageDestination = :destination
+               AND p.status = 'READY'
+             ORDER BY p.id ASC
+            """)
+    List<MediaHlsTrackPackageJpaEntity> findReadyPackagesForUpdate(
+            @Param("assetId") String assetId,
+            @Param("sourceVersionNumber") int sourceVersionNumber,
+            @Param("packageMode") String packageMode,
+            @Param("destination") String destination
+    );
+
     Optional<MediaHlsTrackPackageJpaEntity> findByPackageUuid(String packageUuid);
 
     boolean existsByAssetIdAndPackageModeAndStorageDestinationAndStatusIn(

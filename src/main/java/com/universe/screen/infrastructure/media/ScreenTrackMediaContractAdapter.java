@@ -5,12 +5,16 @@ import com.universe.media.contracts.dto.MediaAssetStatusDTO;
 import com.universe.media.contracts.dto.MediaTypeDTO;
 import com.universe.media.contracts.dto.MediaVersionDTO;
 import com.universe.media.contracts.dto.MediaVisibilityDTO;
+import com.universe.media.contracts.dto.UploadMediaAssetRequestDTO;
+import com.universe.media.contracts.dto.UploadMediaAssetResponseDTO;
 import com.universe.media.contracts.interfaces.MediaContract;
 import com.universe.screen.application.exceptions.InvalidScreenMediaAssetTypeException;
 import com.universe.screen.application.exceptions.ScreenMediaAssetNotFoundException;
 import com.universe.screen.application.ports.ScreenTrackMediaContractPort;
+import com.universe.screen.domain.ScreenTrackAccessMode;
 import org.springframework.stereotype.Component;
 
+import java.io.InputStream;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
@@ -51,6 +55,65 @@ public class ScreenTrackMediaContractAdapter implements ScreenTrackMediaContract
                 version.publicUrl(),
                 detail.status().name()
         );
+    }
+
+    @Override
+    public UUID uploadAudioAsset(
+            InputStream content,
+            long sizeBytes,
+            String mimeType,
+            String originalFilename,
+            ScreenTrackAccessMode accessMode,
+            UUID entryId
+    ) {
+        Objects.requireNonNull(content, "Audio content InputStream cannot be null.");
+        Objects.requireNonNull(entryId, "entryId cannot be null.");
+        MediaVisibilityDTO visibility = accessMode == ScreenTrackAccessMode.PUBLIC
+                ? MediaVisibilityDTO.PUBLIC
+                : MediaVisibilityDTO.PRIVATE;
+        String clientTag = "screen.audio:" + entryId;
+        UploadMediaAssetResponseDTO created = mediaContract.uploadAsset(new UploadMediaAssetRequestDTO(
+                content,
+                sizeBytes,
+                mimeType,
+                MediaTypeDTO.AUDIO,
+                visibility,
+                originalFilename,
+                clientTag
+        ));
+        if (created == null || created.assetId() == null) {
+            throw new IllegalStateException("Media upload returned an empty audio asset result.");
+        }
+        return created.assetId();
+    }
+
+    @Override
+    public UUID uploadWebVttSubtitleAsset(
+            InputStream content,
+            long sizeBytes,
+            String originalFilename,
+            ScreenTrackAccessMode accessMode,
+            UUID entryId
+    ) {
+        Objects.requireNonNull(content, "WebVTT content InputStream cannot be null.");
+        Objects.requireNonNull(entryId, "entryId cannot be null.");
+        MediaVisibilityDTO visibility = accessMode == ScreenTrackAccessMode.PUBLIC
+                ? MediaVisibilityDTO.PUBLIC
+                : MediaVisibilityDTO.PRIVATE;
+        String clientTag = "screen.subtitle:" + entryId;
+        UploadMediaAssetResponseDTO created = mediaContract.uploadAsset(new UploadMediaAssetRequestDTO(
+                content,
+                sizeBytes,
+                "text/vtt",
+                MediaTypeDTO.DOCUMENT,
+                visibility,
+                originalFilename,
+                clientTag
+        ));
+        if (created == null || created.assetId() == null) {
+            throw new IllegalStateException("Media upload returned an empty subtitle asset result.");
+        }
+        return created.assetId();
     }
 
     @Override

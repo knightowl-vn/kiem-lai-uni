@@ -2,6 +2,7 @@ package com.universe.media.application.hls;
 
 import com.universe.media.application.ports.storage.HlsPackageKeyValidator;
 import com.universe.media.domain.MediaVideoHlsPackage;
+import com.universe.media.domain.MediaVideoPackagingMode;
 import com.universe.media.domain.StorageProviderId;
 
 import java.time.Duration;
@@ -21,7 +22,8 @@ public record HlsWorkerRuntimePolicy(
         Duration shutdownGrace,
         StorageProviderId outputProviderId,
         String outputBucketName,
-        int segmentDurationSeconds
+        int segmentDurationSeconds,
+        MediaVideoPackagingMode packagingMode
 ) {
 
     public static final int MAX_CONCURRENT_JOBS = 4;
@@ -59,6 +61,37 @@ public record HlsWorkerRuntimePolicy(
                             + MediaVideoHlsPackage.MAX_SEGMENT_DURATION_SECONDS + ", got: " + segmentDurationSeconds
             );
         }
+        Objects.requireNonNull(packagingMode, "packagingMode cannot be null.");
+    }
+
+    /**
+     * Backward-compatible constructor defaulting {@code packagingMode} to {@link MediaVideoPackagingMode#LEGACY}.
+     */
+    public HlsWorkerRuntimePolicy(
+            String workerId,
+            int maxConcurrentJobs,
+            Duration leaseDuration,
+            Duration heartbeatInterval,
+            Duration leaseSafetyMargin,
+            Duration maxAttemptDuration,
+            Duration shutdownGrace,
+            StorageProviderId outputProviderId,
+            String outputBucketName,
+            int segmentDurationSeconds
+    ) {
+        this(
+                workerId,
+                maxConcurrentJobs,
+                leaseDuration,
+                heartbeatInterval,
+                leaseSafetyMargin,
+                maxAttemptDuration,
+                shutdownGrace,
+                outputProviderId,
+                outputBucketName,
+                segmentDurationSeconds,
+                MediaVideoPackagingMode.LEGACY
+        );
     }
 
     public static Duration recommendedSafetyMargin(Duration leaseDuration, Duration heartbeatInterval) {
