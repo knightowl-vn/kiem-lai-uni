@@ -1,9 +1,12 @@
 package com.universe.media.infrastructure.storage.r2hls;
 
+import com.universe.media.infrastructure.hls.HlsPackagingProperties;
+import com.universe.media.infrastructure.hls.HlsSourceDownloadProperties;
 import com.universe.media.infrastructure.hls.HybridHlsConfiguration;
 import com.universe.media.infrastructure.hls.HybridHlsPlaybackProperties;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.io.ClassPathResource;
@@ -11,6 +14,8 @@ import org.springframework.core.io.support.ResourcePropertySource;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.file.Path;
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -245,6 +250,174 @@ class HybridR2HlsStorageConfigurationTest {
                             .isInstanceOf(IllegalStateException.class)
                             .hasMessageContaining("r2.dev");
                 });
+    }
+
+    @Test
+    @DisplayName("CONFIG-POLISH01: Hybrid uploadStageTimeout defaults to 900s, supports 3600s env override for both destinations, preserves constructors and legacy contract, and fails closed on out-of-range values")
+    void hybridUploadStageTimeoutBindingBoundsAndCompatibility() {
+        // 1. Default from application.properties remains 900s for BOTH PUBLIC_HLS and PRIVATE_HLS
+        newRunnerWithApplicationProperties(validSyntheticHybridEnv()).run(ctx -> {
+            assertThat(ctx).hasNotFailed();
+            HybridR2HlsStorageProperties storage = ctx.getBean(HybridR2HlsStorageProperties.class);
+            assertThat(storage.publicHls().uploadStageTimeout()).isEqualTo(Duration.ofSeconds(900));
+            assertThat(storage.privateHls().uploadStageTimeout()).isEqualTo(Duration.ofSeconds(900));
+            assertThat(storage.publicHls().requestTimeout()).isEqualTo(Duration.ofSeconds(30));
+            assertThat(storage.publicHls().totalAttemptTimeout()).isEqualTo(Duration.ofSeconds(120));
+            assertThat(storage.privateHls().requestTimeout()).isEqualTo(Duration.ofSeconds(30));
+            assertThat(storage.privateHls().totalAttemptTimeout()).isEqualTo(Duration.ofSeconds(120));
+            assertThat(storage.publicHls().maxConcurrentUploads()).isEqualTo(4);
+            assertThat(storage.publicHls().maxRetries()).isEqualTo(3);
+        });
+
+        // 2. Explicit env override MEDIA_HLS_HYBRID_STORAGE_UPLOAD_STAGE_TIMEOUT_SECONDS=3600 reaches BOTH destinations
+        //    while leaving legacy media.storage.r2-hls.upload-stage-timeout-seconds untouched at 900
+        Map<String, Object> env3600 = validSyntheticHybridEnv();
+        env3600.put("MEDIA_HLS_HYBRID_STORAGE_UPLOAD_STAGE_TIMEOUT_SECONDS", "3600");
+        newRunnerWithApplicationProperties(env3600).run(ctx -> {
+            assertThat(ctx).hasNotFailed();
+            HybridR2HlsStorageProperties storage = ctx.getBean(HybridR2HlsStorageProperties.class);
+            assertThat(storage.publicHls().uploadStageTimeout()).isEqualTo(Duration.ofSeconds(3600));
+            assertThat(storage.privateHls().uploadStageTimeout()).isEqualTo(Duration.ofSeconds(3600));
+            assertThat(storage.publicHls().requestTimeout()).isEqualTo(Duration.ofSeconds(30));
+            assertThat(storage.publicHls().totalAttemptTimeout()).isEqualTo(Duration.ofSeconds(120));
+            assertThat(ctx.getEnvironment().getProperty("media.storage.r2-hls.upload-stage-timeout-seconds")).isEqualTo("900");
+        });
+
+        // 3. Valid boundary values (120s min == totalAttemptTimeout, 14400s max) succeed
+        for (int boundary : new int[]{
+                R2HlsStorageProperties.DEFAULT_TOTAL_ATTEMPT_TIMEOUT_SECONDS,
+                R2HlsStorageProperties.MAX_UPLOAD_STAGE_TIMEOUT_SECONDS
+        }) {
+            Map<String, Object> envBoundary = validSyntheticHybridEnv();
+            envBoundary.put("MEDIA_HLS_HYBRID_STORAGE_UPLOAD_STAGE_TIMEOUT_SECONDS", String.valueOf(boundary));
+            newRunnerWithApplicationProperties(envBoundary).run(ctx -> {
+                assertThat(ctx).hasNotFailed();
+                HybridR2HlsStorageProperties storage = ctx.getBean(HybridR2HlsStorageProperties.class);
+                assertThat(storage.publicHls().uploadStageTimeout()).isEqualTo(Duration.ofSeconds(boundary));
+                assertThat(storage.privateHls().uploadStageTimeout()).isEqualTo(Duration.ofSeconds(boundary));
+            });
+        }
+
+        // 4. Out-of-bounds values (< 120s or > 14400s) fail closed when enabled
+        for (String invalid : new String[]{"-1", "0", "119", "14401"}) {
+            Map<String, Object> envInvalid = validSyntheticHybridEnv();
+            envInvalid.put("MEDIA_HLS_HYBRID_STORAGE_UPLOAD_STAGE_TIMEOUT_SECONDS", invalid);
+            newRunnerWithApplicationProperties(envInvalid).run(ctx -> {
+                assertThat(ctx)
+                        .as("Invalid uploadStageTimeoutSeconds=%s must fail closed", invalid)
+                        .hasFailed();
+                assertThat(findCause(ctx.getStartupFailure(), IllegalStateException.class))
+                        .isNotNull()
+                        .hasMessageContaining("uploadStageTimeoutSeconds");
+            });
+        }
+
+        // 5. Dormant when disabled even if override env var is present
+        Map<String, Object> disabledWithOverride = validSyntheticHybridEnv();
+        disabledWithOverride.put("MEDIA_HLS_HYBRID_STORAGE_ENABLED", "false");
+        disabledWithOverride.put("MEDIA_HLS_HYBRID_STORAGE_UPLOAD_STAGE_TIMEOUT_SECONDS", "99999");
+        newRunnerWithApplicationProperties(disabledWithOverride).run(ctx -> {
+            assertThat(ctx).hasNotFailed();
+            assertThat(ctx).doesNotHaveBean(HybridR2HlsStorageProperties.class);
+        });
+
+        // 6. Existing 13-arg and 14-arg constructors remain compatible and preserve 900s default
+        HybridR2HlsStorageProperties ctor13 = new HybridR2HlsStorageProperties(
+                true, PUBLIC_BUCKET, PUBLIC_ENDPOINT, "pub-ak", "pub-sk", "auto", PUBLIC_CDN_URL,
+                PRIVATE_BUCKET, PRIVATE_ENDPOINT, "priv-ak", "priv-sk", "auto", false
+        );
+        assertThat(ctor13.publicHls().uploadStageTimeout()).isEqualTo(Duration.ofSeconds(900));
+        assertThat(ctor13.privateHls().uploadStageTimeout()).isEqualTo(Duration.ofSeconds(900));
+
+        HybridR2HlsStorageProperties ctor14 = new HybridR2HlsStorageProperties(
+                true, PUBLIC_BUCKET, PUBLIC_ENDPOINT, "pub-ak", "pub-sk", "auto", PUBLIC_CDN_URL, null,
+                PRIVATE_BUCKET, PRIVATE_ENDPOINT, "priv-ak", "priv-sk", "auto", false
+        );
+        assertThat(ctor14.publicHls().uploadStageTimeout()).isEqualTo(Duration.ofSeconds(900));
+        assertThat(ctor14.privateHls().uploadStageTimeout()).isEqualTo(Duration.ofSeconds(900));
+    }
+
+    @Test
+    @DisplayName("CONFIG-POLISH01: Explicit scratch-root-dir and temp-root-dir env mappings bind via application.properties, preserve blank defaults, allow CLI/property override, and preserve disjointness & worktree checks")
+    void explicitDirectoryEnvMappingsBindAndPreserveValidationContracts(@TempDir Path tempDir) {
+        Path scratchDir = tempDir.resolve("custom-hls-scratch");
+        Path sourceTempDir = tempDir.resolve("custom-hls-sources");
+        Path cliScratchOverride = tempDir.resolve("cli-override-scratch");
+
+        // 1. Explicit env vars bind both properties cleanly via application.properties
+        Map<String, Object> dirEnv = new LinkedHashMap<>();
+        dirEnv.put("MEDIA_HLS_PACKAGING_ENABLED", "true");
+        dirEnv.put("MEDIA_HLS_PACKAGING_SCRATCH_ROOT_DIR", scratchDir.toAbsolutePath().toString());
+        dirEnv.put("MEDIA_HLS_SOURCE_DOWNLOAD_TEMP_ROOT_DIR", sourceTempDir.toAbsolutePath().toString());
+        newDirectoryRunnerWithApplicationProperties(dirEnv).run(ctx -> {
+            assertThat(ctx).hasNotFailed();
+            HlsPackagingProperties pkgProps = ctx.getBean(HlsPackagingProperties.class);
+            HlsSourceDownloadProperties dlProps = ctx.getBean(HlsSourceDownloadProperties.class);
+            assertThat(pkgProps.scratchRootDir()).isEqualTo(scratchDir.toAbsolutePath().normalize());
+            assertThat(dlProps.tempRootDir()).isEqualTo(sourceTempDir.toAbsolutePath().normalize());
+        });
+
+        // 2. Higher-precedence property/CLI override wins over env var
+        newDirectoryRunnerWithApplicationProperties(dirEnv)
+                .withPropertyValues("media.hls.packaging.scratch-root-dir=" + cliScratchOverride.toAbsolutePath())
+                .run(ctx -> {
+                    assertThat(ctx).hasNotFailed();
+                    assertThat(ctx.getBean(HlsPackagingProperties.class).scratchRootDir())
+                            .isEqualTo(cliScratchOverride.toAbsolutePath().normalize());
+                });
+
+        // 3. Blank env mappings preserve existing java.io.tmpdir defaults
+        Map<String, Object> blankEnv = new LinkedHashMap<>();
+        blankEnv.put("MEDIA_HLS_PACKAGING_ENABLED", "true");
+        newDirectoryRunnerWithApplicationProperties(blankEnv).run(ctx -> {
+            assertThat(ctx).hasNotFailed();
+            assertThat(ctx.getBean(HlsPackagingProperties.class).scratchRootDir())
+                    .isEqualTo(Path.of(System.getProperty("java.io.tmpdir"), "kiemlai-hls-work").toAbsolutePath().normalize());
+            assertThat(ctx.getBean(HlsSourceDownloadProperties.class).tempRootDir())
+                    .isEqualTo(Path.of(System.getProperty("java.io.tmpdir"), "kiemlai-hls-sources").toAbsolutePath().normalize());
+        });
+
+        // 4. Overlapping scratch and source-download directories still fail closed
+        Map<String, Object> overlappingEnv = new LinkedHashMap<>();
+        overlappingEnv.put("MEDIA_HLS_PACKAGING_ENABLED", "true");
+        overlappingEnv.put("MEDIA_HLS_PACKAGING_SCRATCH_ROOT_DIR", scratchDir.toAbsolutePath().toString());
+        overlappingEnv.put("MEDIA_HLS_SOURCE_DOWNLOAD_TEMP_ROOT_DIR", scratchDir.resolve("nested").toAbsolutePath().toString());
+        newDirectoryRunnerWithApplicationProperties(overlappingEnv).run(ctx -> {
+            assertThat(ctx).hasFailed();
+            assertThat(findCause(ctx.getStartupFailure(), IllegalArgumentException.class))
+                    .isNotNull()
+                    .hasMessageContaining("strictly separate");
+        });
+
+        // 5. Worktree directory inside repository still fails closed
+        Path worktreeDir = Path.of("").toAbsolutePath().resolve("target").resolve("bad-scratch");
+        Map<String, Object> worktreeEnv = new LinkedHashMap<>();
+        worktreeEnv.put("MEDIA_HLS_PACKAGING_ENABLED", "true");
+        worktreeEnv.put("MEDIA_HLS_PACKAGING_SCRATCH_ROOT_DIR", worktreeDir.toString());
+        worktreeEnv.put("MEDIA_HLS_SOURCE_DOWNLOAD_TEMP_ROOT_DIR", sourceTempDir.toAbsolutePath().toString());
+        newDirectoryRunnerWithApplicationProperties(worktreeEnv).run(ctx -> {
+            assertThat(ctx).hasFailed();
+            assertThat(findCause(ctx.getStartupFailure(), IllegalArgumentException.class))
+                    .isNotNull()
+                    .hasMessageContaining("outside repository worktree");
+        });
+    }
+
+    private ApplicationContextRunner newDirectoryRunnerWithApplicationProperties(Map<String, Object> syntheticEnv) {
+        return new ApplicationContextRunner()
+                .withInitializer(ctx -> {
+                    try {
+                        ctx.getEnvironment().getPropertySources().addLast(
+                                new ResourcePropertySource("application-properties", new ClassPathResource("application.properties"))
+                        );
+                    } catch (IOException ex) {
+                        throw new UncheckedIOException("Failed loading application.properties for directory binding test.", ex);
+                    }
+                    ctx.getEnvironment().getPropertySources().addLast(
+                            new MapPropertySource("synthetic-env", new LinkedHashMap<>(syntheticEnv))
+                    );
+                })
+                .withUserConfiguration(HlsPackagingProperties.class, HlsSourceDownloadProperties.class);
     }
 
     private static <T extends Throwable> T findCause(Throwable error, Class<T> type) {

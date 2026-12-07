@@ -57,6 +57,41 @@ public class HybridR2HlsStorageProperties {
         );
     }
 
+    public HybridR2HlsStorageProperties(
+            boolean enabled,
+            String publicBucket,
+            String publicEndpoint,
+            String publicAccessKeyId,
+            String publicSecretKey,
+            String publicRegion,
+            String publicCdnBaseUrl,
+            String legacyStoragePublicCdnBaseUrl,
+            String privateBucket,
+            String privateEndpoint,
+            String privateAccessKeyId,
+            String privateSecretKey,
+            String privateRegion,
+            boolean sourceMp4PublicDeliveryEnabled
+    ) {
+        this(
+                enabled,
+                publicBucket,
+                publicEndpoint,
+                publicAccessKeyId,
+                publicSecretKey,
+                publicRegion,
+                publicCdnBaseUrl,
+                legacyStoragePublicCdnBaseUrl,
+                privateBucket,
+                privateEndpoint,
+                privateAccessKeyId,
+                privateSecretKey,
+                privateRegion,
+                sourceMp4PublicDeliveryEnabled,
+                R2HlsStorageProperties.DEFAULT_UPLOAD_STAGE_TIMEOUT_SECONDS
+        );
+    }
+
     @Autowired
     public HybridR2HlsStorageProperties(
             @Value("${media.hls.hybrid.storage.enabled:false}") boolean enabled,
@@ -72,12 +107,21 @@ public class HybridR2HlsStorageProperties {
             @Value("${media.storage.r2-hls-private.access-key-id:}") String privateAccessKeyId,
             @Value("${media.storage.r2-hls-private.secret-access-key:}") String privateSecretKey,
             @Value("${media.storage.r2-hls-private.region:auto}") String privateRegion,
-            @Value("${media.hls.hybrid.public-source-delivery.enabled:false}") boolean sourceMp4PublicDeliveryEnabled
+            @Value("${media.hls.hybrid.public-source-delivery.enabled:false}") boolean sourceMp4PublicDeliveryEnabled,
+            @Value("${media.hls.hybrid.storage.upload-stage-timeout-seconds:"
+                    + R2HlsStorageProperties.DEFAULT_UPLOAD_STAGE_TIMEOUT_SECONDS + "}")
+            int uploadStageTimeoutSeconds
     ) {
         this(
                 enabled,
-                defaultProperties(publicBucket, publicEndpoint, publicAccessKeyId, publicSecretKey, publicRegion),
-                defaultProperties(privateBucket, privateEndpoint, privateAccessKeyId, privateSecretKey, privateRegion),
+                defaultProperties(
+                        publicBucket, publicEndpoint, publicAccessKeyId, publicSecretKey, publicRegion,
+                        uploadStageTimeoutSeconds
+                ),
+                defaultProperties(
+                        privateBucket, privateEndpoint, privateAccessKeyId, privateSecretKey, privateRegion,
+                        uploadStageTimeoutSeconds
+                ),
                 resolveEffectivePublicCdnBaseUrl(publicCdnBaseUrl, legacyStoragePublicCdnBaseUrl),
                 sourceMp4PublicDeliveryEnabled
         );
@@ -112,7 +156,8 @@ public class HybridR2HlsStorageProperties {
             String endpoint,
             String accessKeyId,
             String secretKey,
-            String region
+            String region,
+            int uploadStageTimeoutSeconds
     ) {
         return new R2HlsStorageProperties(
                 bucket,
@@ -123,7 +168,7 @@ public class HybridR2HlsStorageProperties {
                 R2HlsStorageProperties.DEFAULT_MAX_CONCURRENT_UPLOADS,
                 R2HlsStorageProperties.DEFAULT_REQUEST_TIMEOUT_SECONDS,
                 R2HlsStorageProperties.DEFAULT_TOTAL_ATTEMPT_TIMEOUT_SECONDS,
-                R2HlsStorageProperties.DEFAULT_UPLOAD_STAGE_TIMEOUT_SECONDS,
+                uploadStageTimeoutSeconds,
                 R2HlsStorageProperties.DEFAULT_MAX_RETRIES,
                 R2HlsStorageProperties.DEFAULT_MAX_ARTIFACT_SIZE_BYTES,
                 R2HlsStorageProperties.DEFAULT_MAX_VERIFICATION_COUNT,
