@@ -473,8 +473,14 @@ class HybridHlsWorkerRealFfmpegIntegrationTest {
         }
 
         @Override public boolean hasAnyPublicPackageExposure(UUID assetId) { return false; }
+        @Override public synchronized boolean existsByAssetId(UUID assetId) { return map.values().stream().anyMatch(r -> assetId.equals(r.assetId())); }
+        @Override public synchronized boolean existsAudioPackageTargetingVideoAsset(UUID videoAssetId) { return false; }
+        @Override public synchronized List<TrackPackageRecord> findByAssetIdForUpdateOrderByIdAsc(UUID assetId) {
+            return map.values().stream().filter(r -> assetId.equals(r.assetId())).toList();
+        }
         @Override public synchronized TrackPackageRecord saveNewReadyPackage(TrackPackageRecord record) { map.put(record.id(), record); return record; }
         @Override public void markSupersededWithoutRemoteDelete(UUID id, Instant s, Instant p) {}
+        @Override public void markAbandonedWithoutRemoteDelete(UUID id, String r, Instant a, Instant p) {}
         @Override public RevocationOutboxRecord enqueueRevocationIdempotent(String k, String t, String s, long e, Instant n) { return null; }
         @Override public List<RevocationOutboxRecord> findDuePendingOutboxEvents(Instant n, int l) { return List.of(); }
         @Override public boolean hasUnacknowledgedOlderOutboxEvent(String s, long seq) { return false; }

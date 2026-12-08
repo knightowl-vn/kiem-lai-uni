@@ -11,6 +11,8 @@ import com.universe.screen.application.ports.ScreenHybridPackagingPort.HybridPac
 import com.universe.screen.application.ports.ScreenTitleRepositoryPort;
 import com.universe.screen.domain.ScreenEntry;
 import com.universe.screen.domain.ScreenEntryAudioTrack;
+import com.universe.screen.domain.ScreenPublicationStatus;
+import com.universe.screen.domain.ScreenTitle;
 import com.universe.screen.domain.ScreenTrackPublicationStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -55,6 +57,12 @@ public class ManageScreenEntryHybridPackagingUseCase {
      */
     public HybridPackagingRequestOutcomeView requestHybridPackaging(UUID titleId, UUID entryId) {
         EntryPackagingContext context = loadEntryContext(titleId, entryId);
+        if (context.titleStatus() == ScreenPublicationStatus.ARCHIVED
+                || context.entryStatus() == ScreenPublicationStatus.ARCHIVED) {
+            throw new IllegalStateException(
+                    "Không thể gửi yêu cầu đóng gói Hybrid HLS cho tập phim hoặc tựa phim đã lưu trữ (ARCHIVED)."
+            );
+        }
         if (context.videoMediaAssetId() == null) {
             throw new IllegalStateException(
                     "ScreenEntry [" + entryId + "] has no attached video media asset for Hybrid HLS packaging."
@@ -115,7 +123,8 @@ public class ManageScreenEntryHybridPackagingUseCase {
     private EntryPackagingContext loadEntryContext(UUID titleId, UUID entryId) {
         Objects.requireNonNull(titleId, "titleId cannot be null.");
         Objects.requireNonNull(entryId, "entryId cannot be null.");
-        titleRepository.findById(titleId).orElseThrow(() -> new ScreenTitleNotFoundException(titleId));
+        ScreenTitle title = titleRepository.findById(titleId)
+                .orElseThrow(() -> new ScreenTitleNotFoundException(titleId));
         ScreenEntry entry = entryRepository.findById(entryId)
                 .orElseThrow(() -> new ScreenEntryNotFoundException(entryId));
         if (!titleId.equals(entry.getTitleId())) {
@@ -126,10 +135,18 @@ public class ManageScreenEntryHybridPackagingUseCase {
                 .filter(t -> t.getPublicationStatus() != ScreenTrackPublicationStatus.ARCHIVED)
                 .map(t -> new AudioTrackPackagingExpectation(t.getAudioMediaAssetId(), t.getAccessMode()))
                 .toList();
-        return new EntryPackagingContext(entry.getVideoMediaAssetId(), tracks, expectations);
+        return new EntryPackagingContext(
+                title.getStatus(),
+                entry.getStatus(),
+                entry.getVideoMediaAssetId(),
+                tracks,
+                expectations
+        );
     }
 
     private record EntryPackagingContext(
+            ScreenPublicationStatus titleStatus,
+            ScreenPublicationStatus entryStatus,
             UUID videoMediaAssetId,
             List<ScreenEntryAudioTrack> allTracks,
             List<AudioTrackPackagingExpectation> audioExpectations

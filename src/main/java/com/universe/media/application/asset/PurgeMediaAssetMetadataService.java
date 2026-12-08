@@ -5,6 +5,7 @@ import com.universe.media.application.ports.MediaAssetVersionRepositoryPort;
 import com.universe.media.application.ports.MediaImageVariantRepositoryPort;
 import com.universe.media.application.ports.MediaVideoHlsPackageRepositoryPort;
 import com.universe.media.application.ports.MediaVideoPackagingJobRepositoryPort;
+import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort;
 import com.universe.media.domain.MediaAsset;
 import com.universe.media.domain.MediaAssetStatus;
 import com.universe.media.domain.MediaAssetVersion;
@@ -39,6 +40,7 @@ public class PurgeMediaAssetMetadataService {
     private final MediaAssetRepositoryPort mediaAssetRepositoryPort;
     private final MediaVideoHlsPackageRepositoryPort hlsPackageRepositoryPort;
     private final MediaVideoPackagingJobRepositoryPort packagingJobRepositoryPort;
+    private final MediaHlsTrackPackagePort trackPackagePort;
 
     @Autowired
     public PurgeMediaAssetMetadataService(
@@ -46,7 +48,8 @@ public class PurgeMediaAssetMetadataService {
             MediaAssetVersionRepositoryPort mediaAssetVersionRepositoryPort,
             MediaAssetRepositoryPort mediaAssetRepositoryPort,
             MediaVideoHlsPackageRepositoryPort hlsPackageRepositoryPort,
-            MediaVideoPackagingJobRepositoryPort packagingJobRepositoryPort
+            MediaVideoPackagingJobRepositoryPort packagingJobRepositoryPort,
+            MediaHlsTrackPackagePort trackPackagePort
     ) {
         this.mediaImageVariantRepositoryPort = Objects.requireNonNull(
                 mediaImageVariantRepositoryPort,
@@ -63,6 +66,7 @@ public class PurgeMediaAssetMetadataService {
         // Retained directly so runtime execute(...) also fails closed explicitly if constructed programmatically with null.
         this.hlsPackageRepositoryPort = hlsPackageRepositoryPort;
         this.packagingJobRepositoryPort = packagingJobRepositoryPort;
+        this.trackPackagePort = trackPackagePort;
     }
 
     @Transactional
@@ -79,6 +83,12 @@ public class PurgeMediaAssetMetadataService {
             throw new IllegalStateException(
                     "Cannot purge media asset [ID: " + assetId
                             + "]: required MediaVideoPackagingJobRepositoryPort is unavailable (fail-closed)."
+            );
+        }
+        if (trackPackagePort == null) {
+            throw new IllegalStateException(
+                    "Cannot purge media asset [ID: " + assetId
+                            + "]: required MediaHlsTrackPackagePort is unavailable (fail-closed)."
             );
         }
 
@@ -98,12 +108,14 @@ public class PurgeMediaAssetMetadataService {
             );
         }
 
-        // 1b. Fail-closed protection against orphaned or active HLS packaging state
+        // 1b. Fail-closed protection against orphaned or active legacy HLS and Hybrid track package state
         if (hlsPackageRepositoryPort.existsByAssetId(assetId)
-                || packagingJobRepositoryPort.existsByAssetId(assetId)) {
+                || packagingJobRepositoryPort.existsByAssetId(assetId)
+                || trackPackagePort.existsByAssetId(assetId)
+                || trackPackagePort.existsAudioPackageTargetingVideoAsset(assetId)) {
             throw new IllegalStateException(
                     "Cannot purge media asset [ID: " + assetId
-                            + "]: HLS packaging jobs or packages still exist and must be cleaned up before physical purge."
+                            + "]: HLS packaging jobs or packages still exist (including Hybrid track packages) and must be cleaned up before physical purge."
             );
         }
 

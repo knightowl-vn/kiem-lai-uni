@@ -14,6 +14,41 @@ public interface ScreenEntryAudioTrackRepositoryPort {
 
     Optional<ScreenEntryAudioTrack> findByIdForUpdate(UUID id);
 
+    /**
+     * Authoritative scalar current-read projection for an audio track's publication and access state.
+     * Used inside {@code ScreenEntry FOR UPDATE} critical sections to bypass InnoDB MVCC snapshots
+     * and Hibernate L1 caching while preserving strict {@code PRIMARY (id ASC)} lock ordering.
+     */
+    record AudioTrackCurrentReadState(
+            UUID id,
+            UUID audioMediaAssetId,
+            com.universe.screen.domain.ScreenTrackAccessMode accessMode,
+            com.universe.screen.domain.ScreenTrackPublicationStatus publicationStatus
+    ) {
+        public AudioTrackCurrentReadState {
+            java.util.Objects.requireNonNull(id, "id cannot be null.");
+            java.util.Objects.requireNonNull(audioMediaAssetId, "audioMediaAssetId cannot be null.");
+            java.util.Objects.requireNonNull(accessMode, "accessMode cannot be null.");
+            java.util.Objects.requireNonNull(publicationStatus, "publicationStatus cannot be null.");
+        }
+    }
+
+    /**
+     * Executes an InnoDB {@code LOCK IN SHARE MODE} primary-key current-read for a single audio track,
+     * bypassing both {@code REPEATABLE READ} MVCC snapshots and Hibernate's L1 cache.
+     */
+    default Optional<AudioTrackCurrentReadState> findCurrentReadStateByIdForShare(UUID id) {
+        if (id == null) {
+            return Optional.empty();
+        }
+        return findById(id).map(t -> new AudioTrackCurrentReadState(
+                t.getId(),
+                t.getAudioMediaAssetId(),
+                t.getAccessMode(),
+                t.getPublicationStatus()
+        ));
+    }
+
     List<ScreenEntryAudioTrack> findByScreenEntryId(UUID screenEntryId);
 
     default List<ScreenEntryAudioTrack> findByScreenEntryIdIn(java.util.Collection<UUID> screenEntryIds) {

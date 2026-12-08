@@ -132,6 +132,7 @@ import static org.mockito.Mockito.mock;
         com.universe.media.application.hls.CreateMediaVideoPackagingJobUseCase.class,
         com.universe.media.application.hls.OptInHlsPackagingEnqueueCoordinator.class,
         com.universe.media.infrastructure.persistence.MediaVideoPackagingJobPersistenceAdapter.class,
+        com.universe.media.infrastructure.persistence.JpaMediaHlsTrackPackageAdapter.class,
         com.universe.media.infrastructure.persistence.MediaVideoHlsPackagePersistenceAdapter.class,
         AssignMediaAssetClientTagUseCase.class,
         com.universe.media.application.asset.FindActiveMediaAssetsByClientTagKeysetUseCase.class,

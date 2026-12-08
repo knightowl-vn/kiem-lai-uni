@@ -117,6 +117,13 @@ public class AttachScreenEntryVideoUseCase {
             return toDTO(entry);
         }
 
+        if (title.getStatus() == ScreenPublicationStatus.ARCHIVED
+                || entry.getStatus() == ScreenPublicationStatus.ARCHIVED) {
+            throw new IllegalStateException(
+                    "Không thể gắn video mới cho tập phim hoặc tựa phim đã lưu trữ (ARCHIVED)."
+            );
+        }
+
         // Reject silent replacement/overwrite in V1
         if (entry.getVideoMediaAssetId() != null) {
             throw new ScreenEntryVideoAlreadyAttachedException(entryId, entry.getVideoMediaAssetId());

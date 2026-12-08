@@ -4,6 +4,7 @@ import com.universe.screen.application.dto.ScreenEntryDTO;
 import com.universe.screen.application.exceptions.InvalidScreenTitleTotalEpisodeCountException;
 import com.universe.screen.application.exceptions.ScreenEntryNotFoundException;
 import com.universe.screen.application.exceptions.ScreenEntryVideoConflictException;
+import com.universe.screen.application.exceptions.ScreenPublicationReadinessException;
 import com.universe.screen.application.exceptions.ScreenTitleNotFoundException;
 import com.universe.screen.application.ports.ScreenEntryAudioTrackRepositoryPort;
 import com.universe.screen.application.ports.ScreenEntryRepositoryPort;
@@ -116,6 +117,12 @@ public class PublishScreenEntryUseCase {
             throw new ScreenEntryNotFoundException(entryId);
         }
 
+        if (title.getStatus() == ScreenPublicationStatus.ARCHIVED) {
+            throw new IllegalStateException(
+                    "Không thể xuất bản Screen Entry thuộc tựa phim đã lưu trữ (ARCHIVED)."
+            );
+        }
+
         // STEP 4: P0-C Stale Check - Authoritative locked videoMediaAssetId must match preliminary read
         UUID authoritativeVideoAssetId = entry.getVideoMediaAssetId();
         if (!Objects.equals(preliminaryVideoAssetId, authoritativeVideoAssetId)) {
@@ -183,7 +190,7 @@ public class PublishScreenEntryUseCase {
             String actionDescription
     ) {
         if (audioTrackRepository == null || hybridPackagingPort == null) {
-            throw new IllegalStateException(
+            throw new ScreenPublicationReadinessException(
                     "Không thể xác minh trạng thái Hybrid HLS để " + actionDescription + " [" + entryId + "]."
             );
         }
@@ -197,7 +204,7 @@ public class PublishScreenEntryUseCase {
                 .map(ScreenEntryAudioTrack::getAudioMediaAssetId)
                 .collect(Collectors.toSet());
         if (publishedPublicAudioAssetIds.isEmpty()) {
-            throw new IllegalStateException(
+            throw new ScreenPublicationReadinessException(
                     "Không thể " + actionDescription
                             + " khi chưa có luồng âm thanh PUBLIC nào được xuất bản (PUBLISHED); âm thanh PRIVATE đơn lẻ không đủ điều kiện phát công khai."
             );
@@ -208,44 +215,91 @@ public class PublishScreenEntryUseCase {
         HybridPackagingStatusView status = hybridPackagingPort.getHybridPackagingStatus(videoMediaAssetId, expectations);
         PublicHlsReadinessAssessment assessment = evaluatePublicHlsReadiness(tracks, status);
         if (!assessment.publicPlaybackReady()) {
-            throw new IllegalStateException(
+            throw new ScreenPublicationReadinessException(
                     "Không thể " + actionDescription
                             + " trước khi gói Hybrid HLS (VIDEO_ONLY và ít nhất một luồng AUDIO_ONLY PUBLIC đã xuất bản tương thích trong PUBLIC_HLS) đạt trạng thái Sẵn sàng (READY)."
             );
         }
     }
 
+    static boolean isReadyCompatiblePublishedPublicAudio(
+            ScreenEntryAudioTrack track,
+            HybridPackagingStatusView status
+    ) {
+        if (track == null
+                || status == null
+                || track.getPublicationStatus() != ScreenTrackPublicationStatus.PUBLISHED
+                || track.getAccessMode() != ScreenTrackAccessMode.PUBLIC
+                || track.getAudioMediaAssetId() == null) {
+            return false;
+        }
+        List<AudioTrackPackagingStatusView> pkgStatuses = status.audioTracks() != null
+                ? status.audioTracks()
+                : List.of();
+        return pkgStatuses.stream().anyMatch(a ->
+                a != null
+                        && track.getAudioMediaAssetId().equals(a.audioMediaAssetId())
+                        && a.ready()
+                        && a.compatibleWithReadyVideo()
+                        && a.readyPackageId() != null
+                        && a.currentAudioVersionNumber() != null
+                        && a.currentAudioVersionNumber() >= 1
+                        && "PUBLIC".equalsIgnoreCase(a.accessMode())
+                        && "PUBLIC_HLS".equalsIgnoreCase(a.expectedDestination())
+        );
+    }
+
     /**
      * Single authoritative backend evaluator for Screen public Hybrid HLS readiness, shared by
-     * {@link PublishScreenEntryUseCase} (publication guard) and {@link ManageScreenEntryHybridPackagingUseCase}
-     * (Admin readiness status API) so UI readiness and publication gating can never diverge.
+     * {@link PublishScreenEntryUseCase} (publication guard), {@link ManageScreenEntryHybridPackagingUseCase}
+     * (Admin readiness status API), and {@link ManageScreenEntryTracksUseCase} (live audio archival guard)
+     * so UI readiness, publication gating, and live archival protection can never diverge.
      */
     static PublicHlsReadinessAssessment evaluatePublicHlsReadiness(
             List<ScreenEntryAudioTrack> allTracks,
+            HybridPackagingStatusView status
+    ) {
+        List<ScreenEntryAudioTrackRepositoryPort.AudioTrackCurrentReadState> states = allTracks == null
+                ? List.of()
+                : allTracks.stream()
+                        .filter(Objects::nonNull)
+                        .map(t -> new ScreenEntryAudioTrackRepositoryPort.AudioTrackCurrentReadState(
+                                t.getId(),
+                                t.getAudioMediaAssetId(),
+                                t.getAccessMode(),
+                                t.getPublicationStatus()
+                        ))
+                        .toList();
+        return evaluatePublicHlsReadinessFromStates(states, status);
+    }
+
+    static PublicHlsReadinessAssessment evaluatePublicHlsReadinessFromStates(
+            List<ScreenEntryAudioTrackRepositoryPort.AudioTrackCurrentReadState> allTrackStates,
             HybridPackagingStatusView status
     ) {
         if (status == null || status.videoMediaAssetId() == null) {
             return new PublicHlsReadinessAssessment(false, false, "NO_VIDEO", false, false);
         }
 
-        List<ScreenEntryAudioTrack> safeTracks = allTracks != null ? allTracks : List.of();
-        List<ScreenEntryAudioTrack> nonArchived = safeTracks.stream()
-                .filter(t -> t != null && t.getPublicationStatus() != ScreenTrackPublicationStatus.ARCHIVED)
+        List<ScreenEntryAudioTrackRepositoryPort.AudioTrackCurrentReadState> safeTracks =
+                allTrackStates != null ? allTrackStates : List.of();
+        List<ScreenEntryAudioTrackRepositoryPort.AudioTrackCurrentReadState> nonArchived = safeTracks.stream()
+                .filter(t -> t != null && t.publicationStatus() != ScreenTrackPublicationStatus.ARCHIVED)
                 .toList();
 
-        List<ScreenEntryAudioTrack> publicTracks = nonArchived.stream()
-                .filter(t -> t.getAccessMode() == ScreenTrackAccessMode.PUBLIC)
+        List<ScreenEntryAudioTrackRepositoryPort.AudioTrackCurrentReadState> publicTracks = nonArchived.stream()
+                .filter(t -> t.accessMode() == ScreenTrackAccessMode.PUBLIC)
                 .toList();
         Set<UUID> publishedPublicAudioAssetIds = publicTracks.stream()
-                .filter(t -> t.getPublicationStatus() == ScreenTrackPublicationStatus.PUBLISHED)
-                .map(ScreenEntryAudioTrack::getAudioMediaAssetId)
+                .filter(t -> t.publicationStatus() == ScreenTrackPublicationStatus.PUBLISHED)
+                .map(ScreenEntryAudioTrackRepositoryPort.AudioTrackCurrentReadState::audioMediaAssetId)
                 .collect(Collectors.toSet());
         boolean hasUnpublishedPublicAudio = publicTracks.stream()
-                .anyMatch(t -> t.getPublicationStatus() == ScreenTrackPublicationStatus.DRAFT);
+                .anyMatch(t -> t.publicationStatus() == ScreenTrackPublicationStatus.DRAFT);
 
         Set<UUID> privateAudioAssetIds = nonArchived.stream()
-                .filter(t -> t.getAccessMode() == ScreenTrackAccessMode.PRIVATE)
-                .map(ScreenEntryAudioTrack::getAudioMediaAssetId)
+                .filter(t -> t.accessMode() == ScreenTrackAccessMode.PRIVATE)
+                .map(ScreenEntryAudioTrackRepositoryPort.AudioTrackCurrentReadState::audioMediaAssetId)
                 .collect(Collectors.toSet());
 
         List<AudioTrackPackagingStatusView> pkgStatuses = status.audioTracks() != null

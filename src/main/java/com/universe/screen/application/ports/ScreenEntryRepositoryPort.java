@@ -111,7 +111,7 @@ public interface ScreenEntryRepositoryPort {
      */
     default List<EntryVideoBinding> findPublishedEntryVideoBindingsByTitleIdCurrentRead(UUID titleId) {
         return findPublishedByTitleId(titleId).stream()
-                .sorted(java.util.Comparator.comparing(ScreenEntry::getId))
+                .sorted(java.util.Comparator.comparing(entry -> entry.getId().toString()))
                 .map(entry -> new EntryVideoBinding(entry.getId(), entry.getVideoMediaAssetId()))
                 .toList();
     }
@@ -126,7 +126,7 @@ public interface ScreenEntryRepositoryPort {
      */
     default List<EntryVideoBinding> findEntryVideoBindingsByTitleIdCurrentRead(UUID titleId) {
         return findByTitleId(titleId).stream()
-                .sorted(java.util.Comparator.comparing(ScreenEntry::getId))
+                .sorted(java.util.Comparator.comparing(entry -> entry.getId().toString()))
                 .map(entry -> new EntryVideoBinding(entry.getId(), entry.getVideoMediaAssetId()))
                 .toList();
     }
@@ -201,7 +201,7 @@ public interface ScreenEntryRepositoryPort {
                 .distinct()
                 .map(this::findById)
                 .flatMap(Optional::stream)
-                .sorted(java.util.Comparator.comparing(ScreenEntry::getId))
+                .sorted(java.util.Comparator.comparing(entry -> entry.getId().toString()))
                 .map(e -> new EntryVideoBinding(e.getId(), e.getVideoMediaAssetId()))
                 .toList();
     }

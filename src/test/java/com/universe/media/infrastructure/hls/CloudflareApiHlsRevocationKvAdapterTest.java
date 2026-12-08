@@ -488,8 +488,12 @@ class CloudflareApiHlsRevocationKvAdapterTest {
         @Override public Optional<TrackPackageRecord> findById(UUID packageId) { return Optional.empty(); }
         @Override public Optional<TrackPackageRecord> findReadyPackageForUpdate(UUID assetId, int ver, HlsPackageMode mode, HlsStorageDestination dest) { return Optional.empty(); }
         @Override public boolean hasAnyPublicPackageExposure(UUID assetId) { return false; }
+        @Override public boolean existsByAssetId(UUID assetId) { return false; }
+        @Override public boolean existsAudioPackageTargetingVideoAsset(UUID videoAssetId) { return false; }
+        @Override public List<TrackPackageRecord> findByAssetIdForUpdateOrderByIdAsc(UUID assetId) { return List.of(); }
         @Override public TrackPackageRecord saveNewReadyPackage(TrackPackageRecord record) { return record; }
         @Override public void markSupersededWithoutRemoteDelete(UUID packageId, Instant supersededAt, Instant purgeAfter) {}
+        @Override public void markAbandonedWithoutRemoteDelete(UUID packageId, String failureReason, Instant abandonedAt, Instant purgeAfter) {}
         @Override public boolean areTrackAndEntryRevocationsSynchronized(UUID trackId, UUID entryId, long requiredTrackEpoch) { return false; }
 
         @Override

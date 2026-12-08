@@ -89,7 +89,7 @@ public class AdminScreenEntryCommandController {
             redirectAttributes.addFlashAttribute("successMessage", "Đã tạo Screen Entry \"" + created.title() + "\".");
             return "redirect:/admin/screen/titles/" + titleId + "/entries/" + created.id();
 
-        } catch (ScreenEntrySlugAlreadyExistsException | IllegalArgumentException ex) {
+        } catch (ScreenEntrySlugAlreadyExistsException | IllegalArgumentException | IllegalStateException ex) {
             redirectAttributes.addFlashAttribute("errorMessage", ex.getMessage());
             redirectAttributes.addFlashAttribute("form", form);
             return "redirect:/admin/screen/titles/" + titleId + "/entries/new";

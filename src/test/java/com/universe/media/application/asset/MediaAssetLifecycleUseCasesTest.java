@@ -29,6 +29,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -361,7 +362,9 @@ class MediaAssetLifecycleUseCasesTest {
                 assertThat(unreferencedAsset.getStatus()).isEqualTo(MediaAssetStatus.ARCHIVED);
                 verify(unreferencedPort).ensureNotReferenced(ASSET_ID);
             }
-            verify(cancelOrSupersedeUseCase, never()).cancelActivePackagingForArchiveInCurrentTransaction(any(), any());
+            verify(cancelOrSupersedeUseCase).cancelActivePackagingForArchiveInCurrentTransaction(
+                    eq(ASSET_ID), org.mockito.ArgumentMatchers.anyString()
+            );
         }
     }
 
@@ -622,7 +625,9 @@ class MediaAssetLifecycleUseCasesTest {
                 assertThat(unreferencedAsset.getStatus()).isEqualTo(MediaAssetStatus.DELETED);
                 verify(unreferencedPort).ensureNotReferenced(ASSET_ID);
             }
-            verify(cancelOrSupersedeUseCase, never()).cancelAllForAssetDeletionInCurrentTransaction(any(), any());
+            verify(cancelOrSupersedeUseCase).cancelAllForAssetDeletionInCurrentTransaction(
+                    eq(ASSET_ID), org.mockito.ArgumentMatchers.anyString()
+            );
         }
     }
 }

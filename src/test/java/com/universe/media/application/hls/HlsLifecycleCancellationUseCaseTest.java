@@ -313,6 +313,102 @@ class HlsLifecycleCancellationUseCaseTest {
                 .run(ctx -> assertThat(ctx).hasFailed());
     }
 
+    @Test
+    @DisplayName("AUD-03: Hybrid V101 track packages respect archive READY preservation, version-bump supersession, delete cleanup, AUDIO lifecycle, and fail-closed null port")
+    void hybridTrackPackagesRespectArchiveVersionBumpDeleteAudioAndFailClosedGuard() {
+        UUID audioAssetId = UUID.randomUUID();
+        UUID v1Id = UUID.randomUUID();
+        UUID v2Id = UUID.randomUUID();
+        UUID targetVideoPkgId = UUID.randomUUID();
+        UUID processingV1Id = UUID.randomUUID();
+        UUID readyV1Id = UUID.randomUUID();
+        UUID readyV2Id = UUID.randomUUID();
+
+        MediaAsset audioAsset = MediaAsset.registerInitial(audioAssetId, MediaType.AUDIO, MediaVisibility.PRIVATE, T0);
+        MediaAssetRepositoryPort assetRepo = mock(MediaAssetRepositoryPort.class);
+        MediaVideoPackagingJobRepositoryPort jobRepo = mock(MediaVideoPackagingJobRepositoryPort.class);
+        MediaVideoHlsPackageRepositoryPort legacyPkgRepo = mock(MediaVideoHlsPackageRepositoryPort.class);
+        com.universe.media.application.ports.storage.MediaHlsTrackPackagePort trackPkgPort =
+                mock(com.universe.media.application.ports.storage.MediaHlsTrackPackagePort.class);
+
+        org.mockito.Mockito.when(assetRepo.findByIdForUpdate(audioAssetId)).thenReturn(Optional.of(audioAsset));
+        org.mockito.Mockito.when(jobRepo.findByAssetIdForUpdateOrderByIdAsc(audioAssetId)).thenReturn(List.of());
+        org.mockito.Mockito.when(legacyPkgRepo.findByAssetIdForUpdateOrderByIdAsc(audioAssetId)).thenReturn(List.of());
+
+        com.universe.media.application.ports.storage.MediaHlsTrackPackagePort.TrackPackageRecord processingV1 =
+                new com.universe.media.application.ports.storage.MediaHlsTrackPackagePort.TrackPackageRecord(
+                        processingV1Id, audioAssetId, v1Id, 1, UUID.randomUUID(),
+                        com.universe.media.application.ports.storage.HlsPackageMode.AUDIO_ONLY,
+                        com.universe.media.application.ports.storage.HlsStorageDestination.PUBLIC_HLS,
+                        "r2-hls", "hls-pub", "objects/hls/p1/", "objects/hls/p1/audio.m3u8",
+                        HASH_1.value(), targetVideoPkgId, 6, 12.0, 48000, 2, "{}", "{}", 0L, 0, "PROCESSING", T0, null, null
+                );
+        com.universe.media.application.ports.storage.MediaHlsTrackPackagePort.TrackPackageRecord readyV1 =
+                new com.universe.media.application.ports.storage.MediaHlsTrackPackagePort.TrackPackageRecord(
+                        readyV1Id, audioAssetId, v1Id, 1, UUID.randomUUID(),
+                        com.universe.media.application.ports.storage.HlsPackageMode.AUDIO_ONLY,
+                        com.universe.media.application.ports.storage.HlsStorageDestination.PUBLIC_HLS,
+                        "r2-hls", "hls-pub", "objects/hls/p2/", "objects/hls/p2/audio.m3u8",
+                        HASH_1.value(), targetVideoPkgId, 6, 12.0, 48000, 2, "{}", "{}", 2048L, 4, "READY", T0, T0, T0
+                );
+        com.universe.media.application.ports.storage.MediaHlsTrackPackagePort.TrackPackageRecord readyV2 =
+                new com.universe.media.application.ports.storage.MediaHlsTrackPackagePort.TrackPackageRecord(
+                        readyV2Id, audioAssetId, v2Id, 2, UUID.randomUUID(),
+                        com.universe.media.application.ports.storage.HlsPackageMode.AUDIO_ONLY,
+                        com.universe.media.application.ports.storage.HlsStorageDestination.PUBLIC_HLS,
+                        "r2-hls", "hls-pub", "objects/hls/p3/", "objects/hls/p3/audio.m3u8",
+                        HASH_1.value(), targetVideoPkgId, 6, 12.0, 48000, 2, "{}", "{}", 2048L, 4, "READY", T0, T0, T0
+                );
+        org.mockito.Mockito.when(trackPkgPort.findByAssetIdForUpdateOrderByIdAsc(audioAssetId))
+                .thenReturn(List.of(processingV1, readyV1, readyV2));
+
+        Instant t1 = T0.plusSeconds(60);
+        Instant supersededPurgeAfter = MediaVideoHlsPackage.computeSupersededPurgeAfter(t1);
+        Instant abandonedPurgeAfter = MediaVideoHlsPackage.computeAbandonedOnReclaimPurgeAfter(t1);
+        CancelOrSupersedeMediaVideoPackagingUseCase useCase =
+                new CancelOrSupersedeMediaVideoPackagingUseCase(assetRepo, jobRepo, legacyPkgRepo, trackPkgPort, () -> t1);
+
+        // 1. Archive: abandons PROCESSING ONLY; preserves READY V1 and READY V2 intact
+        useCase.cancelActivePackagingForArchiveInCurrentTransaction(audioAssetId, "archive-audio");
+        org.mockito.Mockito.verify(trackPkgPort).markAbandonedWithoutRemoteDelete(
+                processingV1Id, "archive-audio", t1, abandonedPurgeAfter
+        );
+        org.mockito.Mockito.verify(trackPkgPort, org.mockito.Mockito.never())
+                .markSupersededWithoutRemoteDelete(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+
+        // 2. Version bump to v2: abandons PROCESSING V1 & supersedes READY V1 ONLY; preserves READY V2
+        org.mockito.Mockito.clearInvocations(trackPkgPort);
+        useCase.cancelAndSupersedeOlderVersionsInCurrentTransaction(audioAssetId, 2, "version-bump");
+        org.mockito.Mockito.verify(trackPkgPort).markAbandonedWithoutRemoteDelete(
+                processingV1Id, "version-bump", t1, supersededPurgeAfter
+        );
+        org.mockito.Mockito.verify(trackPkgPort).markSupersededWithoutRemoteDelete(readyV1Id, t1, supersededPurgeAfter);
+        org.mockito.Mockito.verify(trackPkgPort, org.mockito.Mockito.never())
+                .markSupersededWithoutRemoteDelete(org.mockito.ArgumentMatchers.eq(readyV2Id), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+
+        // 3. Delete: abandons PROCESSING & supersedes BOTH READY V1 and READY V2 without remote delete
+        org.mockito.Mockito.clearInvocations(trackPkgPort);
+        useCase.cancelAllForAssetDeletionInCurrentTransaction(audioAssetId, "delete-audio");
+        org.mockito.Mockito.verify(trackPkgPort).markAbandonedWithoutRemoteDelete(
+                processingV1Id, "delete-audio", t1, supersededPurgeAfter
+        );
+        org.mockito.Mockito.verify(trackPkgPort).markSupersededWithoutRemoteDelete(readyV1Id, t1, supersededPurgeAfter);
+        org.mockito.Mockito.verify(trackPkgPort).markSupersededWithoutRemoteDelete(readyV2Id, t1, supersededPurgeAfter);
+
+        // 4. Fail closed if MediaHlsTrackPackagePort is null
+        CancelOrSupersedeMediaVideoPackagingUseCase nullTrackPortUseCase =
+                new CancelOrSupersedeMediaVideoPackagingUseCase(assetRepo, jobRepo, legacyPkgRepo, null, () -> t1);
+        assertThatThrownBy(() -> nullTrackPortUseCase.cancelAllForAssetDeletionInCurrentTransaction(audioAssetId, "delete-audio"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("MediaHlsTrackPackagePort");
+        assertThatThrownBy(() -> nullTrackPortUseCase.cancelActivePackagingForArchiveInCurrentTransaction(audioAssetId, "archive-audio"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("MediaHlsTrackPackagePort");
+        assertThatThrownBy(() -> nullTrackPortUseCase.cancelAndSupersedeOlderVersionsInCurrentTransaction(audioAssetId, 2, "version-bump"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("MediaHlsTrackPackagePort");
+    }
+
     @Configuration
     @EnableTransactionManagement
     static class TestSpringTxConfig {
@@ -323,7 +419,12 @@ class HlsLifecycleCancellationUseCaseTest {
                 MediaVideoHlsPackageRepositoryPort p,
                 ClockPort c
         ) {
-            return new CancelOrSupersedeMediaVideoPackagingUseCase(a, j, p, c);
+            com.universe.media.application.ports.storage.MediaHlsTrackPackagePort emptyTrackPkgPort =
+                    org.mockito.Mockito.mock(com.universe.media.application.ports.storage.MediaHlsTrackPackagePort.class);
+            org.mockito.Mockito.lenient()
+                    .when(emptyTrackPkgPort.findByAssetIdForUpdateOrderByIdAsc(org.mockito.ArgumentMatchers.any()))
+                    .thenReturn(List.of());
+            return new CancelOrSupersedeMediaVideoPackagingUseCase(a, j, p, emptyTrackPkgPort, c);
         }
 
         @Bean

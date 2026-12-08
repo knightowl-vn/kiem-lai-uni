@@ -4,12 +4,15 @@ import com.universe.media.application.exceptions.MediaAssetNotFoundException;
 import com.universe.media.application.ports.MediaAssetRepositoryPort;
 import com.universe.media.application.ports.MediaVideoHlsPackageRepositoryPort;
 import com.universe.media.application.ports.MediaVideoPackagingJobRepositoryPort;
+import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort;
+import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort.TrackPackageRecord;
 import com.universe.media.domain.MediaAsset;
 import com.universe.media.domain.MediaVideoHlsPackage;
 import com.universe.media.domain.MediaVideoHlsPackageStatus;
 import com.universe.media.domain.MediaVideoPackagingJob;
 import com.universe.media.domain.MediaVideoPackagingJobStatus;
 import com.universe.shared.time.ClockPort;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -33,7 +36,23 @@ public class CancelOrSupersedeMediaVideoPackagingUseCase {
     private final MediaAssetRepositoryPort mediaAssetRepositoryPort;
     private final MediaVideoPackagingJobRepositoryPort packagingJobRepositoryPort;
     private final MediaVideoHlsPackageRepositoryPort hlsPackageRepositoryPort;
+    private final MediaHlsTrackPackagePort trackPackagePort;
     private final ClockPort clockPort;
+
+    @Autowired
+    public CancelOrSupersedeMediaVideoPackagingUseCase(
+            MediaAssetRepositoryPort mediaAssetRepositoryPort,
+            MediaVideoPackagingJobRepositoryPort packagingJobRepositoryPort,
+            MediaVideoHlsPackageRepositoryPort hlsPackageRepositoryPort,
+            MediaHlsTrackPackagePort trackPackagePort,
+            ClockPort clockPort
+    ) {
+        this.mediaAssetRepositoryPort = Objects.requireNonNull(mediaAssetRepositoryPort, "MediaAssetRepositoryPort cannot be null.");
+        this.packagingJobRepositoryPort = Objects.requireNonNull(packagingJobRepositoryPort, "MediaVideoPackagingJobRepositoryPort cannot be null.");
+        this.hlsPackageRepositoryPort = Objects.requireNonNull(hlsPackageRepositoryPort, "MediaVideoHlsPackageRepositoryPort cannot be null.");
+        this.trackPackagePort = trackPackagePort;
+        this.clockPort = Objects.requireNonNull(clockPort, "ClockPort cannot be null.");
+    }
 
     public CancelOrSupersedeMediaVideoPackagingUseCase(
             MediaAssetRepositoryPort mediaAssetRepositoryPort,
@@ -41,10 +60,7 @@ public class CancelOrSupersedeMediaVideoPackagingUseCase {
             MediaVideoHlsPackageRepositoryPort hlsPackageRepositoryPort,
             ClockPort clockPort
     ) {
-        this.mediaAssetRepositoryPort = Objects.requireNonNull(mediaAssetRepositoryPort, "MediaAssetRepositoryPort cannot be null.");
-        this.packagingJobRepositoryPort = Objects.requireNonNull(packagingJobRepositoryPort, "MediaVideoPackagingJobRepositoryPort cannot be null.");
-        this.hlsPackageRepositoryPort = Objects.requireNonNull(hlsPackageRepositoryPort, "MediaVideoHlsPackageRepositoryPort cannot be null.");
-        this.clockPort = Objects.requireNonNull(clockPort, "ClockPort cannot be null.");
+        this(mediaAssetRepositoryPort, packagingJobRepositoryPort, hlsPackageRepositoryPort, null, clockPort);
     }
 
     /**
@@ -130,13 +146,27 @@ public class CancelOrSupersedeMediaVideoPackagingUseCase {
             }
         }
 
-        // STEP 3: Package locks THIRD (id ASC)
+        // STEP 3: Package locks THIRD (id ASC) - legacy V100 packages + Hybrid V101 track packages
         List<MediaVideoHlsPackage> packages = hlsPackageRepositoryPort.findByAssetIdForUpdateOrderByIdAsc(assetId);
         for (MediaVideoHlsPackage pkg : packages) {
             if (pkg.getSourceVersionNumber() >= newAuthoritativeVersionNumber) {
                 continue;
             }
             abandonOrSupersedePackage(pkg, effectiveReason, purgeAfter, purgeAfter, now);
+        }
+
+        if (trackPackagePort == null) {
+            throw new IllegalStateException(
+                    "Cannot cancel/supersede HLS packages for asset [ID: " + assetId
+                            + "]: required MediaHlsTrackPackagePort is unavailable (fail-closed)."
+            );
+        }
+        List<TrackPackageRecord> trackPackages = trackPackagePort.findByAssetIdForUpdateOrderByIdAsc(assetId);
+        for (TrackPackageRecord trackPkg : trackPackages) {
+            if (trackPkg.sourceVersionNumber() >= newAuthoritativeVersionNumber) {
+                continue;
+            }
+            abandonOrSupersedeTrackPackage(trackPkg, effectiveReason, purgeAfter, purgeAfter, now);
         }
     }
 
@@ -162,10 +192,21 @@ public class CancelOrSupersedeMediaVideoPackagingUseCase {
             }
         }
 
-        // STEP 3: Package locks THIRD (id ASC)
+        // STEP 3: Package locks THIRD (id ASC) - legacy V100 packages + Hybrid V101 track packages
         List<MediaVideoHlsPackage> packages = hlsPackageRepositoryPort.findByAssetIdForUpdateOrderByIdAsc(assetId);
         for (MediaVideoHlsPackage pkg : packages) {
             abandonOrSupersedePackage(pkg, effectiveReason, purgeAfter, purgeAfter, now);
+        }
+
+        if (trackPackagePort == null) {
+            throw new IllegalStateException(
+                    "Cannot cancel/supersede HLS packages for asset deletion [ID: " + assetId
+                            + "]: required MediaHlsTrackPackagePort is unavailable (fail-closed)."
+            );
+        }
+        List<TrackPackageRecord> trackPackages = trackPackagePort.findByAssetIdForUpdateOrderByIdAsc(assetId);
+        for (TrackPackageRecord trackPkg : trackPackages) {
+            abandonOrSupersedeTrackPackage(trackPkg, effectiveReason, purgeAfter, purgeAfter, now);
         }
     }
 
@@ -197,6 +238,47 @@ public class CancelOrSupersedeMediaVideoPackagingUseCase {
                 pkg.markAbandoned(effectiveReason, abandonPurgeAfter, now);
                 hlsPackageRepositoryPort.save(pkg);
             }
+        }
+
+        if (trackPackagePort == null) {
+            throw new IllegalStateException(
+                    "Cannot cancel active HLS packages for asset archive [ID: " + assetId
+                            + "]: required MediaHlsTrackPackagePort is unavailable (fail-closed)."
+            );
+        }
+        List<TrackPackageRecord> trackPackages = trackPackagePort.findByAssetIdForUpdateOrderByIdAsc(assetId);
+        for (TrackPackageRecord trackPkg : trackPackages) {
+            if ("PROCESSING".equals(trackPkg.status())) {
+                trackPackagePort.markAbandonedWithoutRemoteDelete(
+                        trackPkg.id(),
+                        effectiveReason,
+                        now,
+                        abandonPurgeAfter
+                );
+            }
+        }
+    }
+
+    private void abandonOrSupersedeTrackPackage(
+            TrackPackageRecord trackPkg,
+            String effectiveReason,
+            Instant abandonPurgeAfter,
+            Instant supersedePurgeAfter,
+            Instant now
+    ) {
+        if ("PROCESSING".equals(trackPkg.status())) {
+            trackPackagePort.markAbandonedWithoutRemoteDelete(
+                    trackPkg.id(),
+                    effectiveReason,
+                    now,
+                    abandonPurgeAfter
+            );
+        } else if ("READY".equals(trackPkg.status())) {
+            trackPackagePort.markSupersededWithoutRemoteDelete(
+                    trackPkg.id(),
+                    now,
+                    supersedePurgeAfter
+            );
         }
     }
 

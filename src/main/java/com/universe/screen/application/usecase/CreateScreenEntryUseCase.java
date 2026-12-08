@@ -8,6 +8,8 @@ import com.universe.screen.application.ports.ScreenEntryRepositoryPort;
 import com.universe.screen.application.ports.ScreenTitleRepositoryPort;
 import com.universe.screen.domain.ScreenEntry;
 import com.universe.screen.domain.ScreenEntryCompatibility;
+import com.universe.screen.domain.ScreenPublicationStatus;
+import com.universe.screen.domain.ScreenSlugValidator;
 import com.universe.screen.domain.ScreenTitle;
 import com.universe.shared.time.ClockPort;
 import org.springframework.stereotype.Service;
@@ -39,8 +41,14 @@ public class CreateScreenEntryUseCase {
         Objects.requireNonNull(command, "CreateScreenEntryCommand cannot be null.");
         Objects.requireNonNull(command.titleId(), "Title ID cannot be null.");
 
-        ScreenTitle title = titleRepository.findById(command.titleId())
+        ScreenTitle title = titleRepository.findByIdForUpdate(command.titleId())
                 .orElseThrow(() -> new ScreenTitleNotFoundException(command.titleId()));
+
+        if (title.getStatus() == ScreenPublicationStatus.ARCHIVED) {
+            throw new IllegalStateException(
+                    "Không thể tạo Screen Entry mới cho tựa phim đã lưu trữ (ARCHIVED)."
+            );
+        }
 
         if (command.type() == null) {
             throw new IllegalArgumentException("ScreenEntry type is required.");
@@ -48,8 +56,10 @@ public class CreateScreenEntryUseCase {
 
         ScreenEntryCompatibility.validateCompatibility(title.getStructure(), command.type());
 
-        if (entryRepository.existsByTitleIdAndSlug(command.titleId(), command.slug())) {
-            throw new ScreenEntrySlugAlreadyExistsException(command.slug());
+        String normalizedSlug = ScreenSlugValidator.validate(command.slug());
+
+        if (entryRepository.existsByTitleIdAndSlug(command.titleId(), normalizedSlug)) {
+            throw new ScreenEntrySlugAlreadyExistsException(normalizedSlug);
         }
 
         Instant now = clockPort.now();
@@ -58,7 +68,7 @@ public class CreateScreenEntryUseCase {
         ScreenEntry draft = ScreenEntry.createDraft(
                 entryId,
                 command.titleId(),
-                command.slug(),
+                normalizedSlug,
                 command.type(),
                 command.number(),
                 command.title(),

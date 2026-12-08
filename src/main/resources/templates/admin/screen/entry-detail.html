@@ -449,8 +449,8 @@
                     <div id="simplePublishedReplacementNotice"
                          th:if="${localFirstEnabled == true and entry.videoMediaAssetId != null and entry.status.name() == 'PUBLISHED'}">
                         <div class="hls-alert hls-alert-warning" style="margin-top: 0;">
-                            Tập phim đang ở trạng thái <strong>Đã xuất bản (PUBLISHED)</strong>. Để đảm bảo người xem không bị gián đoạn phát sóng, hệ thống hiện không cho phép ghi đè trực tiếp video Local-First đang phát (quy trình thay thế không gián đoạn đang chờ phê duyệt mô hình lưu trữ mới).
-                            Bạn vẫn có thể nhấn <strong>Thêm file lồng tiếng</strong> ngay bây giờ, hoặc chuyển tập phim sang <strong>Lưu trữ (Archive)</strong> trước khi chọn video mới.
+                            Tập phim đang ở trạng thái <strong>Đã xuất bản (PUBLISHED)</strong>. Hiện tạm thời chưa hỗ trợ thay thế trực tiếp video Local-First trên tập đã xuất bản để tránh gián đoạn phát sóng; video hiện tại vẫn được giữ nguyên cho người xem.
+                            Bạn vẫn có thể nhấn <strong>Thêm file lồng tiếng</strong> ngay bây giờ mà không làm gián đoạn bản phát công khai.
                         </div>
                         <div class="simple-action-row">
                             <button type="button" id="cancelSimpleVideoBtn" class="admin-secondary-button hls-btn-sm">

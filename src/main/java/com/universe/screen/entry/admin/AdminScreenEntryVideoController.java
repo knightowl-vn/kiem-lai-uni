@@ -216,8 +216,14 @@ public class AdminScreenEntryVideoController {
             @RequestBody InitiateVideoUploadSessionRequest request,
             Authentication authentication
     ) {
-        getScreenTitleDetailUseCase.execute(titleId);
+        var title = getScreenTitleDetailUseCase.execute(titleId);
         ScreenEntryDTO entry = getScreenEntryDetailUseCase.execute(titleId, entryId);
+        if ((title != null && title.status() == com.universe.screen.domain.ScreenPublicationStatus.ARCHIVED)
+                || entry.status() == com.universe.screen.domain.ScreenPublicationStatus.ARCHIVED) {
+            throw new AdminScreenVideoValidationException(
+                    "Không thể khởi tạo phiên tải lên video mới cho tập phim hoặc tựa phim đã lưu trữ (ARCHIVED)."
+            );
+        }
 
         boolean isReplacement = Boolean.TRUE.equals(request.isReplacement());
         String clientTag;

@@ -175,6 +175,82 @@ class DetachScreenEntryVideoUseCaseTest {
         verify(entryRepository, never()).save(any());
     }
 
+    @Test
+    @DisplayName("AUD-22 Detach: archives matching Local-First embedded ORIGINAL audio while preserving manual standalone and cloud audio")
+    void shouldArchiveMatchingEmbeddedOriginalAudioAndPreserveStandaloneAndCloudAudioOnDetach() {
+        com.universe.screen.application.ports.ScreenEntryAudioTrackRepositoryPort audioRepo =
+                org.mockito.Mockito.mock(com.universe.screen.application.ports.ScreenEntryAudioTrackRepositoryPort.class);
+        com.universe.screen.application.ports.ScreenLocalFirstSourcePort localPort =
+                org.mockito.Mockito.mock(com.universe.screen.application.ports.ScreenLocalFirstSourcePort.class);
+
+        DetachScreenEntryVideoUseCase wiredUseCase = new DetachScreenEntryVideoUseCase(
+                titleRepository, entryRepository, clockPort, audioRepo, localPort
+        );
+
+        ScreenEntry entry = createEntry(entryId, titleId, videoAssetId);
+        UUID embeddedAudioAssetId = UUID.randomUUID();
+        UUID manualStandaloneAudioAssetId = UUID.randomUUID();
+        UUID cloudAudioAssetId = UUID.randomUUID();
+
+        com.universe.screen.domain.ScreenEntryAudioTrack embeddedOriginal =
+                com.universe.screen.domain.ScreenEntryAudioTrack.createDraft(
+                        UUID.randomUUID(), entryId, embeddedAudioAssetId,
+                        com.universe.screen.domain.ScreenTrackKind.ORIGINAL, "zh", "Âm thanh gốc",
+                        com.universe.screen.domain.ScreenTrackAccessMode.PUBLIC, true, 0, t0
+                );
+        com.universe.screen.domain.ScreenEntryAudioTrack manualStandaloneOriginal =
+                com.universe.screen.domain.ScreenEntryAudioTrack.createDraft(
+                        UUID.randomUUID(), entryId, manualStandaloneAudioAssetId,
+                        com.universe.screen.domain.ScreenTrackKind.ORIGINAL, "zh", "Standalone FLAC",
+                        com.universe.screen.domain.ScreenTrackAccessMode.PUBLIC, false, 1, t0
+                );
+        com.universe.screen.domain.ScreenEntryAudioTrack cloudDub =
+                com.universe.screen.domain.ScreenEntryAudioTrack.createDraft(
+                        UUID.randomUUID(), entryId, cloudAudioAssetId,
+                        com.universe.screen.domain.ScreenTrackKind.DUBBED, "vi", "Cloud Dub",
+                        com.universe.screen.domain.ScreenTrackAccessMode.PRIVATE, false, 2, t0
+                );
+
+        when(titleRepository.existsById(titleId)).thenReturn(true);
+        when(entryRepository.findByIdForUpdate(entryId)).thenReturn(Optional.of(entry));
+        when(clockPort.now()).thenReturn(now);
+        when(entryRepository.save(any(ScreenEntry.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(localPort.inspectLocalFirstAsset(videoAssetId)).thenReturn(Optional.of(
+                new com.universe.screen.application.ports.ScreenLocalFirstSourcePort.LocalFirstAssetSnapshot(
+                        videoAssetId, "VIDEO", "ACTIVE", "PRIVATE", 1,
+                        "screen.local-video:" + entryId, "ep01.mp4", "season1/ep01.mp4", 99999L, "video/mp4", "sha256-video-ep01"
+                )
+        ));
+        when(audioRepo.findByScreenEntryId(entryId)).thenReturn(
+                java.util.List.of(embeddedOriginal, manualStandaloneOriginal, cloudDub)
+        );
+        when(audioRepo.findByIdForUpdate(embeddedOriginal.getId())).thenReturn(Optional.of(embeddedOriginal));
+        when(localPort.inspectLocalFirstAsset(embeddedAudioAssetId)).thenReturn(Optional.of(
+                new com.universe.screen.application.ports.ScreenLocalFirstSourcePort.LocalFirstAssetSnapshot(
+                        embeddedAudioAssetId, "AUDIO", "ACTIVE", "PRIVATE", 1,
+                        "screen.local-audio:" + entryId, "ep01.mp4", "season1/ep01.mp4", 99999L, "video/mp4", "sha256-video-ep01"
+                )
+        ));
+        when(localPort.inspectLocalFirstAsset(manualStandaloneAudioAssetId)).thenReturn(Optional.of(
+                new com.universe.screen.application.ports.ScreenLocalFirstSourcePort.LocalFirstAssetSnapshot(
+                        manualStandaloneAudioAssetId, "AUDIO", "ACTIVE", "PRIVATE", 1,
+                        "screen.local-audio:" + entryId, "manual.m4a", "season1/manual.m4a", 12345L, "audio/mp4", "sha256-manual"
+                )
+        ));
+        when(audioRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        ScreenEntryDTO detached = wiredUseCase.execute(titleId, entryId, videoAssetId);
+
+        assertThat(detached.videoMediaAssetId()).isNull();
+        assertThat(embeddedOriginal.getPublicationStatus()).isEqualTo(com.universe.screen.domain.ScreenTrackPublicationStatus.ARCHIVED);
+        assertThat(embeddedOriginal.isDefault()).isFalse();
+        assertThat(manualStandaloneOriginal.getPublicationStatus()).isEqualTo(com.universe.screen.domain.ScreenTrackPublicationStatus.DRAFT);
+        assertThat(cloudDub.getPublicationStatus()).isEqualTo(com.universe.screen.domain.ScreenTrackPublicationStatus.DRAFT);
+        verify(audioRepo).save(embeddedOriginal);
+        verify(audioRepo, never()).save(manualStandaloneOriginal);
+        verify(audioRepo, never()).save(cloudDub);
+    }
+
     private ScreenEntry createEntry(UUID id, UUID tId, UUID currentVideoId) {
         return ScreenEntry.createDraft(
                 id,

@@ -665,7 +665,7 @@ class ScreenTrackLifecycleAndAdminTest {
         ScreenEntry entry = ScreenEntry.createDraft(entryId, titleId, "ep1", ScreenEntryType.EPISODE, 1, "Ep 1", null, null, null, 60L, t0);
         entry.publish(t0.plusSeconds(1));
 
-        when(titleRepository.findById(titleId)).thenReturn(Optional.of(title));
+        when(titleRepository.findStatusByIdForShare(titleId)).thenReturn(Optional.of(title.getStatus()));
         when(entryRepository.findByIdForUpdate(entryId)).thenReturn(Optional.of(entry));
 
         InMemoryVersionedTrackStore trackStore = new InMemoryVersionedTrackStore();
@@ -1864,6 +1864,7 @@ class ScreenTrackLifecycleAndAdminTest {
         ScreenTitle title = ScreenTitle.createDraft(titleId, "t", "Title", ScreenStructure.SERIES, ScreenPresentation.ANIMATION_3D, t0);
         title.publish(t0);
         when(titleRepository.findById(titleId)).thenReturn(Optional.of(title));
+        org.mockito.Mockito.lenient().when(titleRepository.findStatusByIdForShare(titleId)).thenReturn(Optional.of(title.getStatus()));
 
         InMemoryVersionedTrackStore trackStore = new InMemoryVersionedTrackStore();
         InMemoryMediaPackageStore pkgStore = new InMemoryMediaPackageStore();
@@ -2150,6 +2151,32 @@ class ScreenTrackLifecycleAndAdminTest {
                             && r.packageMode() == HlsPackageMode.AUDIO_ONLY
                             && r.destination() == HlsStorageDestination.PUBLIC_HLS
                             && ("READY".equals(r.status()) || "SUPERSEDED".equals(r.status()) || "PURGING".equals(r.status())));
+        }
+
+        @Override
+        public synchronized boolean existsByAssetId(UUID assetId) {
+            return byId.values().stream().anyMatch(r -> assetId.equals(r.assetId()));
+        }
+
+        @Override
+        public synchronized boolean existsAudioPackageTargetingVideoAsset(UUID videoAssetId) {
+            return byId.values().stream().anyMatch(r ->
+                    r.packageMode() == HlsPackageMode.AUDIO_ONLY
+                            && r.targetVideoPackageId() != null
+                            && byId.values().stream().anyMatch(v ->
+                                    v.id().equals(r.targetVideoPackageId()) && videoAssetId.equals(v.assetId())));
+        }
+
+        @Override
+        public synchronized List<TrackPackageRecord> findByAssetIdForUpdateOrderByIdAsc(UUID assetId) {
+            return byId.values().stream()
+                    .filter(r -> assetId.equals(r.assetId()))
+                    .sorted(java.util.Comparator.comparing(r -> r.id().toString()))
+                    .toList();
+        }
+
+        @Override
+        public synchronized void markAbandonedWithoutRemoteDelete(UUID packageId, String failureReason, Instant abandonedAt, Instant purgeAfter) {
         }
 
         @Override

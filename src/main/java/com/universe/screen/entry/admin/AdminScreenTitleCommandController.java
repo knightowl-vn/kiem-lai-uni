@@ -368,7 +368,8 @@ public class AdminScreenTitleCommandController {
                  | ScreenMediaAssetNotFoundException
                  | InvalidScreenMediaAssetTypeException
                  | InvalidScreenTitleTotalEpisodeCountException
-                 | InvalidScreenTimelineConfigurationException ex) {
+                 | InvalidScreenTimelineConfigurationException
+                 | com.universe.screen.application.exceptions.InvalidScreenTitleStructureChangeException ex) {
             compensateNewlyUploadedMedia(newlyUploadedPosterId, newlyUploadedBackdropId, ex);
             LOGGER.warn("Screen Title [{}] update rejected due to validation failure: {}", titleId, ex.getMessage());
             preserveTitleFormForRetry(form, redirectAttributes);
@@ -409,6 +410,9 @@ public class AdminScreenTitleCommandController {
             return "redirect:/admin/screen/titles";
         } catch (com.universe.screen.application.exceptions.ScreenTitleVideoConflictException ex) {
             LOGGER.warn("Screen Title [{}] publish dynamic asset conflict: {}", titleId, ex.getMessage());
+            redirectAttributes.addFlashAttribute("errorMessage", ex.getMessage());
+        } catch (com.universe.screen.application.exceptions.ScreenPublicationReadinessException ex) {
+            LOGGER.warn("Screen Title [{}] publish readiness rejected: {}", titleId, ex.getMessage());
             redirectAttributes.addFlashAttribute("errorMessage", ex.getMessage());
         } catch (IllegalStateException ex) {
             if (isTrustedPublishLifecycleMessage(ex.getMessage())) {

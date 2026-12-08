@@ -5,16 +5,26 @@ import com.universe.screen.application.exceptions.ScreenEntryNotFoundException;
 import com.universe.screen.application.exceptions.ScreenEntryVideoConflictException;
 import com.universe.screen.application.exceptions.ScreenEntryVideoNotAttachedException;
 import com.universe.screen.application.exceptions.ScreenTitleNotFoundException;
+import com.universe.screen.application.ports.ScreenEntryAudioTrackRepositoryPort;
 import com.universe.screen.application.ports.ScreenEntryRepositoryPort;
+import com.universe.screen.application.ports.ScreenLocalFirstSourcePort;
+import com.universe.screen.application.ports.ScreenLocalFirstSourcePort.LocalFirstAssetSnapshot;
 import com.universe.screen.application.ports.ScreenTitleRepositoryPort;
 import com.universe.screen.domain.ScreenEntry;
+import com.universe.screen.domain.ScreenEntryAudioTrack;
 import com.universe.screen.domain.ScreenPublicationStatus;
+import com.universe.screen.domain.ScreenTrackKind;
+import com.universe.screen.domain.ScreenTrackPublicationStatus;
 import com.universe.shared.time.ClockPort;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -37,15 +47,47 @@ public class DetachScreenEntryVideoUseCase {
     private final ScreenTitleRepositoryPort titleRepository;
     private final ScreenEntryRepositoryPort entryRepository;
     private final ClockPort clockPort;
+    private final ScreenEntryAudioTrackRepositoryPort audioTrackRepository;
+    private final ScreenLocalFirstSourcePort localFirstSourcePort;
 
     public DetachScreenEntryVideoUseCase(
             ScreenTitleRepositoryPort titleRepository,
             ScreenEntryRepositoryPort entryRepository,
             ClockPort clockPort
     ) {
+        this(titleRepository, entryRepository, clockPort,
+                (ScreenEntryAudioTrackRepositoryPort) null, (ScreenLocalFirstSourcePort) null);
+    }
+
+    @Autowired
+    public DetachScreenEntryVideoUseCase(
+            ScreenTitleRepositoryPort titleRepository,
+            ScreenEntryRepositoryPort entryRepository,
+            ClockPort clockPort,
+            ObjectProvider<ScreenEntryAudioTrackRepositoryPort> audioTrackRepositoryProvider,
+            ObjectProvider<ScreenLocalFirstSourcePort> localFirstSourcePortProvider
+    ) {
+        this(
+                titleRepository,
+                entryRepository,
+                clockPort,
+                audioTrackRepositoryProvider != null ? audioTrackRepositoryProvider.getIfAvailable() : null,
+                localFirstSourcePortProvider != null ? localFirstSourcePortProvider.getIfAvailable() : null
+        );
+    }
+
+    public DetachScreenEntryVideoUseCase(
+            ScreenTitleRepositoryPort titleRepository,
+            ScreenEntryRepositoryPort entryRepository,
+            ClockPort clockPort,
+            ScreenEntryAudioTrackRepositoryPort audioTrackRepository,
+            ScreenLocalFirstSourcePort localFirstSourcePort
+    ) {
         this.titleRepository = Objects.requireNonNull(titleRepository, "ScreenTitleRepositoryPort cannot be null.");
         this.entryRepository = Objects.requireNonNull(entryRepository, "ScreenEntryRepositoryPort cannot be null.");
         this.clockPort = Objects.requireNonNull(clockPort, "ClockPort cannot be null.");
+        this.audioTrackRepository = audioTrackRepository;
+        this.localFirstSourcePort = localFirstSourcePort;
     }
 
     public ScreenEntryDTO execute(UUID titleId, UUID entryId, UUID expectedVideoMediaAssetId) {
@@ -80,7 +122,69 @@ public class DetachScreenEntryVideoUseCase {
         entry.detachVideo(now);
 
         ScreenEntry saved = entryRepository.save(entry);
+        archiveDetachedLocalVideoEmbeddedOriginalAudio(entryId, expectedVideoMediaAssetId, now);
         return toDTO(saved);
+    }
+
+    /**
+     * AUD-22: When detaching a Local-First video from a non-PUBLISHED entry, archive only
+     * embedded ORIGINAL audio tracks whose authoritative source identity (relativePath + sizeBytes
+     * + SHA-256 contentHash + entry-scoped provenance) matches the detached video directly.
+     * Unrelated manual standalone audio and cloud-uploaded audio tracks are strictly preserved.
+     * Lock order preserved: ScreenEntry FOR UPDATE -> ScreenEntryAudioTrack FOR UPDATE (id ASC).
+     */
+    private void archiveDetachedLocalVideoEmbeddedOriginalAudio(
+            UUID entryId,
+            UUID detachedVideoMediaAssetId,
+            Instant now
+    ) {
+        if (audioTrackRepository == null || localFirstSourcePort == null) {
+            return;
+        }
+        Optional<LocalFirstAssetSnapshot> detachedVideoSnapOpt =
+                localFirstSourcePort.inspectLocalFirstAsset(detachedVideoMediaAssetId);
+        if (detachedVideoSnapOpt.isEmpty()) {
+            return;
+        }
+        LocalFirstAssetSnapshot detachedVideoSnap = detachedVideoSnapOpt.get();
+        if (detachedVideoSnap.relativePath() == null || detachedVideoSnap.relativePath().isBlank()
+                || detachedVideoSnap.contentHash() == null || detachedVideoSnap.contentHash().isBlank()) {
+            return;
+        }
+
+        String expectedLocalAudioTag = "screen.local-audio:" + entryId;
+        List<ScreenEntryAudioTrack> tracks = audioTrackRepository.findByScreenEntryId(entryId).stream()
+                .filter(Objects::nonNull)
+                .sorted(java.util.Comparator.comparing(t -> t.getId().toString()))
+                .toList();
+
+        for (ScreenEntryAudioTrack track : tracks) {
+            if (track.getPublicationStatus() == ScreenTrackPublicationStatus.ARCHIVED
+                    || track.getTrackKind() != ScreenTrackKind.ORIGINAL) {
+                continue;
+            }
+            Optional<LocalFirstAssetSnapshot> trackSnapOpt =
+                    localFirstSourcePort.inspectLocalFirstAsset(track.getAudioMediaAssetId());
+            if (trackSnapOpt.isEmpty()) {
+                continue;
+            }
+            LocalFirstAssetSnapshot trackSnap = trackSnapOpt.get();
+            boolean exactSourceMatch = detachedVideoSnap.sizeBytes() == trackSnap.sizeBytes()
+                    && detachedVideoSnap.relativePath().trim().equalsIgnoreCase(
+                            trackSnap.relativePath() != null ? trackSnap.relativePath().trim() : "")
+                    && trackSnap.contentHash() != null
+                    && detachedVideoSnap.contentHash().equalsIgnoreCase(trackSnap.contentHash().trim());
+            boolean provenanceMatches = expectedLocalAudioTag.equals(trackSnap.clientTag())
+                    || trackSnap.clientTag() == null;
+            if (exactSourceMatch && provenanceMatches) {
+                audioTrackRepository.findByIdForUpdate(track.getId()).ifPresent(locked -> {
+                    if (locked.getPublicationStatus() != ScreenTrackPublicationStatus.ARCHIVED) {
+                        locked.archive(now);
+                        audioTrackRepository.save(locked);
+                    }
+                });
+            }
+        }
     }
 
     private static ScreenEntryDTO toDTO(ScreenEntry entry) {

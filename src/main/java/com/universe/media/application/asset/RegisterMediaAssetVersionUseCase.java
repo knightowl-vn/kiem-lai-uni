@@ -238,10 +238,10 @@ public class RegisterMediaAssetVersionUseCase {
             );
         }
 
-        if (asset.getMediaType() == MediaType.VIDEO) {
+        if (asset.getMediaType() == MediaType.VIDEO || asset.getMediaType() == MediaType.AUDIO) {
             if (cancelOrSupersedeUseCase == null) {
                 throw new IllegalStateException(
-                        "Cannot register new version for VIDEO asset [" + asset.getId()
+                        "Cannot register new version for " + asset.getMediaType() + " asset [" + asset.getId()
                                 + "]: required CancelOrSupersedeMediaVideoPackagingUseCase is unavailable (fail-closed)."
                 );
             }

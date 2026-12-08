@@ -88,6 +88,16 @@ public class ScreenTitlePersistenceAdapter implements ScreenTitleRepositoryPort 
     }
 
     @Override
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public Optional<com.universe.screen.domain.ScreenPublicationStatus> findStatusByIdForShare(UUID id) {
+        if (id == null) {
+            return Optional.empty();
+        }
+        return repository.findStatusByIdForShare(id.toString())
+                .map(com.universe.screen.domain.ScreenPublicationStatus::valueOf);
+    }
+
+    @Override
     @Transactional
     public Optional<ScreenTitle> findByIdForUpdate(UUID id) {
         if (id == null) {

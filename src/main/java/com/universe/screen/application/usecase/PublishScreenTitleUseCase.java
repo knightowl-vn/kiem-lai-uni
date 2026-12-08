@@ -121,17 +121,17 @@ public class PublishScreenTitleUseCase {
         // Preliminary collect candidate video bindings across published child entries
         List<ScreenEntry> preliminaryPublished = entryRepository.findPublishedByTitleId(titleId);
         List<ScreenEntryRepositoryPort.EntryVideoBinding> preliminaryBindings = preliminaryPublished.stream()
-                .sorted(java.util.Comparator.comparing(ScreenEntry::getId))
+                .sorted(java.util.Comparator.comparing(entry -> entry.getId().toString()))
                 .map(entry -> new ScreenEntryRepositoryPort.EntryVideoBinding(entry.getId(), entry.getVideoMediaAssetId()))
                 .toList();
         List<UUID> preliminaryVideoAssetIds = preliminaryBindings.stream()
                 .map(ScreenEntryRepositoryPort.EntryVideoBinding::videoMediaAssetId)
                 .filter(Objects::nonNull)
                 .distinct()
-                .sorted()
+                .sorted(java.util.Comparator.comparing(UUID::toString))
                 .toList();
 
-        // STEP 1: Global Lock Protocol - MediaAssets locked FIRST in ascending UUID order
+        // STEP 1: Global Lock Protocol - MediaAssets locked FIRST in canonical CHAR(36) UUID string ascending order
         for (UUID videoAssetId : preliminaryVideoAssetIds) {
             mediaVisibilityPort.lockAndValidateActiveVideoAsset(videoAssetId);
         }
@@ -143,7 +143,7 @@ public class PublishScreenTitleUseCase {
         // STEP 3: Post-lock Authoritative Consistency Check (fresh scalar current-read bypassing Hibernate L1 cache)
         List<ScreenEntryRepositoryPort.EntryVideoBinding> authoritativeBindings =
                 entryRepository.findPublishedEntryVideoBindingsByTitleIdCurrentRead(titleId).stream()
-                        .sorted(java.util.Comparator.comparing(ScreenEntryRepositoryPort.EntryVideoBinding::entryId))
+                        .sorted(java.util.Comparator.comparing(binding -> binding.entryId().toString()))
                         .toList();
 
         if (!preliminaryBindings.equals(authoritativeBindings)) {

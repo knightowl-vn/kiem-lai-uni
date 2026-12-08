@@ -2554,6 +2554,44 @@ class AdminScreenEntryVideoControllerTest {
                 .andExpect(jsonPath("$.outcome").value("KEPT_PUBLIC_BY_SHARED_REFERENCE"));
     }
 
+    @Test
+    @DisplayName("AUD-23 POST /upload-session: rejects ARCHIVED entry or ARCHIVED title before allocating upload session")
+    void shouldRejectInitiateUploadSessionForArchivedEntryOrTitle() throws Exception {
+        InitiateVideoUploadSessionRequest req = new InitiateVideoUploadSessionRequest(
+                1048576L, "episode.mp4", null, false, null
+        );
+        String payload = objectMapper.writeValueAsString(req);
+
+        // 1. ARCHIVED entry under PUBLISHED title
+        stubTitleAndEntryWithStatus(null, ScreenPublicationStatus.ARCHIVED);
+        mockMvc.perform(post("/admin/screen/titles/{titleId}/entries/{entryId}/video/upload-session", titleId, entryId)
+                        .principal(new TestingAuthenticationToken("admin", "pass"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isBadRequest());
+        verify(mediaContract, never()).allocateUploadSession(any());
+
+        // 2. DRAFT entry under ARCHIVED title
+        ScreenTitleDTO archivedTitle = new ScreenTitleDTO(
+                titleId, "title-slug", "Title", null, null, ScreenStructure.FEATURE,
+                ScreenPresentation.LIVE_ACTION, null, null, ScreenPublicationStatus.ARCHIVED,
+                null, now, now
+        );
+        ScreenEntryDTO draftEntry = new ScreenEntryDTO(
+                entryId, titleId, "tap-1", ScreenEntryType.EPISODE, 1, "Tập 1", "Synopsis",
+                null, null, 1200L, ScreenPublicationStatus.DRAFT, null, now, now
+        );
+        when(getScreenTitleDetailUseCase.execute(titleId)).thenReturn(archivedTitle);
+        when(getScreenEntryDetailUseCase.execute(titleId, entryId)).thenReturn(draftEntry);
+
+        mockMvc.perform(post("/admin/screen/titles/{titleId}/entries/{entryId}/video/upload-session", titleId, entryId)
+                        .principal(new TestingAuthenticationToken("admin", "pass"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isBadRequest());
+        verify(mediaContract, never()).allocateUploadSession(any());
+    }
+
     private UUID stubActiveVideoMediaAsset(long sizeBytes) {
         UUID versionId = UUID.randomUUID();
         MediaVersionDTO version = new MediaVersionDTO(

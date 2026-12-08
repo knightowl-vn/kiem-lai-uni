@@ -45,6 +45,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Import({
         MediaAssetPersistenceAdapter.class,
         MediaVideoPackagingJobPersistenceAdapter.class,
+        JpaMediaHlsTrackPackageAdapter.class,
         MediaVideoHlsPackagePersistenceAdapter.class,
         com.universe.media.application.hls.CancelOrSupersedeMediaVideoPackagingUseCase.class,
         DeleteMediaAssetUseCase.class,

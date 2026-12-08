@@ -3,6 +3,7 @@ package com.universe.screen.application.usecase;
 import com.universe.screen.application.commands.UpdateScreenTitleCommand;
 import com.universe.screen.application.dto.ScreenTitleDTO;
 import com.universe.screen.application.exceptions.InvalidScreenTimelineConfigurationException;
+import com.universe.screen.application.exceptions.InvalidScreenTitleStructureChangeException;
 import com.universe.screen.application.exceptions.InvalidScreenTitleTotalEpisodeCountException;
 import com.universe.screen.application.exceptions.ScreenTitleNotFoundException;
 import com.universe.screen.application.exceptions.ScreenTitleSlugAlreadyExistsException;
@@ -12,6 +13,7 @@ import com.universe.screen.application.ports.ScreenTitleRepositoryPort;
 import com.universe.screen.domain.EffectiveScreenTimeline;
 import com.universe.screen.domain.ScreenAiringStatus;
 import com.universe.screen.domain.ScreenEntry;
+import com.universe.screen.domain.ScreenEntryCompatibility;
 import com.universe.screen.domain.ScreenIntroInterval;
 import com.universe.screen.domain.ScreenOutroMarker;
 import com.universe.screen.domain.ScreenStructure;
@@ -56,6 +58,10 @@ public class UpdateScreenTitleUseCase {
 
         ScreenTitle existing = titleRepository.findByIdForUpdate(command.titleId())
                 .orElseThrow(() -> new ScreenTitleNotFoundException(command.titleId()));
+
+        if (command.structure() != null && command.structure() != existing.getStructure()) {
+            validateStructureChangeCompatibility(existing.getId(), command.structure());
+        }
 
         String targetSlug = (command.slug() != null && !command.slug().isBlank())
                 ? command.slug().trim().toLowerCase(Locale.ROOT)
@@ -162,6 +168,22 @@ public class UpdateScreenTitleUseCase {
         ScreenTitle saved = titleRepository.save(existing);
 
         return toDTO(saved);
+    }
+
+    private void validateStructureChangeCompatibility(java.util.UUID titleId, ScreenStructure targetStructure) {
+        List<ScreenEntry> existingEntries = entryRepository.findByTitleId(titleId);
+        if (existingEntries == null || existingEntries.isEmpty()) {
+            return;
+        }
+        for (ScreenEntry entry : existingEntries) {
+            if (entry != null && !ScreenEntryCompatibility.isCompatible(targetStructure, entry.getType())) {
+                throw new InvalidScreenTitleStructureChangeException(
+                        "Không thể đổi cấu trúc Screen Title sang " + targetStructure
+                                + " vì đang tồn tại Screen Entry loại " + entry.getType()
+                                + " (\"" + entry.getTitle() + "\") không tương thích."
+                );
+            }
+        }
     }
 
     private void validateTitleDefaultTimelineAndExistingEntries(

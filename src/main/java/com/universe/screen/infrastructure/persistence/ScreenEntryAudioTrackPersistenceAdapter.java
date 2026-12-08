@@ -98,6 +98,25 @@ public class ScreenEntryAudioTrackPersistenceAdapter implements ScreenEntryAudio
     }
 
     @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Optional<AudioTrackCurrentReadState> findCurrentReadStateByIdForShare(UUID id) {
+        if (id == null) {
+            return Optional.empty();
+        }
+        List<Object[]> rows = repository.findCurrentReadStateByIdForShare(id.toString());
+        if (rows == null || rows.isEmpty()) {
+            return Optional.empty();
+        }
+        Object[] row = rows.get(0);
+        return Optional.of(new AudioTrackCurrentReadState(
+                UUID.fromString(String.valueOf(row[0])),
+                UUID.fromString(String.valueOf(row[1])),
+                com.universe.screen.domain.ScreenTrackAccessMode.valueOf(String.valueOf(row[2])),
+                com.universe.screen.domain.ScreenTrackPublicationStatus.valueOf(String.valueOf(row[3]))
+        ));
+    }
+
+    @Override
     public List<ScreenEntryAudioTrack> findByScreenEntryId(UUID screenEntryId) {
         if (screenEntryId == null) {
             return List.of();

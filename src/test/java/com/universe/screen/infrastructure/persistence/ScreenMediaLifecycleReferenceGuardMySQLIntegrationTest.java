@@ -158,6 +158,7 @@ import static org.mockito.Mockito.verify;
         MediaImageVariantPersistenceAdapter.class,
         MediaVideoHlsPackagePersistenceAdapter.class,
         MediaVideoPackagingJobPersistenceAdapter.class,
+        com.universe.media.infrastructure.persistence.JpaMediaHlsTrackPackageAdapter.class,
         ScreenTitlePersistenceAdapter.class,
         ScreenEntryPersistenceAdapter.class,
         ScreenEntryAudioTrackPersistenceAdapter.class,

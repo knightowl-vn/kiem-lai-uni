@@ -176,7 +176,7 @@ class ScreenEntryUseCaseTest {
         @Test
         @DisplayName("Should throw ScreenTitleNotFoundException when title does not exist")
         void shouldThrowWhenTitleNotFound() {
-            when(titleRepository.findById(seriesTitleId)).thenReturn(Optional.empty());
+            when(titleRepository.findByIdForUpdate(seriesTitleId)).thenReturn(Optional.empty());
 
             CreateScreenEntryUseCase useCase = new CreateScreenEntryUseCase(titleRepository, entryRepository, clockPort);
             CreateScreenEntryCommand cmd = new CreateScreenEntryCommand(seriesTitleId, "ep-1", ScreenEntryType.EPISODE, 1, "Ep 1", null, null);
@@ -189,7 +189,7 @@ class ScreenEntryUseCaseTest {
         @Test
         @DisplayName("Validation: CreateScreenEntryCommand with type == null should fail with IllegalArgumentException and not save")
         void shouldRejectNullTypeOnCreate() {
-            when(titleRepository.findById(seriesTitleId)).thenReturn(Optional.of(seriesTitle));
+            when(titleRepository.findByIdForUpdate(seriesTitleId)).thenReturn(Optional.of(seriesTitle));
 
             CreateScreenEntryUseCase useCase = new CreateScreenEntryUseCase(titleRepository, entryRepository, clockPort);
             CreateScreenEntryCommand cmd = new CreateScreenEntryCommand(seriesTitleId, "ep-1", null, 1, "Ep 1", null, null);
@@ -203,7 +203,7 @@ class ScreenEntryUseCaseTest {
         @Test
         @DisplayName("Compatibility: Should reject FEATURE entry on SERIES title")
         void shouldRejectFeatureOnSeriesTitle() {
-            when(titleRepository.findById(seriesTitleId)).thenReturn(Optional.of(seriesTitle));
+            when(titleRepository.findByIdForUpdate(seriesTitleId)).thenReturn(Optional.of(seriesTitle));
 
             CreateScreenEntryUseCase useCase = new CreateScreenEntryUseCase(titleRepository, entryRepository, clockPort);
             CreateScreenEntryCommand cmd = new CreateScreenEntryCommand(seriesTitleId, "movie", ScreenEntryType.FEATURE, null, "Movie", null, null);
@@ -217,7 +217,7 @@ class ScreenEntryUseCaseTest {
         @Test
         @DisplayName("Compatibility: Should reject EPISODE entry on FEATURE title (movies must not be fake Episode 1)")
         void shouldRejectEpisodeOnFeatureTitle() {
-            when(titleRepository.findById(featureTitleId)).thenReturn(Optional.of(featureTitle));
+            when(titleRepository.findByIdForUpdate(featureTitleId)).thenReturn(Optional.of(featureTitle));
 
             CreateScreenEntryUseCase useCase = new CreateScreenEntryUseCase(titleRepository, entryRepository, clockPort);
             CreateScreenEntryCommand cmd = new CreateScreenEntryCommand(featureTitleId, "ep-1", ScreenEntryType.EPISODE, 1, "Episode 1", null, null);
@@ -231,7 +231,7 @@ class ScreenEntryUseCaseTest {
         @Test
         @DisplayName("Uniqueness: Should reject duplicate slug scoped to title")
         void shouldRejectDuplicateSlug() {
-            when(titleRepository.findById(seriesTitleId)).thenReturn(Optional.of(seriesTitle));
+            when(titleRepository.findByIdForUpdate(seriesTitleId)).thenReturn(Optional.of(seriesTitle));
             when(entryRepository.existsByTitleIdAndSlug(seriesTitleId, "ep-1")).thenReturn(true);
 
             CreateScreenEntryUseCase useCase = new CreateScreenEntryUseCase(titleRepository, entryRepository, clockPort);
@@ -246,7 +246,7 @@ class ScreenEntryUseCaseTest {
         @Test
         @DisplayName("Number validation: EPISODE requires non-null positive number")
         void shouldRequirePositiveNumberForEpisode() {
-            when(titleRepository.findById(seriesTitleId)).thenReturn(Optional.of(seriesTitle));
+            when(titleRepository.findByIdForUpdate(seriesTitleId)).thenReturn(Optional.of(seriesTitle));
             when(entryRepository.existsByTitleIdAndSlug(seriesTitleId, "ep-null")).thenReturn(false);
 
             CreateScreenEntryUseCase useCase = new CreateScreenEntryUseCase(titleRepository, entryRepository, clockPort);
@@ -268,7 +268,7 @@ class ScreenEntryUseCaseTest {
         @Test
         @DisplayName("Number validation: FEATURE requires null number (movie is not fake Episode 1)")
         void shouldRequireNullNumberForFeature() {
-            when(titleRepository.findById(featureTitleId)).thenReturn(Optional.of(featureTitle));
+            when(titleRepository.findByIdForUpdate(featureTitleId)).thenReturn(Optional.of(featureTitle));
             when(entryRepository.existsByTitleIdAndSlug(featureTitleId, "movie")).thenReturn(false);
 
             CreateScreenEntryUseCase useCase = new CreateScreenEntryUseCase(titleRepository, entryRepository, clockPort);
@@ -283,7 +283,7 @@ class ScreenEntryUseCaseTest {
         @Test
         @DisplayName("Should create valid EPISODE entry in DRAFT status with publishedAt null")
         void shouldCreateValidEpisodeEntry() {
-            when(titleRepository.findById(seriesTitleId)).thenReturn(Optional.of(seriesTitle));
+            when(titleRepository.findByIdForUpdate(seriesTitleId)).thenReturn(Optional.of(seriesTitle));
             when(entryRepository.existsByTitleIdAndSlug(seriesTitleId, "ep-1")).thenReturn(false);
             when(clockPort.now()).thenReturn(now);
             when(entryRepository.save(any(ScreenEntry.class))).thenAnswer(inv -> inv.getArgument(0));
@@ -310,7 +310,7 @@ class ScreenEntryUseCaseTest {
         @Test
         @DisplayName("Should create valid FEATURE entry on FEATURE title with null number")
         void shouldCreateValidFeatureEntry() {
-            when(titleRepository.findById(featureTitleId)).thenReturn(Optional.of(featureTitle));
+            when(titleRepository.findByIdForUpdate(featureTitleId)).thenReturn(Optional.of(featureTitle));
             when(entryRepository.existsByTitleIdAndSlug(featureTitleId, "full-movie")).thenReturn(false);
             when(clockPort.now()).thenReturn(now);
             when(entryRepository.save(any(ScreenEntry.class))).thenAnswer(inv -> inv.getArgument(0));
@@ -330,7 +330,7 @@ class ScreenEntryUseCaseTest {
         @Test
         @DisplayName("Should create valid SPECIAL and TRAILER on SERIES with nullable numbers")
         void shouldCreateValidSpecialAndTrailer() {
-            when(titleRepository.findById(seriesTitleId)).thenReturn(Optional.of(seriesTitle));
+            when(titleRepository.findByIdForUpdate(seriesTitleId)).thenReturn(Optional.of(seriesTitle));
             when(clockPort.now()).thenReturn(now);
             when(entryRepository.save(any(ScreenEntry.class))).thenAnswer(inv -> inv.getArgument(0));
 

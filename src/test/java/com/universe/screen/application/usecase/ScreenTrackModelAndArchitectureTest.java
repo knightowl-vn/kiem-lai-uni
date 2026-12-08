@@ -139,6 +139,7 @@ class ScreenTrackModelAndArchitectureTest {
     @Test
     void attachAndPublishAudioTracksClearsPreviousDefaultAndEnforcesPrivateRestrictions() {
         when(titleRepository.findById(titleId)).thenReturn(Optional.of(publishedTitle()));
+        when(titleRepository.findStatusByIdForShare(titleId)).thenReturn(Optional.of(com.universe.screen.domain.ScreenPublicationStatus.PUBLISHED));
         when(entryRepository.findByIdForUpdate(entryId)).thenReturn(Optional.of(publishedEntry()));
         when(entryRepository.findById(entryId)).thenReturn(Optional.of(publishedEntry()));
 
@@ -195,6 +196,7 @@ class ScreenTrackModelAndArchitectureTest {
     @Test
     void attachAndPublishWebVttSubtitleRejectsInvalidAssetAndEnforcesFormat() {
         when(titleRepository.findById(titleId)).thenReturn(Optional.of(publishedTitle()));
+        when(titleRepository.findStatusByIdForShare(titleId)).thenReturn(Optional.of(com.universe.screen.domain.ScreenPublicationStatus.PUBLISHED));
         when(entryRepository.findByIdForUpdate(entryId)).thenReturn(Optional.of(publishedEntry()));
 
         UUID badAssetId = UUID.randomUUID();
@@ -219,6 +221,7 @@ class ScreenTrackModelAndArchitectureTest {
     @Test
     void attachAudioAndSubtitleAcquireMediaAssetLockBeforeScreenEntryLock() {
         when(titleRepository.findById(titleId)).thenReturn(Optional.of(publishedTitle()));
+        when(titleRepository.findStatusByIdForShare(titleId)).thenReturn(Optional.of(com.universe.screen.domain.ScreenPublicationStatus.PUBLISHED));
         when(entryRepository.findByIdForUpdate(entryId)).thenReturn(Optional.of(publishedEntry()));
 
         UUID audioAssetId = UUID.randomUUID();

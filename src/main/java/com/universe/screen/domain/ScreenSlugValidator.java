@@ -4,7 +4,7 @@ import java.util.Locale;
 import java.util.Objects;
 
 /**
- * Package-private validator for Screen catalog URL slugs.
+ * Domain validator for Screen catalog URL slugs.
  *
  * <p>Enforces source-consistent slug requirements:
  * <ul>
@@ -14,7 +14,7 @@ import java.util.Objects;
  *   <li>Format matches lowercase alphanumeric words separated by single hyphens (^[a-z0-9]+(?:-[a-z0-9]+)*$).</li>
  * </ul>
  */
-final class ScreenSlugValidator {
+public final class ScreenSlugValidator {
 
     public static final int MAX_SLUG_LENGTH = 180;
     private static final String VALID_SLUG_PATTERN = "^[a-z0-9]+(?:-[a-z0-9]+)*$";

@@ -7,6 +7,7 @@ import com.universe.media.application.ports.MediaImageVariantRepositoryPort;
 import com.universe.media.application.ports.MediaVideoHlsPackageRepositoryPort;
 import com.universe.media.application.ports.MediaVideoPackagingJobRepositoryPort;
 import com.universe.media.application.ports.storage.BinaryStoragePort;
+import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort;
 import com.universe.media.application.ports.storage.StorageProviderResolverPort;
 import com.universe.media.contracts.dto.MediaTypeDTO;
 import com.universe.media.contracts.exceptions.MediaAssetReferencedException;
@@ -109,6 +110,9 @@ class PurgeDeletedMediaAssetUseCaseTest {
     @Mock
     private MediaVideoPackagingJobRepositoryPort packagingJobRepositoryPort;
 
+    @Mock
+    private MediaHlsTrackPackagePort trackPackagePort;
+
     private PurgeDeletedMediaAssetUseCase useCase;
 
     @BeforeEach
@@ -125,7 +129,8 @@ class PurgeDeletedMediaAssetUseCaseTest {
                 null,
                 List.of(),
                 hlsPackageRepositoryPort,
-                packagingJobRepositoryPort
+                packagingJobRepositoryPort,
+                trackPackagePort
         );
     }
 
@@ -281,7 +286,8 @@ class PurgeDeletedMediaAssetUseCaseTest {
                     null,
                     List.of(referenceCheckPort),
                     hlsPackageRepositoryPort,
-                    packagingJobRepositoryPort
+                    packagingJobRepositoryPort,
+                    trackPackagePort
             );
 
             MediaAsset asset = createDeletedVideoAsset(DELETED_AT);
@@ -313,7 +319,8 @@ class PurgeDeletedMediaAssetUseCaseTest {
                     null,
                     List.of(),
                     hlsPackageRepositoryPort,
-                    packagingJobRepositoryPort
+                    packagingJobRepositoryPort,
+                    trackPackagePort
             );
 
             MediaAsset asset = createDeletedVideoAsset(DELETED_AT);
@@ -346,7 +353,8 @@ class PurgeDeletedMediaAssetUseCaseTest {
                     null,
                     List.of(),
                     hlsPackageRepositoryPort,
-                    packagingJobRepositoryPort
+                    packagingJobRepositoryPort,
+                    trackPackagePort
             );
 
             MediaAsset asset = createDeletedAsset(DELETED_AT);
@@ -376,7 +384,7 @@ class PurgeDeletedMediaAssetUseCaseTest {
                 PurgeDeletedMediaAssetUseCase guarded = new PurgeDeletedMediaAssetUseCase(
                         mediaAssetRepositoryPort, mediaAssetVersionRepositoryPort, mediaImageVariantRepositoryPort,
                         storageProviderResolverPort, purgeMediaAssetMetadataService, FIXED_CLOCK,
-                        null, null, List.of(rejectingPort), hlsPackageRepositoryPort, packagingJobRepositoryPort
+                        null, null, List.of(rejectingPort), hlsPackageRepositoryPort, packagingJobRepositoryPort, trackPackagePort
                 );
 
                 assertThatThrownBy(() -> guarded.execute(new PurgeDeletedMediaAssetCommand(ASSET_ID)))
@@ -388,7 +396,7 @@ class PurgeDeletedMediaAssetUseCaseTest {
                 PurgeDeletedMediaAssetUseCase allowed = new PurgeDeletedMediaAssetUseCase(
                         mediaAssetRepositoryPort, mediaAssetVersionRepositoryPort, mediaImageVariantRepositoryPort,
                         storageProviderResolverPort, purgeMediaAssetMetadataService, FIXED_CLOCK,
-                        null, null, List.of(allowingPort), hlsPackageRepositoryPort, packagingJobRepositoryPort
+                        null, null, List.of(allowingPort), hlsPackageRepositoryPort, packagingJobRepositoryPort, trackPackagePort
                 );
                 when(mediaAssetVersionRepositoryPort.findAllByAssetId(ASSET_ID)).thenReturn(List.of());
                 PurgeDeletedMediaAssetResult res = allowed.execute(new PurgeDeletedMediaAssetCommand(ASSET_ID));
@@ -568,6 +576,9 @@ class PurgeDeletedMediaAssetUseCaseTest {
         @Mock
         private MediaVideoPackagingJobRepositoryPort packagingJobRepositoryPort;
 
+        @Mock
+        private MediaHlsTrackPackagePort nestedTrackPackagePort;
+
         @Test
         @DisplayName("fails closed before physical storage deletion when HLS package metadata exists")
         void shouldFailClosedBeforePhysicalStorageDeleteWhenHlsPackageExists() {
@@ -582,7 +593,8 @@ class PurgeDeletedMediaAssetUseCaseTest {
                     null,
                     List.of(referenceCheckPort),
                     hlsPackageRepositoryPort,
-                    packagingJobRepositoryPort
+                    packagingJobRepositoryPort,
+                    nestedTrackPackagePort
             );
             MediaAsset videoAsset = createDeletedVideoAsset(DELETED_AT);
             when(referenceCheckPort.supports(MediaTypeDTO.VIDEO)).thenReturn(true);
@@ -611,7 +623,8 @@ class PurgeDeletedMediaAssetUseCaseTest {
                     null,
                     List.of(referenceCheckPort),
                     hlsPackageRepositoryPort,
-                    packagingJobRepositoryPort
+                    packagingJobRepositoryPort,
+                    nestedTrackPackagePort
             );
             MediaAsset videoAsset = createDeletedVideoAsset(DELETED_AT);
             when(referenceCheckPort.supports(MediaTypeDTO.VIDEO)).thenReturn(true);
@@ -641,7 +654,8 @@ class PurgeDeletedMediaAssetUseCaseTest {
                     null,
                     List.of(referenceCheckPort),
                     null,
-                    packagingJobRepositoryPort
+                    packagingJobRepositoryPort,
+                    nestedTrackPackagePort
             );
 
             assertThatThrownBy(() -> misconfigured.execute(new PurgeDeletedMediaAssetCommand(ASSET_ID)))
@@ -666,7 +680,8 @@ class PurgeDeletedMediaAssetUseCaseTest {
                     null,
                     List.of(referenceCheckPort),
                     hlsPackageRepositoryPort,
-                    null
+                    null,
+                    nestedTrackPackagePort
             );
 
             assertThatThrownBy(() -> misconfigured.execute(new PurgeDeletedMediaAssetCommand(ASSET_ID)))
@@ -692,7 +707,8 @@ class PurgeDeletedMediaAssetUseCaseTest {
                     null,
                     List.of(referenceCheckPort),
                     hlsPackageRepositoryPort,
-                    packagingJobRepositoryPort
+                    packagingJobRepositoryPort,
+                    nestedTrackPackagePort
             );
             when(referenceCheckPort.supports(MediaTypeDTO.VIDEO)).thenReturn(true);
             when(mediaAssetRepositoryPort.findById(ASSET_ID)).thenReturn(Optional.of(videoAsset));
@@ -702,6 +718,97 @@ class PurgeDeletedMediaAssetUseCaseTest {
             assertThatThrownBy(() -> guarded.execute(new PurgeDeletedMediaAssetCommand(ASSET_ID)))
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessageContaining("HLS metadata query timeout");
+
+            verify(binaryStoragePort, never()).purgeExactKey(any());
+            verify(purgeMediaAssetMetadataService, never()).execute(any());
+        }
+
+        @Test
+        @DisplayName("AUD-03: fails closed before physical storage delete when Hybrid track package exists for asset")
+        void shouldFailClosedBeforePhysicalStorageDeleteWhenHybridTrackPackageExists() {
+            PurgeDeletedMediaAssetUseCase guarded = new PurgeDeletedMediaAssetUseCase(
+                    mediaAssetRepositoryPort,
+                    mediaAssetVersionRepositoryPort,
+                    mediaImageVariantRepositoryPort,
+                    storageProviderResolverPort,
+                    purgeMediaAssetMetadataService,
+                    FIXED_CLOCK,
+                    null,
+                    null,
+                    List.of(referenceCheckPort),
+                    hlsPackageRepositoryPort,
+                    packagingJobRepositoryPort,
+                    nestedTrackPackagePort
+            );
+            MediaAsset audioAsset = createDeletedAssetOfType(MediaType.AUDIO, DELETED_AT);
+            when(referenceCheckPort.supports(MediaTypeDTO.AUDIO)).thenReturn(true);
+            when(mediaAssetRepositoryPort.findById(ASSET_ID)).thenReturn(Optional.of(audioAsset));
+            when(hlsPackageRepositoryPort.existsByAssetId(ASSET_ID)).thenReturn(false);
+            when(packagingJobRepositoryPort.existsByAssetId(ASSET_ID)).thenReturn(false);
+            when(nestedTrackPackagePort.existsByAssetId(ASSET_ID)).thenReturn(true);
+
+            assertThatThrownBy(() -> guarded.execute(new PurgeDeletedMediaAssetCommand(ASSET_ID)))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("HLS packaging jobs or packages exist");
+
+            verify(binaryStoragePort, never()).purgeExactKey(any());
+            verify(purgeMediaAssetMetadataService, never()).execute(any());
+        }
+
+        @Test
+        @DisplayName("AUD-03: fails closed before physical storage delete when AUDIO_ONLY track package targets video asset")
+        void shouldFailClosedBeforePhysicalStorageDeleteWhenAudioTrackPackageTargetsVideoAsset() {
+            PurgeDeletedMediaAssetUseCase guarded = new PurgeDeletedMediaAssetUseCase(
+                    mediaAssetRepositoryPort,
+                    mediaAssetVersionRepositoryPort,
+                    mediaImageVariantRepositoryPort,
+                    storageProviderResolverPort,
+                    purgeMediaAssetMetadataService,
+                    FIXED_CLOCK,
+                    null,
+                    null,
+                    List.of(referenceCheckPort),
+                    hlsPackageRepositoryPort,
+                    packagingJobRepositoryPort,
+                    nestedTrackPackagePort
+            );
+            MediaAsset videoAsset = createDeletedVideoAsset(DELETED_AT);
+            when(referenceCheckPort.supports(MediaTypeDTO.VIDEO)).thenReturn(true);
+            when(mediaAssetRepositoryPort.findById(ASSET_ID)).thenReturn(Optional.of(videoAsset));
+            when(hlsPackageRepositoryPort.existsByAssetId(ASSET_ID)).thenReturn(false);
+            when(packagingJobRepositoryPort.existsByAssetId(ASSET_ID)).thenReturn(false);
+            when(nestedTrackPackagePort.existsByAssetId(ASSET_ID)).thenReturn(false);
+            when(nestedTrackPackagePort.existsAudioPackageTargetingVideoAsset(ASSET_ID)).thenReturn(true);
+
+            assertThatThrownBy(() -> guarded.execute(new PurgeDeletedMediaAssetCommand(ASSET_ID)))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("HLS packaging jobs or packages exist");
+
+            verify(binaryStoragePort, never()).purgeExactKey(any());
+            verify(purgeMediaAssetMetadataService, never()).execute(any());
+        }
+
+        @Test
+        @DisplayName("AUD-03: fails closed before any storage or metadata action when MediaHlsTrackPackagePort is unavailable")
+        void shouldFailClosedWhenTrackPackagePortUnavailable() {
+            PurgeDeletedMediaAssetUseCase misconfigured = new PurgeDeletedMediaAssetUseCase(
+                    mediaAssetRepositoryPort,
+                    mediaAssetVersionRepositoryPort,
+                    mediaImageVariantRepositoryPort,
+                    storageProviderResolverPort,
+                    purgeMediaAssetMetadataService,
+                    FIXED_CLOCK,
+                    null,
+                    null,
+                    List.of(referenceCheckPort),
+                    hlsPackageRepositoryPort,
+                    packagingJobRepositoryPort,
+                    null
+            );
+
+            assertThatThrownBy(() -> misconfigured.execute(new PurgeDeletedMediaAssetCommand(ASSET_ID)))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("MediaHlsTrackPackagePort is unavailable");
 
             verify(binaryStoragePort, never()).purgeExactKey(any());
             verify(purgeMediaAssetMetadataService, never()).execute(any());
@@ -735,6 +842,7 @@ class PurgeDeletedMediaAssetUseCaseTest {
             baseRunner()
                     .withBean(MediaVideoHlsPackageRepositoryPort.class, () -> org.mockito.Mockito.mock(MediaVideoHlsPackageRepositoryPort.class))
                     .withBean(MediaVideoPackagingJobRepositoryPort.class, () -> org.mockito.Mockito.mock(MediaVideoPackagingJobRepositoryPort.class))
+                    .withBean(MediaHlsTrackPackagePort.class, () -> org.mockito.Mockito.mock(MediaHlsTrackPackagePort.class))
                     .run(context -> {
                         assertThat(context).hasNotFailed();
                         assertThat(context).hasSingleBean(PurgeMediaAssetMetadataService.class);
@@ -747,6 +855,7 @@ class PurgeDeletedMediaAssetUseCaseTest {
         void shouldFailContextStartupWhenHlsPackageRepositoryBeanMissing() {
             baseRunner()
                     .withBean(MediaVideoPackagingJobRepositoryPort.class, () -> org.mockito.Mockito.mock(MediaVideoPackagingJobRepositoryPort.class))
+                    .withBean(MediaHlsTrackPackagePort.class, () -> org.mockito.Mockito.mock(MediaHlsTrackPackagePort.class))
                     .run(context -> {
                         assertThat(context).hasFailed();
                         assertThat(context.getStartupFailure())
@@ -761,12 +870,28 @@ class PurgeDeletedMediaAssetUseCaseTest {
         void shouldFailContextStartupWhenPackagingJobRepositoryBeanMissing() {
             baseRunner()
                     .withBean(MediaVideoHlsPackageRepositoryPort.class, () -> org.mockito.Mockito.mock(MediaVideoHlsPackageRepositoryPort.class))
+                    .withBean(MediaHlsTrackPackagePort.class, () -> org.mockito.Mockito.mock(MediaHlsTrackPackagePort.class))
                     .run(context -> {
                         assertThat(context).hasFailed();
                         assertThat(context.getStartupFailure())
                                 .isInstanceOf(UnsatisfiedDependencyException.class)
                                 .hasRootCauseInstanceOf(NoSuchBeanDefinitionException.class)
                                 .hasStackTraceContaining("MediaVideoPackagingJobRepositoryPort");
+                    });
+        }
+
+        @Test
+        @DisplayName("PG-10c / AUD-03: Spring context fails fast when MediaHlsTrackPackagePort bean is missing")
+        void shouldFailContextStartupWhenTrackPackagePortBeanMissing() {
+            baseRunner()
+                    .withBean(MediaVideoHlsPackageRepositoryPort.class, () -> org.mockito.Mockito.mock(MediaVideoHlsPackageRepositoryPort.class))
+                    .withBean(MediaVideoPackagingJobRepositoryPort.class, () -> org.mockito.Mockito.mock(MediaVideoPackagingJobRepositoryPort.class))
+                    .run(context -> {
+                        assertThat(context).hasFailed();
+                        assertThat(context.getStartupFailure())
+                                .isInstanceOf(UnsatisfiedDependencyException.class)
+                                .hasRootCauseInstanceOf(NoSuchBeanDefinitionException.class)
+                                .hasStackTraceContaining("MediaHlsTrackPackagePort");
                     });
         }
     }

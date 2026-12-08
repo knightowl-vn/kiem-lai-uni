@@ -124,6 +124,7 @@ import com.universe.media.infrastructure.persistence.MediaImageVariantPersistenc
         com.universe.media.application.hls.CreateMediaVideoPackagingJobUseCase.class,
         com.universe.media.application.hls.OptInHlsPackagingEnqueueCoordinator.class,
         com.universe.media.infrastructure.persistence.MediaVideoPackagingJobPersistenceAdapter.class,
+        com.universe.media.infrastructure.persistence.JpaMediaHlsTrackPackageAdapter.class,
         com.universe.media.infrastructure.persistence.MediaVideoHlsPackagePersistenceAdapter.class,
         AssignMediaAssetClientTagUseCase.class,
         FindActiveMediaAssetsByClientTagKeysetUseCase.class,

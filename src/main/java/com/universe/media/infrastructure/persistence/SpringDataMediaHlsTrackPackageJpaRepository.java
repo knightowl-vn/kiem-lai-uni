@@ -50,6 +50,20 @@ public interface SpringDataMediaHlsTrackPackageJpaRepository extends JpaReposito
 
     Optional<MediaHlsTrackPackageJpaEntity> findByPackageUuid(String packageUuid);
 
+    boolean existsByAssetId(String assetId);
+
+    @Query("""
+            SELECT COUNT(a) > 0 FROM MediaHlsTrackPackageJpaEntity a
+             WHERE a.targetVideoPackageId IN (
+                 SELECT v.id FROM MediaHlsTrackPackageJpaEntity v WHERE v.assetId = :videoAssetId
+             )
+            """)
+    boolean existsAudioPackageTargetingVideoAsset(@Param("videoAssetId") String videoAssetId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT p FROM MediaHlsTrackPackageJpaEntity p WHERE p.assetId = :assetId ORDER BY p.id ASC")
+    List<MediaHlsTrackPackageJpaEntity> findByAssetIdForUpdateOrderByIdAsc(@Param("assetId") String assetId);
+
     boolean existsByAssetIdAndPackageModeAndStorageDestinationAndStatusIn(
             String assetId,
             String packageMode,

@@ -2444,4 +2444,58 @@ class AdminScreenTitleCommandControllerTest {
         assertThat(captured.updateDefaultOutroEnd()).isTrue();
         assertThat(captured.defaultOutroEndSeconds()).isNull();
     }
+
+    @Test
+    @DisplayName("AUD-09 Command: publishTitle surfaces actionable LF-03 ScreenPublicationReadinessException message")
+    void shouldFlashActionableMessageOnScreenPublicationReadinessException() {
+        String readinessMsg = "Không thể xuất bản Screen Entry Local-First (HLS-only): chưa có track âm thanh PUBLIC ở trạng thái PUBLISHED.";
+        when(publishScreenTitleUseCase.execute(titleId))
+                .thenThrow(new com.universe.screen.application.exceptions.ScreenPublicationReadinessException(readinessMsg));
+
+        RedirectAttributesModelMap redirectAttributes = new RedirectAttributesModelMap();
+        String view = controller.publishTitle(titleId, redirectAttributes);
+
+        assertThat(view).isEqualTo("redirect:/admin/screen/titles/" + titleId);
+        assertThat(redirectAttributes.getFlashAttributes().get("errorMessage")).isEqualTo(readinessMsg);
+    }
+
+    @Test
+    @DisplayName("AUD-09 Command: publishTitle still flashes generic system error on unexpected IllegalStateException")
+    void shouldFlashGenericSystemErrorOnUnexpectedIllegalStateExceptionDuringPublishTitle() {
+        when(publishScreenTitleUseCase.execute(titleId))
+                .thenThrow(new IllegalStateException("Unexpected internal storage failure with secret details"));
+
+        RedirectAttributesModelMap redirectAttributes = new RedirectAttributesModelMap();
+        String view = controller.publishTitle(titleId, redirectAttributes);
+
+        assertThat(view).isEqualTo("redirect:/admin/screen/titles/" + titleId);
+        assertThat((String) redirectAttributes.getFlashAttributes().get("errorMessage"))
+                .contains("lỗi hệ thống khi xuất bản Screen Title")
+                .doesNotContain("secret details");
+    }
+
+    @Test
+    @DisplayName("AUD-23 Command: updateTitle catches InvalidScreenTitleStructureChangeException and redirects cleanly to edit form")
+    void shouldHandleInvalidScreenTitleStructureChangeExceptionOnUpdateTitle() {
+        ScreenTitleDTO existingDto = new ScreenTitleDTO(
+                titleId, "kiem-lai", "Title", null, null,
+                ScreenStructure.SERIES, ScreenPresentation.ANIMATION_3D,
+                posterId, backdropId, ScreenPublicationStatus.DRAFT, null, Instant.now(), Instant.now()
+        );
+        when(getScreenTitleDetailUseCase.execute(titleId)).thenReturn(existingDto);
+        String msg = "Không thể đổi cấu trúc tác phẩm sang FEATURE vì hiện có 1 entry không tương thích (ví dụ: EPISODE).";
+        when(updateScreenTitleUseCase.execute(any(UpdateScreenTitleCommand.class)))
+                .thenThrow(new com.universe.screen.application.exceptions.InvalidScreenTitleStructureChangeException(msg));
+
+        EditScreenTitleForm form = new EditScreenTitleForm(
+                "Title", null, null, null,
+                ScreenStructure.FEATURE, ScreenPresentation.ANIMATION_3D, null, null, null
+        );
+        RedirectAttributesModelMap redirectAttributes = new RedirectAttributesModelMap();
+        String view = controller.updateTitle(titleId, form, redirectAttributes);
+
+        assertThat(view).isEqualTo("redirect:/admin/screen/titles/" + titleId + "/edit");
+        assertThat(redirectAttributes.getFlashAttributes().get("errorMessage")).isEqualTo(msg);
+        assertThat(redirectAttributes.getFlashAttributes().get("form")).isSameAs(form);
+    }
 }

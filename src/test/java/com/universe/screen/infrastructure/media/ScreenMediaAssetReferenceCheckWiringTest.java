@@ -43,6 +43,8 @@ class ScreenMediaAssetReferenceCheckWiringTest {
             .withBean(MediaImageVariantRepositoryPort.class, () -> mock(MediaImageVariantRepositoryPort.class))
             .withBean(MediaVideoHlsPackageRepositoryPort.class, () -> mock(MediaVideoHlsPackageRepositoryPort.class))
             .withBean(MediaVideoPackagingJobRepositoryPort.class, () -> mock(MediaVideoPackagingJobRepositoryPort.class))
+            .withBean(com.universe.media.application.ports.storage.MediaHlsTrackPackagePort.class,
+                    () -> mock(com.universe.media.application.ports.storage.MediaHlsTrackPackagePort.class))
             .withBean(StorageProviderResolverPort.class, () -> mock(StorageProviderResolverPort.class))
             .withBean(PurgeMediaAssetMetadataService.class, () -> mock(PurgeMediaAssetMetadataService.class))
             .withBean(com.universe.media.application.storage.StorageKeyAllocationService.class, () -> mock(com.universe.media.application.storage.StorageKeyAllocationService.class))

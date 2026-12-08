@@ -74,6 +74,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -129,6 +130,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class ScreenVideoVisibilityLifecycleMySQLIntegrationTest {
 
     private static final String DEFAULT_HASH = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+    private static final String EXPECTED_REPLACE_ARCHIVED_MESSAGE =
+            "Không thể thay thế video cho tập phim hoặc tựa phim đã lưu trữ (ARCHIVED).";
+    private static final String EXPECTED_ATTACH_ARCHIVED_MESSAGE =
+            "Không thể gắn video mới cho tập phim hoặc tựa phim đã lưu trữ (ARCHIVED).";
 
     @DynamicPropertySource
     static void configureDataSource(DynamicPropertyRegistry registry) {
@@ -182,6 +187,7 @@ class ScreenVideoVisibilityLifecycleMySQLIntegrationTest {
 
     private static final AtomicBoolean simulateVisibilityFailure = new AtomicBoolean(false);
     private static final AtomicReference<Consumer<UUID>> beforeMediaLockHook = new AtomicReference<>();
+    private static final AtomicReference<Consumer<ChangeMediaVisibilityRequestDTO>> beforeChangeVisibilityHook = new AtomicReference<>();
 
     // Strict tracking for foreign-key ordered teardown
     private final List<UUID> trackedSessionIds = Collections.synchronizedList(new ArrayList<>());
@@ -197,6 +203,7 @@ class ScreenVideoVisibilityLifecycleMySQLIntegrationTest {
     void setUp() {
         simulateVisibilityFailure.set(false);
         beforeMediaLockHook.set(null);
+        beforeChangeVisibilityHook.set(null);
 
         // Target Database Safety Guard: verify strictly local kiemlai_test
         try (Connection conn = dataSource.getConnection()) {
@@ -221,6 +228,7 @@ class ScreenVideoVisibilityLifecycleMySQLIntegrationTest {
     void tearDown() {
         simulateVisibilityFailure.set(false);
         beforeMediaLockHook.set(null);
+        beforeChangeVisibilityHook.set(null);
         cleanupAll();
     }
 
@@ -393,6 +401,62 @@ class ScreenVideoVisibilityLifecycleMySQLIntegrationTest {
         );
     }
 
+    private static void awaitOrFailWithCause(Future<?> future, String failureContext) throws Exception {
+        try {
+            future.get(15, TimeUnit.SECONDS);
+        } catch (ExecutionException ex) {
+            Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+            throw new AssertionError(failureContext + ": " + cause, cause);
+        }
+    }
+
+    private static boolean awaitMutationAllowingArchivedRejection(
+            Future<?> future,
+            String expectedArchivedMessage
+    ) throws Exception {
+        try {
+            future.get(15, TimeUnit.SECONDS);
+            return true;
+        } catch (ExecutionException ex) {
+            Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+            if (isExpectedArchivedRejection(cause, expectedArchivedMessage)) {
+                return false;
+            }
+            throw new AssertionError(
+                    "Unexpected failure in concurrent mutation (expected success or exact terminal ARCHIVED rejection): "
+                            + cause,
+                    cause
+            );
+        }
+    }
+
+    private static void assertRejectedByArchivedInvariant(
+            Future<?> future,
+            String expectedArchivedMessage
+    ) throws Exception {
+        try {
+            future.get(15, TimeUnit.SECONDS);
+            throw new AssertionError(
+                    "Expected terminal ARCHIVED rejection <" + expectedArchivedMessage + "> but operation succeeded"
+            );
+        } catch (ExecutionException ex) {
+            Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+            if (!isExpectedArchivedRejection(cause, expectedArchivedMessage)) {
+                throw new AssertionError(
+                        "Expected exact terminal ARCHIVED IllegalStateException <" + expectedArchivedMessage
+                                + ">, but got: " + cause,
+                        cause
+                );
+            }
+        }
+    }
+
+    private static boolean isExpectedArchivedRejection(Throwable cause, String expectedArchivedMessage) {
+        return cause != null
+                && cause.getClass() == IllegalStateException.class
+                && expectedArchivedMessage.equals(cause.getMessage());
+    }
+
     @Test
     @DisplayName("Scenario 1: Concurrent Publish Title & Publish Entry reconciles video to PUBLIC authoritatively")
     void scenario1_concurrentPublishTitleAndPublishEntry() throws Exception {
@@ -444,7 +508,7 @@ class ScreenVideoVisibilityLifecycleMySQLIntegrationTest {
     }
 
     @Test
-    @DisplayName("Scenario 2: Concurrent Archive Title & Replace Video leaves no orphaned PUBLIC video")
+    @DisplayName("Scenario 2: Concurrent Archive Title & Replace Video enforces legal serialization and leaves no orphaned PUBLIC video")
     void scenario2_concurrentArchiveTitleAndReplaceVideo() throws Exception {
         ScreenTitle title = seedTitle("PUBLISHED");
         UUID oldVideoId = seedMediaAsset("PUBLIC");
@@ -459,34 +523,48 @@ class ScreenVideoVisibilityLifecycleMySQLIntegrationTest {
             CountDownLatch readyLatch = new CountDownLatch(2);
             CountDownLatch startLatch = new CountDownLatch(1);
 
-            Future<?> futureArchive = executor.submit(() -> {
+            Future<Void> futureArchive = executor.submit(() -> {
                 readyLatch.countDown();
-                try {
-                    startLatch.await(5, TimeUnit.SECONDS);
-                    archiveTitleUseCase.execute(title.getId());
-                } catch (Exception e) {
-                    throw new RuntimeException(e);
-                }
+                assertThat(startLatch.await(5, TimeUnit.SECONDS))
+                        .as("Concurrent archive thread must receive start signal")
+                        .isTrue();
+                archiveTitleUseCase.execute(title.getId());
+                return null;
             });
 
-            Future<?> futureReplace = executor.submit(() -> {
+            Future<Void> futureReplace = executor.submit(() -> {
                 readyLatch.countDown();
-                try {
-                    startLatch.await(5, TimeUnit.SECONDS);
-                    replaceEntryVideoUseCase.execute(title.getId(), entry.getId(), newVideoId, oldVideoId);
-                } catch (Exception e) {
-                    throw new RuntimeException(e);
-                }
+                assertThat(startLatch.await(5, TimeUnit.SECONDS))
+                        .as("Concurrent replace thread must receive start signal")
+                        .isTrue();
+                replaceEntryVideoUseCase.execute(title.getId(), entry.getId(), newVideoId, oldVideoId);
+                return null;
             });
 
-            readyLatch.await(5, TimeUnit.SECONDS);
+            assertThat(readyLatch.await(5, TimeUnit.SECONDS))
+                    .as("Both concurrent threads must be ready before release")
+                    .isTrue();
             startLatch.countDown();
 
-            futureArchive.get(15, TimeUnit.SECONDS);
-            futureReplace.get(15, TimeUnit.SECONDS);
+            awaitOrFailWithCause(futureArchive, "Concurrent archive must succeed");
+            boolean replaceSucceeded = awaitMutationAllowingArchivedRejection(
+                    futureReplace,
+                    EXPECTED_REPLACE_ARCHIVED_MESSAGE
+            );
 
             ScreenTitle updatedTitle = titleRepository.findById(title.getId()).orElseThrow();
+            ScreenEntry updatedEntry = entryRepository.findById(entry.getId()).orElseThrow();
             assertThat(updatedTitle.getStatus()).isEqualTo(ScreenPublicationStatus.ARCHIVED);
+
+            if (replaceSucceeded) {
+                assertThat(updatedEntry.getVideoMediaAssetId())
+                        .as("When replacement wins before archive, final entry must retain the newly attached video")
+                        .isEqualTo(newVideoId);
+            } else {
+                assertThat(updatedEntry.getVideoMediaAssetId())
+                        .as("When archive wins before replacement, original video attachment must remain unchanged")
+                        .isEqualTo(oldVideoId);
+            }
 
             // Neither old nor new video can remain PUBLIC since the title is ARCHIVED
             assertThat(getMediaAssetVisibility(oldVideoId)).isEqualTo("PRIVATE");
@@ -497,7 +575,166 @@ class ScreenVideoVisibilityLifecycleMySQLIntegrationTest {
     }
 
     @Test
-    @DisplayName("Scenario 3: Concurrent Archive Title & Attach Video does not leave video PUBLIC")
+    @DisplayName("Scenario 2a (Deterministic): Archive Title wins over concurrent Replace Video -> rejects replace with ARCHIVED invariant and preserves original attachment")
+    void scenario2a_concurrentArchiveTitleAndReplaceVideo_archiveWinsRejectsReplace() throws Exception {
+        ScreenTitle title = seedTitle("PUBLISHED");
+        UUID oldVideoId = seedMediaAsset("PUBLIC");
+        UUID newVideoId = seedMediaAsset("PRIVATE");
+        ScreenEntry entry = seedEntry(title.getId(), oldVideoId, "PUBLISHED");
+
+        seedUploadSession(oldVideoId, entry.getId(), "screen", "SCREEN_ENTRY", "COMPLETED");
+        seedUploadSession(newVideoId, entry.getId(), "screen", "SCREEN_ENTRY", "COMPLETED");
+
+        CountDownLatch replaceEnteredBeforeLockLatch = new CountDownLatch(1);
+        CountDownLatch archiveCommittedLatch = new CountDownLatch(1);
+        AtomicInteger replaceLockHookCalls = new AtomicInteger(0);
+
+        // Pause tx-replace after existsById() established its REPEATABLE READ snapshot and BEFORE acquiring any lock.
+        beforeMediaLockHook.set(assetId -> {
+            if ("tx-replace".equals(Thread.currentThread().getName())
+                    && replaceLockHookCalls.incrementAndGet() == 1) {
+                replaceEnteredBeforeLockLatch.countDown();
+                try {
+                    assertThat(archiveCommittedLatch.await(10, TimeUnit.SECONDS))
+                            .as("Archive transaction must commit while concurrent replace is paused before lock acquisition")
+                            .isTrue();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new RuntimeException(e);
+                }
+            }
+        });
+
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            Future<Void> futureReplace = executor.submit(() -> {
+                Thread.currentThread().setName("tx-replace");
+                try {
+                    replaceEntryVideoUseCase.execute(title.getId(), entry.getId(), newVideoId, oldVideoId);
+                    return null;
+                } finally {
+                    replaceEnteredBeforeLockLatch.countDown();
+                }
+            });
+
+            Future<Void> futureArchive = executor.submit(() -> {
+                Thread.currentThread().setName("tx-archive");
+                try {
+                    assertThat(replaceEnteredBeforeLockLatch.await(10, TimeUnit.SECONDS))
+                            .as("Replace transaction must start before archive runs")
+                            .isTrue();
+                    archiveTitleUseCase.execute(title.getId());
+                    return null;
+                } finally {
+                    archiveCommittedLatch.countDown();
+                }
+            });
+
+            awaitOrFailWithCause(futureArchive, "Archive must succeed when it commits before replace");
+            assertRejectedByArchivedInvariant(futureReplace, EXPECTED_REPLACE_ARCHIVED_MESSAGE);
+
+            ScreenTitle updatedTitle = titleRepository.findById(title.getId()).orElseThrow();
+            ScreenEntry updatedEntry = entryRepository.findById(entry.getId()).orElseThrow();
+            assertThat(updatedTitle.getStatus()).isEqualTo(ScreenPublicationStatus.ARCHIVED);
+            assertThat(updatedEntry.getVideoMediaAssetId())
+                    .as("Original video attachment must remain unchanged when replacement is rejected by ARCHIVED guard")
+                    .isEqualTo(oldVideoId);
+            assertThat(getMediaAssetVisibility(oldVideoId)).isEqualTo("PRIVATE");
+            assertThat(getMediaAssetVisibility(newVideoId)).isEqualTo("PRIVATE");
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("Scenario 2b (Deterministic): Replace Video wins over concurrent Archive Title -> entry retains new video and both assets end PRIVATE")
+    void scenario2b_concurrentArchiveTitleAndReplaceVideo_replaceWinsThenArchiveDemotesBoth() throws Exception {
+        ScreenTitle title = seedTitle("PUBLISHED");
+        UUID oldVideoId = seedMediaAsset("PUBLIC");
+        UUID newVideoId = seedMediaAsset("PRIVATE");
+        ScreenEntry entry = seedEntry(title.getId(), oldVideoId, "PUBLISHED");
+
+        seedUploadSession(oldVideoId, entry.getId(), "screen", "SCREEN_ENTRY", "COMPLETED");
+        seedUploadSession(newVideoId, entry.getId(), "screen", "SCREEN_ENTRY", "COMPLETED");
+
+        CountDownLatch replaceHoldingLocksLatch = new CountDownLatch(1);
+        CountDownLatch archiveReadyToRunLatch = new CountDownLatch(1);
+        AtomicBoolean replacePromotedNewVideoPublic = new AtomicBoolean(false);
+        AtomicBoolean archiveDemotedNewVideoPrivate = new AtomicBoolean(false);
+
+        beforeChangeVisibilityHook.set(request -> {
+            String threadName = Thread.currentThread().getName();
+            if ("tx-replace".equals(threadName)
+                    && newVideoId.equals(request.assetId())
+                    && request.newVisibility() == MediaVisibilityDTO.PUBLIC) {
+                replacePromotedNewVideoPublic.set(true);
+                replaceHoldingLocksLatch.countDown();
+                try {
+                    assertThat(archiveReadyToRunLatch.await(10, TimeUnit.SECONDS))
+                            .as("Archive thread must be released while replace holds title/entry locks")
+                            .isTrue();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new RuntimeException(e);
+                }
+            } else if ("tx-archive".equals(threadName)
+                    && newVideoId.equals(request.assetId())
+                    && request.newVisibility() == MediaVisibilityDTO.PRIVATE) {
+                archiveDemotedNewVideoPrivate.set(true);
+            }
+        });
+
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            Future<Void> futureReplace = executor.submit(() -> {
+                Thread.currentThread().setName("tx-replace");
+                try {
+                    replaceEntryVideoUseCase.execute(title.getId(), entry.getId(), newVideoId, oldVideoId);
+                    return null;
+                } finally {
+                    replaceHoldingLocksLatch.countDown();
+                }
+            });
+
+            Future<Void> futureArchive = executor.submit(() -> {
+                Thread.currentThread().setName("tx-archive");
+                try {
+                    assertThat(replaceHoldingLocksLatch.await(10, TimeUnit.SECONDS))
+                            .as("Replace transaction must hold locks and reach visibility promotion before archive enters")
+                            .isTrue();
+                    archiveReadyToRunLatch.countDown();
+                    archiveTitleUseCase.execute(title.getId());
+                    return null;
+                } finally {
+                    archiveReadyToRunLatch.countDown();
+                }
+            });
+
+            awaitOrFailWithCause(futureReplace, "Replace must succeed when it acquires locks before archive");
+            awaitOrFailWithCause(futureArchive, "Archive must succeed after replace commits");
+
+            assertThat(replacePromotedNewVideoPublic.get())
+                    .as("Replace must promote the new video to PUBLIC before archive runs")
+                    .isTrue();
+            assertThat(archiveDemotedNewVideoPrivate.get())
+                    .as("Archive must demote the newly attached video back to PRIVATE")
+                    .isTrue();
+
+            ScreenTitle updatedTitle = titleRepository.findById(title.getId()).orElseThrow();
+            ScreenEntry updatedEntry = entryRepository.findById(entry.getId()).orElseThrow();
+            assertThat(updatedTitle.getStatus()).isEqualTo(ScreenPublicationStatus.ARCHIVED);
+            assertThat(updatedEntry.getVideoMediaAssetId())
+                    .as("Final entry must retain the newly attached video when replacement won before archive")
+                    .isEqualTo(newVideoId);
+            assertThat(getMediaAssetVisibility(oldVideoId)).isEqualTo("PRIVATE");
+            assertThat(getMediaAssetVisibility(newVideoId)).isEqualTo("PRIVATE");
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("Scenario 3: Concurrent Archive Title & Attach Video enforces legal serialization and does not leave video PUBLIC")
     void scenario3_concurrentArchiveTitleAndAttachVideo() throws Exception {
         ScreenTitle title = seedTitle("PUBLISHED");
         UUID videoId = seedMediaAsset("PRIVATE");
@@ -509,34 +746,200 @@ class ScreenVideoVisibilityLifecycleMySQLIntegrationTest {
             CountDownLatch readyLatch = new CountDownLatch(2);
             CountDownLatch startLatch = new CountDownLatch(1);
 
-            Future<?> futureArchive = executor.submit(() -> {
+            Future<Void> futureArchive = executor.submit(() -> {
                 readyLatch.countDown();
-                try {
-                    startLatch.await(5, TimeUnit.SECONDS);
-                    archiveTitleUseCase.execute(title.getId());
-                } catch (Exception e) {
-                    throw new RuntimeException(e);
-                }
+                assertThat(startLatch.await(5, TimeUnit.SECONDS))
+                        .as("Concurrent archive thread must receive start signal")
+                        .isTrue();
+                archiveTitleUseCase.execute(title.getId());
+                return null;
             });
 
-            Future<?> futureAttach = executor.submit(() -> {
+            Future<Void> futureAttach = executor.submit(() -> {
                 readyLatch.countDown();
-                try {
-                    startLatch.await(5, TimeUnit.SECONDS);
-                    attachEntryVideoUseCase.execute(title.getId(), entry.getId(), videoId);
-                } catch (Exception e) {
-                    throw new RuntimeException(e);
-                }
+                assertThat(startLatch.await(5, TimeUnit.SECONDS))
+                        .as("Concurrent attach thread must receive start signal")
+                        .isTrue();
+                attachEntryVideoUseCase.execute(title.getId(), entry.getId(), videoId);
+                return null;
             });
 
-            readyLatch.await(5, TimeUnit.SECONDS);
+            assertThat(readyLatch.await(5, TimeUnit.SECONDS))
+                    .as("Both concurrent threads must be ready before release")
+                    .isTrue();
             startLatch.countDown();
 
-            futureArchive.get(15, TimeUnit.SECONDS);
-            futureAttach.get(15, TimeUnit.SECONDS);
+            awaitOrFailWithCause(futureArchive, "Concurrent archive must succeed");
+            boolean attachSucceeded = awaitMutationAllowingArchivedRejection(
+                    futureAttach,
+                    EXPECTED_ATTACH_ARCHIVED_MESSAGE
+            );
 
             ScreenTitle updatedTitle = titleRepository.findById(title.getId()).orElseThrow();
+            ScreenEntry updatedEntry = entryRepository.findById(entry.getId()).orElseThrow();
             assertThat(updatedTitle.getStatus()).isEqualTo(ScreenPublicationStatus.ARCHIVED);
+
+            if (attachSucceeded) {
+                assertThat(updatedEntry.getVideoMediaAssetId())
+                        .as("When attach wins before archive, entry must reference the attached video")
+                        .isEqualTo(videoId);
+            } else {
+                assertThat(updatedEntry.getVideoMediaAssetId())
+                        .as("When archive wins before attach, entry must remain without a video attachment")
+                        .isNull();
+            }
+
+            assertThat(getMediaAssetVisibility(videoId)).isEqualTo("PRIVATE");
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("Scenario 3a (Deterministic): Archive Title wins over concurrent Attach Video -> rejects attach with ARCHIVED invariant and leaves entry unattached")
+    void scenario3a_concurrentArchiveTitleAndAttachVideo_archiveWinsRejectsAttach() throws Exception {
+        ScreenTitle title = seedTitle("PUBLISHED");
+        UUID videoId = seedMediaAsset("PRIVATE");
+        ScreenEntry entry = seedEntry(title.getId(), null, "PUBLISHED");
+        seedUploadSession(videoId, entry.getId(), "screen", "SCREEN_ENTRY", "COMPLETED");
+
+        CountDownLatch attachEnteredBeforeLockLatch = new CountDownLatch(1);
+        CountDownLatch archiveCommittedLatch = new CountDownLatch(1);
+        AtomicInteger attachLockHookCalls = new AtomicInteger(0);
+
+        // Pause tx-attach after existsById() established its REPEATABLE READ snapshot and BEFORE acquiring any lock.
+        beforeMediaLockHook.set(assetId -> {
+            if ("tx-attach".equals(Thread.currentThread().getName())
+                    && attachLockHookCalls.incrementAndGet() == 1) {
+                attachEnteredBeforeLockLatch.countDown();
+                try {
+                    assertThat(archiveCommittedLatch.await(10, TimeUnit.SECONDS))
+                            .as("Archive transaction must commit while concurrent attach is paused before lock acquisition")
+                            .isTrue();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new RuntimeException(e);
+                }
+            }
+        });
+
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            Future<Void> futureAttach = executor.submit(() -> {
+                Thread.currentThread().setName("tx-attach");
+                try {
+                    attachEntryVideoUseCase.execute(title.getId(), entry.getId(), videoId);
+                    return null;
+                } finally {
+                    attachEnteredBeforeLockLatch.countDown();
+                }
+            });
+
+            Future<Void> futureArchive = executor.submit(() -> {
+                Thread.currentThread().setName("tx-archive");
+                try {
+                    assertThat(attachEnteredBeforeLockLatch.await(10, TimeUnit.SECONDS))
+                            .as("Attach transaction must start before archive runs")
+                            .isTrue();
+                    archiveTitleUseCase.execute(title.getId());
+                    return null;
+                } finally {
+                    archiveCommittedLatch.countDown();
+                }
+            });
+
+            awaitOrFailWithCause(futureArchive, "Archive must succeed when it commits before attach");
+            assertRejectedByArchivedInvariant(futureAttach, EXPECTED_ATTACH_ARCHIVED_MESSAGE);
+
+            ScreenTitle updatedTitle = titleRepository.findById(title.getId()).orElseThrow();
+            ScreenEntry updatedEntry = entryRepository.findById(entry.getId()).orElseThrow();
+            assertThat(updatedTitle.getStatus()).isEqualTo(ScreenPublicationStatus.ARCHIVED);
+            assertThat(updatedEntry.getVideoMediaAssetId())
+                    .as("Entry must remain without a video attachment when attach is rejected by ARCHIVED guard")
+                    .isNull();
+            assertThat(getMediaAssetVisibility(videoId)).isEqualTo("PRIVATE");
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("Scenario 3b (Deterministic): Attach Video wins over concurrent Archive Title -> entry references attached video and video ends PRIVATE")
+    void scenario3b_concurrentArchiveTitleAndAttachVideo_attachWinsThenArchiveDemotesVideo() throws Exception {
+        ScreenTitle title = seedTitle("PUBLISHED");
+        UUID videoId = seedMediaAsset("PRIVATE");
+        ScreenEntry entry = seedEntry(title.getId(), null, "PUBLISHED");
+        seedUploadSession(videoId, entry.getId(), "screen", "SCREEN_ENTRY", "COMPLETED");
+
+        CountDownLatch attachHoldingLocksLatch = new CountDownLatch(1);
+        CountDownLatch archiveReadyToRunLatch = new CountDownLatch(1);
+        AtomicBoolean attachPromotedVideoPublic = new AtomicBoolean(false);
+        AtomicBoolean archiveDemotedVideoPrivate = new AtomicBoolean(false);
+
+        beforeChangeVisibilityHook.set(request -> {
+            String threadName = Thread.currentThread().getName();
+            if ("tx-attach".equals(threadName)
+                    && videoId.equals(request.assetId())
+                    && request.newVisibility() == MediaVisibilityDTO.PUBLIC) {
+                attachPromotedVideoPublic.set(true);
+                attachHoldingLocksLatch.countDown();
+                try {
+                    assertThat(archiveReadyToRunLatch.await(10, TimeUnit.SECONDS))
+                            .as("Archive thread must be released while attach holds title/entry locks")
+                            .isTrue();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new RuntimeException(e);
+                }
+            } else if ("tx-archive".equals(threadName)
+                    && videoId.equals(request.assetId())
+                    && request.newVisibility() == MediaVisibilityDTO.PRIVATE) {
+                archiveDemotedVideoPrivate.set(true);
+            }
+        });
+
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            Future<Void> futureAttach = executor.submit(() -> {
+                Thread.currentThread().setName("tx-attach");
+                try {
+                    attachEntryVideoUseCase.execute(title.getId(), entry.getId(), videoId);
+                    return null;
+                } finally {
+                    attachHoldingLocksLatch.countDown();
+                }
+            });
+
+            Future<Void> futureArchive = executor.submit(() -> {
+                Thread.currentThread().setName("tx-archive");
+                try {
+                    assertThat(attachHoldingLocksLatch.await(10, TimeUnit.SECONDS))
+                            .as("Attach transaction must hold locks and reach visibility promotion before archive enters")
+                            .isTrue();
+                    archiveReadyToRunLatch.countDown();
+                    archiveTitleUseCase.execute(title.getId());
+                    return null;
+                } finally {
+                    archiveReadyToRunLatch.countDown();
+                }
+            });
+
+            awaitOrFailWithCause(futureAttach, "Attach must succeed when it acquires locks before archive");
+            awaitOrFailWithCause(futureArchive, "Archive must succeed after attach commits");
+
+            assertThat(attachPromotedVideoPublic.get())
+                    .as("Attach must promote the video to PUBLIC before archive runs")
+                    .isTrue();
+            assertThat(archiveDemotedVideoPrivate.get())
+                    .as("Archive must demote the newly attached video back to PRIVATE")
+                    .isTrue();
+
+            ScreenTitle updatedTitle = titleRepository.findById(title.getId()).orElseThrow();
+            ScreenEntry updatedEntry = entryRepository.findById(entry.getId()).orElseThrow();
+            assertThat(updatedTitle.getStatus()).isEqualTo(ScreenPublicationStatus.ARCHIVED);
+            assertThat(updatedEntry.getVideoMediaAssetId())
+                    .as("Entry must reference the attached video when attachment won before archive")
+                    .isEqualTo(videoId);
             assertThat(getMediaAssetVisibility(videoId)).isEqualTo("PRIVATE");
         } finally {
             executor.shutdownNow();
@@ -983,6 +1386,10 @@ class ScreenVideoVisibilityLifecycleMySQLIntegrationTest {
 
         @Override
         public void changeVisibility(ChangeMediaVisibilityRequestDTO request) {
+            Consumer<ChangeMediaVisibilityRequestDTO> hook = beforeChangeVisibilityHook.get();
+            if (hook != null) {
+                hook.accept(request);
+            }
             if (simulateVisibilityFailure.get()) {
                 throw new RuntimeException("Simulated downstream media storage visibility change failure");
             }

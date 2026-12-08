@@ -122,6 +122,9 @@ class AdminScreenEntryViewRenderingTest {
     @MockBean
     private MediaContract mediaContract;
 
+    @MockBean
+    private com.universe.media.contracts.interfaces.MediaHlsLocalFirstContract mediaHlsLocalFirstContract;
+
     private ScreenTitleDTO sampleTitle;
     private ScreenEntryDTO sampleEntry;
 
@@ -620,5 +623,40 @@ class AdminScreenEntryViewRenderingTest {
                 .andExpect(content().string(containsString("<details id=\"advancedMediaToolsSection\" class=\"hybrid-hls-panel\">")))
                 .andExpect(content().string(containsString("Cài đặt nâng cao &amp; Chi tiết kỹ thuật")))
                 .andExpect(content().string(containsString("id=\"openLegacyUploadFromSimpleBtn\"")));
+    }
+
+    @Test
+    @WithMockUser(username = ADMIN_EMAIL, roles = {"ADMIN"})
+    @DisplayName("AUD-07 Rendering: PUBLISHED entry replacement notice never instructs operators to Archive or mentions V106")
+    void shouldRenderTruthfulPublishedReplacementNoticeWithoutArchiveGuidance() throws Exception {
+        ScreenTitleDTO publishedTitle = new ScreenTitleDTO(
+                TITLE_ID, "kiem-lai", "Kiếm Lai", null, "Synopsis phim...",
+                ScreenStructure.SERIES, ScreenPresentation.ANIMATION_3D,
+                null, null, ScreenPublicationStatus.PUBLISHED, Instant.now(), Instant.now(), Instant.now()
+        );
+        ScreenEntryDTO publishedEntry = new ScreenEntryDTO(
+                ENTRY_ID, TITLE_ID, "tap-1", ScreenEntryType.EPISODE, 1, "Tập 1: Xuất Thế",
+                "Tóm tắt tập 1...", UUID.randomUUID(), null, 1200L, ScreenPublicationStatus.PUBLISHED,
+                Instant.now(), Instant.now(), Instant.now()
+        );
+        when(getScreenTitleDetailUseCase.execute(TITLE_ID)).thenReturn(publishedTitle);
+        when(getScreenEntryDetailUseCase.execute(TITLE_ID, ENTRY_ID)).thenReturn(publishedEntry);
+        when(mediaHlsLocalFirstContract.isLocalFirstEnabled()).thenReturn(true);
+
+        String html = mockMvc.perform(get("/admin/screen/titles/{titleId}/entries/{entryId}", TITLE_ID, ENTRY_ID))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("id=\"simplePublishedReplacementNotice\"")))
+                .andExpect(content().string(containsString("chưa hỗ trợ thay thế trực tiếp video Local-First")))
+                .andExpect(content().string(not(containsString("V106"))))
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        int noticeStart = html.indexOf("id=\"simplePublishedReplacementNotice\"");
+        int noticeEnd = html.indexOf("cancelSimpleVideoBtn", noticeStart);
+        String noticeHtml = html.substring(noticeStart, noticeEnd);
+        org.assertj.core.api.Assertions.assertThat(noticeHtml)
+                .doesNotContain("Archive")
+                .doesNotContain("Lưu trữ")
+                .doesNotContain("V106");
     }
 }

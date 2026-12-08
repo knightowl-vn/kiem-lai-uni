@@ -228,6 +228,7 @@ class ScreenAdminHybridHlsUploadAndManagementTest {
         };
 
         when(titleRepository.findById(titleId)).thenReturn(Optional.of(title));
+        when(titleRepository.findStatusByIdForShare(titleId)).thenReturn(Optional.of(title.getStatus()));
         when(entryRepository.findById(entryId)).thenReturn(Optional.of(entry));
         when(entryRepository.findByIdForUpdate(entryId)).thenReturn(Optional.of(entry));
         when(trackMediaContractPort.uploadAudioAsset(

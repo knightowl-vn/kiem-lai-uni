@@ -123,6 +123,7 @@ import static org.assertj.core.api.Assertions.assertThat;
         MediaImageVariantPersistenceAdapter.class,
         MediaVideoHlsPackagePersistenceAdapter.class,
         MediaVideoPackagingJobPersistenceAdapter.class,
+        JpaMediaHlsTrackPackageAdapter.class,
         CreateMediaVideoPackagingJobUseCase.class,
         OptInHlsPackagingEnqueueCoordinator.class,
         ClaimMediaVideoPackagingJobUseCase.class,

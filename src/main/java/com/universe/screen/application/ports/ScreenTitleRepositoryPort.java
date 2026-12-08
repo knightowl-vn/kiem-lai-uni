@@ -19,6 +19,15 @@ public interface ScreenTitleRepositoryPort {
 
     Optional<ScreenTitle> findByIdForUpdate(UUID id);
 
+    /**
+     * Executes an InnoDB {@code LOCK IN SHARE MODE} scalar current-read for a ScreenTitle's
+     * authoritative publication status, bypassing MVCC snapshots and Hibernate L1 cache while
+     * permitting concurrent shared access across sibling entries.
+     */
+    default Optional<com.universe.screen.domain.ScreenPublicationStatus> findStatusByIdForShare(UUID id) {
+        return findById(id).map(ScreenTitle::getStatus);
+    }
+
     Optional<ScreenTitle> findBySlug(String slug);
 
     Optional<ScreenTitle> findPublishedById(UUID id);

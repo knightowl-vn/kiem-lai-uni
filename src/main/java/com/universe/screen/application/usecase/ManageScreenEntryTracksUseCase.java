@@ -9,13 +9,20 @@ import com.universe.screen.application.ports.ScreenEntryAudioTrackRepositoryPort
 import com.universe.screen.application.ports.ScreenEntryRepositoryPort;
 import com.universe.screen.application.ports.ScreenEntrySubtitleRepositoryPort;
 import com.universe.screen.application.ports.ScreenHlsTrackTransitionPort;
+import com.universe.screen.application.ports.ScreenHybridPackagingPort;
+import com.universe.screen.application.ports.ScreenHybridPackagingPort.AudioTrackPackagingExpectation;
+import com.universe.screen.application.ports.ScreenHybridPackagingPort.HybridPackagingStatusView;
+import com.universe.screen.application.ports.ScreenMediaVisibilityPort;
 import com.universe.screen.application.ports.ScreenTitleRepositoryPort;
 import com.universe.screen.application.ports.ScreenTrackMediaContractPort;
 import com.universe.screen.domain.ScreenEntry;
 import com.universe.screen.domain.ScreenEntryAudioTrack;
 import com.universe.screen.domain.ScreenEntrySubtitle;
+import com.universe.screen.domain.ScreenPublicationStatus;
+import com.universe.screen.domain.ScreenTitle;
 import com.universe.screen.domain.ScreenTrackAccessMode;
 import com.universe.screen.domain.ScreenTrackKind;
+import com.universe.screen.domain.ScreenTrackPublicationStatus;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -52,6 +59,8 @@ public class ManageScreenEntryTracksUseCase {
     private final ScreenTrackMediaContractPort trackMediaContractPort;
     private final ScreenHlsTrackTransitionPort hlsTrackTransitionPort;
     private final TransactionTemplate transactionTemplate;
+    private final ScreenMediaVisibilityPort mediaVisibilityPort;
+    private final ScreenHybridPackagingPort hybridPackagingPort;
 
     public ManageScreenEntryTracksUseCase(
             ScreenTitleRepositoryPort titleRepository,
@@ -67,6 +76,8 @@ public class ManageScreenEntryTracksUseCase {
         this.trackMediaContractPort = Objects.requireNonNull(trackMediaContractPort, "trackMediaContractPort cannot be null.");
         this.hlsTrackTransitionPort = null;
         this.transactionTemplate = null;
+        this.mediaVisibilityPort = null;
+        this.hybridPackagingPort = null;
     }
 
     public ManageScreenEntryTracksUseCase(
@@ -84,7 +95,9 @@ public class ManageScreenEntryTracksUseCase {
                 subtitleRepository,
                 trackMediaContractPort,
                 hlsTrackTransitionPort,
-                (PlatformTransactionManager) null
+                (PlatformTransactionManager) null,
+                null,
+                null
         );
     }
 
@@ -96,7 +109,9 @@ public class ManageScreenEntryTracksUseCase {
             ScreenEntrySubtitleRepositoryPort subtitleRepository,
             ScreenTrackMediaContractPort trackMediaContractPort,
             ScreenHlsTrackTransitionPort hlsTrackTransitionPort,
-            ObjectProvider<PlatformTransactionManager> transactionManagerProvider
+            ObjectProvider<PlatformTransactionManager> transactionManagerProvider,
+            ObjectProvider<ScreenMediaVisibilityPort> mediaVisibilityPortProvider,
+            ObjectProvider<ScreenHybridPackagingPort> hybridPackagingPortProvider
     ) {
         this(
                 titleRepository,
@@ -105,7 +120,9 @@ public class ManageScreenEntryTracksUseCase {
                 subtitleRepository,
                 trackMediaContractPort,
                 hlsTrackTransitionPort,
-                transactionManagerProvider != null ? transactionManagerProvider.getIfAvailable() : null
+                transactionManagerProvider != null ? transactionManagerProvider.getIfAvailable() : null,
+                mediaVisibilityPortProvider != null ? mediaVisibilityPortProvider.getIfAvailable() : null,
+                hybridPackagingPortProvider != null ? hybridPackagingPortProvider.getIfAvailable() : null
         );
     }
 
@@ -117,6 +134,30 @@ public class ManageScreenEntryTracksUseCase {
             ScreenTrackMediaContractPort trackMediaContractPort,
             ScreenHlsTrackTransitionPort hlsTrackTransitionPort,
             PlatformTransactionManager transactionManager
+    ) {
+        this(
+                titleRepository,
+                entryRepository,
+                audioTrackRepository,
+                subtitleRepository,
+                trackMediaContractPort,
+                hlsTrackTransitionPort,
+                transactionManager,
+                null,
+                null
+        );
+    }
+
+    public ManageScreenEntryTracksUseCase(
+            ScreenTitleRepositoryPort titleRepository,
+            ScreenEntryRepositoryPort entryRepository,
+            ScreenEntryAudioTrackRepositoryPort audioTrackRepository,
+            ScreenEntrySubtitleRepositoryPort subtitleRepository,
+            ScreenTrackMediaContractPort trackMediaContractPort,
+            ScreenHlsTrackTransitionPort hlsTrackTransitionPort,
+            PlatformTransactionManager transactionManager,
+            ScreenMediaVisibilityPort mediaVisibilityPort,
+            ScreenHybridPackagingPort hybridPackagingPort
     ) {
         this.titleRepository = Objects.requireNonNull(titleRepository, "titleRepository cannot be null.");
         this.entryRepository = Objects.requireNonNull(entryRepository, "entryRepository cannot be null.");
@@ -134,6 +175,8 @@ public class ManageScreenEntryTracksUseCase {
         } else {
             this.transactionTemplate = null;
         }
+        this.mediaVisibilityPort = mediaVisibilityPort;
+        this.hybridPackagingPort = hybridPackagingPort;
     }
 
     @Transactional(readOnly = true)
@@ -191,8 +234,8 @@ public class ManageScreenEntryTracksUseCase {
                 originalFilename
         );
 
-        // Verify ownership before uploading binary to Media
-        requireEntryBelongsToTitle(titleId, entryId, false);
+        // Verify ownership and active lifecycle before uploading binary to Media
+        requireMutableEntryBelongsToTitle(titleId, entryId, false);
 
         // Remote upload happens strictly outside any Screen DB transaction
         UUID uploadedAudioAssetId = trackMediaContractPort.uploadAudioAsset(
@@ -237,10 +280,15 @@ public class ManageScreenEntryTracksUseCase {
         Objects.requireNonNull(entryId, "entryId cannot be null.");
         Objects.requireNonNull(audioMediaAssetId, "audioMediaAssetId cannot be null.");
         Objects.requireNonNull(trackKind, "trackKind cannot be null.");
-        titleRepository.findById(titleId).orElseThrow(() -> new ScreenTitleNotFoundException(titleId));
-        // Global Lock Protocol: lock MediaAsset FOR UPDATE FIRST, then lock ScreenEntry FOR UPDATE SECOND
+        // Fast-fail missing title check, then strict Global Lock Protocol:
+        // MediaAsset FOR UPDATE (1) -> ScreenTitle LOCK IN SHARE MODE (2) -> ScreenEntry FOR UPDATE (3).
+        titleRepository.findById(titleId)
+                .orElseThrow(() -> new ScreenTitleNotFoundException(titleId));
         trackMediaContractPort.lockAndValidateAudioAsset(audioMediaAssetId);
-        requireLockedEntryBelongsToTitle(titleId, entryId);
+        ScreenPublicationStatus currentTitleStatus = titleRepository.findStatusByIdForShare(titleId)
+                .orElseThrow(() -> new ScreenTitleNotFoundException(titleId));
+        ScreenEntry entry = requireLockedEntryBelongsToTitle(titleId, entryId);
+        requireNotArchivedForTrackMutation(currentTitleStatus, entry);
 
         ScreenTrackAccessMode resolvedMode = accessMode != null
                 ? accessMode
@@ -279,7 +327,7 @@ public class ManageScreenEntryTracksUseCase {
     }
 
     private ScreenEntryAudioTrackDTO publishAudioTrackInTx(UUID titleId, UUID entryId, UUID trackId) {
-        requireEntryBelongsToTitle(titleId, entryId, true);
+        requireMutableEntryBelongsToTitle(titleId, entryId, true);
         ScreenEntryAudioTrack track = requireAudioTrackForEntry(entryId, trackId);
         if (track.isDefault() && track.getAccessMode() == ScreenTrackAccessMode.PUBLIC) {
             audioTrackRepository.clearDefaultForScreenEntry(entryId, track.getId());
@@ -303,14 +351,69 @@ public class ManageScreenEntryTracksUseCase {
     }
 
     private ScreenEntryAudioTrackDTO archiveAudioTrackInTx(UUID titleId, UUID entryId, UUID trackId) {
-        requireEntryBelongsToTitle(titleId, entryId, true);
-        ScreenEntryAudioTrack track = requireAudioTrackForEntry(entryId, trackId);
+        Objects.requireNonNull(titleId, "titleId cannot be null.");
+        Objects.requireNonNull(entryId, "entryId cannot be null.");
+        Objects.requireNonNull(trackId, "trackId cannot be null.");
+
+        // Global Lock Protocol (no pre-lock non-locking SELECT so InnoDB REPEATABLE READ never opens
+        // a stale MVCC snapshot prior to acquiring ScreenEntry FOR UPDATE):
+        // ScreenTitle LOCK IN SHARE MODE (1) -> ScreenEntry FOR UPDATE (2) -> ScreenEntryAudioTrack PRIMARY id ASC (3).
+        // Never acquire MediaAsset locks after ScreenEntry or audio-track locks.
+        titleRepository.findStatusByIdForShare(titleId)
+                .orElseThrow(() -> new ScreenTitleNotFoundException(titleId));
+        ScreenEntry entry = requireLockedEntryBelongsToTitle(titleId, entryId);
+
+        boolean needsLiveLocalFirstAudioGuard = entry.getStatus() == ScreenPublicationStatus.PUBLISHED
+                && entry.getVideoMediaAssetId() != null
+                && mediaVisibilityPort != null
+                && mediaVisibilityPort.isLocalFirstHlsOnlyVideo(entry.getVideoMediaAssetId());
+
+        ScreenEntryAudioTrack track;
+        List<ScreenEntryAudioTrackRepositoryPort.AudioTrackCurrentReadState> siblingCurrentStates = List.of();
+        if (needsLiveLocalFirstAudioGuard) {
+            // Discover candidate tracks for this entry, then acquire current-read locks strictly by PRIMARY KEY
+            // in ascending UUID::toString order (FOR UPDATE on target track, LOCK IN SHARE MODE scalar current-read
+            // on sibling tracks). Bypasses both InnoDB REPEATABLE READ MVCC snapshots and Hibernate L1 cache,
+            // while matching Worker's PRIMARY (id ASC) ordering with zero MediaAsset lock inversion.
+            java.util.LinkedHashSet<UUID> candidateIds = new java.util.LinkedHashSet<>();
+            candidateIds.add(trackId);
+            for (ScreenEntryAudioTrack t : audioTrackRepository.findByScreenEntryId(entryId)) {
+                if (t != null && t.getId() != null) {
+                    candidateIds.add(t.getId());
+                }
+            }
+            List<UUID> sortedIds = candidateIds.stream()
+                    .sorted(java.util.Comparator.comparing(UUID::toString))
+                    .toList();
+
+            ScreenEntryAudioTrack lockedTarget = null;
+            java.util.ArrayList<ScreenEntryAudioTrackRepositoryPort.AudioTrackCurrentReadState> siblings =
+                    new java.util.ArrayList<>(Math.max(0, sortedIds.size() - 1));
+            for (UUID id : sortedIds) {
+                if (trackId.equals(id)) {
+                    lockedTarget = requireAudioTrackForEntry(entryId, trackId);
+                } else {
+                    audioTrackRepository.findCurrentReadStateByIdForShare(id).ifPresent(siblings::add);
+                }
+            }
+            if (lockedTarget == null) {
+                throw new IllegalArgumentException("Audio track not found: " + trackId);
+            }
+            track = lockedTarget;
+            siblingCurrentStates = List.copyOf(siblings);
+        } else {
+            track = requireAudioTrackForEntry(entryId, trackId);
+        }
+
         Instant now = Instant.now();
-        boolean alreadyArchived = track.getPublicationStatus() == com.universe.screen.domain.ScreenTrackPublicationStatus.ARCHIVED;
+        boolean alreadyArchived = track.getPublicationStatus() == ScreenTrackPublicationStatus.ARCHIVED;
         ScreenEntryAudioTrack saved;
         if (alreadyArchived) {
             saved = track;
         } else {
+            if (needsLiveLocalFirstAudioGuard) {
+                verifyArchiveDoesNotBreakLiveLocalFirstPublicAudio(entry, track, siblingCurrentStates);
+            }
             track.archive(now);
             saved = audioTrackRepository.save(track);
         }
@@ -323,6 +426,76 @@ public class ManageScreenEntryTracksUseCase {
             );
         }
         return ScreenEntryAudioTrackDTO.fromDomain(saved);
+    }
+
+    /**
+     * AUD-08 / CP01-R1: Protects a live PUBLISHED Local-First (HLS-only) entry from losing its last
+     * compatible READY PUBLISHED PUBLIC audio track. Evaluates authoritative current-read sibling track
+     * states (acquired under {@code PRIMARY id ASC LOCK IN SHARE MODE}) together with read-only non-locking
+     * Media Hybrid packaging status while holding {@code ScreenEntry FOR UPDATE}, reusing the single
+     * authoritative readiness evaluator from {@link PublishScreenEntryUseCase}.
+     */
+    private void verifyArchiveDoesNotBreakLiveLocalFirstPublicAudio(
+            ScreenEntry entry,
+            ScreenEntryAudioTrack targetTrack,
+            List<ScreenEntryAudioTrackRepositoryPort.AudioTrackCurrentReadState> siblingCurrentStates
+    ) {
+        if (entry == null
+                || entry.getStatus() != ScreenPublicationStatus.PUBLISHED
+                || entry.getVideoMediaAssetId() == null) {
+            return;
+        }
+        if (targetTrack.getPublicationStatus() != ScreenTrackPublicationStatus.PUBLISHED
+                || targetTrack.getAccessMode() != ScreenTrackAccessMode.PUBLIC) {
+            return;
+        }
+        if (hybridPackagingPort == null) {
+            throw new IllegalStateException(
+                    "Không thể xác minh trạng thái âm thanh công khai của tập phim đang phát sóng (PUBLISHED) để lưu trữ luồng âm thanh này."
+            );
+        }
+
+        java.util.ArrayList<ScreenEntryAudioTrackRepositoryPort.AudioTrackCurrentReadState> allCurrentStates =
+                new java.util.ArrayList<>(siblingCurrentStates.size() + 1);
+        allCurrentStates.add(new ScreenEntryAudioTrackRepositoryPort.AudioTrackCurrentReadState(
+                targetTrack.getId(),
+                targetTrack.getAudioMediaAssetId(),
+                targetTrack.getAccessMode(),
+                targetTrack.getPublicationStatus()
+        ));
+        allCurrentStates.addAll(siblingCurrentStates);
+
+        List<AudioTrackPackagingExpectation> allExpectations = allCurrentStates.stream()
+                .filter(t -> t != null && t.publicationStatus() != ScreenTrackPublicationStatus.ARCHIVED)
+                .map(t -> new AudioTrackPackagingExpectation(t.audioMediaAssetId(), t.accessMode()))
+                .toList();
+
+        HybridPackagingStatusView status = hybridPackagingPort.getHybridPackagingStatus(
+                entry.getVideoMediaAssetId(),
+                allExpectations
+        );
+
+        PublishScreenEntryUseCase.PublicHlsReadinessAssessment remainingAssessment =
+                PublishScreenEntryUseCase.evaluatePublicHlsReadinessFromStates(siblingCurrentStates, status);
+        if (remainingAssessment.publicPlaybackReady()) {
+            return;
+        }
+
+        boolean hasOtherPublishedPublicTrack = siblingCurrentStates.stream().anyMatch(t ->
+                t != null
+                        && t.publicationStatus() == ScreenTrackPublicationStatus.PUBLISHED
+                        && t.accessMode() == ScreenTrackAccessMode.PUBLIC
+        );
+        boolean targetIsReadyCompatiblePublicAudio =
+                PublishScreenEntryUseCase.isReadyCompatiblePublishedPublicAudio(targetTrack, status);
+
+        if (!hasOtherPublishedPublicTrack || targetIsReadyCompatiblePublicAudio) {
+            throw new IllegalStateException(
+                    "Không thể lưu trữ luồng âm thanh công khai này vì tập phim đang ở trạng thái Đã xuất bản (PUBLISHED) "
+                            + "và cần ít nhất một luồng âm thanh PUBLIC đã xuất bản và sẵn sàng (READY) để duy trì phát sóng. "
+                            + "Vui lòng xuất bản và đóng gói sẵn sàng một luồng âm thanh công khai thay thế trước khi lưu trữ."
+            );
+        }
     }
 
     private <T> T executeAtomicallyWithBoundedRetry(Supplier<T> work) {
@@ -402,7 +575,7 @@ public class ManageScreenEntryTracksUseCase {
                 subtitleContent, sizeBytes, declaredMimeType, originalFilename
         );
 
-        requireEntryBelongsToTitle(titleId, entryId, false);
+        requireMutableEntryBelongsToTitle(titleId, entryId, false);
 
         UUID uploadedAssetId = trackMediaContractPort.uploadWebVttSubtitleAsset(
                 validated.stream(),
@@ -444,7 +617,7 @@ public class ManageScreenEntryTracksUseCase {
                 subtitleContent, sizeBytes, declaredMimeType, originalFilename
         );
 
-        requireEntryBelongsToTitle(titleId, entryId, false);
+        requireMutableEntryBelongsToTitle(titleId, entryId, false);
         ScreenEntrySubtitle existingSnapshot = subtitleRepository.findById(subtitleId)
                 .orElseThrow(() -> new IllegalArgumentException("Subtitle track not found: " + subtitleId));
         if (!entryId.equals(existingSnapshot.getScreenEntryId())) {
@@ -472,10 +645,15 @@ public class ManageScreenEntryTracksUseCase {
             UUID subtitleId,
             UUID newSubtitleMediaAssetId
     ) {
-        titleRepository.findById(titleId).orElseThrow(() -> new ScreenTitleNotFoundException(titleId));
-        // Global Lock Protocol: lock MediaAsset FOR UPDATE FIRST, then lock ScreenEntry FOR UPDATE SECOND
+        // Fast-fail missing title check, then strict Global Lock Protocol:
+        // MediaAsset FOR UPDATE (1) -> ScreenTitle LOCK IN SHARE MODE (2) -> ScreenEntry FOR UPDATE (3).
+        titleRepository.findById(titleId)
+                .orElseThrow(() -> new ScreenTitleNotFoundException(titleId));
         trackMediaContractPort.lockAndValidateWebVttSubtitleAsset(newSubtitleMediaAssetId);
-        requireLockedEntryBelongsToTitle(titleId, entryId);
+        ScreenPublicationStatus currentTitleStatus = titleRepository.findStatusByIdForShare(titleId)
+                .orElseThrow(() -> new ScreenTitleNotFoundException(titleId));
+        ScreenEntry entry = requireLockedEntryBelongsToTitle(titleId, entryId);
+        requireNotArchivedForTrackMutation(currentTitleStatus, entry);
         ScreenEntrySubtitle subtitle = requireSubtitleForEntry(entryId, subtitleId);
         subtitle.replaceMediaAsset(newSubtitleMediaAssetId, Instant.now());
         return ScreenEntrySubtitleDTO.fromDomain(subtitleRepository.save(subtitle));
@@ -495,10 +673,15 @@ public class ManageScreenEntryTracksUseCase {
         Objects.requireNonNull(titleId, "titleId cannot be null.");
         Objects.requireNonNull(entryId, "entryId cannot be null.");
         Objects.requireNonNull(subtitleMediaAssetId, "subtitleMediaAssetId cannot be null.");
-        titleRepository.findById(titleId).orElseThrow(() -> new ScreenTitleNotFoundException(titleId));
-        // Global Lock Protocol: lock MediaAsset FOR UPDATE FIRST, then lock ScreenEntry FOR UPDATE SECOND
+        // Fast-fail missing title check, then strict Global Lock Protocol:
+        // MediaAsset FOR UPDATE (1) -> ScreenTitle LOCK IN SHARE MODE (2) -> ScreenEntry FOR UPDATE (3).
+        titleRepository.findById(titleId)
+                .orElseThrow(() -> new ScreenTitleNotFoundException(titleId));
         trackMediaContractPort.lockAndValidateWebVttSubtitleAsset(subtitleMediaAssetId);
-        requireLockedEntryBelongsToTitle(titleId, entryId);
+        ScreenPublicationStatus currentTitleStatus = titleRepository.findStatusByIdForShare(titleId)
+                .orElseThrow(() -> new ScreenTitleNotFoundException(titleId));
+        ScreenEntry entry = requireLockedEntryBelongsToTitle(titleId, entryId);
+        requireNotArchivedForTrackMutation(currentTitleStatus, entry);
 
         ScreenTrackAccessMode resolvedMode = accessMode != null ? accessMode : ScreenTrackAccessMode.PUBLIC;
         if (resolvedMode == ScreenTrackAccessMode.PRIVATE && isDefault) {
@@ -531,7 +714,7 @@ public class ManageScreenEntryTracksUseCase {
 
     @Transactional
     public ScreenEntrySubtitleDTO publishSubtitle(UUID titleId, UUID entryId, UUID subtitleId) {
-        requireEntryBelongsToTitle(titleId, entryId, true);
+        requireMutableEntryBelongsToTitle(titleId, entryId, true);
         ScreenEntrySubtitle subtitle = requireSubtitleForEntry(entryId, subtitleId);
         if (subtitle.isDefault() && subtitle.getAccessMode() == ScreenTrackAccessMode.PUBLIC) {
             subtitleRepository.clearDefaultForScreenEntry(entryId, subtitle.getId());
@@ -546,6 +729,31 @@ public class ManageScreenEntryTracksUseCase {
         ScreenEntrySubtitle subtitle = requireSubtitleForEntry(entryId, subtitleId);
         subtitle.archive(Instant.now());
         return ScreenEntrySubtitleDTO.fromDomain(subtitleRepository.save(subtitle));
+    }
+
+    private ScreenEntry requireMutableEntryBelongsToTitle(UUID titleId, UUID entryId, boolean forUpdate) {
+        Objects.requireNonNull(titleId, "titleId cannot be null.");
+        Objects.requireNonNull(entryId, "entryId cannot be null.");
+        ScreenPublicationStatus titleStatus = forUpdate
+                ? titleRepository.findStatusByIdForShare(titleId)
+                        .orElseThrow(() -> new ScreenTitleNotFoundException(titleId))
+                : titleRepository.findById(titleId)
+                        .orElseThrow(() -> new ScreenTitleNotFoundException(titleId))
+                        .getStatus();
+        ScreenEntry entry = forUpdate
+                ? requireLockedEntryBelongsToTitle(titleId, entryId)
+                : requireUnlockedEntryBelongsToTitle(titleId, entryId);
+        requireNotArchivedForTrackMutation(titleStatus, entry);
+        return entry;
+    }
+
+    private static void requireNotArchivedForTrackMutation(ScreenPublicationStatus titleStatus, ScreenEntry entry) {
+        if (titleStatus == ScreenPublicationStatus.ARCHIVED
+                || entry.getStatus() == ScreenPublicationStatus.ARCHIVED) {
+            throw new IllegalStateException(
+                    "Không thể gắn, thay thế hoặc xuất bản luồng âm thanh/phụ đề cho tập phim hoặc tựa phim đã lưu trữ (ARCHIVED)."
+            );
+        }
     }
 
     private ScreenEntry requireEntryBelongsToTitle(UUID titleId, UUID entryId, boolean forUpdate) {

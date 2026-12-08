@@ -155,6 +155,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
         MediaAssetVersionPersistenceAdapter.class,
         MediaUploadSessionPersistenceAdapter.class,
         com.universe.media.infrastructure.persistence.MediaVideoPackagingJobPersistenceAdapter.class,
+        com.universe.media.infrastructure.persistence.JpaMediaHlsTrackPackageAdapter.class,
         com.universe.media.infrastructure.persistence.MediaVideoHlsPackagePersistenceAdapter.class,
         com.universe.media.application.hls.CancelOrSupersedeMediaVideoPackagingUseCase.class,
         ScreenTitlePersistenceAdapter.class,

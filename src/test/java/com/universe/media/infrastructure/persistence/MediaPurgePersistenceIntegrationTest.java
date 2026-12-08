@@ -54,6 +54,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
         MediaImageVariantPersistenceAdapter.class,
         MediaVideoHlsPackagePersistenceAdapter.class,
         MediaVideoPackagingJobPersistenceAdapter.class,
+        JpaMediaHlsTrackPackageAdapter.class,
         PurgeMediaAssetMetadataService.class
 })
 class MediaPurgePersistenceIntegrationTest {

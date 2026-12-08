@@ -128,6 +128,7 @@ import static org.mockito.Mockito.verify;
         MediaImageVariantPersistenceAdapter.class,
         MediaVideoHlsPackagePersistenceAdapter.class,
         MediaVideoPackagingJobPersistenceAdapter.class,
+        JpaMediaHlsTrackPackageAdapter.class,
         PurgeMediaAssetMetadataService.class,
         CreateMediaVideoPackagingJobUseCase.class,
         OptInHlsPackagingEnqueueCoordinator.class,
@@ -291,6 +292,9 @@ class MediaV100HlsFoundationIntegrationTest {
 
     @Autowired
     private MediaVideoPackagingJobPersistenceAdapter packagingJobAdapter;
+
+    @Autowired
+    private JpaMediaHlsTrackPackageAdapter trackPackageAdapter;
 
     @Autowired
     private PurgeMediaAssetMetadataService purgeMetadataService;
@@ -648,7 +652,7 @@ class MediaV100HlsFoundationIntegrationTest {
         };
         PurgeDeletedMediaAssetUseCase purgeUseCase = new PurgeDeletedMediaAssetUseCase(
                 assetAdapter, versionAdapter, variantAdapter, resolver, purgeMetadataService,
-                clockRef::get, null, null, List.of(noRefPort), hlsPackageAdapter, packagingJobAdapter
+                clockRef::get, null, null, List.of(noRefPort), hlsPackageAdapter, packagingJobAdapter, trackPackageAdapter
         );
 
         assertThatThrownBy(() -> purgeMetadataService.execute(assetId))

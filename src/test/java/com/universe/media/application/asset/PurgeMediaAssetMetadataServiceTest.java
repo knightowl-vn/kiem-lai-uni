@@ -5,6 +5,7 @@ import com.universe.media.application.ports.MediaAssetVersionRepositoryPort;
 import com.universe.media.application.ports.MediaImageVariantRepositoryPort;
 import com.universe.media.application.ports.MediaVideoHlsPackageRepositoryPort;
 import com.universe.media.application.ports.MediaVideoPackagingJobRepositoryPort;
+import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort;
 import com.universe.media.domain.ContentHash;
 import com.universe.media.domain.MediaAsset;
 import com.universe.media.domain.MediaAssetStatus;
@@ -64,6 +65,9 @@ class PurgeMediaAssetMetadataServiceTest {
     @Mock
     private MediaVideoPackagingJobRepositoryPort packagingJobRepositoryPort;
 
+    @Mock
+    private MediaHlsTrackPackagePort trackPackagePort;
+
     private PurgeMediaAssetMetadataService service;
 
     @BeforeEach
@@ -73,7 +77,8 @@ class PurgeMediaAssetMetadataServiceTest {
                 mediaAssetVersionRepositoryPort,
                 mediaAssetRepositoryPort,
                 hlsPackageRepositoryPort,
-                packagingJobRepositoryPort
+                packagingJobRepositoryPort,
+                trackPackagePort
         );
     }
 
@@ -244,7 +249,8 @@ class PurgeMediaAssetMetadataServiceTest {
                 mediaAssetVersionRepositoryPort,
                 mediaAssetRepositoryPort,
                 null,
-                packagingJobRepositoryPort
+                packagingJobRepositoryPort,
+                trackPackagePort
         );
         assertThatThrownBy(() -> missingPkgRepo.execute(ASSET_ID))
                 .isInstanceOf(IllegalStateException.class)
@@ -255,13 +261,52 @@ class PurgeMediaAssetMetadataServiceTest {
                 mediaAssetVersionRepositoryPort,
                 mediaAssetRepositoryPort,
                 hlsPackageRepositoryPort,
-                null
+                null,
+                trackPackagePort
         );
         assertThatThrownBy(() -> missingJobRepo.execute(ASSET_ID))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("MediaVideoPackagingJobRepositoryPort is unavailable");
 
+        PurgeMediaAssetMetadataService missingTrackPkgPort = new PurgeMediaAssetMetadataService(
+                mediaImageVariantRepositoryPort,
+                mediaAssetVersionRepositoryPort,
+                mediaAssetRepositoryPort,
+                hlsPackageRepositoryPort,
+                packagingJobRepositoryPort,
+                null
+        );
+        assertThatThrownBy(() -> missingTrackPkgPort.execute(ASSET_ID))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("MediaHlsTrackPackagePort is unavailable");
+
         verify(mediaAssetRepositoryPort, never()).findByIdForUpdate(any());
+        verify(mediaAssetRepositoryPort, never()).deleteById(any());
+    }
+
+    @Test
+    @DisplayName("AUD-03: execute fails closed independently when Hybrid track packages exist for asset or target video asset")
+    void shouldFailClosedWhenHybridTrackPackageExists() {
+        MediaAsset deletedAsset = createAsset(MediaAssetStatus.DELETED);
+        when(mediaAssetRepositoryPort.findByIdForUpdate(ASSET_ID)).thenReturn(Optional.of(deletedAsset));
+        when(hlsPackageRepositoryPort.existsByAssetId(ASSET_ID)).thenReturn(false);
+        when(packagingJobRepositoryPort.existsByAssetId(ASSET_ID)).thenReturn(false);
+        when(trackPackagePort.existsByAssetId(ASSET_ID)).thenReturn(true);
+
+        assertThatThrownBy(() -> service.execute(ASSET_ID))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("HLS packaging jobs or packages still exist");
+
+        when(trackPackagePort.existsByAssetId(ASSET_ID)).thenReturn(false);
+        when(trackPackagePort.existsAudioPackageTargetingVideoAsset(ASSET_ID)).thenReturn(true);
+
+        assertThatThrownBy(() -> service.execute(ASSET_ID))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("HLS packaging jobs or packages still exist");
+
+        verify(mediaAssetVersionRepositoryPort, never()).findAllByAssetId(any());
+        verify(mediaImageVariantRepositoryPort, never()).deleteByVersionIds(any());
+        verify(mediaAssetVersionRepositoryPort, never()).deleteByAssetId(any());
         verify(mediaAssetRepositoryPort, never()).deleteById(any());
     }
 

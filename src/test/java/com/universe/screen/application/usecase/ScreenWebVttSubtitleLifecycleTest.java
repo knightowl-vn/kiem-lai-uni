@@ -206,6 +206,7 @@ class ScreenWebVttSubtitleLifecycleTest {
 
         // 2. Valid WebVTT replacement swaps media asset atomically while preserving PUBLISHED status & metadata
         when(titleRepository.findById(titleId)).thenReturn(Optional.of(title));
+        when(titleRepository.findStatusByIdForShare(titleId)).thenReturn(Optional.of(title.getStatus()));
         when(entryRepository.findById(entryId)).thenReturn(Optional.of(entry));
         when(entryRepository.findByIdForUpdate(entryId)).thenReturn(Optional.of(entry));
         when(subtitleRepository.findById(subtitleId)).thenReturn(Optional.of(existing));

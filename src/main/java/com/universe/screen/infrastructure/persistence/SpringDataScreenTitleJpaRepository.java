@@ -19,6 +19,9 @@ public interface SpringDataScreenTitleJpaRepository extends JpaRepository<Screen
     @Query("SELECT t FROM ScreenTitleJpaEntity t WHERE t.id = :id")
     Optional<ScreenTitleJpaEntity> findByIdForUpdate(@Param("id") String id);
 
+    @Query(value = "SELECT status FROM screen_titles WHERE id = :id LOCK IN SHARE MODE", nativeQuery = true)
+    Optional<String> findStatusByIdForShare(@Param("id") String id);
+
     Optional<ScreenTitleJpaEntity> findBySlug(String slug);
 
     Optional<ScreenTitleJpaEntity> findByIdAndStatus(String id, String status);

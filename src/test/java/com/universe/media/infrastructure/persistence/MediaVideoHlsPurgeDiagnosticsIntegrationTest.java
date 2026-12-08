@@ -86,6 +86,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
         MediaImageVariantPersistenceAdapter.class,
         MediaVideoHlsPackagePersistenceAdapter.class,
         MediaVideoPackagingJobPersistenceAdapter.class,
+        JpaMediaHlsTrackPackageAdapter.class,
         PurgeMediaAssetMetadataService.class,
         CreateMediaVideoPackagingJobUseCase.class,
         OptInHlsPackagingEnqueueCoordinator.class,
@@ -150,6 +151,7 @@ class MediaVideoHlsPurgeDiagnosticsIntegrationTest {
     @Autowired private MediaImageVariantPersistenceAdapter variantAdapter;
     @Autowired private MediaVideoHlsPackagePersistenceAdapter pkgAdapter;
     @Autowired private MediaVideoPackagingJobPersistenceAdapter jobAdapter;
+    @Autowired private JpaMediaHlsTrackPackageAdapter trackPackageAdapter;
     @Autowired private PurgeMediaAssetMetadataService purgeMetadataService;
     @Autowired private ClaimHlsPackagePurgeUseCase claimPurgeUseCase;
     @Autowired private HlsPurgeDiagnosticsService diagnosticsService;
@@ -310,7 +312,7 @@ class MediaVideoHlsPurgeDiagnosticsIntegrationTest {
         };
         PurgeDeletedMediaAssetUseCase purgeAssetUseCase = new PurgeDeletedMediaAssetUseCase(
                 assetAdapter, versionAdapter, variantAdapter, resolver, purgeMetadataService,
-                clockRef::get, null, null, List.of(noRefPort), pkgAdapter, jobAdapter
+                clockRef::get, null, null, List.of(noRefPort), pkgAdapter, jobAdapter, trackPackageAdapter
         );
         assertThatThrownBy(() -> purgeAssetUseCase.execute(new PurgeDeletedMediaAssetCommand(assetId)))
                 .isInstanceOf(IllegalStateException.class)

@@ -118,10 +118,10 @@ public class ReplaceScreenEntryVideoUseCase {
             throw new ScreenTitleNotFoundException(titleId);
         }
 
-        // STEP 1: Global Lock Protocol - MediaAssets locked FIRST in ascending UUID order
+        // STEP 1: Global Lock Protocol - MediaAssets locked FIRST in canonical CHAR(36) UUID string ascending order
         List<UUID> orderedAssetIds = Stream.of(newVideoMediaAssetId, expectedCurrentVideoMediaAssetId)
                 .distinct()
-                .sorted()
+                .sorted(java.util.Comparator.comparing(UUID::toString))
                 .toList();
 
         for (UUID assetId : orderedAssetIds) {
@@ -146,6 +146,13 @@ public class ReplaceScreenEntryVideoUseCase {
         // Idempotent retry: if already attached to identical video asset, return without error
         if (newVideoMediaAssetId.equals(entry.getVideoMediaAssetId())) {
             return toDTO(entry);
+        }
+
+        if (title.getStatus() == ScreenPublicationStatus.ARCHIVED
+                || entry.getStatus() == ScreenPublicationStatus.ARCHIVED) {
+            throw new IllegalStateException(
+                    "Không thể thay thế video cho tập phim hoặc tựa phim đã lưu trữ (ARCHIVED)."
+            );
         }
 
         if (entry.getVideoMediaAssetId() == null) {

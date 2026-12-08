@@ -128,9 +128,9 @@ public class ArchiveMediaAssetUseCase {
             port.ensureNotReferenced(assetId);
         }
 
-        if (domainType == MediaType.VIDEO && cancelOrSupersedeUseCase == null) {
+        if (requiresHlsLifecycleCancellation(domainType) && cancelOrSupersedeUseCase == null) {
             throw new IllegalStateException(
-                    "Cannot archive VIDEO asset [" + assetId
+                    "Cannot archive " + domainType + " asset [" + assetId
                             + "]: required CancelOrSupersedeMediaVideoPackagingUseCase is unavailable (fail-closed)."
             );
         }
@@ -141,12 +141,16 @@ public class ArchiveMediaAssetUseCase {
 
         mediaAssetRepositoryPort.save(asset);
 
-        if (domainType == MediaType.VIDEO) {
+        if (requiresHlsLifecycleCancellation(domainType)) {
             cancelOrSupersedeUseCase.cancelActivePackagingForArchiveInCurrentTransaction(
                     assetId,
                     "Asset [" + assetId + "] archived."
             );
         }
+    }
+
+    private static boolean requiresHlsLifecycleCancellation(MediaType domainType) {
+        return domainType == MediaType.VIDEO || domainType == MediaType.AUDIO;
     }
 
     private static boolean requiresMandatoryReferenceCheck(MediaType domainType) {

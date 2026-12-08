@@ -374,6 +374,32 @@ class HybridHlsOfflineE2ETest {
         }
 
         @Override
+        public boolean existsByAssetId(UUID assetId) {
+            return rows.values().stream().anyMatch(r -> assetId.equals(r.assetId()));
+        }
+
+        @Override
+        public boolean existsAudioPackageTargetingVideoAsset(UUID videoAssetId) {
+            return rows.values().stream().anyMatch(r ->
+                    r.packageMode() == HlsPackageMode.AUDIO_ONLY
+                            && r.targetVideoPackageId() != null
+                            && rows.values().stream().anyMatch(v ->
+                                    v.id().equals(r.targetVideoPackageId()) && videoAssetId.equals(v.assetId())));
+        }
+
+        @Override
+        public List<TrackPackageRecord> findByAssetIdForUpdateOrderByIdAsc(UUID assetId) {
+            return rows.values().stream()
+                    .filter(r -> assetId.equals(r.assetId()))
+                    .sorted(java.util.Comparator.comparing(r -> r.id().toString()))
+                    .toList();
+        }
+
+        @Override
+        public void markAbandonedWithoutRemoteDelete(UUID packageId, String failureReason, Instant abandonedAt, Instant purgeAfter) {
+        }
+
+        @Override
         public TrackPackageRecord saveNewReadyPackage(TrackPackageRecord record) {
             rows.put(record.id(), record);
             return record;
@@ -385,12 +411,13 @@ class HybridHlsOfflineE2ETest {
 
         @Override
         public RevocationOutboxRecord enqueueRevocationIdempotent(String idempotencyKey, String scopeType, String scopeKey, long revokedBeforeEpoch, Instant now) {
+            Instant nowMicros = com.universe.media.infrastructure.persistence.JpaMediaHlsTrackPackageAdapter.toDbMicros(now);
             return outbox.values().stream()
                     .filter(r -> idempotencyKey.equals(r.idempotencyKey()))
                     .findFirst()
                     .orElseGet(() -> {
                         long seq = outbox.values().stream().filter(r -> scopeKey.equals(r.scopeKey())).count() + 1L;
-                        RevocationOutboxRecord created = new RevocationOutboxRecord(UUID.randomUUID(), idempotencyKey, scopeType, scopeKey, seq, revokedBeforeEpoch, "PENDING", 0, now, 0L);
+                        RevocationOutboxRecord created = new RevocationOutboxRecord(UUID.randomUUID(), idempotencyKey, scopeType, scopeKey, seq, revokedBeforeEpoch, "PENDING", 0, nowMicros, 0L);
                         outbox.put(created.eventId(), created);
                         return created;
                     });
@@ -398,8 +425,9 @@ class HybridHlsOfflineE2ETest {
 
         @Override
         public List<RevocationOutboxRecord> findDuePendingOutboxEvents(Instant now, int limit) {
+            Instant nowMicros = com.universe.media.infrastructure.persistence.JpaMediaHlsTrackPackageAdapter.toDbMicros(now);
             return outbox.values().stream()
-                    .filter(e -> "PENDING".equals(e.status()) && !e.nextAttemptAt().isAfter(now))
+                    .filter(e -> "PENDING".equals(e.status()) && !e.nextAttemptAt().isAfter(nowMicros))
                     .limit(limit)
                     .toList();
         }
@@ -414,13 +442,15 @@ class HybridHlsOfflineE2ETest {
 
         @Override
         public DispatchClaimOutcome tryClaimOutboxEventForDispatch(UUID eventId, Instant now, Instant leaseUntil) {
+            Instant nowMicros = com.universe.media.infrastructure.persistence.JpaMediaHlsTrackPackageAdapter.toDbMicros(now);
+            Instant leaseMicros = com.universe.media.infrastructure.persistence.JpaMediaHlsTrackPackageAdapter.toDbMicros(leaseUntil);
             RevocationOutboxRecord r = outbox.get(eventId);
-            if (r == null || !"PENDING".equals(r.status()) || r.nextAttemptAt().isAfter(now)) {
+            if (r == null || !"PENDING".equals(r.status()) || r.nextAttemptAt().isAfter(nowMicros)) {
                 return DispatchClaimOutcome.skipped();
             }
             RevocationOutboxRecord claimed = new RevocationOutboxRecord(
                     r.eventId(), r.idempotencyKey(), r.scopeType(), r.scopeKey(), r.scopeSequence(),
-                    r.revokedBeforeEpoch(), r.status(), r.attemptCount(), leaseUntil, r.claimVersion() + 1L
+                    r.revokedBeforeEpoch(), r.status(), r.attemptCount(), leaseMicros, r.claimVersion() + 1L
             );
             outbox.put(eventId, claimed);
             return DispatchClaimOutcome.claimed(claimed);

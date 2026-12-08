@@ -157,6 +157,33 @@ public class JpaMediaHlsTrackPackageAdapter implements MediaHlsTrackPackagePort 
     }
 
     @Override
+    public boolean existsByAssetId(UUID assetId) {
+        if (assetId == null) {
+            return false;
+        }
+        return packageRepository.existsByAssetId(assetId.toString());
+    }
+
+    @Override
+    public boolean existsAudioPackageTargetingVideoAsset(UUID videoAssetId) {
+        if (videoAssetId == null) {
+            return false;
+        }
+        return packageRepository.existsAudioPackageTargetingVideoAsset(videoAssetId.toString());
+    }
+
+    @Override
+    @Transactional
+    public List<TrackPackageRecord> findByAssetIdForUpdateOrderByIdAsc(UUID assetId) {
+        if (assetId == null) {
+            return List.of();
+        }
+        return packageRepository.findByAssetIdForUpdateOrderByIdAsc(assetId.toString()).stream()
+                .map(JpaMediaHlsTrackPackageAdapter::toRecord)
+                .toList();
+    }
+
+    @Override
     @Transactional
     public TrackPackageRecord saveNewReadyPackage(TrackPackageRecord record) {
         Objects.requireNonNull(record, "record cannot be null.");
@@ -212,6 +239,36 @@ public class JpaMediaHlsTrackPackageAdapter implements MediaHlsTrackPackagePort 
             entity.setSupersededAt(supersededMicros);
             entity.setPurgeAfter(purgeMicros);
             entity.setUpdatedAt(supersededMicros);
+            packageRepository.saveAndFlush(entity);
+        });
+    }
+
+    @Override
+    @Transactional
+    public void markAbandonedWithoutRemoteDelete(
+            UUID packageId,
+            String failureReason,
+            Instant abandonedAt,
+            Instant purgeAfter
+    ) {
+        Objects.requireNonNull(packageId, "packageId cannot be null.");
+        Objects.requireNonNull(abandonedAt, "abandonedAt cannot be null.");
+        Instant abandonedMicros = toDbMicros(abandonedAt);
+        Instant purgeMicros = toDbMicros(purgeAfter);
+        String boundedReason = failureReason != null && failureReason.length() > 1000
+                ? failureReason.substring(0, 1000)
+                : failureReason;
+        packageRepository.findByIdForUpdate(packageId.toString()).ifPresent(entity -> {
+            if ("ABANDONED".equals(entity.getStatus())) {
+                return;
+            }
+            if (!"PROCESSING".equals(entity.getStatus())) {
+                return;
+            }
+            entity.setStatus("ABANDONED");
+            entity.setFailureReason(boundedReason);
+            entity.setPurgeAfter(purgeMicros);
+            entity.setUpdatedAt(abandonedMicros);
             packageRepository.saveAndFlush(entity);
         });
     }

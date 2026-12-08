@@ -1287,6 +1287,45 @@ class HybridHlsRuntimeIntegrationTest {
         }
 
         @Override
+        public synchronized boolean existsByAssetId(UUID assetId) {
+            return records.values().stream().anyMatch(r -> assetId.equals(r.assetId()));
+        }
+
+        @Override
+        public synchronized boolean existsAudioPackageTargetingVideoAsset(UUID videoAssetId) {
+            return records.values().stream().anyMatch(r ->
+                    r.packageMode() == HlsPackageMode.AUDIO_ONLY
+                            && r.targetVideoPackageId() != null
+                            && records.values().stream().anyMatch(v ->
+                                    v.id().equals(r.targetVideoPackageId()) && videoAssetId.equals(v.assetId())));
+        }
+
+        @Override
+        public synchronized List<TrackPackageRecord> findByAssetIdForUpdateOrderByIdAsc(UUID assetId) {
+            return records.values().stream()
+                    .filter(r -> assetId.equals(r.assetId()))
+                    .sorted(java.util.Comparator.comparing(r -> r.id().toString()))
+                    .toList();
+        }
+
+        @Override
+        public synchronized void markAbandonedWithoutRemoteDelete(UUID packageId, String failureReason, Instant abandonedAt, Instant purgeAfter) {
+            TrackPackageRecord existing = records.get(packageId);
+            if (existing != null && "PROCESSING".equals(existing.status())) {
+                records.put(packageId, new TrackPackageRecord(
+                        existing.id(), existing.assetId(), existing.sourceVersionId(), existing.sourceVersionNumber(),
+                        existing.packageUuid(), existing.packageMode(), existing.destination(),
+                        existing.storageProviderId(), existing.storageBucketName(), existing.basePrefix(),
+                        existing.entryManifestKey(), existing.entryManifestSha256(), existing.targetVideoPackageId(),
+                        existing.segmentDurationSeconds(), existing.durationSeconds(), existing.sampleRateHz(),
+                        existing.channels(), existing.renditionsJson(), existing.artifactsManifestJson(),
+                        existing.totalSizeBytes(), existing.objectCount(), "ABANDONED",
+                        existing.createdAt(), existing.verifiedAt(), existing.readyAt()
+                ));
+            }
+        }
+
+        @Override
         public synchronized TrackPackageRecord saveNewReadyPackage(TrackPackageRecord record) {
             if (failNextAudioSaveWithRollback && record.packageMode() == HlsPackageMode.AUDIO_ONLY) {
                 failNextAudioSaveWithRollback = false;

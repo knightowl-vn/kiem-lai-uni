@@ -36,9 +36,38 @@ public interface MediaHlsTrackPackagePort {
 
     boolean hasAnyPublicPackageExposure(UUID assetId);
 
+    /**
+     * Returns {@code true} if any Hybrid HLS track package row exists for {@code assetId}
+     * (in any lifecycle status). Used as a fail-closed guard prior to physical/metadata purge.
+     */
+    boolean existsByAssetId(UUID assetId);
+
+    /**
+     * Returns {@code true} if any {@code AUDIO_ONLY} track package targets a {@code VIDEO_ONLY}
+     * track package owned by {@code videoAssetId}.
+     */
+    boolean existsAudioPackageTargetingVideoAsset(UUID videoAssetId);
+
+    /**
+     * Locking current-read of all Hybrid HLS track packages owned by {@code assetId},
+     * ordered by {@code id ASC} (Global Lock Order: MediaAsset -> MediaVideoPackagingJob -> media_hls_track_packages).
+     */
+    List<TrackPackageRecord> findByAssetIdForUpdateOrderByIdAsc(UUID assetId);
+
     TrackPackageRecord saveNewReadyPackage(TrackPackageRecord record);
 
     void markSupersededWithoutRemoteDelete(UUID packageId, Instant supersededAt, Instant purgeAfter);
+
+    /**
+     * Transitions an in-flight {@code PROCESSING} track package to {@code ABANDONED} without deleting
+     * any remote storage objects. Preserves {@code READY} and terminal packages untouched.
+     */
+    void markAbandonedWithoutRemoteDelete(
+            UUID packageId,
+            String failureReason,
+            Instant abandonedAt,
+            Instant purgeAfter
+    );
 
     RevocationOutboxRecord enqueueRevocationIdempotent(
             String idempotencyKey,

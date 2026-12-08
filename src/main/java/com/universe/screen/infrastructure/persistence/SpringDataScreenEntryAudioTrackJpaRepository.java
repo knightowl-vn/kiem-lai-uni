@@ -18,6 +18,14 @@ public interface SpringDataScreenEntryAudioTrackJpaRepository extends JpaReposit
     @Query("SELECT t FROM ScreenEntryAudioTrackJpaEntity t WHERE t.id = :id")
     Optional<ScreenEntryAudioTrackJpaEntity> findByIdForUpdate(@Param("id") String id);
 
+    @Query(value = """
+            SELECT id, audio_media_asset_id, access_mode, publication_status
+            FROM screen_entry_audio_tracks
+            WHERE id = :id
+            LOCK IN SHARE MODE
+            """, nativeQuery = true)
+    List<Object[]> findCurrentReadStateByIdForShare(@Param("id") String id);
+
     @Query("SELECT t FROM ScreenEntryAudioTrackJpaEntity t WHERE t.screenEntryId = :entryId ORDER BY t.displayOrder ASC, t.createdAt ASC")
     List<ScreenEntryAudioTrackJpaEntity> findByScreenEntryId(@Param("entryId") String screenEntryId);
 

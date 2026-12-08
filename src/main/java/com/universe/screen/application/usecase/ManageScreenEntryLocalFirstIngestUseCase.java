@@ -196,6 +196,17 @@ public class ManageScreenEntryLocalFirstIngestUseCase {
         // =========================================================================
         List<ScreenEntryAudioTrack> existingTracks = audioTrackRepository.findByScreenEntryId(command.entryId());
 
+        // AUD-22 fail-fast before any multi-GB hashing or MediaAsset registration:
+        // reject ambiguous untagged historical local .mp4 ORIGINAL default tracks upfront.
+        if (command.extractEmbeddedOriginalAudio() && probe.hasEmbeddedAudio()) {
+            rejectAmbiguousUntaggedOriginalAudioConflict(
+                    existingTracks,
+                    probe.relativePath(),
+                    probe.sizeBytes(),
+                    reconciledExistingVideo ? null : priorAttachedVideoSnapshot
+            );
+        }
+
         RegisteredLocalMediaView registeredVideo = null;
         if (!reconciledExistingVideo) {
             registeredVideo = localFirstSourcePort.registerLocalVideo(
@@ -255,11 +266,17 @@ public class ManageScreenEntryLocalFirstIngestUseCase {
         }
 
         // 2D. Identify superseded local-first video-derived ORIGINAL audio tracks strictly outside DB write TX.
-        // Uses authoritative source identity (relativePath + sizeBytes + contentHash) so:
+        // Runs on replace, resumed retry, AND attach/re-attach after detach when extracting embedded original audio.
+        // Uses authoritative source identity (relativePath + sizeBytes + contentHash) plus entry-scoped provenance:
         // - Resumed retries after partial archival failure STILL complete cleanup of stale embedded ORIGINAL tracks.
-        // - The intended target video's own ORIGINAL audio is preserved (never archived or duplicated).
+        // - Detach -> re-attach cleans up entry-owned prior video-derived ORIGINAL tracks.
+        // - Ambiguous historical untagged local video-container ORIGINAL default tracks fail closed rather than
+        //   archiving uncertain content blindly.
         // - Unrelated manually managed standalone audio tracks (.m4a/.mp3/cloud uploads) are NEVER blindly archived.
-        List<ScreenEntryAudioTrack> supersededOriginalTracks = (command.replaceExisting() || reconciledExistingVideo)
+        boolean shouldReconcileSupersededOriginals = command.replaceExisting()
+                || reconciledExistingVideo
+                || (command.extractEmbeddedOriginalAudio() && probe.hasEmbeddedAudio());
+        List<ScreenEntryAudioTrack> supersededOriginalTracks = shouldReconcileSupersededOriginals
                 ? findSupersededEmbeddedOriginalAudioTracks(
                         command.entryId(),
                         existingTracks,
@@ -267,7 +284,8 @@ public class ManageScreenEntryLocalFirstIngestUseCase {
                         probe.sizeBytes(),
                         cachedVideoContentHash,
                         reconciledOriginalTrack != null ? reconciledOriginalTrack.getId() : null,
-                        reconciledExistingVideo ? null : priorAttachedVideoSnapshot
+                        reconciledExistingVideo ? null : priorAttachedVideoSnapshot,
+                        command.extractEmbeddedOriginalAudio() && probe.hasEmbeddedAudio()
                 )
                 : List.of();
 
@@ -292,6 +310,11 @@ public class ManageScreenEntryLocalFirstIngestUseCase {
                         command.entryId(),
                         reconciledVideoSnapshot.assetId(),
                         latestEntry.getVideoMediaAssetId()
+                );
+            }
+            if (latestEntry.getStatus() == ScreenPublicationStatus.ARCHIVED) {
+                throw new IllegalStateException(
+                        "Không thể gắn hoặc xử lý video cho tập phim đã lưu trữ (ARCHIVED)."
                 );
             }
             if (latestEntry.getStatus() == ScreenPublicationStatus.PUBLISHED) {
@@ -639,6 +662,49 @@ public class ManageScreenEntryLocalFirstIngestUseCase {
         );
     }
 
+    private void rejectAmbiguousUntaggedOriginalAudioConflict(
+            List<ScreenEntryAudioTrack> existingTracks,
+            String targetVideoRelativePath,
+            long targetVideoSizeBytes,
+            LocalFirstAssetSnapshot supersededVideoSnapshot
+    ) {
+        if (existingTracks == null || existingTracks.isEmpty()) {
+            return;
+        }
+        for (ScreenEntryAudioTrack prior : existingTracks) {
+            if (prior == null
+                    || prior.getPublicationStatus() == ScreenTrackPublicationStatus.ARCHIVED
+                    || prior.getTrackKind() != ScreenTrackKind.ORIGINAL
+                    || !prior.isDefault()) {
+                continue;
+            }
+            Optional<LocalFirstAssetSnapshot> snapOpt =
+                    localFirstSourcePort.inspectLocalFirstAsset(prior.getAudioMediaAssetId());
+            if (snapOpt.isEmpty()) {
+                continue;
+            }
+            LocalFirstAssetSnapshot snap = snapOpt.get();
+            if (matchesPathAndSize(snap, targetVideoRelativePath, targetVideoSizeBytes)) {
+                continue;
+            }
+            boolean matchesSupersededVideo = supersededVideoSnapshot != null
+                    && matchesSourceIdentity(
+                            snap,
+                            supersededVideoSnapshot.relativePath(),
+                            supersededVideoSnapshot.sizeBytes(),
+                            supersededVideoSnapshot.contentHash()
+                    );
+            if (!matchesSupersededVideo
+                    && isVideoContainerRelativePath(snap.relativePath())
+                    && snap.clientTag() == null) {
+                throw new IllegalStateException(
+                        "Phát hiện luồng âm thanh gốc mặc định hiện có không rõ nguồn gốc tách từ video trước đó. "
+                                + "Hệ thống không tự động lưu trữ luồng âm thanh không chắc chắn; vui lòng kiểm tra và lưu trữ thủ công luồng âm thanh gốc cũ trước khi gắn video mới."
+                );
+            }
+        }
+    }
+
     private List<ScreenEntryAudioTrack> findSupersededEmbeddedOriginalAudioTracks(
             UUID entryId,
             List<ScreenEntryAudioTrack> existingTracks,
@@ -646,7 +712,8 @@ public class ManageScreenEntryLocalFirstIngestUseCase {
             long targetVideoSizeBytes,
             String targetVideoContentHash,
             UUID reconciledOriginalTrackId,
-            LocalFirstAssetSnapshot supersededVideoSnapshot
+            LocalFirstAssetSnapshot supersededVideoSnapshot,
+            boolean attachingNewEmbeddedOriginalAudio
     ) {
         if (existingTracks == null || existingTracks.isEmpty()) {
             return List.of();
@@ -674,8 +741,9 @@ public class ManageScreenEntryLocalFirstIngestUseCase {
                 continue;
             }
             // Authoritatively identify superseded embedded original audio:
-            // (a) matches the superseded video's source identity directly, OR
-            // (b) is a local-first .mp4 container-extracted original audio owned by this entry for a different video source
+            // (a) matches the superseded video's exact source identity directly, OR
+            // (b) carries explicit entry-scoped local-audio provenance ("screen.local-audio:<entryId>")
+            //     pointing to a different local video container (never inferred from extension alone).
             boolean matchesSupersededVideo = supersededVideoSnapshot != null
                     && matchesSourceIdentity(
                             snap,
@@ -683,10 +751,20 @@ public class ManageScreenEntryLocalFirstIngestUseCase {
                             supersededVideoSnapshot.sizeBytes(),
                             supersededVideoSnapshot.contentHash()
                     );
-            boolean isDifferentLocalVideoEmbeddedAudio = isVideoContainerRelativePath(snap.relativePath())
-                    && (snap.clientTag() == null || expectedLocalAudioTag.equals(snap.clientTag()));
-            if (matchesSupersededVideo || isDifferentLocalVideoEmbeddedAudio) {
+            boolean hasEntryBoundVideoContainerProvenance = isVideoContainerRelativePath(snap.relativePath())
+                    && expectedLocalAudioTag.equals(snap.clientTag());
+            if (matchesSupersededVideo || hasEntryBoundVideoContainerProvenance) {
                 superseded.add(prior);
+            } else if (isVideoContainerRelativePath(snap.relativePath())
+                    && snap.clientTag() == null
+                    && prior.isDefault()
+                    && attachingNewEmbeddedOriginalAudio) {
+                // Ambiguous untagged historical local .mp4 ORIGINAL default track: fail closed rather than
+                // blindly archiving uncertain content or letting an incompatible track stay public default.
+                throw new IllegalStateException(
+                        "Phát hiện luồng âm thanh gốc mặc định hiện có không rõ nguồn gốc tách từ video trước đó. "
+                                + "Hệ thống không tự động lưu trữ luồng âm thanh không chắc chắn; vui lòng kiểm tra và lưu trữ thủ công luồng âm thanh gốc cũ trước khi gắn video mới."
+                );
             }
         }
         return List.copyOf(superseded);
@@ -843,11 +921,18 @@ public class ManageScreenEntryLocalFirstIngestUseCase {
     private ScreenEntry validateEntryBelongsToTitle(UUID titleId, UUID entryId) {
         Objects.requireNonNull(titleId, "titleId cannot be null.");
         Objects.requireNonNull(entryId, "entryId cannot be null.");
-        titleRepository.findById(titleId).orElseThrow(() -> new ScreenTitleNotFoundException(titleId));
+        com.universe.screen.domain.ScreenTitle title = titleRepository.findById(titleId)
+                .orElseThrow(() -> new ScreenTitleNotFoundException(titleId));
         ScreenEntry entry = entryRepository.findById(entryId)
                 .orElseThrow(() -> new ScreenEntryNotFoundException(entryId));
         if (!titleId.equals(entry.getTitleId())) {
             throw new ScreenEntryNotFoundException(entryId);
+        }
+        if (title.getStatus() == ScreenPublicationStatus.ARCHIVED
+                || entry.getStatus() == ScreenPublicationStatus.ARCHIVED) {
+            throw new IllegalStateException(
+                    "Không thể gắn hoặc xử lý media Local-First cho tập phim hoặc tựa phim đã lưu trữ (ARCHIVED)."
+            );
         }
         return entry;
     }
@@ -877,8 +962,7 @@ public class ManageScreenEntryLocalFirstIngestUseCase {
             // with a brand-new unpackaged Local-First source (which cannot yet be READY for HLS playback).
             if (entry.getStatus() == ScreenPublicationStatus.PUBLISHED) {
                 throw new IllegalStateException(
-                        "Không thể thay thế trực tiếp video của tập phim đang PUBLISHED bằng tệp Local-First mới chưa đóng gói Hybrid HLS. "
-                                + "Vui lòng lưu trữ (Archive) tập phim trước khi gắn nguồn mới và đóng gói Hybrid HLS, sau đó xuất bản lại khi đã Sẵn sàng (READY)."
+                        "Tập phim này đang ở trạng thái Đã xuất bản (PUBLISHED). Hiện tạm thời chưa hỗ trợ thay thế trực tiếp video Local-First trên tập đã xuất bản để tránh gián đoạn phát sóng; video hiện tại vẫn được giữ nguyên."
                 );
             }
         } else if (replaceExisting) {

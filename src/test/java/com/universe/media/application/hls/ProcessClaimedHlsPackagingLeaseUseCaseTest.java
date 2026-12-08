@@ -246,7 +246,12 @@ class ProcessClaimedHlsPackagingLeaseUseCaseTest {
         }
 
         CancelOrSupersedeMediaVideoPackagingUseCase cancelUseCase() {
-            return new CancelOrSupersedeMediaVideoPackagingUseCase(assetRepo, jobRepo, pkgRepo, clockPort);
+            com.universe.media.application.ports.storage.MediaHlsTrackPackagePort emptyTrackPkgPort =
+                    org.mockito.Mockito.mock(com.universe.media.application.ports.storage.MediaHlsTrackPackagePort.class);
+            org.mockito.Mockito.lenient()
+                    .when(emptyTrackPkgPort.findByAssetIdForUpdateOrderByIdAsc(org.mockito.ArgumentMatchers.any()))
+                    .thenReturn(List.of());
+            return new CancelOrSupersedeMediaVideoPackagingUseCase(assetRepo, jobRepo, pkgRepo, emptyTrackPkgPort, clockPort);
         }
     }
 

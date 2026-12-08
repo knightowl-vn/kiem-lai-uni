@@ -111,8 +111,8 @@ public class DeleteMediaAssetUseCase {
 
         MediaType domainType = asset.getMediaType();
         if (asset.getStatus() == MediaAssetStatus.DELETED) {
-            if (domainType == MediaType.VIDEO) {
-                requireVideoCancelUseCase(assetId).cancelAllForAssetDeletionInCurrentTransaction(
+            if (requiresHlsLifecycleCancellation(domainType)) {
+                requireHlsCancelUseCase(assetId, domainType).cancelAllForAssetDeletionInCurrentTransaction(
                         assetId,
                         "Asset [" + assetId + "] already DELETED HLS cleanup."
                 );
@@ -139,8 +139,8 @@ public class DeleteMediaAssetUseCase {
             port.ensureNotReferenced(assetId);
         }
 
-        if (domainType == MediaType.VIDEO) {
-            requireVideoCancelUseCase(assetId);
+        if (requiresHlsLifecycleCancellation(domainType)) {
+            requireHlsCancelUseCase(assetId, domainType);
         }
 
         Instant now = clockPort.now();
@@ -149,12 +149,16 @@ public class DeleteMediaAssetUseCase {
 
         mediaAssetRepositoryPort.save(asset);
 
-        if (domainType == MediaType.VIDEO) {
+        if (requiresHlsLifecycleCancellation(domainType)) {
             cancelOrSupersedeUseCase.cancelAllForAssetDeletionInCurrentTransaction(
                     assetId,
                     "Asset [" + assetId + "] deleted."
             );
         }
+    }
+
+    private static boolean requiresHlsLifecycleCancellation(MediaType domainType) {
+        return domainType == MediaType.VIDEO || domainType == MediaType.AUDIO;
     }
 
     private static boolean requiresMandatoryReferenceCheck(MediaType domainType) {
@@ -163,10 +167,10 @@ public class DeleteMediaAssetUseCase {
                 || domainType == MediaType.DOCUMENT;
     }
 
-    private CancelOrSupersedeMediaVideoPackagingUseCase requireVideoCancelUseCase(UUID assetId) {
+    private CancelOrSupersedeMediaVideoPackagingUseCase requireHlsCancelUseCase(UUID assetId, MediaType domainType) {
         if (cancelOrSupersedeUseCase == null) {
             throw new IllegalStateException(
-                    "Cannot delete VIDEO asset [" + assetId
+                    "Cannot delete " + domainType + " asset [" + assetId
                             + "]: required CancelOrSupersedeMediaVideoPackagingUseCase is unavailable (fail-closed)."
             );
         }

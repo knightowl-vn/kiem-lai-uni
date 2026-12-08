@@ -6,6 +6,7 @@ import com.universe.media.application.ports.MediaImageVariantRepositoryPort;
 import com.universe.media.application.ports.MediaVideoHlsPackageRepositoryPort;
 import com.universe.media.application.ports.MediaVideoPackagingJobRepositoryPort;
 import com.universe.media.application.ports.storage.BinaryStoragePort;
+import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort;
 import com.universe.media.application.ports.storage.StorageProviderResolverPort;
 import com.universe.media.contracts.dto.MediaTypeDTO;
 import com.universe.media.contracts.exceptions.MediaReferenceCheckUnavailableException;
@@ -63,6 +64,7 @@ public class PurgeDeletedMediaAssetUseCase {
     private final List<MediaAssetReferenceCheckPort> referenceCheckPorts;
     private final MediaVideoHlsPackageRepositoryPort hlsPackageRepositoryPort;
     private final MediaVideoPackagingJobRepositoryPort packagingJobRepositoryPort;
+    private final MediaHlsTrackPackagePort trackPackagePort;
 
     @Autowired
     public PurgeDeletedMediaAssetUseCase(
@@ -76,7 +78,8 @@ public class PurgeDeletedMediaAssetUseCase {
             com.universe.media.application.storage.MediaStorageCutoverBarrier cutoverBarrier,
             List<MediaAssetReferenceCheckPort> referenceCheckPorts,
             MediaVideoHlsPackageRepositoryPort hlsPackageRepositoryPort,
-            MediaVideoPackagingJobRepositoryPort packagingJobRepositoryPort
+            MediaVideoPackagingJobRepositoryPort packagingJobRepositoryPort,
+            MediaHlsTrackPackagePort trackPackagePort
     ) {
         this.mediaAssetRepositoryPort = Objects.requireNonNull(
                 mediaAssetRepositoryPort,
@@ -108,6 +111,7 @@ public class PurgeDeletedMediaAssetUseCase {
         // Retained directly so runtime execute(...) also fails closed explicitly if constructed programmatically with null.
         this.hlsPackageRepositoryPort = hlsPackageRepositoryPort;
         this.packagingJobRepositoryPort = packagingJobRepositoryPort;
+        this.trackPackagePort = trackPackagePort;
     }
 
     public PurgeDeletedMediaAssetResult execute(
@@ -126,6 +130,12 @@ public class PurgeDeletedMediaAssetUseCase {
             throw new IllegalStateException(
                     "Cannot purge media asset [ID: " + assetId
                             + "]: required MediaVideoPackagingJobRepositoryPort is unavailable (fail-closed)."
+            );
+        }
+        if (trackPackagePort == null) {
+            throw new IllegalStateException(
+                    "Cannot purge media asset [ID: " + assetId
+                            + "]: required MediaHlsTrackPackagePort is unavailable (fail-closed)."
             );
         }
         Instant now = clockPort.now();
@@ -173,12 +183,14 @@ public class PurgeDeletedMediaAssetUseCase {
             port.ensureNotReferenced(assetId);
         }
 
-        // 2c. Fail-closed protection if any HLS package or packaging job metadata exists for this asset
+        // 2c. Fail-closed protection if any legacy HLS package, packaging job, or Hybrid track package metadata exists
         if (hlsPackageRepositoryPort.existsByAssetId(assetId)
-                || packagingJobRepositoryPort.existsByAssetId(assetId)) {
+                || packagingJobRepositoryPort.existsByAssetId(assetId)
+                || trackPackagePort.existsByAssetId(assetId)
+                || trackPackagePort.existsAudioPackageTargetingVideoAsset(assetId)) {
             throw new IllegalStateException(
                     "Cannot purge media asset [ID: " + assetId
-                            + "]: HLS packaging jobs or packages exist and must be purged via HLS-aware cleanup first."
+                            + "]: HLS packaging jobs or packages exist (including Hybrid track packages) and must be purged via HLS-aware cleanup first."
             );
         }
 
