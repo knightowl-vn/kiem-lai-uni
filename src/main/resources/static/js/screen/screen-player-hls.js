@@ -1,16 +1,22 @@
 /**
- * Progressive Hybrid HLS Player Extension for KiemLai Screen (MS-08 OFFLINE-MASTER01-CORRECTIVE01).
+ * Progressive Hybrid HLS Player Extension for KiemLai Screen (MS-08 CP-02).
  *
  * Design:
  * - Queries `/api/screen/entries/{entryId}/hybrid-playback-config` on watch pages.
  * - Preserves progressive MP4 playback seamlessly whenever config returns 404, disabled,
- *   incompatible packages, missing MSE/hls.js support, or script loading failure.
- * - Lazy-loads pinned `hls.js@1.5.18` only after backend confirms hybrid HLS is enabled & READY.
+ *   incompatible packages, missing MSE/hls.js support, or script loading failure (only when
+ *   an actual MP4 fallback source exists; never fabricates MP4 fallback for HLS-only entries).
+ * - Lazy-loads self-hosted pinned `hls.js@1.5.18` via a single shared load promise with
+ *   Subresource Integrity and zero unpinned external CDN fallback.
+ * - Performs bounded automatic recovery for transient HLS network and media errors, resets
+ *   recovery budgets after successful buffered playback, and integrates manual Retry + teardown
+ *   lifecycle (`destroy()`, `pagehide`, bfcache `pageshow`, `AbortController`, generation tokens).
+ * - Tracks ABR auto/manual quality state accurately via `hls.autoLevelEnabled` and
+ *   `LEVEL_SWITCHED`, deduplicating equivalent resolution labels while preserving level indices.
  * - Integrates private audio token expiry checks & bounded retry-on-401/403 directly into a
- *   custom `hls.js` loader so expired tokens never loop indefinitely across playback, pause/resume,
- *   or seeking. On denial/exhaustion, falls back cleanly to default public audio or MP4.
- * - Keeps Safari native HLS conservative (custom MSE loader interception unavailable; private
- *   audio renewal/switching disabled/restricted natively).
+ *   custom `hls.js` loader so expired tokens never loop indefinitely.
+ * - Keeps Safari/iOS native HLS usable and honest (subtitles, native audioTracks if exposed,
+ *   no fake manual quality choices, private token renewal restricted conservatively).
  */
 (function (root, factory) {
     if (typeof module === 'object' && module.exports) {
@@ -21,10 +27,75 @@
 }(typeof self !== 'undefined' ? self : this, function () {
     'use strict';
 
-    var PINNED_HLS_JS_URL = 'https://cdn.jsdelivr.net/npm/hls.js@1.5.18/dist/hls.min.js';
+    var PINNED_HLS_JS_VERSION = '1.5.18';
+    var PINNED_HLS_JS_URL = '/js/vendor/hls.js-1.5.18/hls.min.js';
+    var PINNED_HLS_JS_INTEGRITY = 'sha384-R2JqybiEexSXz60H6Zz28MdsqWWnMQlP+NDb7nIhDHWxx6sM7Otw7OWCq9EBCPsz';
     var TOKEN_PATH_RE = /\/t\/([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)\/([a-zA-Z0-9_.-]+)$/;
     var TOKEN_EXPIRY_SAFETY_MARGIN_SECONDS = 30;
     var MAX_AUTH_RETRIES_PER_TRACK = 2;
+    var MAX_NETWORK_RETRIES = 2;
+    var MAX_MEDIA_RETRIES = 2;
+    var NETWORK_RETRY_BACKOFF_MS = [350, 900];
+
+    var sharedHlsLoadPromise = null;
+
+    function _resetHlsLoaderState() {
+        sharedHlsLoadPromise = null;
+    }
+
+    function normalizeSourceIdentity(rawKey) {
+        if (!rawKey || typeof rawKey !== 'string') {
+            return '';
+        }
+        return rawKey.trim();
+    }
+
+    function parseSourceIdentity(rawKey) {
+        var norm = normalizeSourceIdentity(rawKey);
+        if (!norm) {
+            return null;
+        }
+        var hlsVer = /^hls:([^:\s]+):v(\d+)$/i.exec(norm);
+        if (hlsVer) {
+            return { raw: norm, assetId: hlsVer[1].toLowerCase(), version: hlsVer[2] };
+        }
+        var hlsNoVer = /^hls:([^:\s]+)$/i.exec(norm);
+        if (hlsNoVer) {
+            return { raw: norm, assetId: hlsNoVer[1].toLowerCase(), version: null };
+        }
+        var assetKey = /^asset:([^:\s]+)$/i.exec(norm);
+        if (assetKey) {
+            return { raw: norm, assetId: assetKey[1].toLowerCase(), version: null };
+        }
+        var mediaUrl = /\/media\/assets\/([^/?#\s]+)\/content$/i.exec(norm);
+        if (mediaUrl) {
+            return { raw: norm, assetId: mediaUrl[1].toLowerCase(), version: null };
+        }
+        return { raw: norm, assetId: null, version: null };
+    }
+
+    function classifySourceIdentityTransition(prevKey, nextKey) {
+        var prevNorm = normalizeSourceIdentity(prevKey);
+        var nextNorm = normalizeSourceIdentity(nextKey);
+        if (!nextNorm || prevNorm === nextNorm) {
+            return 'UNCHANGED';
+        }
+        if (!prevNorm) {
+            return 'INITIAL';
+        }
+        var prevParsed = parseSourceIdentity(prevNorm);
+        var nextParsed = parseSourceIdentity(nextNorm);
+        if (prevParsed && nextParsed && prevParsed.assetId && nextParsed.assetId) {
+            if (prevParsed.assetId !== nextParsed.assetId) {
+                return 'INCOMPATIBLE';
+            }
+            if (prevParsed.version !== null && nextParsed.version !== null) {
+                return prevParsed.version === nextParsed.version ? 'UNCHANGED' : 'INCOMPATIBLE';
+            }
+            return 'COMPATIBLE_UPGRADE';
+        }
+        return 'INCOMPATIBLE';
+    }
 
     function readCsrfHeaderAndToken(doc) {
         if (!doc || typeof doc.querySelector !== 'function') {
@@ -88,6 +159,31 @@
         return freshParsed.baseOriginAndT + '/t/' + freshParsed.compactToken + '/' + parsedUrl.relPath;
     }
 
+    function setSectionHidden(el, hidden) {
+        if (!el) {
+            return;
+        }
+        el.hidden = Boolean(hidden);
+        if (hidden && typeof el.setAttribute === 'function') {
+            el.setAttribute('hidden', '');
+        } else if (!hidden && typeof el.removeAttribute === 'function') {
+            el.removeAttribute('hidden');
+        }
+    }
+
+    function syncHybridPanelVisibility(hybridPanel, qualitySection, audioSection, qualityContainer, audioContainer) {
+        if (!hybridPanel) {
+            return;
+        }
+        var hasQuality = qualitySection
+            ? !qualitySection.hidden
+            : Boolean(qualityContainer && qualityContainer.children && qualityContainer.children.length > 0);
+        var hasAudio = audioSection
+            ? !audioSection.hidden
+            : Boolean(audioContainer && audioContainer.children && audioContainer.children.length > 0);
+        setSectionHidden(hybridPanel, !hasQuality && !hasAudio);
+    }
+
     function attachWebVttSubtitles(doc, video, subtitles) {
         if (!doc || !video || !Array.isArray(subtitles) || subtitles.length === 0) {
             return [];
@@ -149,17 +245,19 @@
         }
         container.replaceChildren();
         if (trackList.length === 0) {
-            if (sectionEl) sectionEl.hidden = true;
+            setSectionHidden(sectionEl, true);
             return;
         }
-        if (sectionEl) sectionEl.hidden = false;
+        setSectionHidden(sectionEl, false);
 
         var anyShowing = trackList.some(function (t) { return t.mode === 'showing'; });
 
         var offBtn = doc.createElement('button');
         offBtn.type = 'button';
         offBtn.className = 'screen-player-speed-option' + (!anyShowing ? ' is-active' : '');
-        offBtn.textContent = 'Tắt';
+        offBtn.setAttribute('role', 'menuitemradio');
+        offBtn.setAttribute('aria-checked', !anyShowing ? 'true' : 'false');
+        offBtn.textContent = 'Tắt phụ đề';
         offBtn.addEventListener('click', function () {
             trackList.forEach(function (t) { t.ref.mode = 'disabled'; });
             renderSubtitleOptions(doc, sectionEl, container, video);
@@ -169,7 +267,10 @@
         trackList.forEach(function (item) {
             var btn = doc.createElement('button');
             btn.type = 'button';
-            btn.className = 'screen-player-speed-option' + (item.mode === 'showing' ? ' is-active' : '');
+            var isShowing = item.mode === 'showing';
+            btn.className = 'screen-player-speed-option' + (isShowing ? ' is-active' : '');
+            btn.setAttribute('role', 'menuitemradio');
+            btn.setAttribute('aria-checked', isShowing ? 'true' : 'false');
             btn.textContent = item.label;
             btn.addEventListener('click', function () {
                 trackList.forEach(function (t) {
@@ -181,34 +282,87 @@
         });
     }
 
-    function renderAudioOptions(doc, container, hls, state) {
+    function renderAudioOptions(doc, container, hls, state, sectionEl) {
         if (!doc || !container) {
-            return;
+            return 0;
         }
         container.replaceChildren();
         var tracks = (hls && Array.isArray(hls.audioTracks)) ? hls.audioTracks : [];
+        if (tracks.length === 0) {
+            setSectionHidden(sectionEl, true);
+            return 0;
+        }
+        setSectionHidden(sectionEl, false);
         tracks.forEach(function (track, idx) {
             var btn = doc.createElement('button');
             btn.type = 'button';
             var trackDenied = state && track && track.url && isTrackDeniedInUrl(track.url, state);
+            var isActive = hls.audioTrack === idx;
             btn.className = 'screen-player-speed-option'
-                + (hls.audioTrack === idx ? ' is-active' : '')
+                + (isActive ? ' is-active' : '')
                 + (trackDenied ? ' is-locked' : '');
+            btn.setAttribute('role', 'menuitemradio');
+            btn.setAttribute('aria-checked', isActive ? 'true' : 'false');
             btn.setAttribute('data-audio-index', String(idx));
             if (trackDenied) {
                 btn.setAttribute('aria-disabled', 'true');
                 btn.disabled = true;
             }
-            btn.textContent = (track.name || track.lang || ('Audio ' + (idx + 1)));
+            btn.textContent = (track.name || track.lang || ('Âm thanh ' + (idx + 1)));
             btn.addEventListener('click', function () {
                 if (trackDenied) {
                     return;
                 }
                 hls.audioTrack = idx;
-                renderAudioOptions(doc, container, hls, state);
+                renderAudioOptions(doc, container, hls, state, sectionEl);
             });
             container.appendChild(btn);
         });
+        return tracks.length;
+    }
+
+    function renderNativeAudioOptions(doc, container, video, sectionEl) {
+        if (!doc || !container || !video) {
+            setSectionHidden(sectionEl, true);
+            return 0;
+        }
+        container.replaceChildren();
+        var nativeTracks = video.audioTracks;
+        if (!nativeTracks || typeof nativeTracks.length !== 'number' || nativeTracks.length === 0) {
+            setSectionHidden(sectionEl, true);
+            return 0;
+        }
+        var items = [];
+        for (var i = 0; i < nativeTracks.length; i++) {
+            var track = nativeTracks[i];
+            if (track) {
+                items.push({ index: i, label: track.label || track.language || ('Âm thanh ' + (i + 1)), enabled: Boolean(track.enabled), ref: track });
+            }
+        }
+        if (items.length === 0) {
+            setSectionHidden(sectionEl, true);
+            return 0;
+        }
+        setSectionHidden(sectionEl, false);
+        items.forEach(function (item) {
+            var btn = doc.createElement('button');
+            btn.type = 'button';
+            btn.className = 'screen-player-speed-option' + (item.enabled ? ' is-active' : '');
+            btn.setAttribute('role', 'menuitemradio');
+            btn.setAttribute('aria-checked', item.enabled ? 'true' : 'false');
+            btn.setAttribute('data-audio-index', String(item.index));
+            btn.textContent = item.label;
+            btn.addEventListener('click', function () {
+                items.forEach(function (other) {
+                    try {
+                        other.ref.enabled = (other.index === item.index);
+                    } catch (_) {}
+                });
+                renderNativeAudioOptions(doc, container, video, sectionEl);
+            });
+            container.appendChild(btn);
+        });
+        return items.length;
     }
 
     function isTrackDeniedInUrl(url, state) {
@@ -238,6 +392,62 @@
         return 'Mức ' + ((idx || 0) + 1);
     }
 
+    function isAutoQualityEnabled(hls, qualityState) {
+        if (qualityState && typeof qualityState.requestedManualLevel === 'number') {
+            if (typeof hls.autoLevelEnabled === 'boolean') {
+                return hls.autoLevelEnabled;
+            }
+            return qualityState.requestedManualLevel === -1;
+        }
+        if (!hls) {
+            return true;
+        }
+        if (typeof hls.autoLevelEnabled === 'boolean') {
+            return hls.autoLevelEnabled;
+        }
+        if (typeof hls.manualLevel === 'number') {
+            return hls.manualLevel === -1;
+        }
+        return hls.currentLevel === -1;
+    }
+
+    function getDeliveredQualityLevelIndex(hls) {
+        if (!hls || !Array.isArray(hls.levels) || hls.levels.length === 0) {
+            return -1;
+        }
+        if (typeof hls.currentLevel === 'number' && hls.currentLevel >= 0 && hls.currentLevel < hls.levels.length) {
+            return hls.currentLevel;
+        }
+        if (typeof hls.loadLevel === 'number' && hls.loadLevel >= 0 && hls.loadLevel < hls.levels.length) {
+            return hls.loadLevel;
+        }
+        return -1;
+    }
+
+    function buildQualityChoices(levels) {
+        if (!Array.isArray(levels) || levels.length === 0) {
+            return [];
+        }
+        var byLabel = {};
+        var order = [];
+        for (var idx = 0; idx < levels.length; idx++) {
+            var lvl = levels[idx];
+            var label = formatQualityLabel(lvl, idx);
+            var bitrate = (lvl && typeof lvl.bitrate === 'number' && isFinite(lvl.bitrate)) ? lvl.bitrate : 0;
+            if (!Object.prototype.hasOwnProperty.call(byLabel, label)) {
+                byLabel[label] = { index: idx, label: label, bitrate: bitrate, matchedIndices: [idx] };
+                order.push(label);
+            } else {
+                byLabel[label].matchedIndices.push(idx);
+                if (bitrate > byLabel[label].bitrate) {
+                    byLabel[label].index = idx;
+                    byLabel[label].bitrate = bitrate;
+                }
+            }
+        }
+        return order.map(function (label) { return byLabel[label]; });
+    }
+
     function hasMp4Fallback(wrap) {
         if (!wrap || typeof wrap.getAttribute !== 'function') {
             return false;
@@ -246,52 +456,105 @@
         return typeof src === 'string' && src.trim().length > 0;
     }
 
-    function showHlsUnavailableState(doc, wrap, hybridPanel, message) {
+    function showHlsUnavailableState(doc, wrap, hybridPanel, message, playerController) {
         if (hybridPanel) {
-            hybridPanel.hidden = true;
+            setSectionHidden(hybridPanel, true);
         }
         if (wrap && typeof wrap.setAttribute === 'function') {
             wrap.setAttribute('data-playback-mode', 'HLS_UNAVAILABLE');
+        }
+        if (playerController && typeof playerController.setPlaybackMode === 'function') {
+            playerController.setPlaybackMode('HLS_UNAVAILABLE');
+        }
+        var finalMsg = message || 'Không thể phát video lúc này. Vui lòng thử lại sau.';
+        if (playerController && typeof playerController.showError === 'function') {
+            playerController.showError(finalMsg);
+            return 'HLS_UNAVAILABLE';
         }
         if (doc && typeof doc.getElementById === 'function') {
             var errorCard = doc.getElementById('screenPlayerError');
             var errorMsg = doc.getElementById('screenPlayerErrorMessage');
             if (errorMsg) {
-                errorMsg.textContent = message || 'Không thể tải luồng phát HLS cho video này. Vui lòng thử lại sau.';
+                errorMsg.textContent = finalMsg;
             }
             if (errorCard) {
-                errorCard.hidden = false;
+                setSectionHidden(errorCard, false);
             }
         }
         return 'HLS_UNAVAILABLE';
     }
 
-    function renderQualityOptions(doc, container, hls) {
+    function renderQualityOptions(doc, container, hls, qualityState, sectionEl) {
         if (!doc || !container || !hls || !Array.isArray(hls.levels) || hls.levels.length === 0) {
-            return;
+            if (container && typeof container.replaceChildren === 'function') {
+                container.replaceChildren();
+            }
+            setSectionHidden(sectionEl, true);
+            return 0;
         }
+        var choices = buildQualityChoices(hls.levels);
         container.replaceChildren();
+        if (choices.length === 0) {
+            setSectionHidden(sectionEl, true);
+            return 0;
+        }
+        setSectionHidden(sectionEl, false);
+
+        var autoActive = isAutoQualityEnabled(hls, qualityState);
+        var deliveredIdx = getDeliveredQualityLevelIndex(hls);
+        var deliveredLabel = (deliveredIdx >= 0 && hls.levels[deliveredIdx])
+            ? formatQualityLabel(hls.levels[deliveredIdx], deliveredIdx)
+            : '';
+
+        var activeManualIdx = -1;
+        if (!autoActive) {
+            if (typeof hls.manualLevel === 'number' && hls.manualLevel >= 0) {
+                activeManualIdx = hls.manualLevel;
+            } else if (qualityState && typeof qualityState.requestedManualLevel === 'number' && qualityState.requestedManualLevel >= 0) {
+                activeManualIdx = qualityState.requestedManualLevel;
+            } else if (typeof hls.currentLevel === 'number' && hls.currentLevel >= 0) {
+                activeManualIdx = hls.currentLevel;
+            }
+        }
+
         var autoBtn = doc.createElement('button');
         autoBtn.type = 'button';
-        autoBtn.className = 'screen-player-speed-option' + (hls.currentLevel === -1 ? ' is-active' : '');
-        autoBtn.textContent = 'Tự động';
+        autoBtn.className = 'screen-player-speed-option' + (autoActive ? ' is-active' : '');
+        autoBtn.setAttribute('role', 'menuitemradio');
+        autoBtn.setAttribute('aria-checked', autoActive ? 'true' : 'false');
+        autoBtn.setAttribute('data-quality-level', '-1');
+        autoBtn.textContent = (autoActive && deliveredLabel)
+            ? ('Tự động (' + deliveredLabel + ')')
+            : 'Tự động';
         autoBtn.addEventListener('click', function () {
+            if (qualityState) {
+                qualityState.requestedManualLevel = -1;
+            }
             hls.currentLevel = -1;
-            renderQualityOptions(doc, container, hls);
+            renderQualityOptions(doc, container, hls, qualityState, sectionEl);
         });
         container.appendChild(autoBtn);
 
-        hls.levels.forEach(function (lvl, idx) {
+        choices.forEach(function (choice) {
+            var isManualActive = !autoActive && choice.matchedIndices.indexOf(activeManualIdx) !== -1;
             var btn = doc.createElement('button');
             btn.type = 'button';
-            btn.className = 'screen-player-speed-option' + (hls.currentLevel === idx ? ' is-active' : '');
-            btn.textContent = formatQualityLabel(lvl, idx);
+            btn.className = 'screen-player-speed-option' + (isManualActive ? ' is-active' : '');
+            btn.setAttribute('role', 'menuitemradio');
+            btn.setAttribute('aria-checked', isManualActive ? 'true' : 'false');
+            btn.setAttribute('data-quality-level', String(choice.index));
+            btn.textContent = choice.label;
             btn.addEventListener('click', function () {
-                hls.currentLevel = idx;
-                renderQualityOptions(doc, container, hls);
+                if (qualityState) {
+                    qualityState.requestedManualLevel = choice.index;
+                }
+                hls.currentLevel = choice.index;
+                renderQualityOptions(doc, container, hls, qualityState, sectionEl);
             });
             container.appendChild(btn);
         });
+
+        return choices.length;
     }
 
     async function renewPrivateAudioToken(fetchFn, doc, tokenRenewalUrl, trackId) {
@@ -362,6 +625,9 @@
                             var code = response && response.code ? response.code : 0;
                             if ((code === 401 || code === 403) && attempt < MAX_AUTH_RETRIES_PER_TRACK && !state.exhaustedTracks[trackId]) {
                                 state.refreshTrackToken(trackId).then(function (refreshed) {
+                                    if (destroyed) {
+                                        return;
+                                    }
                                     var updatedUrl = rewriteUrlWithToken(parsed, refreshed.workerPlaylistUrl);
                                     if (!updatedUrl) {
                                         throw new Error('Malformed refreshed Worker URL');
@@ -391,6 +657,9 @@
 
                 if (needsProactiveRefresh) {
                     state.refreshTrackToken(trackId).then(function (refreshed) {
+                        if (destroyed) {
+                            return;
+                        }
                         var updatedUrl = rewriteUrlWithToken(parsed, refreshed.workerPlaylistUrl);
                         if (updatedUrl) {
                             context.url = updatedUrl;
@@ -437,27 +706,45 @@
             return Promise.resolve(window.Hls);
         }
         if (deps && typeof deps.loadHlsLibrary === 'function') {
-            return deps.loadHlsLibrary(PINNED_HLS_JS_URL);
+            return Promise.resolve(deps.loadHlsLibrary(PINNED_HLS_JS_URL));
         }
         if (!doc || !doc.head || typeof doc.createElement !== 'function'
                 || (typeof window !== 'undefined' && typeof window.MediaSource !== 'function')) {
             return Promise.resolve(null);
         }
-        return new Promise(function (resolve) {
+        if (sharedHlsLoadPromise) {
+            return sharedHlsLoadPromise;
+        }
+        sharedHlsLoadPromise = new Promise(function (resolve) {
             var script = doc.createElement('script');
             script.src = PINNED_HLS_JS_URL;
             script.async = true;
+            if (typeof script.setAttribute === 'function') {
+                script.setAttribute('data-kiemlai-hls-vendor', PINNED_HLS_JS_VERSION);
+                script.setAttribute('integrity', PINNED_HLS_JS_INTEGRITY);
+            } else {
+                script.integrity = PINNED_HLS_JS_INTEGRITY;
+            }
             script.onload = function () {
-                resolve(typeof window !== 'undefined' ? window.Hls || null : null);
+                var loaded = (typeof window !== 'undefined' && window.Hls) ? window.Hls : null;
+                if (!loaded) {
+                    sharedHlsLoadPromise = null;
+                }
+                resolve(loaded);
             };
             script.onerror = function () {
+                sharedHlsLoadPromise = null;
+                if (script.parentNode && typeof script.parentNode.removeChild === 'function') {
+                    try { script.parentNode.removeChild(script); } catch (_) {}
+                }
                 resolve(null);
             };
             doc.head.appendChild(script);
         });
+        return sharedHlsLoadPromise;
     }
 
-    function restoreProgressiveMp4Fallback(doc, hls, video, wrap, hybridPanel, modeLabel) {
+    function restoreProgressiveMp4Fallback(doc, hls, video, wrap, hybridPanel, modeLabel, playerController) {
         var resumeTime = (video && typeof video.currentTime === 'number' && isFinite(video.currentTime))
             ? video.currentTime
             : 0;
@@ -465,18 +752,23 @@
             try { hls.destroy(); } catch (_) {}
         }
         if (hybridPanel) {
-            hybridPanel.hidden = true;
+            setSectionHidden(hybridPanel, true);
         }
         if (!hasMp4Fallback(wrap)) {
             return showHlsUnavailableState(
                 doc,
                 wrap,
                 hybridPanel,
-                'Không thể phát luồng video HLS. Video này phát trực tuyến hoàn toàn bằng HLS và không có bản MP4 dự phòng.'
+                'Không thể phát video lúc này. Vui lòng kiểm tra kết nối mạng hoặc bấm Thử lại.',
+                playerController
             );
         }
+        var targetMode = modeLabel || 'MP4_FALLBACK';
         if (wrap && typeof wrap.setAttribute === 'function') {
-            wrap.setAttribute('data-playback-mode', modeLabel || 'MP4_FALLBACK');
+            wrap.setAttribute('data-playback-mode', targetMode);
+        }
+        if (playerController && typeof playerController.setPlaybackMode === 'function') {
+            playerController.setPlaybackMode(targetMode);
         }
         var mp4Src = wrap ? wrap.getAttribute('data-video-src') : null;
         if (video && mp4Src) {
@@ -485,10 +777,10 @@
                 try { video.currentTime = resumeTime; } catch (_) {}
             }
         }
-        return modeLabel || 'MP4_FALLBACK';
+        return targetMode;
     }
 
-    function switchToSafePublicAudioOrMp4(doc, hls, video, cfg, state, wrap, hybridPanel) {
+    function switchToSafePublicAudioOrMp4(doc, hls, video, cfg, state, wrap, hybridPanel, playerController) {
         var tracks = (hls && Array.isArray(hls.audioTracks)) ? hls.audioTracks : [];
         for (var i = 0; i < tracks.length; i++) {
             var url = tracks[i] && tracks[i].url ? tracks[i].url : '';
@@ -497,189 +789,670 @@
                 return 'SWITCHED_PUBLIC_AUDIO';
             }
         }
-        var outcome = restoreProgressiveMp4Fallback(doc, hls, video, wrap, hybridPanel, 'MP4_FALLBACK');
+        var outcome = restoreProgressiveMp4Fallback(doc, hls, video, wrap, hybridPanel, 'MP4_FALLBACK', playerController);
         return outcome === 'HLS_UNAVAILABLE' ? 'HLS_UNAVAILABLE' : 'FELL_BACK_TO_MP4';
     }
 
-    async function init(rootDoc, deps) {
+    function isAuthDenialError(data) {
+        var code = data && data.response && typeof data.response.code === 'number'
+            ? data.response.code
+            : 0;
+        return code === 401 || code === 403;
+    }
+
+    function init(rootDoc, deps) {
         var doc = rootDoc || (typeof document !== 'undefined' ? document : null);
         if (!doc || typeof doc.getElementById !== 'function') {
-            return { mode: 'NO_DOM' };
+            return Promise.resolve({ mode: 'NO_DOM' });
         }
         var wrap = doc.getElementById('screenPlayerWrap');
         var video = doc.getElementById('screenWatchVideo');
         if (!wrap || !video) {
-            return { mode: 'NO_PLAYER' };
+            return Promise.resolve({ mode: 'NO_PLAYER' });
         }
+
+        // Clean up any previous HLS session on this video before re-initializing
+        if (video._screenPlayerHlsController && typeof video._screenPlayerHlsController.destroy === 'function') {
+            video._screenPlayerHlsController.destroy();
+        }
+
+        var playerController = video._screenPlayerController || null;
         var subtitleSection = doc.getElementById('screenPlayerSubtitleSettings');
         var subtitleContainer = doc.getElementById('screenPlayerSubtitleOptions');
-        renderSubtitleOptions(doc, subtitleSection, subtitleContainer, video);
-
         var hybridPanel = doc.getElementById('screenPlayerHybridSettings');
+        var qualitySection = doc.getElementById('screenPlayerQualitySection');
+        var audioSection = doc.getElementById('screenPlayerAudioSection');
         var audioContainer = doc.getElementById('screenPlayerAudioOptions');
         var qualityContainer = doc.getElementById('screenPlayerQualityOptions');
 
-        function handleUnavailableOrFallback(reasonMessage) {
-            if (!hasMp4Fallback(wrap)) {
-                showHlsUnavailableState(doc, wrap, hybridPanel, reasonMessage);
-                return { mode: 'HLS_UNAVAILABLE' };
+        var currentGen = 0;
+        var destroyed = false;
+        var currentMode = hasMp4Fallback(wrap) ? 'MP4_FALLBACK' : 'HLS_PENDING';
+        var activeSourceIdentity = normalizeSourceIdentity(
+            (playerController && typeof playerController.getProgressSourceKey === 'function'
+                ? playerController.getProgressSourceKey()
+                : '')
+            || (typeof wrap.getAttribute === 'function' ? wrap.getAttribute('data-progress-source-key') : '')
+            || (typeof wrap.getAttribute === 'function' ? wrap.getAttribute('data-video-src') : '')
+        );
+        var activeHls = null;
+        var activeAbortController = null;
+        var activeRecoveryTimer = null;
+        var activeRecovering = false;
+        var nativeMetadataHandler = null;
+        var nativeAudioChangeHandler = null;
+        var textTrackChangeHandler = null;
+        var playingResetHandler = null;
+        var ownPageHideHandler = null;
+        var ownPageShowHandler = null;
+        var tornDownByPageHide = false;
+
+        var setTimeoutFn = (deps && typeof deps.setTimeout === 'function') ? deps.setTimeout : setTimeout;
+        var clearTimeoutFn = (deps && typeof deps.clearTimeout === 'function') ? deps.clearTimeout : clearTimeout;
+
+        function clearRecoveryTimer() {
+            if (activeRecoveryTimer !== null) {
+                clearTimeoutFn(activeRecoveryTimer);
+                activeRecoveryTimer = null;
             }
-            wrap.setAttribute('data-playback-mode', 'MP4_FALLBACK');
-            return { mode: 'MP4_FALLBACK' };
+            activeRecovering = false;
         }
 
-        var entryId = wrap.getAttribute('data-entry-id');
-        if (!entryId) {
-            return handleUnavailableOrFallback('Thiếu mã tập phim để khởi tạo trình phát HLS.');
+        function abortInFlightConfig() {
+            if (activeAbortController && typeof activeAbortController.abort === 'function') {
+                try { activeAbortController.abort(); } catch (_) {}
+            }
+            activeAbortController = null;
         }
 
-        var fetchFn = (deps && deps.fetch) ? deps.fetch : (typeof fetch === 'function' ? fetch : null);
-        var nowSecondsFn = (deps && typeof deps.nowSeconds === 'function')
-            ? deps.nowSeconds
-            : function () { return Math.floor(Date.now() / 1000); };
-        if (!fetchFn) {
-            return handleUnavailableOrFallback('Trình duyệt không hỗ trợ tải cấu hình phát HLS.');
+        function detachMediaListeners() {
+            if (nativeMetadataHandler && typeof video.removeEventListener === 'function') {
+                video.removeEventListener('loadedmetadata', nativeMetadataHandler);
+            }
+            nativeMetadataHandler = null;
+
+            if (playingResetHandler && typeof video.removeEventListener === 'function') {
+                video.removeEventListener('playing', playingResetHandler);
+            }
+            playingResetHandler = null;
+
+            if (nativeAudioChangeHandler && video.audioTracks && typeof video.audioTracks.removeEventListener === 'function') {
+                video.audioTracks.removeEventListener('change', nativeAudioChangeHandler);
+                video.audioTracks.removeEventListener('addtrack', nativeAudioChangeHandler);
+            }
+            nativeAudioChangeHandler = null;
+
+            if (textTrackChangeHandler && video.textTracks && typeof video.textTracks.removeEventListener === 'function') {
+                video.textTracks.removeEventListener('addtrack', textTrackChangeHandler);
+                video.textTracks.removeEventListener('change', textTrackChangeHandler);
+            }
+            textTrackChangeHandler = null;
         }
 
-        var configResp;
-        try {
-            configResp = await fetchFn('/api/screen/entries/' + entryId + '/hybrid-playback-config', {
-                credentials: 'same-origin'
-            });
-        } catch (_) {
-            return handleUnavailableOrFallback('Không thể kết nối máy chủ để tải luồng phát HLS.');
+        function teardownActiveInstance() {
+            clearRecoveryTimer();
+            abortInFlightConfig();
+            detachMediaListeners();
+            if (activeHls && typeof activeHls.destroy === 'function') {
+                try { activeHls.destroy(); } catch (_) {}
+            }
+            activeHls = null;
         }
 
-        if (!configResp || !configResp.ok) {
-            return handleUnavailableOrFallback('Luồng phát HLS hiện chưa sẵn sàng cho tập phim này.');
+        function destroy() {
+            if (destroyed) {
+                return;
+            }
+            destroyed = true;
+            currentGen++;
+            teardownActiveInstance();
+            var globalWin = typeof window !== 'undefined' ? window : null;
+            if (globalWin && typeof globalWin.removeEventListener === 'function') {
+                if (ownPageHideHandler) {
+                    globalWin.removeEventListener('pagehide', ownPageHideHandler);
+                }
+                if (ownPageShowHandler) {
+                    globalWin.removeEventListener('pageshow', ownPageShowHandler);
+                }
+            }
+            ownPageHideHandler = null;
+            ownPageShowHandler = null;
+            if (video._screenPlayerHlsController === lifecycleController) {
+                video._screenPlayerHlsController = null;
+            }
         }
 
-        var cfg = await configResp.json();
-        if (!cfg || !cfg.enabled || !cfg.manifestUrl) {
-            return handleUnavailableOrFallback('Luồng phát HLS chưa được kích hoạt cho tập phim này.');
+        function handleUnavailableOrFallback(reasonMessage) {
+            setSectionHidden(qualitySection, true);
+            setSectionHidden(audioSection, true);
+            if (!hasMp4Fallback(wrap)) {
+                currentMode = showHlsUnavailableState(doc, wrap, hybridPanel, reasonMessage, playerController);
+                return { mode: currentMode, destroy: destroy, retry: retryPlayback };
+            }
+            currentMode = 'MP4_FALLBACK';
+            setSectionHidden(hybridPanel, true);
+            wrap.setAttribute('data-playback-mode', currentMode);
+            if (playerController && typeof playerController.setPlaybackMode === 'function') {
+                playerController.setPlaybackMode(currentMode);
+            }
+            return { mode: currentMode, destroy: destroy, retry: retryPlayback };
         }
 
-        var HlsCtor = await loadPinnedHlsLibraryIfNeeded(doc, deps);
+        function attachTextTrackListener() {
+            if (video.textTracks && typeof video.textTracks.addEventListener === 'function') {
+                textTrackChangeHandler = function () {
+                    renderSubtitleOptions(doc, subtitleSection, subtitleContainer, video);
+                };
+                video.textTracks.addEventListener('addtrack', textTrackChangeHandler);
+                video.textTracks.addEventListener('change', textTrackChangeHandler);
+            }
+        }
 
-        if (HlsCtor && typeof HlsCtor.isSupported === 'function' && HlsCtor.isSupported()) {
-            attachWebVttSubtitles(doc, video, cfg.subtitles);
+        async function startSession(startOptions) {
+            var gen = ++currentGen;
+            var opts = startOptions || {};
+            teardownActiveInstance();
+
+            if (destroyed) {
+                return { mode: 'DESTROYED', destroy: destroy, retry: retryPlayback };
+            }
+
             renderSubtitleOptions(doc, subtitleSection, subtitleContainer, video);
 
-            var inflightRefresh = {};
-            var hlsRef = null;
-            var state = {
-                trackCache: {},
-                exhaustedTracks: {},
-                nowSeconds: nowSecondsFn,
-                refreshTrackToken: function (trackId) {
-                    if (inflightRefresh[trackId]) {
-                        return inflightRefresh[trackId];
-                    }
-                    inflightRefresh[trackId] = renewPrivateAudioToken(fetchFn, doc, cfg.tokenRenewalUrl, trackId)
-                        .then(function (data) {
-                            var parsedRef = parseWorkerTokenUrl(data && data.workerPlaylistUrl);
-                            state.trackCache[trackId] = {
-                                exp: (data && data.expiresAtEpochSeconds) || (parsedRef && parsedRef.exp) || 0,
-                                workerPlaylistUrl: data.workerPlaylistUrl
-                            };
-                            delete inflightRefresh[trackId];
-                            return data;
-                        })
-                        .catch(function (err) {
-                            delete inflightRefresh[trackId];
-                            throw err;
-                        });
-                    return inflightRefresh[trackId];
-                },
-                onTrackDenied: function () {
-                    var action = switchToSafePublicAudioOrMp4(doc, hlsRef, video, cfg, state, wrap, hybridPanel);
-                    renderAudioOptions(doc, audioContainer, hlsRef, state);
-                    return action;
+            var entryId = wrap.getAttribute('data-entry-id');
+            if (!entryId) {
+                return handleUnavailableOrFallback('Video hiện chưa sẵn sàng phát. Vui lòng thử lại sau.');
+            }
+
+            var fetchFn = (deps && deps.fetch) ? deps.fetch : (typeof fetch === 'function' ? fetch : null);
+            var nowSecondsFn = (deps && typeof deps.nowSeconds === 'function')
+                ? deps.nowSeconds
+                : function () { return Math.floor(Date.now() / 1000); };
+            if (!fetchFn) {
+                return handleUnavailableOrFallback('Trình duyệt của bạn hiện không hỗ trợ phát video này.');
+            }
+
+            var fetchOpts = { credentials: 'same-origin' };
+            if (typeof AbortController === 'function') {
+                activeAbortController = new AbortController();
+                fetchOpts.signal = activeAbortController.signal;
+            }
+
+            var configResp;
+            try {
+                configResp = await fetchFn('/api/screen/entries/' + entryId + '/hybrid-playback-config', fetchOpts);
+            } catch (_) {
+                if (destroyed || gen !== currentGen) {
+                    return { mode: 'STALE', destroy: destroy, retry: retryPlayback };
                 }
-            };
-
-            var tokenAwareLoader = createTokenAwareLoaderClass(HlsCtor, state);
-            var hlsConfig = {
-                enableWorker: true,
-                lowLatencyMode: false
-            };
-            if (tokenAwareLoader) {
-                hlsConfig.loader = tokenAwareLoader;
+                return handleUnavailableOrFallback('Không thể kết nối máy chủ để tải video. Vui lòng kiểm tra kết nối mạng và thử lại.');
             }
-            var hls = new HlsCtor(hlsConfig);
-            hlsRef = hls;
-            var fellBackOnFatalError = false;
+            activeAbortController = null;
 
-            var preservedPosition = (typeof video.currentTime === 'number' && isFinite(video.currentTime) && video.currentTime > 0)
-                ? video.currentTime
-                : 0;
-
-            hls.loadSource(cfg.manifestUrl);
-            hls.attachMedia(video);
-            wrap.setAttribute('data-playback-mode', 'HLS_JS');
-
-            if (hybridPanel) {
-                hybridPanel.hidden = false;
+            if (destroyed || gen !== currentGen) {
+                return { mode: 'STALE', destroy: destroy, retry: retryPlayback };
             }
 
-            if (typeof hls.on === 'function') {
-                hls.on(HlsCtor.Events ? HlsCtor.Events.MANIFEST_PARSED : 'hlsManifestParsed', function () {
+            if (!configResp || !configResp.ok) {
+                return handleUnavailableOrFallback('Video hiện chưa sẵn sàng phát. Vui lòng thử lại sau.');
+            }
+
+            var cfg;
+            try {
+                cfg = await configResp.json();
+            } catch (_) {
+                if (destroyed || gen !== currentGen) {
+                    return { mode: 'STALE', destroy: destroy, retry: retryPlayback };
+                }
+                return handleUnavailableOrFallback('Không thể đọc cấu hình phát video. Vui lòng thử lại sau.');
+            }
+
+            if (destroyed || gen !== currentGen) {
+                return { mode: 'STALE', destroy: destroy, retry: retryPlayback };
+            }
+
+            if (!cfg || !cfg.enabled || !cfg.manifestUrl) {
+                return handleUnavailableOrFallback('Video hiện chưa sẵn sàng phát. Vui lòng thử lại sau.');
+            }
+
+            var previousSourceIdentity = activeSourceIdentity;
+            var nextSourceIdentity = normalizeSourceIdentity(cfg.sourceIdentity);
+            var sourceTransition = 'UNCHANGED';
+            var currentSourceGen = (playerController && typeof playerController.getSourceIdentityGeneration === 'function')
+                ? playerController.getSourceIdentityGeneration()
+                : null;
+
+            if (nextSourceIdentity) {
+                if (playerController && typeof playerController.setProgressSourceKey === 'function') {
+                    var updateRes = playerController.setProgressSourceKey(nextSourceIdentity);
+                    if (updateRes && typeof updateRes === 'object') {
+                        sourceTransition = updateRes.status || classifySourceIdentityTransition(previousSourceIdentity, nextSourceIdentity);
+                        if (typeof updateRes.generation === 'number') {
+                            currentSourceGen = updateRes.generation;
+                        }
+                    } else {
+                        sourceTransition = classifySourceIdentityTransition(previousSourceIdentity, nextSourceIdentity);
+                    }
+                } else {
+                    sourceTransition = classifySourceIdentityTransition(previousSourceIdentity, nextSourceIdentity);
+                    if (wrap && typeof wrap.setAttribute === 'function') {
+                        wrap.setAttribute('data-progress-source-key', nextSourceIdentity);
+                    }
+                }
+                activeSourceIdentity = nextSourceIdentity;
+            }
+
+            var requestedSourceIncompatible = Boolean(
+                opts.sourceKey
+                && nextSourceIdentity
+                && classifySourceIdentityTransition(opts.sourceKey, nextSourceIdentity) === 'INCOMPATIBLE'
+            );
+            var sourceReplaced = (sourceTransition === 'INCOMPATIBLE') || requestedSourceIncompatible;
+
+            if (sourceReplaced) {
+                try {
+                    if (typeof video.currentTime === 'number' && video.currentTime > 0) {
+                        video.currentTime = 0;
+                    }
+                } catch (_) {}
+            }
+
+            var HlsCtor = await loadPinnedHlsLibraryIfNeeded(doc, deps);
+
+            if (destroyed || gen !== currentGen) {
+                return { mode: 'STALE', destroy: destroy, retry: retryPlayback };
+            }
+
+            var preservedPosition = 0;
+            if (!sourceReplaced) {
+                preservedPosition = (typeof opts.resumePosition === 'number' && isFinite(opts.resumePosition) && opts.resumePosition > 0)
+                    ? opts.resumePosition
+                    : ((typeof video.currentTime === 'number' && isFinite(video.currentTime) && video.currentTime > 0)
+                        ? video.currentTime
+                        : 0);
+            }
+
+            if (HlsCtor && typeof HlsCtor.isSupported === 'function' && HlsCtor.isSupported()) {
+                attachWebVttSubtitles(doc, video, cfg.subtitles);
+                renderSubtitleOptions(doc, subtitleSection, subtitleContainer, video);
+                attachTextTrackListener();
+
+                var inflightRefresh = {};
+                var hlsRef = null;
+                var qualityState = { requestedManualLevel: -1 };
+                var networkRetryCount = 0;
+                var mediaRetryCount = 0;
+                var fellBackOnFatalError = false;
+
+                var state = {
+                    trackCache: {},
+                    exhaustedTracks: {},
+                    nowSeconds: nowSecondsFn,
+                    refreshTrackToken: function (trackId) {
+                        if (inflightRefresh[trackId]) {
+                            return inflightRefresh[trackId];
+                        }
+                        inflightRefresh[trackId] = renewPrivateAudioToken(fetchFn, doc, cfg.tokenRenewalUrl, trackId)
+                            .then(function (data) {
+                                var parsedRef = parseWorkerTokenUrl(data && data.workerPlaylistUrl);
+                                state.trackCache[trackId] = {
+                                    exp: (data && data.expiresAtEpochSeconds) || (parsedRef && parsedRef.exp) || 0,
+                                    workerPlaylistUrl: data.workerPlaylistUrl
+                                };
+                                delete inflightRefresh[trackId];
+                                return data;
+                            })
+                            .catch(function (err) {
+                                delete inflightRefresh[trackId];
+                                throw err;
+                            });
+                        return inflightRefresh[trackId];
+                    },
+                    onTrackDenied: function () {
+                        var action = switchToSafePublicAudioOrMp4(doc, hlsRef, video, cfg, state, wrap, hybridPanel, playerController);
+                        if (action === 'HLS_UNAVAILABLE') {
+                            currentMode = 'HLS_UNAVAILABLE';
+                        } else if (action === 'FELL_BACK_TO_MP4') {
+                            currentMode = 'MP4_FALLBACK';
+                        }
+                        renderAudioOptions(doc, audioContainer, hlsRef, state, audioSection);
+                        syncHybridPanelVisibility(hybridPanel, qualitySection, audioSection, qualityContainer, audioContainer);
+                        return action;
+                    }
+                };
+
+                var tokenAwareLoader = createTokenAwareLoaderClass(HlsCtor, state);
+                var hlsConfig = {
+                    enableWorker: true,
+                    lowLatencyMode: false
+                };
+                if (tokenAwareLoader) {
+                    hlsConfig.loader = tokenAwareLoader;
+                }
+                var hls = new HlsCtor(hlsConfig);
+                hlsRef = hls;
+                activeHls = hls;
+
+                hls.loadSource(cfg.manifestUrl);
+                hls.attachMedia(video);
+                currentMode = 'HLS_JS';
+                wrap.setAttribute('data-playback-mode', currentMode);
+                if (playerController && typeof playerController.setPlaybackMode === 'function') {
+                    playerController.setPlaybackMode(currentMode);
+                }
+                if (playerController && typeof playerController.hideError === 'function') {
+                    playerController.hideError();
+                }
+
+                if (hybridPanel) {
+                    setSectionHidden(hybridPanel, false);
+                }
+
+                var resetRecoveryBudgets = function () {
+                    networkRetryCount = 0;
+                    mediaRetryCount = 0;
+                    activeRecovering = false;
+                };
+
+                playingResetHandler = resetRecoveryBudgets;
+                if (typeof video.addEventListener === 'function') {
+                    video.addEventListener('playing', playingResetHandler);
+                }
+
+                var events = HlsCtor.Events || {};
+                var evManifestParsed = events.MANIFEST_PARSED || 'hlsManifestParsed';
+                var evAudioUpdated = events.AUDIO_TRACKS_UPDATED || 'hlsAudioTracksUpdated';
+                var evLevelSwitched = events.LEVEL_SWITCHED || 'hlsLevelSwitched';
+                var evFragBuffered = events.FRAG_BUFFERED || 'hlsFragBuffered';
+                var evError = events.ERROR || 'hlsError';
+
+                if (typeof hls.on === 'function') {
+                    hls.on(evManifestParsed, function () {
+                        if (destroyed || gen !== currentGen) {
+                            return;
+                        }
+                        if (preservedPosition > 0) {
+                            try { video.currentTime = preservedPosition; } catch (_) {}
+                        }
+                        renderQualityOptions(doc, qualityContainer, hls, qualityState, qualitySection);
+                        renderAudioOptions(doc, audioContainer, hls, state, audioSection);
+                        syncHybridPanelVisibility(hybridPanel, qualitySection, audioSection, qualityContainer, audioContainer);
+                        if (playerController && typeof playerController.onHlsMediaReady === 'function') {
+                            playerController.onHlsMediaReady({
+                                sourceKey: activeSourceIdentity,
+                                sourceGeneration: currentSourceGen
+                            });
+                        }
+                        if (opts.shouldPlay && typeof video.play === 'function') {
+                            try {
+                                var p = video.play();
+                                if (p && typeof p.catch === 'function') {
+                                    p.catch(function () {});
+                                }
+                            } catch (_) {}
+                        }
+                    });
+
+                    hls.on(evLevelSwitched, function () {
+                        if (destroyed || gen !== currentGen) {
+                            return;
+                        }
+                        renderQualityOptions(doc, qualityContainer, hls, qualityState, qualitySection);
+                    });
+
+                    hls.on(evAudioUpdated, function () {
+                        if (destroyed || gen !== currentGen) {
+                            return;
+                        }
+                        renderAudioOptions(doc, audioContainer, hls, state, audioSection);
+                        syncHybridPanelVisibility(hybridPanel, qualitySection, audioSection, qualityContainer, audioContainer);
+                    });
+
+                    hls.on(evFragBuffered, function () {
+                        if (!destroyed && gen === currentGen) {
+                            resetRecoveryBudgets();
+                        }
+                    });
+
+                    hls.on(evError, function (_ev, data) {
+                        if (destroyed || gen !== currentGen || !data || !data.fatal || fellBackOnFatalError) {
+                            return;
+                        }
+
+                        var errorTypes = HlsCtor.ErrorTypes || { NETWORK_ERROR: 'networkError', MEDIA_ERROR: 'mediaError' };
+                        var isNetwork = data.type === errorTypes.NETWORK_ERROR || data.type === 'networkError';
+                        var isMedia = data.type === errorTypes.MEDIA_ERROR || data.type === 'mediaError';
+
+                        if (isNetwork && !isAuthDenialError(data) && typeof hls.startLoad === 'function' && networkRetryCount < MAX_NETWORK_RETRIES) {
+                            var delayMs = NETWORK_RETRY_BACKOFF_MS[Math.min(networkRetryCount, NETWORK_RETRY_BACKOFF_MS.length - 1)];
+                            networkRetryCount++;
+                            activeRecovering = true;
+                            clearRecoveryTimer();
+                            activeRecovering = true;
+                            activeRecoveryTimer = setTimeoutFn(function () {
+                                activeRecoveryTimer = null;
+                                if (destroyed || gen !== currentGen || activeHls !== hls) {
+                                    return;
+                                }
+                                try {
+                                    hls.startLoad();
+                                } catch (_) {
+                                    activeRecovering = false;
+                                }
+                            }, delayMs);
+                            return;
+                        }
+
+                        if (isMedia && typeof hls.recoverMediaError === 'function' && mediaRetryCount < MAX_MEDIA_RETRIES) {
+                            mediaRetryCount++;
+                            activeRecovering = true;
+                            try {
+                                if (mediaRetryCount === 2 && typeof hls.swapAudioCodec === 'function') {
+                                    hls.swapAudioCodec();
+                                }
+                                hls.recoverMediaError();
+                                return;
+                            } catch (_) {
+                                activeRecovering = false;
+                            }
+                        }
+
+                        fellBackOnFatalError = true;
+                        clearRecoveryTimer();
+                        activeHls = null;
+                        currentMode = restoreProgressiveMp4Fallback(
+                            doc,
+                            hls,
+                            video,
+                            wrap,
+                            hybridPanel,
+                            'MP4_FALLBACK_AFTER_HLS_ERROR',
+                            playerController
+                        );
+                    });
+                }
+
+                return {
+                    mode: 'HLS_JS',
+                    hls: hls,
+                    loaderClass: tokenAwareLoader,
+                    state: state,
+                    qualityState: qualityState,
+                    getRecoveryStats: function () {
+                        return { networkRetries: networkRetryCount, mediaRetries: mediaRetryCount };
+                    },
+                    renewToken: function (trackId) {
+                        return state.refreshTrackToken(trackId);
+                    },
+                    retry: retryPlayback,
+                    destroy: destroy
+                };
+            }
+
+            if (typeof video.canPlayType === 'function' && video.canPlayType('application/vnd.apple.mpegurl')) {
+                // Safari/iOS native HLS: custom MSE loader interception is unavailable, so
+                // private token renewal cannot be performed natively. Fail closed conservatively.
+                if (cfg.tokenRenewalUrl) {
+                    return handleUnavailableOrFallback('Trình duyệt hiện tại không hỗ trợ luồng âm thanh riêng tư cho tập phim này.');
+                }
+
+                // Keep inline playback attributes intact for iOS Safari
+                video.playsInline = true;
+                if (typeof video.setAttribute === 'function') {
+                    video.setAttribute('playsinline', '');
+                    video.setAttribute('webkit-playsinline', '');
+                }
+
+                attachWebVttSubtitles(doc, video, cfg.subtitles);
+                renderSubtitleOptions(doc, subtitleSection, subtitleContainer, video);
+                attachTextTrackListener();
+
+                // Native Safari HLS does not expose manual ABR quality ladder -> never render fake quality choices
+                setSectionHidden(qualitySection, true);
+                if (qualityContainer && typeof qualityContainer.replaceChildren === 'function') {
+                    qualityContainer.replaceChildren();
+                }
+
+                renderNativeAudioOptions(doc, audioContainer, video, audioSection);
+                syncHybridPanelVisibility(hybridPanel, qualitySection, audioSection, qualityContainer, audioContainer);
+
+                if (video.audioTracks && typeof video.audioTracks.addEventListener === 'function') {
+                    nativeAudioChangeHandler = function () {
+                        if (destroyed || gen !== currentGen) {
+                            return;
+                        }
+                        renderNativeAudioOptions(doc, audioContainer, video, audioSection);
+                        syncHybridPanelVisibility(hybridPanel, qualitySection, audioSection, qualityContainer, audioContainer);
+                    };
+                    video.audioTracks.addEventListener('change', nativeAudioChangeHandler);
+                    video.audioTracks.addEventListener('addtrack', nativeAudioChangeHandler);
+                }
+
+                nativeMetadataHandler = function () {
+                    if (destroyed || gen !== currentGen) {
+                        return;
+                    }
                     if (preservedPosition > 0) {
                         try { video.currentTime = preservedPosition; } catch (_) {}
                     }
-                    renderQualityOptions(doc, qualityContainer, hls);
-                    renderAudioOptions(doc, audioContainer, hls, state);
-                });
-                hls.on(HlsCtor.Events ? HlsCtor.Events.AUDIO_TRACKS_UPDATED : 'hlsAudioTracksUpdated', function () {
-                    renderAudioOptions(doc, audioContainer, hls, state);
-                });
-                hls.on(HlsCtor.Events ? HlsCtor.Events.ERROR : 'hlsError', function (_ev, data) {
-                    if (data && data.fatal && !fellBackOnFatalError) {
-                        fellBackOnFatalError = true;
-                        restoreProgressiveMp4Fallback(doc, hls, video, wrap, hybridPanel, 'MP4_FALLBACK_AFTER_HLS_ERROR');
+                    renderSubtitleOptions(doc, subtitleSection, subtitleContainer, video);
+                    renderNativeAudioOptions(doc, audioContainer, video, audioSection);
+                    syncHybridPanelVisibility(hybridPanel, qualitySection, audioSection, qualityContainer, audioContainer);
+                    if (playerController && typeof playerController.onHlsMediaReady === 'function') {
+                        playerController.onHlsMediaReady({
+                            sourceKey: activeSourceIdentity,
+                            sourceGeneration: currentSourceGen
+                        });
                     }
-                });
-            }
-
-            return {
-                mode: 'HLS_JS',
-                hls: hls,
-                loaderClass: tokenAwareLoader,
-                state: state,
-                renewToken: function (trackId) {
-                    return state.refreshTrackToken(trackId);
+                };
+                if (typeof video.addEventListener === 'function') {
+                    video.addEventListener('loadedmetadata', nativeMetadataHandler);
                 }
-            };
-        }
 
-        if (typeof video.canPlayType === 'function' && video.canPlayType('application/vnd.apple.mpegurl')) {
-            // Safari native HLS fallback: cannot refresh private Worker signed URLs via custom MSE loader.
-            // Only activate when session has no private token renewal requirement; otherwise preserve MP4 fallback.
-            if (cfg.tokenRenewalUrl) {
-                return handleUnavailableOrFallback('Trình duyệt hiện tại không hỗ trợ làm mới phiên âm thanh bảo vệ qua HLS gốc.');
+                video.src = cfg.manifestUrl;
+                currentMode = 'NATIVE_HLS_SAFARI';
+                wrap.setAttribute('data-playback-mode', currentMode);
+                if (playerController && typeof playerController.setPlaybackMode === 'function') {
+                    playerController.setPlaybackMode(currentMode);
+                }
+                if (playerController && typeof playerController.hideError === 'function') {
+                    playerController.hideError();
+                }
+
+                if (opts.shouldPlay && typeof video.play === 'function') {
+                    try {
+                        var nativePlay = video.play();
+                        if (nativePlay && typeof nativePlay.catch === 'function') {
+                            nativePlay.catch(function () {});
+                        }
+                    } catch (_) {}
+                }
+
+                return {
+                    mode: 'NATIVE_HLS_SAFARI',
+                    retry: retryPlayback,
+                    destroy: destroy
+                };
             }
-            attachWebVttSubtitles(doc, video, cfg.subtitles);
-            renderSubtitleOptions(doc, subtitleSection, subtitleContainer, video);
-            video.src = cfg.manifestUrl;
-            wrap.setAttribute('data-playback-mode', 'NATIVE_HLS_SAFARI');
-            return { mode: 'NATIVE_HLS_SAFARI' };
+
+            return handleUnavailableOrFallback('Trình duyệt của bạn hiện không hỗ trợ phát video này.');
         }
 
-        return handleUnavailableOrFallback('Trình duyệt của bạn không hỗ trợ phát trực tuyến HLS.');
+        function retryPlayback(retryOpts) {
+            if (destroyed) {
+                return Promise.resolve({ mode: 'DESTROYED' });
+            }
+            tornDownByPageHide = false;
+            return startSession(retryOpts || { shouldPlay: true });
+        }
+
+        function onPageHide() {
+            if (destroyed) {
+                return;
+            }
+            tornDownByPageHide = true;
+            currentGen++;
+            teardownActiveInstance();
+        }
+
+        function onPageShow(e) {
+            if (destroyed || !tornDownByPageHide) {
+                return;
+            }
+            if (e && e.persisted) {
+                tornDownByPageHide = false;
+                startSession({ shouldPlay: false });
+            }
+        }
+
+        var lifecycleController = {
+            retry: retryPlayback,
+            destroy: destroy,
+            getMode: function () { return currentMode; },
+            isRecovering: function () { return activeRecovering; },
+            onPageHide: onPageHide,
+            onPageShow: onPageShow
+        };
+
+        video._screenPlayerHlsController = lifecycleController;
+
+        if (playerController && typeof playerController.registerHlsBridge === 'function') {
+            playerController.registerHlsBridge(lifecycleController);
+        } else {
+            var globalWin = typeof window !== 'undefined' ? window : null;
+            if (globalWin && typeof globalWin.addEventListener === 'function') {
+                ownPageHideHandler = onPageHide;
+                ownPageShowHandler = onPageShow;
+                globalWin.addEventListener('pagehide', ownPageHideHandler);
+                globalWin.addEventListener('pageshow', ownPageShowHandler);
+            }
+        }
+
+        return startSession({ shouldPlay: false });
     }
 
     return {
+        PINNED_HLS_JS_VERSION: PINNED_HLS_JS_VERSION,
         PINNED_HLS_JS_URL: PINNED_HLS_JS_URL,
+        PINNED_HLS_JS_INTEGRITY: PINNED_HLS_JS_INTEGRITY,
         MAX_AUTH_RETRIES_PER_TRACK: MAX_AUTH_RETRIES_PER_TRACK,
+        MAX_NETWORK_RETRIES: MAX_NETWORK_RETRIES,
+        MAX_MEDIA_RETRIES: MAX_MEDIA_RETRIES,
         init: init,
         formatQualityLabel: formatQualityLabel,
+        isAutoQualityEnabled: isAutoQualityEnabled,
+        buildQualityChoices: buildQualityChoices,
         hasMp4Fallback: hasMp4Fallback,
         renderQualityOptions: renderQualityOptions,
         renewPrivateAudioToken: renewPrivateAudioToken,
         attachWebVttSubtitles: attachWebVttSubtitles,
         renderSubtitleOptions: renderSubtitleOptions,
         renderAudioOptions: renderAudioOptions,
+        renderNativeAudioOptions: renderNativeAudioOptions,
         createTokenAwareLoaderClass: createTokenAwareLoaderClass,
-        parseWorkerTokenUrl: parseWorkerTokenUrl
+        parseWorkerTokenUrl: parseWorkerTokenUrl,
+        classifySourceIdentityTransition: classifySourceIdentityTransition,
+        loadPinnedHlsLibraryIfNeeded: loadPinnedHlsLibraryIfNeeded,
+        _resetHlsLoaderState: _resetHlsLoaderState
     };
 }));

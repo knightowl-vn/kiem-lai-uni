@@ -150,11 +150,13 @@ public class GetScreenHybridPlaybackUseCase {
         }
         // Only expose entitled private track identifiers to viewers who actually hold entitlement (zero metadata leakage for DENIED)
         boolean hasEntitledPrivateAudio = entitledInputs.stream().anyMatch(EntitledAudioTrackInput::entitledPrivate);
+        String sourceIdentity = "hls:" + ctx.entry().getVideoMediaAssetId() + ":v" + videoSourceVersionNumber;
         return Optional.of(new HybridPlaybackConfigView(
                 true,
                 "/api/screen/entries/" + entryId + "/playback-manifest.m3u8",
                 hasEntitledPrivateAudio ? "/api/screen/entries/" + entryId + "/audio-token" : null,
-                subtitles
+                subtitles,
+                sourceIdentity
         ));
     }
 
@@ -281,7 +283,16 @@ public class GetScreenHybridPlaybackUseCase {
             boolean enabled,
             String manifestUrl,
             String tokenRenewalUrl,
-            List<SubtitleView> subtitles
+            List<SubtitleView> subtitles,
+            String sourceIdentity
     ) {
+        public HybridPlaybackConfigView(
+                boolean enabled,
+                String manifestUrl,
+                String tokenRenewalUrl,
+                List<SubtitleView> subtitles
+        ) {
+            this(enabled, manifestUrl, tokenRenewalUrl, subtitles, null);
+        }
     }
 }

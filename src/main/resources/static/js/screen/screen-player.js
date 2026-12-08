@@ -89,6 +89,90 @@
     }
 
     /**
+     * Normalizes a stable media progress source identity key (e.g. 'hls:<assetId>:v1' or 'asset:<assetId>').
+     *
+     * @param {string|null|undefined} rawKey
+     * @returns {string}
+     */
+    function normalizeProgressSourceKey(rawKey) {
+        if (!rawKey || typeof rawKey !== 'string') {
+            return '';
+        }
+        return rawKey.trim();
+    }
+
+    /**
+     * Parses a progress source key into normalized asset identity and optional version metadata
+     * to distinguish compatible transport switches from incompatible media replacements.
+     *
+     * @param {string|null|undefined} rawKey
+     * @returns {{ raw: string, kind: string, assetId: string|null, version: string|null }|null}
+     */
+    function parseProgressSourceKey(rawKey) {
+        var norm = normalizeProgressSourceKey(rawKey);
+        if (!norm) {
+            return null;
+        }
+        var hlsVersioned = /^hls:([^:\s]+):v(\d+)$/i.exec(norm);
+        if (hlsVersioned) {
+            return { raw: norm, kind: 'hls_versioned', assetId: hlsVersioned[1].toLowerCase(), version: hlsVersioned[2] };
+        }
+        var hlsUnversioned = /^hls:([^:\s]+)$/i.exec(norm);
+        if (hlsUnversioned) {
+            return { raw: norm, kind: 'hls_unversioned', assetId: hlsUnversioned[1].toLowerCase(), version: null };
+        }
+        var assetKey = /^asset:([^:\s]+)$/i.exec(norm);
+        if (assetKey) {
+            return { raw: norm, kind: 'asset', assetId: assetKey[1].toLowerCase(), version: null };
+        }
+        var mediaUrl = /\/media\/assets\/([^/?#\s]+)\/content$/i.exec(norm);
+        if (mediaUrl) {
+            return { raw: norm, kind: 'mp4_url', assetId: mediaUrl[1].toLowerCase(), version: null };
+        }
+        return { raw: norm, kind: 'opaque', assetId: null, version: null };
+    }
+
+    /**
+     * Classifies a source identity transition between previous and next progress source keys:
+     * - 'UNCHANGED': identical identity or empty next key
+     * - 'INITIAL': first authoritative identity learned on startup (prevKey was empty)
+     * - 'COMPATIBLE_UPGRADE': same underlying asset transitioning between unversioned MP4/asset and HLS
+     * - 'INCOMPATIBLE': replaced media asset or different HLS source version (must invalidate seeks/resume)
+     *
+     * @param {string|null|undefined} prevKey
+     * @param {string|null|undefined} nextKey
+     * @returns {'UNCHANGED'|'INITIAL'|'COMPATIBLE_UPGRADE'|'INCOMPATIBLE'}
+     */
+    function classifySourceIdentityTransition(prevKey, nextKey) {
+        var prevNorm = normalizeProgressSourceKey(prevKey);
+        var nextNorm = normalizeProgressSourceKey(nextKey);
+        if (!nextNorm || prevNorm === nextNorm) {
+            return 'UNCHANGED';
+        }
+        if (!prevNorm) {
+            return 'INITIAL';
+        }
+        var prevParsed = parseProgressSourceKey(prevNorm);
+        var nextParsed = parseProgressSourceKey(nextNorm);
+        if (prevParsed && nextParsed && prevParsed.assetId && nextParsed.assetId) {
+            if (prevParsed.assetId !== nextParsed.assetId) {
+                return 'INCOMPATIBLE';
+            }
+            if (prevParsed.version !== null && nextParsed.version !== null) {
+                return prevParsed.version === nextParsed.version ? 'UNCHANGED' : 'INCOMPATIBLE';
+            }
+            // Same asset ID, one side is unversioned (e.g. 'asset:<id>' or MP4 URL <-> 'hls:<id>:v1')
+            return 'COMPATIBLE_UPGRADE';
+        }
+        return 'INCOMPATIBLE';
+    }
+
+    function areSourceKeysCompatible(keyA, keyB) {
+        var status = classifySourceIdentityTransition(keyA, keyB);
+        return status === 'UNCHANGED' || status === 'COMPATIBLE_UPGRADE';
+    }
+
+    /**
      * Normalizes a video source URL to a stable path without query parameters or hashes.
      *
      * @param {string|null|undefined} rawSrc
@@ -282,13 +366,17 @@
             if (speedMenu && typeof speedMenu.querySelectorAll === 'function') {
                 var sm = speedMenu.querySelectorAll('.screen-player-speed-option');
                 for (var i = 0; i < sm.length; i++) {
-                    arr.push(sm[i]);
+                    if (typeof sm[i].getAttribute !== 'function' || sm[i].getAttribute('data-speed') !== null) {
+                        arr.push(sm[i]);
+                    }
                 }
             }
             if (settingsMenu && typeof settingsMenu.querySelectorAll === 'function') {
                 var setm = settingsMenu.querySelectorAll('.screen-player-speed-option');
                 for (var j = 0; j < setm.length; j++) {
-                    arr.push(setm[j]);
+                    if (typeof setm[j].getAttribute === 'function' && setm[j].getAttribute('data-speed') !== null) {
+                        arr.push(setm[j]);
+                    }
                 }
             }
             return arr;
@@ -309,9 +397,11 @@
         var nextEpBtn = context.querySelector('#screenPlayerNextEpBtn');
         var nextUpPrompt = context.querySelector('#screenPlayerNextUpPrompt');
         var nextUpDismissBtn = context.querySelector('#screenPlayerNextUpDismissBtn');
+        var skipIntroBtn = context.querySelector('#screenPlayerSkipIntroBtn');
         var skipOutroBtn = context.querySelector('#screenPlayerSkipOutroBtn');
         var nextOutroLink = context.querySelector('#screenPlayerNextOutroLink');
 
+        var LABEL_SKIP_INTRO = 'Bỏ qua mở đầu';
         var LABEL_SKIP_OUTRO = 'Bỏ qua phần kết';
         var LABEL_NEXT_EPISODE = 'Tập tiếp theo';
 
@@ -337,9 +427,46 @@
             || video.src
             || '';
         var videoSrc = normalizeVideoSrc(rawVideoSrc);
+        var rawProgressSourceKey = opts.progressSourceKey !== undefined
+            ? opts.progressSourceKey
+            : (playerWrap && typeof playerWrap.getAttribute === 'function' ? playerWrap.getAttribute('data-progress-source-key') : '');
+        var progressSourceKey = normalizeProgressSourceKey(rawProgressSourceKey);
+        var isHlsOnly = Boolean(
+            (opts.hlsOnly !== undefined
+                ? opts.hlsOnly
+                : (playerWrap && typeof playerWrap.getAttribute === 'function' && playerWrap.getAttribute('data-hls-only') === 'true'))
+            || !videoSrc
+        );
+        var hlsBridge = null;
+        var playbackMode = isHlsOnly ? 'HLS_PENDING' : 'MP4';
         var attrDuration = playerWrap && typeof playerWrap.getAttribute === 'function'
             ? parseFloat(playerWrap.getAttribute('data-duration-seconds'))
             : NaN;
+
+        var hasIntroOpt = opts.hasIntro !== undefined
+            ? Boolean(opts.hasIntro)
+            : (playerWrap && typeof playerWrap.getAttribute === 'function' && playerWrap.getAttribute('data-has-intro') === 'true');
+        var rawIntroStart = opts.introStartSeconds !== undefined
+            ? opts.introStartSeconds
+            : (playerWrap && typeof playerWrap.getAttribute === 'function' ? playerWrap.getAttribute('data-intro-start-seconds') : null);
+        var rawIntroEnd = opts.introEndSeconds !== undefined
+            ? opts.introEndSeconds
+            : (playerWrap && typeof playerWrap.getAttribute === 'function' ? playerWrap.getAttribute('data-intro-end-seconds') : null);
+
+        var introStartSeconds = (rawIntroStart !== null && rawIntroStart !== '' && !isNaN(Number(rawIntroStart)) && isFinite(Number(rawIntroStart)))
+            ? Number(rawIntroStart)
+            : null;
+        var introEndSeconds = (rawIntroEnd !== null && rawIntroEnd !== '' && !isNaN(Number(rawIntroEnd)) && isFinite(Number(rawIntroEnd)))
+            ? Number(rawIntroEnd)
+            : null;
+
+        var isIntroValid = Boolean(
+            hasIntroOpt &&
+            introStartSeconds !== null &&
+            introEndSeconds !== null &&
+            introStartSeconds >= 0 &&
+            introEndSeconds > introStartSeconds
+        );
 
         var hasOutroOpt = opts.hasOutro !== undefined
             ? Boolean(opts.hasOutro)
@@ -412,10 +539,16 @@
         var lastFailedPosterUrl = null;
         var lastKnownPosition = 0;
         var pendingSeekPosition = null;
+        var pendingSeekSourceKey = '';
+        var pendingSeekGeneration = 0;
         var pendingRetryRestorePosition = null;
+        var pendingRetryRestoreSourceKey = '';
+        var pendingRetryGeneration = 0;
+        var sourceIdentityGeneration = 0;
         var lastSavedAt = 0;
         var resumePromptPending = false;
         var resumeCandidate = null;
+        var appliedResumeSourceKey = null;
         var resumePreviousActiveElement = null;
         var nextUpDismissed = false;
         var seekFeedbackTimer = null;
@@ -441,6 +574,166 @@
                 return '';
             }
             return STORAGE_KEY_PREFIX + entryId;
+        }
+
+        function getEffectiveProgressSourceKey() {
+            if (progressSourceKey) {
+                return progressSourceKey;
+            }
+            if (videoSrc) {
+                return videoSrc;
+            }
+            return '';
+        }
+
+        function setProgressSourceKey(newKey) {
+            var normalized = normalizeProgressSourceKey(newKey);
+            if (!normalized) {
+                return { status: 'UNCHANGED', generation: sourceIdentityGeneration, sourceKey: getEffectiveProgressSourceKey() };
+            }
+            var previousEffective = getEffectiveProgressSourceKey();
+            var transition = classifySourceIdentityTransition(previousEffective, normalized);
+            progressSourceKey = normalized;
+            if (playerWrap && typeof playerWrap.setAttribute === 'function') {
+                playerWrap.setAttribute('data-progress-source-key', normalized);
+            }
+
+            if (transition === 'INCOMPATIBLE') {
+                sourceIdentityGeneration++;
+                retrySeq++;
+                playAttemptSeq++;
+                cancelPreparation('source_replaced');
+                hideResumeModal();
+                resumeCandidate = null;
+                appliedResumeSourceKey = null;
+                pendingSeekPosition = null;
+                pendingSeekSourceKey = '';
+                pendingSeekGeneration = sourceIdentityGeneration;
+                pendingRetryRestorePosition = null;
+                pendingRetryRestoreSourceKey = '';
+                pendingRetryGeneration = sourceIdentityGeneration;
+                lastKnownPosition = 0;
+                hasPlayedOrSeeked = false;
+                try {
+                    if (typeof video.currentTime === 'number' && video.currentTime > 0) {
+                        video.currentTime = 0;
+                    }
+                } catch (e) {}
+                updateTimeline();
+                evaluateInitialResume();
+                evaluateSkipIntroAction();
+                evaluateSkipOutroAction();
+                evaluateNextUpPrompt();
+                return { status: transition, generation: sourceIdentityGeneration, sourceKey: normalized };
+            }
+
+            if (transition === 'COMPATIBLE_UPGRADE') {
+                if (pendingSeekPosition !== null && areSourceKeysCompatible(pendingSeekSourceKey, normalized)) {
+                    pendingSeekSourceKey = normalized;
+                }
+                if (pendingRetryRestorePosition !== null && areSourceKeysCompatible(pendingRetryRestoreSourceKey, normalized)) {
+                    pendingRetryRestoreSourceKey = normalized;
+                }
+                if (resumeCandidate && areSourceKeysCompatible(resumeCandidate.sourceKey, normalized)) {
+                    resumeCandidate.sourceKey = normalized;
+                }
+                if (appliedResumeSourceKey && areSourceKeysCompatible(appliedResumeSourceKey, normalized)) {
+                    appliedResumeSourceKey = normalized;
+                }
+            }
+
+            if ((transition === 'INITIAL' || transition === 'COMPATIBLE_UPGRADE') && !hasPlayedOrSeeked && !resumePromptPending) {
+                evaluateInitialResume();
+            }
+            return { status: transition, generation: sourceIdentityGeneration, sourceKey: normalized };
+        }
+
+        function registerHlsBridge(bridge) {
+            hlsBridge = bridge || null;
+        }
+
+        function setPlaybackMode(mode) {
+            if (typeof mode === 'string' && mode) {
+                playbackMode = mode;
+                if (playerWrap && typeof playerWrap.setAttribute === 'function') {
+                    playerWrap.setAttribute('data-playback-mode', mode);
+                }
+            }
+        }
+
+        function getPlaybackMode() {
+            if (hlsBridge && typeof hlsBridge.getMode === 'function') {
+                var bridgeMode = hlsBridge.getMode();
+                if (bridgeMode) {
+                    return bridgeMode;
+                }
+            }
+            if (playerWrap && typeof playerWrap.getAttribute === 'function') {
+                var attrMode = playerWrap.getAttribute('data-playback-mode');
+                if (attrMode) {
+                    return attrMode;
+                }
+            }
+            return playbackMode;
+        }
+
+        function setNativeControlsEnabled(enabled) {
+            var useNative = Boolean(enabled);
+            video.controls = useNative;
+            if (useNative) {
+                if (typeof video.setAttribute === 'function') {
+                    video.setAttribute('controls', '');
+                }
+                if (playerWrap && playerWrap.classList) {
+                    playerWrap.classList.add('is-native-controls');
+                }
+            } else {
+                if (typeof video.removeAttribute === 'function') {
+                    video.removeAttribute('controls');
+                }
+                if (playerWrap && playerWrap.classList) {
+                    playerWrap.classList.remove('is-native-controls');
+                }
+            }
+        }
+
+        function onHlsMediaReady(readyOpts) {
+            if (isDestroyed) {
+                return;
+            }
+            var optsObj = readyOpts || {};
+            if (typeof optsObj.sourceGeneration === 'number' && optsObj.sourceGeneration !== sourceIdentityGeneration) {
+                return;
+            }
+            var currentKey = getEffectiveProgressSourceKey();
+            if (optsObj.sourceKey && currentKey && !areSourceKeysCompatible(optsObj.sourceKey, currentKey)) {
+                return;
+            }
+            if (pendingRetryRestorePosition !== null && pendingRetryRestorePosition > 0) {
+                var retryValid = (pendingRetryGeneration === sourceIdentityGeneration)
+                    && (!pendingRetryRestoreSourceKey || !currentKey || areSourceKeysCompatible(pendingRetryRestoreSourceKey, currentKey));
+                var restoreTarget = pendingRetryRestorePosition;
+                pendingRetryRestorePosition = null;
+                pendingRetryRestoreSourceKey = '';
+                if (retryValid) {
+                    seekTo(restoreTarget);
+                }
+            } else if (pendingSeekPosition !== null && pendingSeekPosition > 0) {
+                var seekValid = (pendingSeekGeneration === sourceIdentityGeneration)
+                    && (!pendingSeekSourceKey || !currentKey || areSourceKeysCompatible(pendingSeekSourceKey, currentKey));
+                var seekTarget = pendingSeekPosition;
+                pendingSeekPosition = null;
+                pendingSeekSourceKey = '';
+                if (seekValid) {
+                    seekTo(seekTarget);
+                }
+            } else if (!hasPlayedOrSeeked && !resumePromptPending) {
+                evaluateInitialResume();
+            }
+            updateTimeline();
+            evaluateSkipIntroAction();
+            evaluateSkipOutroAction();
+            evaluateNextUpPrompt();
         }
 
         function getEffectiveDuration() {
@@ -499,10 +792,24 @@
             }
             setElementHidden(errorContainer, false);
             setBuffering(false);
+            evaluateSkipIntroAction();
         }
 
         function hideError() {
             setElementHidden(errorContainer, true);
+            evaluateSkipIntroAction();
+        }
+
+        function isHlsActiveMode() {
+            var mode = getPlaybackMode();
+            if (mode === 'MP4' || mode === 'MP4_FALLBACK' || mode === 'MP4_FALLBACK_AFTER_HLS_ERROR') {
+                return false;
+            }
+            return mode === 'HLS_JS'
+                || mode === 'NATIVE_HLS_SAFARI'
+                || mode === 'HLS_UNAVAILABLE'
+                || mode === 'HLS_PENDING'
+                || isHlsOnly;
         }
 
         function handleRetry() {
@@ -512,8 +819,45 @@
             hideError();
 
             var restorePos = lastKnownPosition > 0 ? lastKnownPosition : getCurrentTimeSafe();
+            var retrySourceKey = getEffectiveProgressSourceKey();
+            var retrySourceGen = sourceIdentityGeneration;
             if (restorePos > 0) {
                 pendingRetryRestorePosition = restorePos;
+                pendingRetryRestoreSourceKey = retrySourceKey;
+                pendingRetryGeneration = retrySourceGen;
+            }
+
+            if (isHlsActiveMode()) {
+                if (hlsBridge && typeof hlsBridge.retry === 'function') {
+                    lastPlaybackIntent = 'play';
+                    try {
+                        var retryResult = hlsBridge.retry({
+                            resumePosition: pendingRetryRestorePosition || 0,
+                            sourceKey: retrySourceKey,
+                            sourceGeneration: retrySourceGen,
+                            shouldPlay: true
+                        });
+                        if (retryResult && typeof retryResult.catch === 'function') {
+                            retryResult.catch(function () {
+                                if (thisRetry === retrySeq && !isDestroyed) {
+                                    syncPlayState(false);
+                                    showError('Không thể phát lại video. Vui lòng kiểm tra kết nối mạng hoặc thử lại.');
+                                }
+                            });
+                        }
+                    } catch (bridgeErr) {
+                        if (thisRetry === retrySeq && !isDestroyed) {
+                            syncPlayState(false);
+                            showError('Không thể phát lại video. Vui lòng kiểm tra kết nối mạng hoặc thử lại.');
+                        }
+                    }
+                    return;
+                }
+                if (isHlsOnly && !videoSrc) {
+                    syncPlayState(false);
+                    showError('Không thể tải lại video lúc này. Vui lòng thử lại sau hoặc tải lại trang.');
+                    return;
+                }
             }
 
             if (typeof video.load === 'function') {
@@ -574,6 +918,9 @@
             }
             if (hasPlayedOrSeeked && lastKnownPosition >= RESUME_MIN_SECONDS) {
                 writeProgressRecord(lastKnownPosition);
+            }
+            if (hlsBridge && typeof hlsBridge.isRecovering === 'function' && hlsBridge.isRecovering()) {
+                return;
             }
             showError();
         }
@@ -1059,8 +1406,12 @@
             }
             try {
                 video.currentTime = clamped;
+                pendingSeekPosition = null;
+                pendingSeekSourceKey = '';
             } catch (e) {
                 pendingSeekPosition = clamped;
+                pendingSeekSourceKey = getEffectiveProgressSourceKey();
+                pendingSeekGeneration = sourceIdentityGeneration;
             }
             hasPlayedOrSeeked = true;
             lastKnownPosition = clamped;
@@ -1068,6 +1419,7 @@
                 activePreparationTargetPos = clamped;
             }
             updateTimeline();
+            evaluateSkipIntroAction();
             evaluateSkipOutroAction();
             return clamped;
         }
@@ -1295,13 +1647,25 @@
             }
         }
 
-        function setSettingsMenuOpen(open) {
+        function setSettingsMenuOpen(open, restoreFocus) {
             setElementHidden(settingsMenu, !open);
             if (settingsBtn && typeof settingsBtn.setAttribute === 'function') {
                 settingsBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
             }
+            if (playerWrap && playerWrap.classList) {
+                if (open) {
+                    playerWrap.classList.add('is-settings-open');
+                } else {
+                    playerWrap.classList.remove('is-settings-open');
+                }
+            }
             if (open) {
                 setSpeedMenuOpen(false);
+                wakeControls();
+            } else if (restoreFocus && settingsBtn && typeof settingsBtn.focus === 'function') {
+                try {
+                    settingsBtn.focus();
+                } catch (e) {}
             }
         }
 
@@ -1463,7 +1827,8 @@
 
         function readProgressRecord() {
             var key = getStorageKey();
-            if (!key || !storage || typeof storage.getItem !== 'function') {
+            var currentSourceKey = getEffectiveProgressSourceKey();
+            if (!key || !currentSourceKey || !storage || typeof storage.getItem !== 'function') {
                 return null;
             }
             try {
@@ -1478,8 +1843,18 @@
                 if (parsed.entryId !== entryId) {
                     return null;
                 }
-                if (normalizeVideoSrc(parsed.videoSrc) !== videoSrc || !videoSrc) {
-                    // Video source changed (e.g. replaced Media asset) -> clear stale record
+                var storedSourceKey = normalizeProgressSourceKey(parsed.sourceKey);
+                var storedVideoSrc = normalizeVideoSrc(parsed.videoSrc);
+                var isCompatible = false;
+                if (storedSourceKey) {
+                    isCompatible = areSourceKeysCompatible(storedSourceKey, currentSourceKey);
+                } else if (storedVideoSrc) {
+                    // Legacy MP4 record without sourceKey remains compatible when MP4 URL or underlying asset matches
+                    isCompatible = (Boolean(videoSrc) && storedVideoSrc === videoSrc)
+                        || areSourceKeysCompatible(storedVideoSrc, currentSourceKey);
+                }
+                if (!isCompatible) {
+                    // Video source changed (e.g. replaced Media asset or version) -> clear stale record
                     clearSavedProgress();
                     return null;
                 }
@@ -1489,7 +1864,8 @@
                 }
                 return {
                     entryId: String(parsed.entryId),
-                    videoSrc: normalizeVideoSrc(parsed.videoSrc),
+                    sourceKey: currentSourceKey,
+                    videoSrc: videoSrc,
                     positionSeconds: Math.floor(pos),
                     durationSeconds: isFinite(Number(parsed.durationSeconds)) && Number(parsed.durationSeconds) > 0
                         ? Math.floor(Number(parsed.durationSeconds))
@@ -1503,7 +1879,8 @@
 
         function writeProgressRecord(positionSeconds) {
             var key = getStorageKey();
-            if (!key || !videoSrc || !storage || typeof storage.setItem !== 'function') {
+            var currentSourceKey = getEffectiveProgressSourceKey();
+            if (!key || !currentSourceKey || !storage || typeof storage.setItem !== 'function') {
                 return false;
             }
             if (typeof positionSeconds !== 'number' || !isFinite(positionSeconds) || positionSeconds <= 0) {
@@ -1516,7 +1893,8 @@
             }
             var payload = {
                 entryId: entryId,
-                videoSrc: videoSrc,
+                sourceKey: currentSourceKey,
+                videoSrc: videoSrc || '',
                 positionSeconds: Math.floor(positionSeconds),
                 durationSeconds: dur !== null ? Math.floor(dur) : null,
                 updatedAt: nowFn()
@@ -1599,6 +1977,7 @@
                 resumeMessageEl.textContent = 'Lần trước bạn đã xem đến ' + formatTime(record.positionSeconds) + '.';
             }
             setElementHidden(resumeModal, false);
+            evaluateSkipIntroAction();
 
             var activeEl = null;
             if (context && typeof context.activeElement !== 'undefined') {
@@ -1643,6 +2022,7 @@
         function hideResumeModal() {
             resumePromptPending = false;
             setElementHidden(resumeModal, true);
+            evaluateSkipIntroAction();
         }
 
         function dismissResumeModal() {
@@ -1666,6 +2046,10 @@
             if (!resumeModal) {
                 return;
             }
+            var currentSourceKey = getEffectiveProgressSourceKey();
+            if (currentSourceKey && appliedResumeSourceKey === currentSourceKey) {
+                return;
+            }
             var record = readProgressRecord();
             if (!record) {
                 hideResumeModal();
@@ -1682,14 +2066,84 @@
             if (e && typeof e.preventDefault === 'function') {
                 e.preventDefault();
             }
-            var targetPos = resumeCandidate ? resumeCandidate.positionSeconds : 0;
+            var currentKey = getEffectiveProgressSourceKey();
+            var candidate = resumeCandidate;
             hideResumeModal();
             returnFocusAfterDismissal();
+            if (!candidate || (candidate.sourceKey && currentKey && !areSourceKeysCompatible(candidate.sourceKey, currentKey))) {
+                resumeCandidate = null;
+                return;
+            }
+            var targetPos = candidate.positionSeconds || 0;
+            appliedResumeSourceKey = currentKey;
             if (targetPos > 0) {
                 seekTo(targetPos);
                 pendingSeekPosition = targetPos;
+                pendingSeekSourceKey = currentKey;
+                pendingSeekGeneration = sourceIdentityGeneration;
             }
             playVideo(targetPos);
+        }
+
+        // =====================================================================
+        // Manual Skip Intro (AUD-24A)
+        // =====================================================================
+
+        function isCurrentTimeInIntro(cur, dur) {
+            if (!isIntroValid || !skipIntroBtn) {
+                return false;
+            }
+            if (video.ended) {
+                return false;
+            }
+            if (resumePromptPending || (errorContainer && !errorContainer.hidden)) {
+                return false;
+            }
+            var mediaSeekable = (dur !== null && isFinite(dur) && dur > 0)
+                || (typeof video.readyState === 'number' && video.readyState >= 1);
+            if (!mediaSeekable) {
+                return false;
+            }
+            if (dur !== null && isFinite(dur) && dur > 0) {
+                if (introStartSeconds >= dur || introEndSeconds > dur) {
+                    return false;
+                }
+            }
+            return (typeof cur === 'number' && isFinite(cur) && cur >= introStartSeconds && cur < introEndSeconds);
+        }
+
+        function evaluateSkipIntroAction() {
+            if (!skipIntroBtn) {
+                return;
+            }
+            var dur = getEffectiveDuration();
+            var cur = getCurrentTimeSafe();
+            var inIntro = isCurrentTimeInIntro(cur, dur);
+            if (inIntro) {
+                updateActionElementLabel(skipIntroBtn, LABEL_SKIP_INTRO, 'skip-intro');
+                setElementHidden(skipIntroBtn, false);
+            } else {
+                setElementHidden(skipIntroBtn, true);
+            }
+        }
+
+        function onSkipIntroClick(e) {
+            if (e && typeof e.preventDefault === 'function') {
+                e.preventDefault();
+            }
+            if (e && typeof e.stopPropagation === 'function') {
+                e.stopPropagation();
+            }
+            if (!isIntroValid) {
+                return;
+            }
+            var dur = getEffectiveDuration();
+            if (dur !== null && dur > 0 && introEndSeconds > dur) {
+                return;
+            }
+            seekTo(introEndSeconds);
+            saveProgressImmediate();
+            evaluateSkipIntroAction();
         }
 
         function handleResumeReset(e) {
@@ -2084,10 +2538,7 @@
                     return true;
                 }
                 if (settingsMenu && !settingsMenu.hidden) {
-                    setSettingsMenuOpen(false);
-                    if (settingsBtn && typeof settingsBtn.focus === 'function') {
-                        settingsBtn.focus();
-                    }
+                    setSettingsMenuOpen(false, true);
                     return true;
                 }
                 if (resumeModal && !resumeModal.hidden) {
@@ -2111,6 +2562,10 @@
                 clearTimeout(idleTimer);
             }
             idleTimer = setTimeout(function () {
+                if (settingsMenu && !settingsMenu.hidden) {
+                    idleTimer = null;
+                    return;
+                }
                 if (playerWrap && playerWrap.classList) {
                     playerWrap.classList.remove('is-controls-visible');
                 }
@@ -2258,6 +2713,7 @@
             }
             setBuffering(false);
             if (!hasInitialPlaybackOccurred && (lastPlaybackIntent === 'pause' || (video && video.paused === true && lastPlaybackIntent !== 'play'))) {
+                evaluateSkipIntroAction();
                 evaluateSkipOutroAction();
                 evaluateNextUpPrompt();
                 return;
@@ -2265,12 +2721,14 @@
             if (!hasRenderedVideoFrame && (hasPlayedOrSeeked || (typeof video.currentTime === 'number' && video.currentTime > 0)) && isVideoFrameReady(video)) {
                 hidePoster();
             }
+            evaluateSkipIntroAction();
             evaluateSkipOutroAction();
             evaluateNextUpPrompt();
         }
 
         function onSeeked() {
             if (startupState === StartupState.PREPARING) {
+                evaluateSkipIntroAction();
                 evaluateSkipOutroAction();
                 evaluateNextUpPrompt();
                 return;
@@ -2278,27 +2736,40 @@
             if (!hasRenderedVideoFrame && (hasPlayedOrSeeked || (typeof video.currentTime === 'number' && video.currentTime > 0)) && isVideoFrameReady(video)) {
                 hidePoster();
             }
+            evaluateSkipIntroAction();
             evaluateSkipOutroAction();
             evaluateNextUpPrompt();
         }
 
         function onLoadedMetadata() {
+            var currentKey = getEffectiveProgressSourceKey();
             if (pendingRetryRestorePosition !== null && pendingRetryRestorePosition > 0) {
+                var retryValid = (pendingRetryGeneration === sourceIdentityGeneration)
+                    && (!pendingRetryRestoreSourceKey || !currentKey || areSourceKeysCompatible(pendingRetryRestoreSourceKey, currentKey));
                 var restoreTarget = pendingRetryRestorePosition;
                 pendingRetryRestorePosition = null;
-                seekTo(restoreTarget);
+                pendingRetryRestoreSourceKey = '';
+                if (retryValid) {
+                    seekTo(restoreTarget);
+                }
             } else if (pendingSeekPosition !== null && pendingSeekPosition > 0) {
+                var seekValid = (pendingSeekGeneration === sourceIdentityGeneration)
+                    && (!pendingSeekSourceKey || !currentKey || areSourceKeysCompatible(pendingSeekSourceKey, currentKey));
                 var seekTarget = pendingSeekPosition;
                 pendingSeekPosition = null;
-                seekTo(seekTarget);
+                pendingSeekSourceKey = '';
+                if (seekValid) {
+                    seekTo(seekTarget);
+                }
             } else if (resumeCandidate && resumePromptPending) {
-                if (!isEligibleForResume(resumeCandidate)) {
+                if (!isEligibleForResume(resumeCandidate) || (resumeCandidate.sourceKey && currentKey && !areSourceKeysCompatible(resumeCandidate.sourceKey, currentKey))) {
                     hideResumeModal();
                 }
             } else if (!hasPlayedOrSeeked) {
                 evaluateInitialResume();
             }
             updateTimeline();
+            evaluateSkipIntroAction();
             evaluateSkipOutroAction();
             evaluateNextUpPrompt();
         }
@@ -2313,6 +2784,7 @@
             }
             updateTimeline();
             saveProgressThrottled();
+            evaluateSkipIntroAction();
             evaluateSkipOutroAction();
             evaluateNextUpPrompt();
         }
@@ -2326,6 +2798,7 @@
             if (resumeCandidate && resumePromptPending && !isEligibleForResume(resumeCandidate)) {
                 hideResumeModal();
             }
+            evaluateSkipIntroAction();
             evaluateSkipOutroAction();
             evaluateNextUpPrompt();
         }
@@ -2334,6 +2807,7 @@
             syncPlayState(false);
             setBuffering(false);
             clearSavedProgress();
+            evaluateSkipIntroAction();
             evaluateSkipOutroAction();
             evaluateNextUpPrompt();
         }
@@ -2479,6 +2953,19 @@
             saveProgressImmediate();
         }
 
+        function onPageHide(e) {
+            saveProgressImmediate();
+            if (hlsBridge && typeof hlsBridge.onPageHide === 'function') {
+                hlsBridge.onPageHide(e);
+            }
+        }
+
+        function onPageShow(e) {
+            if (e && e.persisted && hlsBridge && typeof hlsBridge.onPageShow === 'function') {
+                hlsBridge.onPageShow(e);
+            }
+        }
+
         // Attach video event listeners (strictly 1 'error' and 1 'playing' listener for G2 compatibility)
         if (typeof video.addEventListener === 'function') {
             video.addEventListener('error', onVideoError);
@@ -2560,6 +3047,9 @@
         if (nextUpDismissBtn && typeof nextUpDismissBtn.addEventListener === 'function') {
             nextUpDismissBtn.addEventListener('click', onNextUpDismiss);
         }
+        if (skipIntroBtn && typeof skipIntroBtn.addEventListener === 'function') {
+            skipIntroBtn.addEventListener('click', onSkipIntroClick);
+        }
         if (skipOutroBtn && typeof skipOutroBtn.addEventListener === 'function') {
             skipOutroBtn.addEventListener('click', onSkipOutroClick);
         }
@@ -2581,7 +3071,8 @@
         }
         var globalWin = typeof window !== 'undefined' ? window : null;
         if (globalWin && typeof globalWin.addEventListener === 'function') {
-            globalWin.addEventListener('pagehide', onPageLifecycleSave);
+            globalWin.addEventListener('pagehide', onPageHide);
+            globalWin.addEventListener('pageshow', onPageShow);
             globalWin.addEventListener('beforeunload', onPageLifecycleSave);
         }
 
@@ -2591,6 +3082,7 @@
         initAudioPreferences();
         updateTimeline();
         evaluateInitialResume();
+        evaluateSkipIntroAction();
         evaluateSkipOutroAction();
 
         if (posterImgEl) {
@@ -2712,6 +3204,9 @@
             if (nextUpDismissBtn && typeof nextUpDismissBtn.removeEventListener === 'function') {
                 nextUpDismissBtn.removeEventListener('click', onNextUpDismiss);
             }
+            if (skipIntroBtn && typeof skipIntroBtn.removeEventListener === 'function') {
+                skipIntroBtn.removeEventListener('click', onSkipIntroClick);
+            }
             if (skipOutroBtn && typeof skipOutroBtn.removeEventListener === 'function') {
                 skipOutroBtn.removeEventListener('click', onSkipOutroClick);
             }
@@ -2730,13 +3225,19 @@
                 ownerDoc.removeEventListener('click', onDocumentClick);
             }
             if (globalWin && typeof globalWin.removeEventListener === 'function') {
-                globalWin.removeEventListener('pagehide', onPageLifecycleSave);
+                globalWin.removeEventListener('pagehide', onPageHide);
+                globalWin.removeEventListener('pageshow', onPageShow);
                 globalWin.removeEventListener('beforeunload', onPageLifecycleSave);
             }
             if (posterImgEl && typeof posterImgEl.removeEventListener === 'function') {
                 posterImgEl.removeEventListener('error', onPosterImgError);
                 posterImgEl.removeEventListener('load', onPosterImgLoad);
             }
+
+            if (hlsBridge && typeof hlsBridge.destroy === 'function') {
+                try { hlsBridge.destroy(); } catch (bridgeDestroyErr) {}
+            }
+            hlsBridge = null;
 
             if (controlsContainer) {
                 video.controls = true;
@@ -2746,6 +3247,8 @@
             }
             if (playerWrap && playerWrap.classList) {
                 playerWrap.classList.remove('is-enhanced');
+                playerWrap.classList.remove('is-settings-open');
+                playerWrap.classList.remove('is-native-controls');
             }
             playAttemptSeq++;
             isDestroyed = true;
@@ -2762,9 +3265,22 @@
             resumeModal: resumeModal,
             nextEpBtn: nextEpBtn,
             nextUpPrompt: nextUpPrompt,
+            skipIntroBtn: skipIntroBtn,
             skipOutroBtn: skipOutroBtn,
             nextOutroLink: nextOutroLink,
+            evaluateSkipIntroAction: evaluateSkipIntroAction,
+            isIntroActive: function () {
+                return Boolean(skipIntroBtn && !skipIntroBtn.hidden);
+            },
             evaluateSkipOutroAction: evaluateSkipOutroAction,
+            registerHlsBridge: registerHlsBridge,
+            setPlaybackMode: setPlaybackMode,
+            getPlaybackMode: getPlaybackMode,
+            setNativeControlsEnabled: setNativeControlsEnabled,
+            setProgressSourceKey: setProgressSourceKey,
+            getProgressSourceKey: getEffectiveProgressSourceKey,
+            getSourceIdentityGeneration: function () { return sourceIdentityGeneration; },
+            onHlsMediaReady: onHlsMediaReady,
             getContextualOutroMode: getContextualOutroMode,
             isOutroActive: function () {
                 return Boolean(
@@ -2818,6 +3334,9 @@
         init: init,
         getErrorMessage: getErrorMessage,
         formatTime: formatTime,
+        normalizeProgressSourceKey: normalizeProgressSourceKey,
+        classifySourceIdentityTransition: classifySourceIdentityTransition,
+        areSourceKeysCompatible: areSourceKeysCompatible,
         normalizeVideoSrc: normalizeVideoSrc,
         normalizePath: normalizePath,
         isVideoFrameReady: isVideoFrameReady,

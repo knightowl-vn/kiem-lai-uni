@@ -628,6 +628,80 @@
         return lines;
     }
 
+    function isElementEffectivelyHidden(el) {
+        var cur = el;
+        while (cur) {
+            if (cur.hidden === true) {
+                return true;
+            }
+            if (cur.style && cur.style.display === 'none') {
+                return true;
+            }
+            cur = cur.parentNode || null;
+        }
+        return false;
+    }
+
+    function hasActiveVideoSource(player) {
+        if (!player) return false;
+        if (typeof player.currentSrc === 'string' && player.currentSrc.trim().length > 0) {
+            return true;
+        }
+        if (typeof player.src === 'string' && player.src.trim().length > 0) {
+            return true;
+        }
+        if (typeof player.getAttribute === 'function') {
+            var directSrc = player.getAttribute('src');
+            if (directSrc && directSrc.trim().length > 0) {
+                return true;
+            }
+        }
+        if (typeof player.querySelectorAll === 'function') {
+            var sources = player.querySelectorAll('source');
+            for (var i = 0; i < sources.length; i++) {
+                var s = sources[i];
+                var sSrc = (s && typeof s.getAttribute === 'function' ? s.getAttribute('src') : (s && s.src)) || '';
+                if (typeof sSrc === 'string' && sSrc.trim().length > 0) {
+                    return true;
+                }
+            }
+        } else if (Array.isArray(player.children)) {
+            for (var j = 0; j < player.children.length; j++) {
+                var child = player.children[j];
+                if (child && child.tagName === 'SOURCE') {
+                    var cSrc = (typeof child.getAttribute === 'function' ? child.getAttribute('src') : child.src) || '';
+                    if (typeof cSrc === 'string' && cSrc.trim().length > 0) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    function findVisibleAdminVideoPlayer(doc) {
+        if (!doc || typeof doc.getElementById !== 'function') {
+            return null;
+        }
+        var candidates = [
+            doc.getElementById('adminAttachedVideoPlayer'),
+            doc.getElementById('completedVideoPlayer')
+        ];
+        for (var i = 0; i < candidates.length; i++) {
+            var player = candidates[i];
+            if (player && !isElementEffectivelyHidden(player) && hasActiveVideoSource(player)) {
+                return player;
+            }
+        }
+        return null;
+    }
+
+    function buildAdminSubtitlePreviewUrl(tracksApi, subtitleId, nowMs) {
+        var base = String(tracksApi || '').replace(/\/+$/, '');
+        var ts = (typeof nowMs === 'number' && isFinite(nowMs)) ? nowMs : Date.now();
+        return base + '/subtitles/' + encodeURIComponent(subtitleId) + '/content?previewTs=' + ts;
+    }
+
     function initHybridHlsAdmin() {
         var section = document.getElementById('hybridTracksSection');
         if (!section) return;
@@ -742,7 +816,11 @@
             lastTracks: { audioTracks: [], subtitles: [] },
             pollTimerId: null,
             pollAttempts: 0,
-            consecutivePollErrors: 0
+            consecutivePollErrors: 0,
+            subtitlePreviewSeq: 0,
+            activePreviewTrackEl: null,
+            activePreviewLoadHandler: null,
+            activePreviewErrorHandler: null
         };
 
         function showAlert(level, message) {
@@ -1206,14 +1284,24 @@
                 });
                 actionWrap.appendChild(replaceBtn);
 
-                if (sub.accessMode === 'PUBLIC' && sub.subtitleMediaAssetId) {
+                if (sub.id && sub.subtitleMediaAssetId) {
+                    var previewPlayer = findVisibleAdminVideoPlayer(document);
                     var previewBtn = document.createElement('button');
                     previewBtn.type = 'button';
                     previewBtn.className = 'admin-secondary-button hls-btn-sm';
                     previewBtn.textContent = 'Xem thử';
-                    previewBtn.addEventListener('click', function () {
-                        previewPublicSubtitleOnAdminVideo(sub);
-                    });
+                    if (previewPlayer) {
+                        previewBtn.disabled = state.mutating;
+                        previewBtn.addEventListener('click', function () {
+                            previewSubtitleOnAdminVideo(sub);
+                        });
+                    } else {
+                        previewBtn.disabled = true;
+                        previewBtn.setAttribute('aria-disabled', 'true');
+                        previewBtn.title = videoIsLocalFirst
+                            ? 'Tập phim dùng nguồn Local-First (không có trình phát MP4 quản trị trực tiếp để xem thử phụ đề).'
+                            : 'Chưa có trình phát video MP4 quản trị đang hiển thị để xem thử phụ đề.';
+                    }
                     actionWrap.appendChild(previewBtn);
                 }
 
@@ -1430,29 +1518,97 @@
             });
         }
 
-        function previewPublicSubtitleOnAdminVideo(sub) {
-            var player = document.getElementById('completedVideoPlayer');
-            if (!player) {
-                showAlert('warning', 'Chưa có trình phát video quản trị để xem thử phụ đề.');
-                return;
+        function cleanupActiveSubtitlePreview(player) {
+            if (state.activePreviewTrackEl && typeof state.activePreviewTrackEl.removeEventListener === 'function') {
+                if (state.activePreviewLoadHandler) {
+                    state.activePreviewTrackEl.removeEventListener('load', state.activePreviewLoadHandler);
+                }
+                if (state.activePreviewErrorHandler) {
+                    state.activePreviewTrackEl.removeEventListener('error', state.activePreviewErrorHandler);
+                }
             }
-            var existing = player.querySelectorAll('track[data-admin-preview="true"]');
-            existing.forEach(function (el) { el.remove(); });
+            state.activePreviewTrackEl = null;
+            state.activePreviewLoadHandler = null;
+            state.activePreviewErrorHandler = null;
+
+            if (player && typeof player.querySelectorAll === 'function') {
+                var existing = player.querySelectorAll('track[data-admin-preview="true"]');
+                for (var i = 0; i < existing.length; i++) {
+                    if (typeof existing[i].remove === 'function') {
+                        existing[i].remove();
+                    } else if (existing[i].parentNode && typeof existing[i].parentNode.removeChild === 'function') {
+                        existing[i].parentNode.removeChild(existing[i]);
+                    }
+                }
+            }
+        }
+
+        function previewSubtitleOnAdminVideo(sub) {
+            var player = findVisibleAdminVideoPlayer(document);
+            if (!player) {
+                var unavailableMsg = videoIsLocalFirst
+                    ? 'Không thể xem thử phụ đề trên video quản trị vì tập phim này dùng nguồn Local-First (chưa có trình phát MP4 quản trị trực tiếp).'
+                    : 'Chưa có trình phát video MP4 quản trị đang hiển thị để xem thử phụ đề.';
+                showAlert('warning', unavailableMsg);
+                return false;
+            }
+            if (!sub || !sub.id) {
+                showAlert('error', 'Không xác định được bản ghi phụ đề để xem thử.');
+                return false;
+            }
+
+            var thisSeq = ++state.subtitlePreviewSeq;
+            cleanupActiveSubtitlePreview(player);
+
+            var previewUrl = buildAdminSubtitlePreviewUrl(tracksApi, sub.id);
             var trackEl = document.createElement('track');
             trackEl.setAttribute('data-admin-preview', 'true');
             trackEl.setAttribute('kind', 'subtitles');
             trackEl.setAttribute('srclang', sub.languageCode || 'vi');
             trackEl.setAttribute('label', (sub.displayLabel || 'Phụ đề') + ' (Xem thử)');
-            trackEl.setAttribute('src', '/media/assets/' + encodeURIComponent(sub.subtitleMediaAssetId) + '/content?previewTs=' + Date.now());
+            trackEl.setAttribute('src', previewUrl);
             trackEl.setAttribute('default', '');
+
+            var onLoad = function () {
+                if (thisSeq !== state.subtitlePreviewSeq) return;
+                if (trackEl.track) {
+                    trackEl.track.mode = 'showing';
+                }
+                if (player.textTracks && player.textTracks.length > 0) {
+                    for (var i = 0; i < player.textTracks.length; i++) {
+                        var tt = player.textTracks[i];
+                        var isThis = trackEl.track ? (tt === trackEl.track) : (i === player.textTracks.length - 1);
+                        tt.mode = isThis ? 'showing' : 'disabled';
+                    }
+                }
+                showAlert('success', 'Đã tải phụ đề "' + (sub.displayLabel || '') + '" vào trình phát video phía trên để xem thử.');
+            };
+
+            var onError = function () {
+                if (thisSeq !== state.subtitlePreviewSeq) return;
+                cleanupActiveSubtitlePreview(player);
+                showAlert('error', 'Không thể tải tệp phụ đề "' + (sub.displayLabel || '') + '" để xem thử. Vui lòng kiểm tra lại tệp .vtt hoặc phiên quản trị.');
+            };
+
+            state.activePreviewTrackEl = trackEl;
+            state.activePreviewLoadHandler = onLoad;
+            state.activePreviewErrorHandler = onError;
+            if (typeof trackEl.addEventListener === 'function') {
+                trackEl.addEventListener('load', onLoad);
+                trackEl.addEventListener('error', onError);
+            }
+
             player.appendChild(trackEl);
             if (player.textTracks && player.textTracks.length > 0) {
-                for (var i = 0; i < player.textTracks.length; i++) {
-                    player.textTracks[i].mode = (i === player.textTracks.length - 1) ? 'showing' : 'disabled';
+                for (var j = 0; j < player.textTracks.length; j++) {
+                    player.textTracks[j].mode = (j === player.textTracks.length - 1) ? 'showing' : 'disabled';
                 }
             }
-            player.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            showAlert('info', 'Đã nạp phụ đề "' + (sub.displayLabel || '') + '" vào trình phát video phía trên để xem thử.');
+            if (typeof player.scrollIntoView === 'function') {
+                player.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+            showAlert('info', 'Đang nạp phụ đề "' + (sub.displayLabel || '') + '" vào trình phát video phía trên để xem thử...');
+            return true;
         }
 
         function replaceSubtitleFile(subtitleId, file) {
@@ -2416,6 +2572,8 @@
         formatFileSizeBytes: formatFileSizeBytes,
         formatProbeSummaryLines: formatProbeSummaryLines,
         sanitizeErrorText: sanitizeErrorText,
+        findVisibleAdminVideoPlayer: findVisibleAdminVideoPlayer,
+        buildAdminSubtitlePreviewUrl: buildAdminSubtitlePreviewUrl,
         initHybridHlsAdmin: initHybridHlsAdmin
     };
 

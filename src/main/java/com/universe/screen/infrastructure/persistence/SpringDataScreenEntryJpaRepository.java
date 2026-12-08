@@ -43,6 +43,17 @@ public interface SpringDataScreenEntryJpaRepository extends JpaRepository<Screen
     );
 
     @Query("""
+            SELECT e.id, e.titleId, e.slug, e.type, e.number
+            FROM ScreenEntryJpaEntity e
+            WHERE e.status = 'PUBLISHED'
+              AND e.id IN :entryIds
+            ORDER BY e.id ASC
+            """)
+    List<Object[]> findPublishedEntryOriginsByEntryIds(
+            @Param("entryIds") java.util.Collection<String> entryIds
+    );
+
+    @Query("""
             SELECT e FROM ScreenEntryJpaEntity e
             WHERE e.titleId = :titleId
               AND e.status = 'PUBLISHED'

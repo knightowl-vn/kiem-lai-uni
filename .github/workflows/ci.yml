@@ -84,6 +84,31 @@ jobs:
           distribution: 'temurin'
           cache: maven
 
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install and verify FFmpeg and FFprobe
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          ffmpeg_version_out="$(ffmpeg -version)"
+          ffprobe_version_out="$(ffprobe -version)"
+          printf 'FFmpeg: %s\n' "${ffmpeg_version_out%%$'\n'*}"
+          printf 'FFprobe: %s\n' "${ffprobe_version_out%%$'\n'*}"
+          encoders_out="$(ffmpeg -hide_banner -encoders)"
+          if ! grep -Eq '(^|[[:space:]])libx264([[:space:]]|$)' <<< "${encoders_out}"; then
+            echo "Required FFmpeg encoder libx264 is missing." >&2
+            exit 1
+          fi
+          if ! grep -Eq '(^|[[:space:]])aac([[:space:]]|$)' <<< "${encoders_out}"; then
+            echo "Required FFmpeg encoder aac is missing." >&2
+            exit 1
+          fi
+          echo "Verified ffmpeg, ffprobe, libx264, and aac encoders"
+
       - name: Make Maven Wrapper executable
         run: chmod +x mvnw
 
@@ -157,5 +182,62 @@ jobs:
 
           echo "All required CI environment variables are set"
 
-      - name: Build and run tests
-        run: ./mvnw -B test
+      - name: Build and run Maven tests (including mandatory real FFmpeg acceptance gate)
+        run: ./mvnw -B -Dscreen.ffmpeg.ci.required=true test
+
+      - name: Run Node.js JavaScript test suites
+        run: |
+          set -euo pipefail
+          # Temporary narrow exclusion list for pre-existing out-of-scope Novel/Wiki failures
+          # confirmed on baseline 930ecca1 (remove each entry as soon as its suite is repaired):
+          # - src/test/js/novel/chapter-audio-on-demand.test.js (stale contentVersion validation mock)
+          # - src/test/js/novel/reader-comment-history.test.js (stale DOM anchor.parentNode.insertBefore mock)
+          # - src/test/js/wiki/wiki-saved.test.js (stale saved-label assertion 'Đã lưu' vs 'Lưu bài viết')
+          excluded_js_tests=(
+            "src/test/js/novel/chapter-audio-on-demand.test.js"
+            "src/test/js/novel/reader-comment-history.test.js"
+            "src/test/js/wiki/wiki-saved.test.js"
+          )
+
+          for excluded in "${excluded_js_tests[@]}"; do
+            if [ ! -f "${excluded}" ]; then
+              echo "Configured temporary JS test exclusion does not exist: ${excluded}" >&2
+              exit 1
+            fi
+          done
+
+          mapfile -t all_js_tests < <(find src/test/js -type f \( -name '*.test.js' -o -name '*.test.mjs' \) | sort)
+          included_js_tests=()
+          matched_excluded_tests=()
+
+          for test_file in "${all_js_tests[@]}"; do
+            is_excluded=false
+            for excluded in "${excluded_js_tests[@]}"; do
+              if [ "${test_file}" = "${excluded}" ]; then
+                is_excluded=true
+                matched_excluded_tests+=("${test_file}")
+                break
+              fi
+            done
+            if [ "${is_excluded}" = false ]; then
+              included_js_tests+=("${test_file}")
+            fi
+          done
+
+          echo "JavaScript test discovery summary: discovered=${#all_js_tests[@]}, included=${#included_js_tests[@]}, temporarily_excluded=${#matched_excluded_tests[@]}"
+          if [ "${#matched_excluded_tests[@]}" -gt 0 ]; then
+            echo "Temporarily excluded pre-existing out-of-scope JS test files:"
+            printf '  - %s\n' "${matched_excluded_tests[@]}"
+          fi
+
+          if [ "${#included_js_tests[@]}" -eq 0 ]; then
+            echo "No JavaScript test files included under src/test/js." >&2
+            exit 1
+          fi
+
+          node --test "${included_js_tests[@]}"
+
+      - name: Run Cloudflare Worker tests
+        run: |
+          set -euo pipefail
+          node --test cloudflare-worker/private-hls-audio-worker/worker.test.mjs

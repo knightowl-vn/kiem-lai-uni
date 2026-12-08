@@ -22,6 +22,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -293,6 +294,29 @@ public class AdminScreenEntryTrackController {
             @PathVariable UUID subtitleId
     ) {
         return ResponseEntity.ok(tracksUseCase.archiveSubtitle(titleId, entryId, subtitleId));
+    }
+
+    /**
+     * Authenticated Admin WebVTT subtitle preview endpoint (CP-02 AUD-19 / AUD-26 prerequisite).
+     * Strictly scoped to {@code titleId -> entryId -> subtitleId}, served with private/no-store headers,
+     * and never mutates subtitle publication or Media visibility.
+     */
+    @GetMapping(value = "/subtitles/{subtitleId}/content", produces = "text/vtt;charset=UTF-8")
+    public ResponseEntity<byte[]> previewSubtitleContent(
+            @PathVariable UUID titleId,
+            @PathVariable UUID entryId,
+            @PathVariable UUID subtitleId
+    ) {
+        var payload = tracksUseCase.loadSubtitlePreviewContent(titleId, entryId, subtitleId);
+        byte[] bytes = payload.content();
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_TYPE, "text/vtt; charset=utf-8")
+                .header(HttpHeaders.CONTENT_LENGTH, String.valueOf(bytes.length))
+                .header(HttpHeaders.CACHE_CONTROL, "private, no-cache, no-store, must-revalidate")
+                .header(HttpHeaders.PRAGMA, "no-cache")
+                .header("X-Content-Type-Options", "nosniff")
+                .header("Referrer-Policy", "no-referrer")
+                .body(bytes);
     }
 
     @PostMapping(value = "/hybrid-packaging", produces = MediaType.APPLICATION_JSON_VALUE)

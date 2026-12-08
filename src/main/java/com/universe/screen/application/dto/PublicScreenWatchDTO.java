@@ -49,7 +49,8 @@ public record PublicScreenWatchDTO(
         Long effectiveOutroEndSeconds,
         boolean hasEffectiveOutro,
         String directStageImageUrl,
-        List<PublicScreenSubtitleDTO> subtitles
+        List<PublicScreenSubtitleDTO> subtitles,
+        String videoProgressKey
 ) {
 
     public PublicScreenWatchDTO {
@@ -64,6 +65,51 @@ public record PublicScreenWatchDTO(
         Objects.requireNonNull(entryTitle, "Entry title cannot be null.");
         playlist = playlist != null ? List.copyOf(playlist) : List.of();
         subtitles = subtitles != null ? List.copyOf(subtitles) : List.of();
+    }
+
+    /**
+     * Backward-compatible convenience constructor omitting explicit videoProgressKey.
+     */
+    public PublicScreenWatchDTO(
+            UUID titleId,
+            String titleSlug,
+            String titleDisplayName,
+            ScreenStructure titleStructure,
+            ScreenPresentation titlePresentation,
+            UUID posterMediaAssetId,
+            UUID backdropMediaAssetId,
+            UUID entryId,
+            String entrySlug,
+            ScreenEntryType entryType,
+            Integer entryNumber,
+            String entryTitle,
+            String entrySynopsis,
+            Long durationSeconds,
+            UUID thumbnailMediaAssetId,
+            boolean isPlayable,
+            String videoDeliveryUrl,
+            String videoMimeType,
+            PublicScreenEntryDTO previousEntry,
+            PublicScreenEntryDTO nextEntry,
+            List<PublicScreenEntryDTO> playlist,
+            Long effectiveIntroStartSeconds,
+            Long effectiveIntroEndSeconds,
+            boolean hasEffectiveIntro,
+            Long effectiveOutroStartSeconds,
+            Long effectiveOutroEndSeconds,
+            boolean hasEffectiveOutro,
+            String directStageImageUrl,
+            List<PublicScreenSubtitleDTO> subtitles
+    ) {
+        this(
+                titleId, titleSlug, titleDisplayName, titleStructure, titlePresentation,
+                posterMediaAssetId, backdropMediaAssetId, entryId, entrySlug, entryType,
+                entryNumber, entryTitle, entrySynopsis, durationSeconds, thumbnailMediaAssetId,
+                isPlayable, videoDeliveryUrl, videoMimeType, previousEntry, nextEntry, playlist,
+                effectiveIntroStartSeconds, effectiveIntroEndSeconds, hasEffectiveIntro,
+                effectiveOutroStartSeconds, effectiveOutroEndSeconds, hasEffectiveOutro,
+                directStageImageUrl, subtitles, null
+        );
     }
 
     /**

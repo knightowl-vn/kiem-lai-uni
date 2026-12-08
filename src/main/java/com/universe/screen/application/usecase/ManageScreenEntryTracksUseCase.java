@@ -59,6 +59,7 @@ public class ManageScreenEntryTracksUseCase {
     private final ScreenTrackMediaContractPort trackMediaContractPort;
     private final ScreenHlsTrackTransitionPort hlsTrackTransitionPort;
     private final TransactionTemplate transactionTemplate;
+    private final TransactionTemplate readOnlyTransactionTemplate;
     private final ScreenMediaVisibilityPort mediaVisibilityPort;
     private final ScreenHybridPackagingPort hybridPackagingPort;
 
@@ -76,6 +77,7 @@ public class ManageScreenEntryTracksUseCase {
         this.trackMediaContractPort = Objects.requireNonNull(trackMediaContractPort, "trackMediaContractPort cannot be null.");
         this.hlsTrackTransitionPort = null;
         this.transactionTemplate = null;
+        this.readOnlyTransactionTemplate = null;
         this.mediaVisibilityPort = null;
         this.hybridPackagingPort = null;
     }
@@ -172,8 +174,14 @@ public class ManageScreenEntryTracksUseCase {
             TransactionTemplate tt = new TransactionTemplate(transactionManager);
             tt.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
             this.transactionTemplate = tt;
+
+            TransactionTemplate readOnlyTt = new TransactionTemplate(transactionManager);
+            readOnlyTt.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
+            readOnlyTt.setReadOnly(true);
+            this.readOnlyTransactionTemplate = readOnlyTt;
         } else {
             this.transactionTemplate = null;
+            this.readOnlyTransactionTemplate = null;
         }
         this.mediaVisibilityPort = mediaVisibilityPort;
         this.hybridPackagingPort = hybridPackagingPort;
@@ -729,6 +737,69 @@ public class ManageScreenEntryTracksUseCase {
         ScreenEntrySubtitle subtitle = requireSubtitleForEntry(entryId, subtitleId);
         subtitle.archive(Instant.now());
         return ScreenEntrySubtitleDTO.fromDomain(subtitleRepository.save(subtitle));
+    }
+
+    /**
+     * Resolves and validates WebVTT subtitle content for authenticated Admin preview.
+     *
+     * <p><strong>Transaction Boundary (CP02-R2):</strong>
+     * <ul>
+     *   <li>Phase A runs inside a short bounded read-only database transaction to validate
+     *       {@code titleId -> entryId -> subtitleId} ownership and capture an immutable Media
+     *       version reference.</li>
+     *   <li>Phase B executes strictly OUTSIDE any Screen or Media database transaction to read
+     *       bounded binary bytes ({@code <= 2 MiB}) from storage and re-validate UTF-8 WebVTT
+     *       without mutating visibility or publication state.</li>
+     * </ul>
+     */
+    public ScreenTrackMediaContractPort.WebVttContentPayload loadSubtitlePreviewContent(
+            UUID titleId,
+            UUID entryId,
+            UUID subtitleId
+    ) {
+        Objects.requireNonNull(subtitleId, "subtitleId cannot be null.");
+
+        // Phase A: bounded read-only metadata validation & immutable version resolution
+        ScreenTrackMediaContractPort.WebVttVersionReference versionRef = executeInReadOnlyTransaction(() -> {
+            requireEntryBelongsToTitle(titleId, entryId, false);
+            ScreenEntrySubtitle subtitle = subtitleRepository.findById(subtitleId)
+                    .filter(s -> entryId.equals(s.getScreenEntryId()))
+                    .orElseThrow(() -> new com.universe.screen.application.exceptions.ScreenMediaAssetNotFoundException(subtitleId));
+            return trackMediaContractPort
+                    .resolveWebVttSubtitleVersion(
+                            subtitle.getSubtitleMediaAssetId(),
+                            ScreenWebVttUploadValidator.MAX_WEBVTT_SIZE_BYTES
+                    )
+                    .orElseThrow(() -> new com.universe.screen.application.exceptions.ScreenMediaAssetNotFoundException(
+                            subtitle.getSubtitleMediaAssetId()
+                    ));
+        });
+
+        // Phase B: remote/external binary content retrieval strictly outside any DB transaction
+        ScreenTrackMediaContractPort.WebVttContentPayload payload = trackMediaContractPort
+                .readWebVttSubtitleContent(
+                        versionRef,
+                        ScreenWebVttUploadValidator.MAX_WEBVTT_SIZE_BYTES
+                )
+                .orElseThrow(() -> new com.universe.screen.application.exceptions.ScreenMediaAssetNotFoundException(
+                        versionRef.assetId()
+                ));
+
+        // Fail closed if stored bytes are no longer valid UTF-8 WebVTT
+        ScreenWebVttUploadValidator.validateAndPrepare(
+                new java.io.ByteArrayInputStream(payload.content()),
+                payload.content().length,
+                "text/vtt",
+                "preview.vtt"
+        );
+        return payload;
+    }
+
+    private <T> T executeInReadOnlyTransaction(Supplier<T> work) {
+        if (readOnlyTransactionTemplate != null && !TransactionSynchronizationManager.isActualTransactionActive()) {
+            return readOnlyTransactionTemplate.execute(status -> work.get());
+        }
+        return work.get();
     }
 
     private ScreenEntry requireMutableEntryBelongsToTitle(UUID titleId, UUID entryId, boolean forUpdate) {

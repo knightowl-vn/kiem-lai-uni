@@ -69,6 +69,24 @@ public interface ScreenEntryRepositoryPort {
     }
 
     /**
+     * Lightweight scalar projection including parent {@code titleId} for cross-title batch
+     * notification origin resolution.
+     */
+    record PublishedEntryOriginWithTitle(
+            UUID id,
+            UUID titleId,
+            String slug,
+            ScreenEntryType type,
+            Integer number
+    ) {
+        public PublishedEntryOriginWithTitle {
+            Objects.requireNonNull(id, "id cannot be null.");
+            Objects.requireNonNull(titleId, "titleId cannot be null.");
+            Objects.requireNonNull(type, "type cannot be null.");
+        }
+    }
+
+    /**
      * Generic retrieval of published entries for a title (excludes DRAFT and ARCHIVED).
      * NOTE: GENERIC ENTRY ORDER != PUBLIC NAVIGATION ORDER.
      * Total order is deterministic by id ASC only.
@@ -99,6 +117,30 @@ public interface ScreenEntryRepositoryPort {
                 .filter(entry -> entry != null && requestedIds.contains(entry.getId()))
                 .map(entry -> new PublishedEntryOrigin(entry.getId(), entry.getSlug(), entry.getType(), entry.getNumber()))
                 .toList();
+    }
+
+    /**
+     * Batch resolves lightweight published entry origin metadata for the requested entry IDs.
+     * Strictly returns only {@code PUBLISHED} entries.
+     */
+    default List<PublishedEntryOriginWithTitle> findPublishedEntryOriginsByEntryIds(Collection<UUID> entryIds) {
+        if (entryIds == null || entryIds.isEmpty()) {
+            return List.of();
+        }
+        List<PublishedEntryOriginWithTitle> results = new java.util.ArrayList<>();
+        for (UUID entryId : entryIds) {
+            if (entryId == null) {
+                continue;
+            }
+            findPublishedById(entryId).ifPresent(entry -> results.add(new PublishedEntryOriginWithTitle(
+                    entry.getId(),
+                    entry.getTitleId(),
+                    entry.getSlug(),
+                    entry.getType(),
+                    entry.getNumber()
+            )));
+        }
+        return List.copyOf(results);
     }
 
     /**

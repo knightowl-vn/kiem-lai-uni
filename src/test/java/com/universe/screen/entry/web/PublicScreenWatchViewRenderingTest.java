@@ -168,7 +168,15 @@ class PublicScreenWatchViewRenderingTest {
                 .andExpect(content().string(containsString("data-entry-id=\"" + entryId + "\"")))
                 .andExpect(content().string(containsString("data-entry-label=\"Tập 2\"")))
                 .andExpect(content().string(containsString("data-video-src=\"/media/assets/" + videoAssetId + "/content\"")))
-                // MS-08G3-UX02-C2.1 & C3: Outro boundary dataset, Skip Outro button and Next Outro link
+                // MS-08G3-UX02-C2.1 & C3: Outro boundary dataset, Skip Intro & Skip Outro buttons
+                .andExpect(content().string(containsString("data-has-intro=\"true\"")))
+                .andExpect(content().string(containsString("data-intro-start-seconds=\"10\"")))
+                .andExpect(content().string(containsString("data-intro-end-seconds=\"100\"")))
+                .andExpect(content().string(containsString("id=\"screenPlayerSkipIntroBtn\"")))
+                .andExpect(content().string(containsString("Bỏ qua mở đầu")))
+                .andExpect(content().string(containsString("data-progress-source-key=")))
+                .andExpect(content().string(containsString("id=\"screenPlayerQualitySection\"")))
+                .andExpect(content().string(containsString("id=\"screenPlayerAudioSection\"")))
                 .andExpect(content().string(containsString("data-has-outro=\"true\"")))
                 .andExpect(content().string(containsString("data-outro-start-seconds=\"1300\"")))
                 .andExpect(content().string(containsString("data-outro-end-seconds=\"1400\"")))

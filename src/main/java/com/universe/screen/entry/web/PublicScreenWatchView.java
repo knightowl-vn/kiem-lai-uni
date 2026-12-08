@@ -47,7 +47,8 @@ public record PublicScreenWatchView(
         Long effectiveOutroEndSeconds,
         boolean hasEffectiveOutro,
         String directStageImageUrl,
-        List<PublicScreenSubtitleDTO> subtitles
+        List<PublicScreenSubtitleDTO> subtitles,
+        String videoProgressKey
 ) {
 
     public PublicScreenWatchView {
@@ -62,6 +63,51 @@ public record PublicScreenWatchView(
         Objects.requireNonNull(entryTitle, "Entry title cannot be null.");
         playlist = playlist != null ? List.copyOf(playlist) : List.of();
         subtitles = subtitles != null ? List.copyOf(subtitles) : List.of();
+    }
+
+    /**
+     * Backward-compatible convenience constructor omitting explicit videoProgressKey.
+     */
+    public PublicScreenWatchView(
+            UUID titleId,
+            String titleSlug,
+            String titleDisplayName,
+            ScreenStructure titleStructure,
+            ScreenPresentation titlePresentation,
+            UUID posterMediaAssetId,
+            UUID backdropMediaAssetId,
+            UUID entryId,
+            String entrySlug,
+            ScreenEntryType entryType,
+            Integer entryNumber,
+            String entryTitle,
+            String entrySynopsis,
+            Long durationSeconds,
+            UUID thumbnailMediaAssetId,
+            boolean isPlayable,
+            String videoDeliveryUrl,
+            String videoMimeType,
+            PublicScreenEntryView previousEntry,
+            PublicScreenEntryView nextEntry,
+            List<PublicScreenEntryView> playlist,
+            Long effectiveIntroStartSeconds,
+            Long effectiveIntroEndSeconds,
+            boolean hasEffectiveIntro,
+            Long effectiveOutroStartSeconds,
+            Long effectiveOutroEndSeconds,
+            boolean hasEffectiveOutro,
+            String directStageImageUrl,
+            List<PublicScreenSubtitleDTO> subtitles
+    ) {
+        this(
+                titleId, titleSlug, titleDisplayName, titleStructure, titlePresentation,
+                posterMediaAssetId, backdropMediaAssetId, entryId, entrySlug, entryType,
+                entryNumber, entryTitle, entrySynopsis, durationSeconds, thumbnailMediaAssetId,
+                isPlayable, videoDeliveryUrl, videoMimeType, previousEntry, nextEntry, playlist,
+                effectiveIntroStartSeconds, effectiveIntroEndSeconds, hasEffectiveIntro,
+                effectiveOutroStartSeconds, effectiveOutroEndSeconds, hasEffectiveOutro,
+                directStageImageUrl, subtitles, null
+        );
     }
 
     /**
@@ -323,8 +369,22 @@ public record PublicScreenWatchView(
                 dto.effectiveOutroEndSeconds(),
                 dto.hasEffectiveOutro(),
                 dto.directStageImageUrl(),
-                dto.subtitles()
+                dto.subtitles(),
+                dto.videoProgressKey()
         );
+    }
+
+    /**
+     * Resolves a stable, non-sensitive playback progress source identity independent of transport URLs.
+     */
+    public String progressSourceKey() {
+        if (videoProgressKey != null && !videoProgressKey.isBlank()) {
+            return videoProgressKey;
+        }
+        if (videoDeliveryUrl != null && !videoDeliveryUrl.isBlank()) {
+            return videoDeliveryUrl;
+        }
+        return null;
     }
 
     public boolean hasEffectiveIntro() {

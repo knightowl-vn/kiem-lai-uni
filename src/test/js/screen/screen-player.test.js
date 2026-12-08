@@ -4375,4 +4375,241 @@ describe('ScreenPlayer — Prevent Inert Outro Skip Action When Video Duration I
 
     });
 
+    describe('CP-02: Settings Menu, HLS-only Resume, HLS Retry Delegation, Skip Intro & Lifecycle', () => {
+
+        test('AUD-04: settings menu toggles is-settings-open, restores focus on Escape, and ignores dynamic non-speed options', () => {
+            const fixture = createUX01Fixture();
+            // Append dynamic quality/subtitle buttons without data-speed inside settingsMenu
+            const qualityBtn = createMockElement('button', { class: 'screen-player-speed-option', type: 'button' }, '1080p');
+            fixture.settingsMenu.appendChild(qualityBtn);
+
+            const controller = ScreenPlayer.init(fixture.doc);
+
+            controller.setSettingsMenuOpen(true);
+            assert.strictEqual(controller.isSettingsMenuOpen(), true);
+            assert.strictEqual(fixture.wrap.classList.contains('is-settings-open'), true);
+            assert.strictEqual(fixture.settingsBtn.getAttribute('aria-expanded'), 'true');
+
+            // Clicking dynamic quality button must NOT alter playbackRate
+            fixture.video.playbackRate = 1.25;
+            qualityBtn.dispatchEvent({ type: 'click', currentTarget: qualityBtn, target: qualityBtn, preventDefault() {}, stopPropagation() {} });
+            assert.strictEqual(fixture.video.playbackRate, 1.25);
+
+            // Pressing Escape closes settings menu and returns focus to settingsBtn
+            const handled = controller.handleKeyDown({ key: 'Escape', target: fixture.settingsMenu, preventDefault() {} });
+            assert.strictEqual(handled, true);
+            assert.strictEqual(controller.isSettingsMenuOpen(), false);
+            assert.strictEqual(fixture.wrap.classList.contains('is-settings-open'), false);
+            assert.strictEqual(fixture.doc.activeElement, fixture.settingsBtn);
+        });
+
+        test('AUD-05: HLS-only entry saves, restores, invalidates on asset/version replacement, and preserves legacy MP4 compatibility', () => {
+            const storage = createMemoryStorage();
+            // 1. HLS-only entry (blank data-video-src, non-empty data-progress-source-key)
+            const fixture1 = createUX01Fixture({ videoSrc: '', durationSeconds: 1800, videoDuration: 1800 });
+            fixture1.wrap.setAttribute('data-video-src', '');
+            fixture1.wrap.setAttribute('data-hls-only', 'true');
+            fixture1.wrap.setAttribute('data-progress-source-key', 'hls:asset-1:v1');
+            fixture1.source.setAttribute('src', '');
+
+            const ctrl1 = ScreenPlayer.init(fixture1.doc, { storage, now: () => 10000 });
+            ctrl1.seekTo(320);
+            const saved = ctrl1.saveProgressImmediate();
+            assert.strictEqual(saved, true);
+
+            const rawSaved = JSON.parse(storage.getItem(ScreenPlayer.STORAGE_KEY_PREFIX + 'entry-ep-1'));
+            assert.strictEqual(rawSaved.sourceKey, 'hls:asset-1:v1');
+            assert.strictEqual(rawSaved.positionSeconds, 320);
+
+            // 2. Reload same HLS-only entry -> resume modal appears and seeks on confirm
+            const fixture2 = createUX01Fixture({ videoSrc: '', durationSeconds: 1800, videoDuration: 1800 });
+            fixture2.wrap.setAttribute('data-video-src', '');
+            fixture2.wrap.setAttribute('data-hls-only', 'true');
+            fixture2.wrap.setAttribute('data-progress-source-key', 'hls:asset-1:v1');
+            fixture2.source.setAttribute('src', '');
+
+            const ctrl2 = ScreenPlayer.init(fixture2.doc, { storage, now: () => 20000 });
+            assert.strictEqual(fixture2.resumeModal.hidden, false);
+            assert.ok(fixture2.resumeMessage.textContent.includes('5:20'));
+
+            // Confirm resume and verify position applied once
+            fixture2.resumeConfirmBtn.dispatchEvent({ type: 'click', preventDefault() {} });
+            assert.strictEqual(fixture2.video.currentTime, 320);
+
+            // 3. Incompatible replacement media (version v2) clears stale progress
+            const fixture3 = createUX01Fixture({ videoSrc: '', durationSeconds: 1800, videoDuration: 1800 });
+            fixture3.wrap.setAttribute('data-video-src', '');
+            fixture3.wrap.setAttribute('data-hls-only', 'true');
+            fixture3.wrap.setAttribute('data-progress-source-key', 'hls:asset-1:v2');
+            fixture3.source.setAttribute('src', '');
+
+            ScreenPlayer.init(fixture3.doc, { storage, now: () => 30000 });
+            assert.strictEqual(fixture3.resumeModal.hidden, true);
+            assert.strictEqual(storage.getItem(ScreenPlayer.STORAGE_KEY_PREFIX + 'entry-ep-1'), null);
+
+            // 4. Legacy MP4 record without sourceKey stays compatible with matching MP4 URL
+            storage.setItem(ScreenPlayer.STORAGE_KEY_PREFIX + 'entry-ep-1', JSON.stringify({
+                entryId: 'entry-ep-1',
+                videoSrc: '/media/assets/123/content',
+                positionSeconds: 180,
+                durationSeconds: 1576,
+                updatedAt: 5000
+            }));
+            const fixtureLegacy = createUX01Fixture({ videoSrc: '/media/assets/123/content', durationSeconds: 1576 });
+            fixtureLegacy.wrap.setAttribute('data-progress-source-key', 'asset:123');
+            ScreenPlayer.init(fixtureLegacy.doc, { storage, now: () => 40000 });
+            assert.strictEqual(fixtureLegacy.resumeModal.hidden, false);
+            assert.ok(fixtureLegacy.resumeMessage.textContent.includes('3:00'));
+        });
+
+        test('AUD-06A: handleRetry delegates to registered hlsBridge instead of calling video.load() on HLS-only video', () => {
+            const fixture = createUX01Fixture({ videoSrc: '', durationSeconds: 1200, videoDuration: 1200 });
+            fixture.wrap.setAttribute('data-video-src', '');
+            fixture.wrap.setAttribute('data-hls-only', 'true');
+            fixture.source.setAttribute('src', '');
+
+            const controller = ScreenPlayer.init(fixture.doc);
+            let retryPayload = null;
+            let destroyCalled = 0;
+            controller.registerHlsBridge({
+                getMode: () => 'HLS_UNAVAILABLE',
+                retry: (opts) => { retryPayload = opts; return Promise.resolve({ mode: 'HLS_JS' }); },
+                destroy: () => { destroyCalled++; }
+            });
+
+            controller.seekTo(215);
+            controller.showError('Tạm mất kết nối');
+            controller.handleRetry();
+
+            assert.strictEqual(fixture.video._loadCalled, 0, 'Must NOT call video.load() on HLS-only <video>');
+            assert.strictEqual(retryPayload.resumePosition, 215);
+            assert.strictEqual(retryPayload.shouldPlay, true);
+            assert.strictEqual(typeof retryPayload.sourceGeneration, 'number');
+
+            // Destroy cascades to hlsBridge.destroy()
+            controller.destroy();
+            assert.strictEqual(destroyCalled, 1);
+        });
+
+        test('CP02-R1: incompatible media replacement invalidates stale resume dialog, pending seeks, retry positions, and late callbacks while compatible upgrade preserves them', () => {
+            const storage = createMemoryStorage({
+                [ScreenPlayer.STORAGE_KEY_PREFIX + 'entry-ep-1']: JSON.stringify({
+                    entryId: 'entry-ep-1',
+                    sourceKey: 'hls:asset-1:v1',
+                    videoSrc: '',
+                    positionSeconds: 300,
+                    durationSeconds: 1800,
+                    updatedAt: 5000
+                })
+            });
+
+            const fixture = createUX01Fixture({ videoSrc: '', durationSeconds: 1800, videoDuration: 1800 });
+            fixture.wrap.setAttribute('data-video-src', '');
+            fixture.wrap.setAttribute('data-hls-only', 'true');
+            fixture.wrap.setAttribute('data-progress-source-key', 'hls:asset-1:v1');
+            fixture.source.setAttribute('src', '');
+
+            const controller = ScreenPlayer.init(fixture.doc, { storage, now: () => 10000 });
+            // Stale resume modal is currently open for hls:asset-1:v1
+            assert.strictEqual(fixture.resumeModal.hidden, false);
+            const genBefore = controller.getSourceIdentityGeneration();
+
+            // Simulate user had seeked/retried on old version before authoritative replacement
+            fixture.video.currentTime = 240;
+            controller.seekTo(240);
+            controller.handleRetry();
+
+            // Now backend reports an incompatible new source version hls:asset-1:v2
+            const res = controller.setProgressSourceKey('hls:asset-1:v2');
+            assert.strictEqual(res.status, 'INCOMPATIBLE');
+            assert.strictEqual(res.generation, genBefore + 1);
+            assert.strictEqual(fixture.resumeModal.hidden, true, 'Stale resume modal must close');
+            assert.strictEqual(fixture.video.currentTime, 0, 'Old video.currentTime must not transfer to replacement source');
+            assert.strictEqual(controller.getLastKnownPosition(), 0);
+            assert.strictEqual(storage.getItem(ScreenPlayer.STORAGE_KEY_PREFIX + 'entry-ep-1'), null, 'Incompatible localStorage record must be cleared');
+
+            // Late asynchronous callback from previous generation must NOT seek replacement video
+            controller.onHlsMediaReady({ sourceKey: 'hls:asset-1:v1', sourceGeneration: genBefore });
+            assert.strictEqual(fixture.video.currentTime, 0);
+
+            // Stale resume confirm click after replacement must NOT seek replacement video
+            fixture.resumeConfirmBtn.dispatchEvent({ type: 'click', preventDefault() {} });
+            assert.strictEqual(fixture.video.currentTime, 0);
+
+            // Subsequent progress saves cleanly under the new authoritative identity
+            controller.seekTo(95);
+            assert.strictEqual(controller.saveProgressImmediate(), true);
+            const newStored = JSON.parse(storage.getItem(ScreenPlayer.STORAGE_KEY_PREFIX + 'entry-ep-1'));
+            assert.strictEqual(newStored.sourceKey, 'hls:asset-1:v2');
+            assert.strictEqual(newStored.positionSeconds, 95);
+
+            // Compatible MP4 -> HLS transport upgrade for the SAME asset preserves position & resume
+            const compatFixture = createUX01Fixture({ videoSrc: '/media/assets/asset-9/content', durationSeconds: 1500, videoDuration: 1500 });
+            compatFixture.wrap.setAttribute('data-progress-source-key', 'asset:asset-9');
+            const compatCtrl = ScreenPlayer.init(compatFixture.doc, { storage: createMemoryStorage(), now: () => 20000 });
+            compatCtrl.seekTo(180);
+            const upgradeRes = compatCtrl.setProgressSourceKey('hls:asset-9:v1');
+            assert.strictEqual(upgradeRes.status, 'COMPATIBLE_UPGRADE');
+            assert.strictEqual(compatFixture.video.currentTime, 180, 'Compatible transport upgrade must preserve playback position');
+            assert.strictEqual(compatCtrl.getLastKnownPosition(), 180);
+        });
+
+        test('AUD-24A: Skip Intro button appears only in valid intro window, seeks to introEnd preserving play/pause state, and hides immediately', () => {
+            const fixture = createUX01Fixture({ durationSeconds: 1500, videoDuration: 1500, videoReadyState: 2 });
+            fixture.wrap.setAttribute('data-has-intro', 'true');
+            fixture.wrap.setAttribute('data-intro-start-seconds', '15');
+            fixture.wrap.setAttribute('data-intro-end-seconds', '95');
+
+            const skipIntroBtn = createMockElement('button', {
+                id: 'screenPlayerSkipIntroBtn',
+                class: 'screen-player-skip-outro',
+                type: 'button',
+                hidden: ''
+            });
+            const labelSpan = createMockElement('span', {}, 'Bỏ qua mở đầu');
+            skipIntroBtn.appendChild(labelSpan);
+            fixture.wrap.appendChild(skipIntroBtn);
+
+            const controller = ScreenPlayer.init(fixture.doc);
+
+            // Before intro window (t=5s) -> hidden
+            fixture.video.currentTime = 5;
+            fixture.video.dispatchEvent({ type: 'timeupdate' });
+            assert.strictEqual(skipIntroBtn.hidden, true);
+            assert.strictEqual(controller.isIntroActive(), false);
+
+            // Inside intro window (t=20s) -> visible with Vietnamese label
+            fixture.video.currentTime = 20;
+            fixture.video.dispatchEvent({ type: 'timeupdate' });
+            assert.strictEqual(skipIntroBtn.hidden, false);
+            assert.strictEqual(controller.isIntroActive(), true);
+            assert.strictEqual(labelSpan.textContent, 'Bỏ qua mở đầu');
+
+            // Clicking Skip Intro while paused seeks to 95s, hides button, and preserves paused state
+            const playCallsBefore = fixture.video._playCalled;
+            skipIntroBtn.dispatchEvent({ type: 'click', preventDefault() {}, stopPropagation() {} });
+            assert.strictEqual(fixture.video.currentTime, 95);
+            assert.strictEqual(skipIntroBtn.hidden, true);
+            assert.strictEqual(fixture.video._playCalled, playCallsBefore);
+
+            // Seeking back into intro re-shows button
+            controller.seekTo(40);
+            assert.strictEqual(skipIntroBtn.hidden, false);
+
+            // Invalid reversed intro metadata never displays button
+            const invalidFixture = createUX01Fixture({ durationSeconds: 1500, videoDuration: 1500, videoReadyState: 2 });
+            invalidFixture.wrap.setAttribute('data-has-intro', 'true');
+            invalidFixture.wrap.setAttribute('data-intro-start-seconds', '100');
+            invalidFixture.wrap.setAttribute('data-intro-end-seconds', '50');
+            const invalidSkipBtn = createMockElement('button', { id: 'screenPlayerSkipIntroBtn', hidden: '' });
+            invalidFixture.wrap.appendChild(invalidSkipBtn);
+
+            ScreenPlayer.init(invalidFixture.doc);
+            invalidFixture.video.currentTime = 75;
+            invalidFixture.video.dispatchEvent({ type: 'timeupdate' });
+            assert.strictEqual(invalidSkipBtn.hidden, true);
+        });
+
+    });
+
 });

@@ -87,10 +87,26 @@ class LocalFirstRealFfmpegPackagingAcceptanceTest {
         }
     }
 
+    private static boolean isFfmpegRequiredInEnvironment() {
+        return Boolean.parseBoolean(System.getProperty("screen.ffmpeg.ci.required", "false"))
+                || "true".equalsIgnoreCase(System.getenv("CI_REQUIRE_FFMPEG"));
+    }
+
+    private static void requireOrAssumeFfmpegAvailable(String testLabel) {
+        boolean available = isFfmpegAndFfprobeAvailable();
+        if (isFfmpegRequiredInEnvironment()) {
+            assertThat(available)
+                    .as("Real ffmpeg/ffprobe binaries are mandatory when screen.ffmpeg.ci.required=true (%s)", testLabel)
+                    .isTrue();
+            return;
+        }
+        Assumptions.assumeTrue(available, "Local ffmpeg/ffprobe not installed; skipping " + testLabel + ".");
+    }
+
     @Test
     @DisplayName("End-to-end local-first real FFmpeg packaging: 3840x1608, 1080p, 720p, <720p rejection, embedded audio, PRIVATE audio, HLS-only upload, cleanup")
     void shouldExecuteFullLocalFirstThreeRenditionAndDualDestinationPipeline(@TempDir Path tempDir) throws Exception {
-        Assumptions.assumeTrue(isFfmpegAndFfprobeAvailable(), "Local ffmpeg/ffprobe not installed; skipping real FFmpeg test.");
+        requireOrAssumeFfmpegAvailable("real FFmpeg packaging acceptance test");
 
         BoundedSubprocessRunner runner = new BoundedSubprocessRunner();
         Duration genTimeout = Duration.ofSeconds(60);
@@ -336,7 +352,7 @@ class LocalFirstRealFfmpegPackagingAcceptanceTest {
     @Test
     @DisplayName("LF-02 real FFmpeg: source modification or deletion during encode aborts BEFORE remote upload and BEFORE READY publication")
     void shouldAbortBeforeRemoteUploadAndBeforeReadyPublicationWhenLocalSourceMutatesDuringEncode(@TempDir Path tempDir) throws Exception {
-        Assumptions.assumeTrue(isFfmpegAndFfprobeAvailable(), "Local ffmpeg/ffprobe not installed; skipping real FFmpeg LF-02 test.");
+        requireOrAssumeFfmpegAvailable("real FFmpeg LF-02 stability test");
 
         BoundedSubprocessRunner runner = new BoundedSubprocessRunner();
         Duration genTimeout = Duration.ofSeconds(60);

@@ -2997,9 +2997,19 @@ a.screen-comment-origin-badge:focus-visible {
     user-select: none;
 }
 
-.screen-watch-player-wrap.is-playing:not(.is-controls-visible):not(:focus-within) .screen-player-controls {
+.screen-watch-player-wrap.is-playing:not(.is-controls-visible):not(:focus-within):not(.is-settings-open) .screen-player-controls {
     opacity: 0;
     pointer-events: none;
+}
+
+.screen-watch-player-wrap.is-settings-open .screen-player-controls,
+.screen-watch-player-wrap .screen-player-controls:focus-within {
+    z-index: 7;
+}
+
+.screen-watch-player-wrap.is-native-controls .screen-player-controls,
+.screen-watch-player-wrap.is-native-controls .screen-player-big-play {
+    display: none;
 }
 
 /* Progress Timeline Row */
@@ -3244,9 +3254,14 @@ a.screen-comment-origin-badge:focus-visible {
     font-weight: 700;
 }
 
-/* Extensible Settings Menu */
+/* Extensible Settings Menu (AUD-04: visible on desktop, tablet, mobile & fullscreen) */
 .screen-player-settings-wrap {
     position: relative;
+    display: inline-flex;
+    align-items: center;
+}
+
+.screen-player-settings-wrap[hidden] {
     display: none;
 }
 
@@ -3258,11 +3273,11 @@ a.screen-comment-origin-badge:focus-visible {
 .screen-player-settings-menu {
     position: absolute;
     right: 0;
-    bottom: calc(100% + 4px);
-    z-index: 6;
-    min-width: 200px;
-    max-width: 280px;
-    max-height: calc(100vh - 80px);
+    bottom: calc(100% + 8px);
+    z-index: 8;
+    min-width: 220px;
+    max-width: min(300px, calc(100vw - 24px));
+    max-height: min(360px, calc(100vh - 120px));
     overflow-y: auto;
     padding: 10px 12px;
     background: rgba(15, 18, 24, 0.96);
@@ -3287,6 +3302,13 @@ a.screen-comment-origin-badge:focus-visible {
     display: flex;
     flex-direction: column;
     gap: 6px;
+}
+
+.screen-player-settings-section + .screen-player-settings-section,
+#screenPlayerHybridSettings:not([hidden]) > .screen-player-settings-section:not([hidden]) {
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px solid rgba(255, 255, 255, 0.1);
 }
 
 .screen-player-settings-section-title {
@@ -3314,6 +3336,12 @@ a.screen-comment-origin-badge:focus-visible {
     gap: 4px;
 }
 
+.screen-player-settings-track-options {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+}
+
 .screen-player-settings-speed-options .screen-player-speed-option {
     justify-content: center;
     text-align: center;
@@ -3323,9 +3351,22 @@ a.screen-comment-origin-badge:focus-visible {
     border: 1px solid rgba(255, 255, 255, 0.12);
 }
 
+.screen-player-settings-track-options .screen-player-speed-option {
+    width: auto;
+    flex: 1 1 auto;
+    min-height: 32px;
+    padding: 6px 10px;
+    white-space: nowrap;
+}
+
 .screen-player-settings-speed-options .screen-player-speed-option.is-active {
     border-color: rgba(96, 165, 250, 0.5);
     background: rgba(59, 130, 246, 0.25);
+}
+
+.screen-player-settings-speed-options .screen-player-speed-option:focus-visible {
+    outline: 2px solid #93c5fd;
+    outline-offset: 1px;
 }
 
 /* Resume Watching Dialog Overlay */
@@ -3523,6 +3564,21 @@ a.screen-comment-origin-badge:focus-visible {
     outline-offset: 2px;
 }
 
+@media (prefers-reduced-motion: reduce) {
+    .screen-player-skip-outro-btn,
+    .screen-player-next-outro-link,
+    .screen-player-controls,
+    .screen-player-btn,
+    .screen-player-speed-option {
+        transition: none;
+    }
+
+    .screen-player-skip-outro-btn:hover,
+    .screen-player-next-outro-link:hover {
+        transform: none;
+    }
+}
+
 .screen-player-next-up:not([hidden]) ~ .screen-player-skip-outro-btn,
 .screen-player-next-up:not([hidden]) ~ .screen-player-next-outro-link {
     bottom: 132px;
@@ -3542,7 +3598,11 @@ a.screen-comment-origin-badge:focus-visible {
     }
 
     .screen-player-settings-wrap {
-        display: inline-flex !important;
+        display: inline-flex;
+    }
+
+    .screen-player-settings-wrap[hidden] {
+        display: none;
     }
 
     .screen-player-volume-slider {
@@ -3656,11 +3716,11 @@ a.screen-comment-origin-badge:focus-visible {
     /* Compact Settings Menu to prevent clipping on 16:9 stage heights */
     .screen-player-settings-menu {
         bottom: calc(100% + 4px);
-        min-width: 170px;
-        max-width: 220px;
-        max-height: 140px;
+        min-width: 185px;
+        max-width: min(260px, calc(100vw - 20px));
+        max-height: min(170px, calc(100vh - 96px));
         overflow-y: auto;
-        padding: 6px 8px;
+        padding: 8px 10px;
         border-radius: 8px;
     }
 
@@ -3692,9 +3752,9 @@ a.screen-comment-origin-badge:focus-visible {
     }
 
     .screen-player-settings-speed-options .screen-player-speed-option {
-        padding: 4px 2px;
-        font-size: 11px;
-        min-height: 22px;
+        padding: 6px 4px;
+        font-size: 11.5px;
+        min-height: 36px;
         line-height: 1.2;
     }
 }
@@ -3741,6 +3801,10 @@ a.screen-comment-origin-badge:focus-visible {
     .screen-player-skip-outro-btn,
     .screen-player-next-outro-link {
         bottom: 68px;
+    }
+
+    .screen-player-settings-menu {
+        max-height: 150px;
     }
 }
 
@@ -3870,7 +3934,13 @@ a.screen-comment-origin-badge:focus-visible {
     .screen-watch-player-wrap.is-fullscreen .screen-player-settings-wrap,
     .screen-watch-player-wrap:fullscreen .screen-player-settings-wrap,
     .screen-watch-player-wrap:-webkit-full-screen .screen-player-settings-wrap {
-        display: inline-flex !important;
+        display: inline-flex;
+    }
+
+    .screen-watch-player-wrap.is-fullscreen .screen-player-settings-wrap[hidden],
+    .screen-watch-player-wrap:fullscreen .screen-player-settings-wrap[hidden],
+    .screen-watch-player-wrap:-webkit-full-screen .screen-player-settings-wrap[hidden] {
+        display: none;
     }
 
     .screen-watch-player-wrap.is-fullscreen .screen-player-volume-slider,

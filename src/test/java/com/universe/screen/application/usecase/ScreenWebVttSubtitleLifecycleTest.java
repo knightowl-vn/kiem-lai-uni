@@ -2,7 +2,13 @@ package com.universe.screen.application.usecase;
 
 import com.universe.media.application.exceptions.StorageException;
 import com.universe.media.application.storage.MediaStorageRoutingService;
+import com.universe.media.contracts.dto.MediaAssetDetailDTO;
+import com.universe.media.contracts.dto.MediaAssetStatusDTO;
+import com.universe.media.contracts.dto.MediaAssetVersionContentDTO;
+import com.universe.media.contracts.dto.MediaAssetVersionReferenceDTO;
+import com.universe.media.contracts.dto.MediaAssetVersionSnapshotDTO;
 import com.universe.media.contracts.dto.MediaTypeDTO;
+import com.universe.media.contracts.dto.MediaVersionDTO;
 import com.universe.media.contracts.dto.MediaVisibilityDTO;
 import com.universe.media.contracts.dto.UploadMediaAssetRequestDTO;
 import com.universe.media.contracts.dto.UploadMediaAssetResponseDTO;
@@ -12,6 +18,7 @@ import com.universe.media.domain.StorageProviderId;
 import com.universe.screen.application.dto.PublicScreenWatchDTO;
 import com.universe.screen.application.dto.ScreenEntrySubtitleDTO;
 import com.universe.screen.application.dto.ScreenPlaybackDeliveryInfo;
+import com.universe.screen.application.exceptions.ScreenMediaAssetNotFoundException;
 import com.universe.screen.application.ports.ScreenEntryAudioTrackRepositoryPort;
 import com.universe.screen.application.ports.ScreenEntryRepositoryPort;
 import com.universe.screen.application.ports.ScreenEntrySubtitleRepositoryPort;
@@ -20,6 +27,8 @@ import com.universe.screen.application.ports.ScreenTitleRepositoryPort;
 import com.universe.screen.application.ports.ScreenTrackMediaContractPort;
 import com.universe.screen.application.ports.ScreenTrackMediaContractPort.ActiveAssetVersionInfo;
 import com.universe.screen.application.ports.ScreenTrackMediaContractPort.ScreenTrackAssetSnapshot;
+import com.universe.screen.application.ports.ScreenTrackMediaContractPort.WebVttContentPayload;
+import com.universe.screen.application.ports.ScreenTrackMediaContractPort.WebVttVersionReference;
 import com.universe.screen.application.ports.ScreenVideoDeliveryPort;
 import com.universe.screen.domain.ScreenEntry;
 import com.universe.screen.domain.ScreenEntrySubtitle;
@@ -288,5 +297,162 @@ class ScreenWebVttSubtitleLifecycleTest {
         assertThat(dto.subtitles().get(0).subtitleId()).isEqualTo(pubSub.getId());
         assertThat(dto.subtitles().get(0).languageCode()).isEqualTo("vi");
         assertThat(dto.subtitles().get(0).url()).isEqualTo("/media/assets/" + pubSubAsset + "/content");
+    }
+
+    @Test
+    void adminSubtitlePreviewLoadsScopedDraftAndPrivateSubtitlesWithoutMutatingVisibilityAndRejectsCrossEntry() {
+        Instant now = Instant.parse("2026-12-08T06:00:00Z");
+        UUID titleId = UUID.randomUUID();
+        UUID entryId = UUID.randomUUID();
+        UUID otherEntryId = UUID.randomUUID();
+        UUID subtitleId = UUID.randomUUID();
+        UUID subAssetId = UUID.randomUUID();
+
+        ScreenTitle title = ScreenTitle.createDraft(
+                titleId, "kiem-lai", "Kiếm Lai", ScreenStructure.SERIES, ScreenPresentation.ANIMATION_3D, now
+        );
+        ScreenEntry entry = ScreenEntry.createDraft(
+                entryId, titleId, "tap-1", ScreenEntryType.EPISODE, 1, "Tập 1", now
+        );
+        ScreenEntrySubtitle draftPrivateSub = ScreenEntrySubtitle.createDraft(
+                subtitleId, entryId, subAssetId, "vi", "Tiếng Việt Nháp", ScreenTrackAccessMode.PRIVATE, false, 0, now
+        );
+
+        ManageScreenEntryTracksUseCase useCase = new ManageScreenEntryTracksUseCase(
+                titleRepository, entryRepository, audioTrackRepository, subtitleRepository,
+                trackMediaContractPort, mock(ScreenHlsTrackTransitionPort.class)
+        );
+
+        when(titleRepository.findById(titleId)).thenReturn(Optional.of(title));
+        when(entryRepository.findById(entryId)).thenReturn(Optional.of(entry));
+        when(subtitleRepository.findById(subtitleId)).thenReturn(Optional.of(draftPrivateSub));
+        byte[] validBytes = VALID_VTT.getBytes(StandardCharsets.UTF_8);
+        WebVttVersionReference versionRef = new WebVttVersionReference(subAssetId, 1, "sha256-test", validBytes.length);
+        when(trackMediaContractPort.resolveWebVttSubtitleVersion(subAssetId, ScreenWebVttUploadValidator.MAX_WEBVTT_SIZE_BYTES))
+                .thenReturn(Optional.of(versionRef));
+        when(trackMediaContractPort.readWebVttSubtitleContent(versionRef, ScreenWebVttUploadValidator.MAX_WEBVTT_SIZE_BYTES))
+                .thenReturn(Optional.of(new WebVttContentPayload(subAssetId, 1, "sha256-test", validBytes)));
+
+        WebVttContentPayload previewPayload = useCase.loadSubtitlePreviewContent(titleId, entryId, subtitleId);
+        assertThat(new String(previewPayload.content(), StandardCharsets.UTF_8)).isEqualTo(VALID_VTT);
+        verify(subtitleRepository, never()).save(any());
+        verify(trackMediaContractPort, never()).uploadWebVttSubtitleAsset(any(), anyLong(), any(), any(), any());
+
+        // Cross-entry subtitle must fail closed with 404 (ScreenMediaAssetNotFoundException)
+        ScreenEntry otherEntry = ScreenEntry.createDraft(
+                otherEntryId, titleId, "tap-2", ScreenEntryType.EPISODE, 2, "Tập 2", now
+        );
+        when(entryRepository.findById(otherEntryId)).thenReturn(Optional.of(otherEntry));
+        assertThatThrownBy(() -> useCase.loadSubtitlePreviewContent(titleId, otherEntryId, subtitleId))
+                .isInstanceOf(ScreenMediaAssetNotFoundException.class);
+    }
+
+    @Test
+    void cp02R2SubtitlePreviewExecutesMetadataInReadOnlyTransactionAndBinaryReadStrictlyOutsideTransaction() throws Exception {
+        // Method itself must NOT carry @Transactional so remote binary I/O never holds a DB connection
+        var method = ManageScreenEntryTracksUseCase.class.getMethod("loadSubtitlePreviewContent", UUID.class, UUID.class, UUID.class);
+        assertThat(method.getAnnotation(org.springframework.transaction.annotation.Transactional.class)).isNull();
+
+        Instant now = Instant.parse("2026-12-08T07:00:00Z");
+        UUID titleId = UUID.randomUUID();
+        UUID entryId = UUID.randomUUID();
+        UUID subtitleId = UUID.randomUUID();
+        UUID subAssetId = UUID.randomUUID();
+
+        ScreenTitle title = ScreenTitle.createDraft(
+                titleId, "kiem-lai", "Kiếm Lai", ScreenStructure.SERIES, ScreenPresentation.ANIMATION_3D, now
+        );
+        ScreenEntry entry = ScreenEntry.createDraft(
+                entryId, titleId, "tap-1", ScreenEntryType.EPISODE, 1, "Tập 1", now
+        );
+        ScreenEntrySubtitle subtitle = ScreenEntrySubtitle.createDraft(
+                subtitleId, entryId, subAssetId, "vi", "Tiếng Việt", ScreenTrackAccessMode.PRIVATE, false, 0, now
+        );
+
+        var txEvents = new java.util.ArrayList<String>();
+        var trackingTxManager = new org.springframework.transaction.support.AbstractPlatformTransactionManager() {
+            @Override
+            protected Object doGetTransaction() { return new Object(); }
+            @Override
+            protected void doBegin(Object transaction, org.springframework.transaction.TransactionDefinition definition) {
+                txEvents.add("BEGIN:readOnly=" + definition.isReadOnly());
+            }
+            @Override
+            protected void doCommit(org.springframework.transaction.support.DefaultTransactionStatus status) {
+                txEvents.add("COMMIT");
+            }
+            @Override
+            protected void doRollback(org.springframework.transaction.support.DefaultTransactionStatus status) {
+                txEvents.add("ROLLBACK");
+            }
+        };
+
+        ManageScreenEntryTracksUseCase useCase = new ManageScreenEntryTracksUseCase(
+                titleRepository, entryRepository, audioTrackRepository, subtitleRepository,
+                trackMediaContractPort, mock(ScreenHlsTrackTransitionPort.class), trackingTxManager
+        );
+
+        byte[] validBytes = VALID_VTT.getBytes(StandardCharsets.UTF_8);
+        WebVttVersionReference versionRef = new WebVttVersionReference(subAssetId, 1, "sha256-tx-test", validBytes.length);
+
+        when(titleRepository.findById(titleId)).thenReturn(Optional.of(title));
+        when(entryRepository.findById(entryId)).thenReturn(Optional.of(entry));
+        when(subtitleRepository.findById(subtitleId)).thenReturn(Optional.of(subtitle));
+        when(trackMediaContractPort.resolveWebVttSubtitleVersion(subAssetId, ScreenWebVttUploadValidator.MAX_WEBVTT_SIZE_BYTES))
+                .thenAnswer(inv -> {
+                    assertThat(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()).isTrue();
+                    assertThat(org.springframework.transaction.support.TransactionSynchronizationManager.isCurrentTransactionReadOnly()).isTrue();
+                    txEvents.add("PHASE_A_METADATA");
+                    return Optional.of(versionRef);
+                });
+        when(trackMediaContractPort.readWebVttSubtitleContent(versionRef, ScreenWebVttUploadValidator.MAX_WEBVTT_SIZE_BYTES))
+                .thenAnswer(inv -> {
+                    assertThat(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+                    txEvents.add("PHASE_B_BINARY_READ");
+                    return Optional.of(new WebVttContentPayload(subAssetId, 1, "sha256-tx-test", validBytes));
+                });
+
+        WebVttContentPayload payload = useCase.loadSubtitlePreviewContent(titleId, entryId, subtitleId);
+        assertThat(payload.content()).isEqualTo(validBytes);
+        assertThat(txEvents).containsExactly(
+                "BEGIN:readOnly=true",
+                "PHASE_A_METADATA",
+                "COMMIT",
+                "PHASE_B_BINARY_READ"
+        );
+    }
+
+    @Test
+    void adapterLoadsWebVttSubtitleContentFromMediaContractWithoutMutatingVisibility() {
+        UUID assetId = UUID.randomUUID();
+        UUID versionId = UUID.randomUUID();
+        Instant now = Instant.parse("2026-12-08T06:00:00Z");
+        byte[] vttBytes = VALID_VTT.getBytes(StandardCharsets.UTF_8);
+
+        MediaVersionDTO version = new MediaVersionDTO(
+                versionId, assetId, 1, null, "text/vtt", vttBytes.length, "vi.vtt", now
+        );
+        MediaAssetDetailDTO detail = new MediaAssetDetailDTO(
+                assetId, MediaTypeDTO.DOCUMENT, MediaVisibilityDTO.PRIVATE, MediaAssetStatusDTO.ACTIVE,
+                1, now, now, version
+        );
+        MediaAssetVersionSnapshotDTO snapshot = new MediaAssetVersionSnapshotDTO(
+                assetId, 1, "sha256-hash", "text/vtt", vttBytes.length, "vi.vtt"
+        );
+        MediaAssetVersionContentDTO opened = new MediaAssetVersionContentDTO(
+                assetId, 1, "sha256-hash", "text/vtt", vttBytes.length, new ByteArrayInputStream(vttBytes)
+        );
+
+        when(mediaContract.getAssetDetail(assetId)).thenReturn(Optional.of(detail));
+        when(mediaContract.getCurrentVersionSnapshot(assetId)).thenReturn(Optional.of(snapshot));
+        when(mediaContract.openVersionContent(new MediaAssetVersionReferenceDTO(assetId, 1, "sha256-hash")))
+                .thenReturn(opened);
+
+        ScreenTrackMediaContractAdapter adapter = new ScreenTrackMediaContractAdapter(mediaContract);
+        Optional<WebVttContentPayload> payload = adapter.loadWebVttSubtitleContent(assetId, ScreenWebVttUploadValidator.MAX_WEBVTT_SIZE_BYTES);
+        assertThat(payload).isPresent();
+        assertThat(payload.get().content()).isEqualTo(vttBytes);
+        assertThat(payload.get().versionNumber()).isEqualTo(1);
+        verify(mediaContract, never()).changeVisibility(any());
     }
 }

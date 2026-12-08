@@ -833,5 +833,77 @@ describe('MS-05K2 Navbar Notifications Tests', () => {
             assert.strictEqual(ctrl.getState().isOpen, false);
             assert.strictEqual(dom.panel.hidden, true);
         });
+
+        test('AUD-10: SCREEN_TITLE COMMENT_REPLY renders safely, navigates to episode watch deep link, and handles unavailable actionUrl=null', async () => {
+            mockWin.fetch = async (url) => {
+                if (url.includes('/api/notifications/unread-count')) {
+                    return { ok: true, status: 200, json: async () => ({ unreadCount: 2 }) };
+                }
+                if (url.includes('/api/notifications?')) {
+                    return {
+                        ok: true,
+                        status: 200,
+                        json: async () => ({
+                            items: [
+                                {
+                                    id: 'notif-screen-1',
+                                    type: 'COMMENT_REPLY',
+                                    actorDisplayNameSnapshot: 'Tề Tĩnh Xuân',
+                                    targetTitleSnapshot: 'Kiếm Lai <script>alert(1)</script>',
+                                    unread: true,
+                                    createdAt: new Date().toISOString(),
+                                    actionUrl: '/screen/kiem-lai-phan-1/watch/tap-1?commentId=reply-9&threadId=root-1#screenDiscussion'
+                                },
+                                {
+                                    id: 'notif-screen-unavail',
+                                    type: 'COMMENT_REPLY',
+                                    actorDisplayNameSnapshot: 'Ninh Dao',
+                                    targetTitleSnapshot: '',
+                                    unread: true,
+                                    createdAt: new Date().toISOString(),
+                                    actionUrl: null
+                                }
+                            ],
+                            page: 0,
+                            size: 20,
+                            totalElements: 2,
+                            totalPages: 1,
+                            hasNext: false
+                        })
+                    };
+                }
+                if (url.includes('/read')) {
+                    return { ok: true, status: 204 };
+                }
+                return { ok: false, status: 404 };
+            };
+
+            const ctrl = NavbarNotifications.initNavbarNotifications(dom.doc, mockWin);
+            await new Promise(r => setImmediate(r));
+            dom.bellBtn.click();
+            await new Promise(r => setImmediate(r));
+
+            assert.strictEqual(dom.feedList.children.length, 2);
+
+            // Title text is placed via textContent without executing markup
+            const screenItem = dom.feedList.children[0];
+            const subtitleEl = screenItem.querySelector('.notif-item-subtitle');
+            assert.ok(subtitleEl);
+            assert.strictEqual(subtitleEl.textContent, 'Kiếm Lai <script>alert(1)</script>');
+
+            // Clicking Screen reply notification marks read and navigates to Screen watch discussion deep link
+            screenItem.click();
+            await new Promise(r => setImmediate(r));
+            assert.strictEqual(
+                mockWin.location.href,
+                '/screen/kiem-lai-phan-1/watch/tap-1?commentId=reply-9&threadId=root-1#screenDiscussion'
+            );
+
+            // Clicking unavailable notification (actionUrl=null) does not overwrite location
+            const prevHref = mockWin.location.href;
+            dom.feedList.children[1].click();
+            await new Promise(r => setImmediate(r));
+            assert.strictEqual(mockWin.location.href, prevHref);
+        });
     });
 });

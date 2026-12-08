@@ -55,6 +55,7 @@
                           data-entry-label=${watchView.displayHeading()},
                           data-entry-title=${watchView.entryTitle},
                           data-video-src=${watchView.videoDeliveryUrl != null ? watchView.videoDeliveryUrl : ''},
+                          data-progress-source-key=${watchView.progressSourceKey() != null ? watchView.progressSourceKey() : ''},
                           data-hls-only=${watchView.isPlayable() and (watchView.videoDeliveryUrl == null or watchView.videoDeliveryUrl.isBlank()) ? 'true' : 'false'},
                           data-duration-seconds=${watchView.durationSeconds != null ? watchView.durationSeconds : ''},
                           data-next-url=${watchView.hasNext() ? watchView.nextWatchUrl() : ''},
@@ -185,6 +186,20 @@
                         &times;
                     </button>
                 </div>
+
+                <!-- Contextual Manual Skip Intro Action (AUD-24A) -->
+                <button type="button"
+                        class="screen-player-skip-outro-btn screen-player-skip-intro-btn"
+                        id="screenPlayerSkipIntroBtn"
+                        aria-label="Bỏ qua mở đầu"
+                        title="Bỏ qua mở đầu"
+                        hidden>
+                    <span>Bỏ qua mở đầu</span>
+                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                        <polygon points="5 4 15 12 5 20 5 4"></polygon>
+                        <line x1="19" y1="5" x2="19" y2="19" stroke="currentColor" stroke-width="2" stroke-linecap="round"></line>
+                    </svg>
+                </button>
 
                 <!-- Contextual Manual Skip Outro & Next Episode Actions (MS-08G3-UX02-C2.1 & C3) -->
                 <button type="button"
@@ -380,20 +395,20 @@
                                         <div class="screen-player-settings-section-title">
                                             <span>Phụ đề</span>
                                         </div>
-                                        <div id="screenPlayerSubtitleOptions" class="screen-player-settings-speed-options" role="group" aria-label="Chọn phụ đề"></div>
+                                        <div id="screenPlayerSubtitleOptions" class="screen-player-settings-speed-options screen-player-settings-track-options" role="group" aria-label="Chọn phụ đề"></div>
                                     </div>
                                     <div id="screenPlayerHybridSettings" hidden>
-                                        <div class="screen-player-settings-section">
+                                        <div id="screenPlayerQualitySection" class="screen-player-settings-section">
                                             <div class="screen-player-settings-section-title">
                                                 <span>Chất lượng</span>
                                             </div>
-                                            <div id="screenPlayerQualityOptions" class="screen-player-settings-speed-options" role="group" aria-label="Chất lượng video"></div>
+                                            <div id="screenPlayerQualityOptions" class="screen-player-settings-speed-options screen-player-settings-track-options" role="group" aria-label="Chất lượng video"></div>
                                         </div>
-                                        <div class="screen-player-settings-section">
+                                        <div id="screenPlayerAudioSection" class="screen-player-settings-section">
                                             <div class="screen-player-settings-section-title">
                                                 <span>Âm thanh</span>
                                             </div>
-                                            <div id="screenPlayerAudioOptions" class="screen-player-settings-speed-options" role="group" aria-label="Chọn âm thanh"></div>
+                                            <div id="screenPlayerAudioOptions" class="screen-player-settings-speed-options screen-player-settings-track-options" role="group" aria-label="Chọn âm thanh"></div>
                                         </div>
                                     </div>
                                 </div>

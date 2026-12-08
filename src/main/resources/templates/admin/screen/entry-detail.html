@@ -391,7 +391,7 @@
                 <div id="simpleAttachedVideoBox"
                      th:style="${entry.videoMediaAssetId != null} ? 'display: block;' : 'display: none;'">
                     <div th:if="${entry.videoMediaAssetId != null and videoIsLocalFirst != true}" style="margin-bottom: 16px;">
-                        <video controls preload="metadata" style="max-width: 100%; width: 720px; border-radius: 8px; background: #000; box-shadow: 0 2px 8px rgba(0,0,0,0.15);"
+                        <video id="adminAttachedVideoPlayer" controls preload="metadata" style="max-width: 100%; width: 720px; border-radius: 8px; background: #000; box-shadow: 0 2px 8px rgba(0,0,0,0.15);"
                                th:src="@{/admin/screen/titles/{titleId}/entries/{entryId}/video/content(titleId=${title.id}, entryId=${entry.id})}">
                             Trình duyệt của bạn không hỗ trợ phát video HTML5.
                         </video>

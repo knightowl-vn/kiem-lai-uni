@@ -321,4 +321,15 @@ public interface SpringDataCommentRepository extends JpaRepository<CommentJpaEnt
      */
     @Query("SELECT CASE WHEN COUNT(c) > 0 THEN TRUE ELSE FALSE END FROM CommentJpaEntity c WHERE c.threadRootCommentId = :threadRootCommentId")
     boolean existsByThreadRootCommentId(@Param("threadRootCommentId") String threadRootCommentId);
+
+    /**
+     * Lightweight batch projection retrieving comment availability and optional Screen entry origin
+     * for notification deep-link composition without hydrating comment bodies.
+     */
+    @Query("""
+            SELECT c.id, c.targetId, c.originScreenEntryId, c.status
+            FROM CommentJpaEntity c
+            WHERE c.id IN :ids
+            """)
+    List<Object[]> findNotificationOriginRowsByIds(@Param("ids") Collection<String> ids);
 }

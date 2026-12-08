@@ -958,3 +958,138 @@ test('simplified workflow lazy-loads sources on picker open, submits Lưu và x�
         assert.equal(harness.activeTimers().length, 0);
     });
 });
+
+test('AUD-19 & AUD-26 prereq: Admin subtitle preview targets visible adminAttachedVideoPlayer via authenticated admin URL and handles load/error/Local-First truthfully', async () => {
+    const harness = createFakeDomHarness();
+    const extraElements = new Map();
+    const origGetById = harness.doc.getElementById.bind(harness.doc);
+    harness.doc.getElementById = (id) => extraElements.get(id) || origGetById(id);
+
+    const makeVideoEl = (id, srcUrl, hidden = false) => {
+        const tracks = [];
+        const textTracks = [];
+        const sourceEl = { tagName: 'SOURCE', getAttribute: (k) => (k === 'src' ? srcUrl : null) };
+        const el = {
+            id,
+            tagName: 'VIDEO',
+            hidden,
+            style: {},
+            src: '',
+            currentSrc: '',
+            children: srcUrl ? [sourceEl] : [],
+            textTracks,
+            getAttribute: () => null,
+            querySelectorAll(sel) {
+                if (sel === 'source') return this.children.filter((c) => c.tagName === 'SOURCE');
+                if (sel === 'track[data-admin-preview="true"]') {
+                    return tracks.filter((t) => t.getAttribute('data-admin-preview') === 'true');
+                }
+                return [];
+            },
+            appendChild(child) {
+                child.parentNode = el;
+                child.remove = () => {
+                    const idx = tracks.indexOf(child);
+                    if (idx >= 0) tracks.splice(idx, 1);
+                };
+                const tt = { mode: 'disabled' };
+                child.track = tt;
+                tracks.push(child);
+                textTracks.push(tt);
+                return child;
+            },
+            removeChild(child) {
+                const idx = tracks.indexOf(child);
+                if (idx >= 0) tracks.splice(idx, 1);
+            },
+            scrollIntoView() { this.scrolled = true; },
+            _tracks: tracks
+        };
+        extraElements.set(id, el);
+        return el;
+    };
+
+    // Hidden completedVideoPlayer + visible adminAttachedVideoPlayer
+    makeVideoEl('completedVideoPlayer', '/media/assets/old/content', true);
+    const attachedPlayer = makeVideoEl('adminAttachedVideoPlayer', '/media/assets/vid-1/content', false);
+
+    assert.equal(adminHls.findVisibleAdminVideoPlayer(harness.doc), attachedPlayer);
+    assert.equal(
+        adminHls.buildAdminSubtitlePreviewUrl('/admin/screen/titles/t1/entries/e1/tracks', 'sub-1', 12345),
+        '/admin/screen/titles/t1/entries/e1/tracks/subtitles/sub-1/content?previewTs=12345'
+    );
+
+    const fetchImpl = (url) => {
+        if (url.endsWith('/hybrid-packaging/status')) {
+            return Promise.resolve(makeJsonResponse(200, backendStatusPayload()));
+        }
+        return Promise.resolve(makeJsonResponse(200, {
+            audioTracks: [],
+            subtitles: [
+                {
+                    id: 'sub-draft-1',
+                    subtitleMediaAssetId: '99999999-9999-4999-8999-999999999999',
+                    languageCode: 'vi',
+                    displayLabel: 'Tiếng Việt (Nháp)',
+                    accessMode: 'PRIVATE',
+                    publicationStatus: 'DRAFT',
+                    isDefault: false,
+                    displayOrder: 0
+                }
+            ]
+        }));
+    };
+
+    await withDomEnvironment(harness, fetchImpl, async () => {
+        adminHls.initHybridHlsAdmin();
+        await harness.flushMicrotasks();
+
+        const tbody = harness.doc.getElementById('hybridSubtitlesBody');
+        assert.equal(tbody.children.length, 1);
+        const actionsWrap = tbody.children[0].children[3].children[0];
+        const previewBtn = actionsWrap.children.find((c) => c.textContent === 'Xem thử');
+        assert.ok(previewBtn, 'Preview button must render for DRAFT/PRIVATE subtitle when admin video player is visible');
+        assert.equal(previewBtn.disabled, false);
+
+        // First preview click attaches authenticated admin track (never /media/assets/...)
+        previewBtn.dispatch('click');
+        assert.equal(attachedPlayer._tracks.length, 1);
+        const firstTrack = attachedPlayer._tracks[0];
+        assert.match(
+            firstTrack.getAttribute('src'),
+            /^\/admin\/screen\/titles\/t1\/entries\/e1\/tracks\/subtitles\/sub-draft-1\/content\?previewTs=\d+$/
+        );
+        assert.doesNotMatch(firstTrack.getAttribute('src'), /\/media\/assets\//);
+        assert.match(harness.alertBox.textContent, /Đang nạp phụ đề/);
+
+        // Load event marks preview successful truthfully
+        firstTrack.dispatch('load');
+        assert.equal(firstTrack.track.mode, 'showing');
+        assert.match(harness.alertBox.textContent, /Đã tải phụ đề/);
+
+        // Second preview click replaces previous track without duplicates; error event cleans up and reports error
+        previewBtn.dispatch('click');
+        assert.equal(attachedPlayer._tracks.length, 1);
+        const secondTrack = attachedPlayer._tracks[0];
+        secondTrack.dispatch('error');
+        assert.equal(attachedPlayer._tracks.length, 0);
+        assert.match(harness.alertBox.textContent, /Không thể tải tệp phụ đề/);
+    });
+
+    // Local-First entry without visible admin MP4 video player disables preview truthfully
+    const lfHarness = createFakeDomHarness();
+    lfHarness.section.setAttribute('data-video-is-local-first', 'true');
+    assert.equal(adminHls.findVisibleAdminVideoPlayer(lfHarness.doc), null);
+
+    await withDomEnvironment(lfHarness, fetchImpl, async () => {
+        adminHls.initHybridHlsAdmin();
+        await lfHarness.flushMicrotasks();
+        const tbody = lfHarness.doc.getElementById('hybridSubtitlesBody');
+        const actionsWrap = tbody.children[0].children[3].children[0];
+        const previewBtn = actionsWrap.children.find((c) => c.textContent === 'Xem thử');
+        assert.ok(previewBtn);
+        assert.equal(previewBtn.disabled, true);
+        assert.equal(previewBtn.getAttribute('aria-disabled'), 'true');
+        assert.match(previewBtn.title, /Local-First/);
+    });
+});

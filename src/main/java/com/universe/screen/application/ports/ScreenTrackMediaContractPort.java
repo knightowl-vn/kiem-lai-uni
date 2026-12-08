@@ -41,6 +41,34 @@ public interface ScreenTrackMediaContractPort {
         return Optional.empty();
     }
 
+    /**
+     * Phase A (metadata-only): Validates that the referenced Media asset is an ACTIVE WebVTT
+     * DOCUMENT within {@code maxBytes} and captures an immutable version reference without
+     * opening or reading external storage streams.
+     */
+    default Optional<WebVttVersionReference> resolveWebVttSubtitleVersion(UUID subtitleMediaAssetId, long maxBytes) {
+        return Optional.empty();
+    }
+
+    /**
+     * Phase B (remote binary read strictly outside any DB transaction): Reads bounded bytes
+     * for the previously validated immutable WebVTT version reference without mutating
+     * visibility or exposing storage URLs.
+     */
+    default Optional<WebVttContentPayload> readWebVttSubtitleContent(WebVttVersionReference versionReference, long maxBytes) {
+        return Optional.empty();
+    }
+
+    /**
+     * Convenience helper combining metadata resolution and bounded WebVTT binary reading.
+     * Prefer {@link #resolveWebVttSubtitleVersion} (in a bounded read-only transaction) followed
+     * by {@link #readWebVttSubtitleContent} (outside any database transaction).
+     */
+    default Optional<WebVttContentPayload> loadWebVttSubtitleContent(UUID subtitleMediaAssetId, long maxBytes) {
+        return resolveWebVttSubtitleVersion(subtitleMediaAssetId, maxBytes)
+                .flatMap(ref -> readWebVttSubtitleContent(ref, maxBytes));
+    }
+
     record ScreenTrackAssetSnapshot(
             UUID assetId,
             int currentVersionNumber,
@@ -54,6 +82,22 @@ public interface ScreenTrackMediaContractPort {
             UUID assetId,
             int currentVersionNumber,
             boolean publicVisible
+    ) {
+    }
+
+    record WebVttVersionReference(
+            UUID assetId,
+            int versionNumber,
+            String contentHash,
+            long sizeBytes
+    ) {
+    }
+
+    record WebVttContentPayload(
+            UUID assetId,
+            int versionNumber,
+            String contentHash,
+            byte[] content
     ) {
     }
 }

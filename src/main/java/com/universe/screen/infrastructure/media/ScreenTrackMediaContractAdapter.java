@@ -2,6 +2,9 @@ package com.universe.screen.infrastructure.media;
 
 import com.universe.media.contracts.dto.MediaAssetDetailDTO;
 import com.universe.media.contracts.dto.MediaAssetStatusDTO;
+import com.universe.media.contracts.dto.MediaAssetVersionContentDTO;
+import com.universe.media.contracts.dto.MediaAssetVersionReferenceDTO;
+import com.universe.media.contracts.dto.MediaAssetVersionSnapshotDTO;
 import com.universe.media.contracts.dto.MediaTypeDTO;
 import com.universe.media.contracts.dto.MediaVersionDTO;
 import com.universe.media.contracts.dto.MediaVisibilityDTO;
@@ -12,8 +15,11 @@ import com.universe.screen.application.exceptions.InvalidScreenMediaAssetTypeExc
 import com.universe.screen.application.exceptions.ScreenMediaAssetNotFoundException;
 import com.universe.screen.application.ports.ScreenTrackMediaContractPort;
 import com.universe.screen.domain.ScreenTrackAccessMode;
+import com.universe.shared.exceptions.BaseApplicationException;
 import org.springframework.stereotype.Component;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.util.Locale;
 import java.util.Objects;
@@ -138,6 +144,116 @@ public class ScreenTrackMediaContractAdapter implements ScreenTrackMediaContract
                 detail.currentVersionNumber(),
                 detail.visibility() == MediaVisibilityDTO.PUBLIC
         ));
+    }
+
+    @Override
+    public Optional<WebVttVersionReference> resolveWebVttSubtitleVersion(UUID subtitleMediaAssetId, long maxBytes) {
+        if (subtitleMediaAssetId == null || maxBytes <= 0) {
+            return Optional.empty();
+        }
+        Optional<MediaAssetDetailDTO> detailOpt = mediaContract.getAssetDetail(subtitleMediaAssetId);
+        if (detailOpt.isEmpty()) {
+            return Optional.empty();
+        }
+        MediaAssetDetailDTO detail = detailOpt.get();
+        if (!subtitleMediaAssetId.equals(detail.id())
+                || detail.status() != MediaAssetStatusDTO.ACTIVE
+                || detail.mediaType() != MediaTypeDTO.DOCUMENT
+                || detail.currentVersion() == null
+                || !isWebVttVersion(detail.currentVersion())) {
+            return Optional.empty();
+        }
+        Optional<MediaAssetVersionSnapshotDTO> snapshotOpt = mediaContract.getCurrentVersionSnapshot(subtitleMediaAssetId);
+        if (snapshotOpt.isEmpty()) {
+            return Optional.empty();
+        }
+        MediaAssetVersionSnapshotDTO snapshot = snapshotOpt.get();
+        if (!subtitleMediaAssetId.equals(snapshot.assetId())
+                || snapshot.versionNumber() != detail.currentVersionNumber()
+                || snapshot.contentHash() == null
+                || snapshot.contentHash().isBlank()
+                || snapshot.sizeBytes() <= 0
+                || snapshot.sizeBytes() > maxBytes) {
+            return Optional.empty();
+        }
+        return Optional.of(new WebVttVersionReference(
+                snapshot.assetId(),
+                snapshot.versionNumber(),
+                snapshot.contentHash(),
+                snapshot.sizeBytes()
+        ));
+    }
+
+    @Override
+    public Optional<WebVttContentPayload> readWebVttSubtitleContent(WebVttVersionReference versionReference, long maxBytes) {
+        if (versionReference == null || versionReference.assetId() == null || maxBytes <= 0
+                || versionReference.sizeBytes() <= 0 || versionReference.sizeBytes() > maxBytes
+                || versionReference.contentHash() == null || versionReference.contentHash().isBlank()) {
+            return Optional.empty();
+        }
+        MediaAssetVersionContentDTO opened;
+        try {
+            opened = mediaContract.openVersionContent(new MediaAssetVersionReferenceDTO(
+                    versionReference.assetId(),
+                    versionReference.versionNumber(),
+                    versionReference.contentHash()
+            ));
+        } catch (BaseApplicationException ex) {
+            // Fail closed when asset/version disappeared or changed concurrently before binary read
+            String code = ex.getErrorCode();
+            if ("MEDIA_ASSET_NOT_FOUND".equals(code)
+                    || "MEDIA_ASSET_VERSION_NOT_FOUND".equals(code)
+                    || "MEDIA_ASSET_VERSION_CONTENT_HASH_MISMATCH".equals(code)
+                    || "STORAGE_OBJECT_NOT_FOUND".equals(code)) {
+                return Optional.empty();
+            }
+            throw ex;
+        }
+        if (opened == null || opened.content() == null) {
+            return Optional.empty();
+        }
+        try (InputStream in = opened.content()) {
+            if (!versionReference.assetId().equals(opened.assetId())
+                    || opened.versionNumber() != versionReference.versionNumber()
+                    || !versionReference.contentHash().equals(opened.contentHash())
+                    || opened.sizeBytes() <= 0
+                    || opened.sizeBytes() > maxBytes) {
+                return Optional.empty();
+            }
+            byte[] bytes = readBounded(in, maxBytes);
+            if (bytes == null || bytes.length == 0) {
+                return Optional.empty();
+            }
+            return Optional.of(new WebVttContentPayload(
+                    versionReference.assetId(),
+                    versionReference.versionNumber(),
+                    versionReference.contentHash(),
+                    bytes
+            ));
+        } catch (IOException ex) {
+            throw new IllegalStateException("Unable to read WebVTT subtitle content for Admin preview.", ex);
+        }
+    }
+
+    @Override
+    public Optional<WebVttContentPayload> loadWebVttSubtitleContent(UUID subtitleMediaAssetId, long maxBytes) {
+        return resolveWebVttSubtitleVersion(subtitleMediaAssetId, maxBytes)
+                .flatMap(ref -> readWebVttSubtitleContent(ref, maxBytes));
+    }
+
+    private static byte[] readBounded(InputStream in, long maxBytes) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buffer = new byte[8192];
+        long total = 0L;
+        int read;
+        while ((read = in.read(buffer)) != -1) {
+            total += read;
+            if (total > maxBytes) {
+                return null;
+            }
+            out.write(buffer, 0, read);
+        }
+        return out.toByteArray();
     }
 
     @Override

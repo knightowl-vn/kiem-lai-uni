@@ -168,6 +168,7 @@ public class GetPublicScreenWatchUseCase {
         boolean isPlayable = false;
         String videoDeliveryUrl = null;
         String videoMimeType = null;
+        String videoProgressKey = null;
         if (entry.getVideoMediaAssetId() != null) {
             Optional<ScreenPlaybackDeliveryInfo> deliveryInfoOpt =
                     videoDeliveryPort.resolvePlaybackDelivery(entry.getVideoMediaAssetId());
@@ -176,10 +177,18 @@ public class GetPublicScreenWatchUseCase {
                 isPlayable = true;
                 videoDeliveryUrl = deliveryInfo.deliveryUrl();
                 videoMimeType = deliveryInfo.mimeType();
-            } else if (hybridPlaybackUseCase != null
-                    && hybridPlaybackUseCase.getPlaybackConfig(entry.getId(), null).isPresent()) {
-                // HLS-only playback (e.g., Local-First source): playable via Hybrid HLS with ZERO cloud MP4 URL.
-                isPlayable = true;
+                videoProgressKey = "asset:" + entry.getVideoMediaAssetId();
+            } else if (hybridPlaybackUseCase != null) {
+                Optional<GetScreenHybridPlaybackUseCase.HybridPlaybackConfigView> hybridCfgOpt =
+                        hybridPlaybackUseCase.getPlaybackConfig(entry.getId(), null);
+                if (hybridCfgOpt.isPresent()) {
+                    // HLS-only playback (e.g., Local-First source): playable via Hybrid HLS with ZERO cloud MP4 URL.
+                    isPlayable = true;
+                    String sourceIdentity = hybridCfgOpt.get().sourceIdentity();
+                    videoProgressKey = (sourceIdentity != null && !sourceIdentity.isBlank())
+                            ? sourceIdentity
+                            : "hls:" + entry.getVideoMediaAssetId();
+                }
             }
         }
 
@@ -262,7 +271,8 @@ public class GetPublicScreenWatchUseCase {
                 effectiveTimeline.outroEndSeconds(),
                 effectiveTimeline.hasOutro(),
                 directStageImageUrl,
-                publicSubtitles
+                publicSubtitles,
+                videoProgressKey
         );
     }
 

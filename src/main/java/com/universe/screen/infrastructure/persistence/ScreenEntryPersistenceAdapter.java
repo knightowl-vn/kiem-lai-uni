@@ -174,6 +174,31 @@ public class ScreenEntryPersistenceAdapter implements ScreenEntryRepositoryPort 
     }
 
     @Override
+    public List<PublishedEntryOriginWithTitle> findPublishedEntryOriginsByEntryIds(Collection<UUID> entryIds) {
+        if (entryIds == null || entryIds.isEmpty()) {
+            return List.of();
+        }
+        List<String> idStrings = entryIds.stream()
+                .filter(Objects::nonNull)
+                .map(UUID::toString)
+                .distinct()
+                .toList();
+        if (idStrings.isEmpty()) {
+            return List.of();
+        }
+        return repository.findPublishedEntryOriginsByEntryIds(idStrings)
+                .stream()
+                .map(row -> new PublishedEntryOriginWithTitle(
+                        UUID.fromString(String.valueOf(row[0])),
+                        UUID.fromString(String.valueOf(row[1])),
+                        row[2] != null ? String.valueOf(row[2]) : null,
+                        ScreenEntryType.valueOf(String.valueOf(row[3])),
+                        row[4] != null ? ((Number) row[4]).intValue() : null
+                ))
+                .toList();
+    }
+
+    @Override
     public List<ScreenEntry> findPublishedEpisodesByTitleId(UUID titleId) {
         if (titleId == null) {
             return Collections.emptyList();

@@ -117,6 +117,7 @@ class GetPublicScreenWatchUseCaseTest {
             assertThat(result.entryId()).isEqualTo(entryId);
             assertThat(result.isPlayable()).isTrue();
             assertThat(result.videoDeliveryUrl()).isEqualTo("/media/assets/" + videoAssetId + "/content");
+            assertThat(result.videoProgressKey()).isEqualTo("asset:" + videoAssetId);
             assertThat(result.videoMimeType()).isEqualTo("video/mp4");
             assertThat(result.entrySlug()).isEqualTo("tap-1");
             assertThat(result.entryType()).isEqualTo(ScreenEntryType.EPISODE);
@@ -718,6 +719,49 @@ class GetPublicScreenWatchUseCaseTest {
             assertThat(result.posterMediaAssetId()).isNull();
             assertThat(result.directStageImageUrl()).isNull();
             verifyNoInteractions(stageImageDeliveryPort);
+        }
+
+        @Test
+        @DisplayName("AUD-05: HLS-only playable entry exposes stable non-sensitive videoProgressKey from hybrid source identity")
+        void hlsOnlyEntryExposesStableVideoProgressKey() {
+            UUID titleId = UUID.randomUUID();
+            UUID entryId = UUID.randomUUID();
+            UUID videoAssetId = UUID.randomUUID();
+
+            ScreenTitle title = createPublishedTitle(titleId, "kiem-lai-1", "Kiếm Lai", ScreenStructure.SERIES);
+            ScreenEntry entry = createPublishedEntry(entryId, titleId, "tap-1", ScreenEntryType.EPISODE, 1, "Tập 1", videoAssetId);
+
+            GetScreenHybridPlaybackUseCase hybridPlaybackUseCase = org.mockito.Mockito.mock(GetScreenHybridPlaybackUseCase.class);
+            GetPublicScreenWatchUseCase hlsWatchUseCase = new GetPublicScreenWatchUseCase(
+                    titleRepositoryPort,
+                    entryRepositoryPort,
+                    videoDeliveryPort,
+                    stageImageDeliveryPort,
+                    null,
+                    null,
+                    hybridPlaybackUseCase
+            );
+
+            when(titleRepositoryPort.findPublishedBySlug("kiem-lai-1")).thenReturn(Optional.of(title));
+            when(entryRepositoryPort.findPublishedByTitleIdAndSlug(titleId, "tap-1")).thenReturn(Optional.of(entry));
+            when(videoDeliveryPort.resolvePlaybackDelivery(videoAssetId)).thenReturn(Optional.empty());
+            when(hybridPlaybackUseCase.getPlaybackConfig(entryId, null)).thenReturn(Optional.of(
+                    new GetScreenHybridPlaybackUseCase.HybridPlaybackConfigView(
+                            true,
+                            "/api/screen/entries/" + entryId + "/playback-manifest.m3u8",
+                            null,
+                            List.of(),
+                            "hls:" + videoAssetId + ":v2"
+                    )
+            ));
+            when(entryRepositoryPort.findPublishedByTitleId(titleId)).thenReturn(List.of(entry));
+            when(entryRepositoryPort.findPublishedEpisodesByTitleId(titleId)).thenReturn(List.of(entry));
+
+            PublicScreenWatchDTO result = hlsWatchUseCase.execute("kiem-lai-1", "tap-1");
+
+            assertThat(result.isPlayable()).isTrue();
+            assertThat(result.videoDeliveryUrl()).isNull();
+            assertThat(result.videoProgressKey()).isEqualTo("hls:" + videoAssetId + ":v2");
         }
     }
 }

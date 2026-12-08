@@ -1,7 +1,9 @@
 package com.universe.screen.contracts.interfaces;
 
+import com.universe.screen.contracts.dto.ScreenEntryNotificationOriginDTO;
 import com.universe.screen.contracts.dto.ScreenEntryOriginDTO;
 import com.universe.screen.contracts.dto.ScreenTitleNavigationDTO;
+import com.universe.screen.contracts.dto.ScreenTitleNotificationTargetDTO;
 import com.universe.screen.contracts.dto.ScreenTitleReportTargetDTO;
 
 import java.util.Map;
@@ -89,4 +91,44 @@ public interface ScreenDiscussionContract {
      * @return Optional containing navigation DTO, or empty if not navigable
      */
     Optional<ScreenTitleNavigationDTO> findPublishedNavigationByTitleId(UUID titleId);
+
+    /**
+     * Resolves published ScreenTitle display and route metadata in batch for public notification enrichment.
+     * Draft, archived, missing, or blank-slug titles are strictly omitted.
+     *
+     * @param titleIds set of ScreenTitle UUIDs
+     * @return map of published titleId to ScreenTitleNotificationTargetDTO
+     */
+    default Map<UUID, ScreenTitleNotificationTargetDTO> findPublishedNotificationTargetsByIds(Set<UUID> titleIds) {
+        if (titleIds == null || titleIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<UUID, ScreenTitleReportTargetDTO> raw = findReportTargetTitlesByIds(titleIds);
+        if (raw == null || raw.isEmpty()) {
+            return Map.of();
+        }
+        Map<UUID, ScreenTitleNotificationTargetDTO> published = new java.util.HashMap<>();
+        raw.forEach((id, dto) -> {
+            if (id != null && dto != null && dto.published()
+                    && dto.slug() != null && !dto.slug().isBlank()) {
+                published.put(id, new ScreenTitleNotificationTargetDTO(
+                        dto.titleId(),
+                        dto.title() != null ? dto.title().trim() : "",
+                        dto.slug().trim()
+                ));
+            }
+        });
+        return java.util.Collections.unmodifiableMap(published);
+    }
+
+    /**
+     * Resolves published ScreenEntry origin metadata in batch for contextual notification navigation.
+     * Draft, archived, missing, or blank-slug entries are strictly omitted.
+     *
+     * @param entryIds set of ScreenEntry UUIDs
+     * @return map of published entryId to ScreenEntryNotificationOriginDTO
+     */
+    default Map<UUID, ScreenEntryNotificationOriginDTO> findPublishedEntryOriginsByIds(Set<UUID> entryIds) {
+        return Map.of();
+    }
 }

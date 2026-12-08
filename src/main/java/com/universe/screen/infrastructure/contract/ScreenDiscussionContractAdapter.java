@@ -2,8 +2,10 @@ package com.universe.screen.infrastructure.contract;
 
 import com.universe.screen.application.ports.ScreenEntryRepositoryPort;
 import com.universe.screen.application.ports.ScreenTitleRepositoryPort;
+import com.universe.screen.contracts.dto.ScreenEntryNotificationOriginDTO;
 import com.universe.screen.contracts.dto.ScreenEntryOriginDTO;
 import com.universe.screen.contracts.dto.ScreenTitleNavigationDTO;
+import com.universe.screen.contracts.dto.ScreenTitleNotificationTargetDTO;
 import com.universe.screen.contracts.dto.ScreenTitleReportTargetDTO;
 import com.universe.screen.contracts.interfaces.ScreenDiscussionContract;
 import com.universe.screen.domain.ScreenEntry;
@@ -184,6 +186,63 @@ public class ScreenDiscussionContractAdapter implements ScreenDiscussionContract
                         title.getId(),
                         title.getSlug().trim()
                 ));
+    }
+
+    @Override
+    public Map<UUID, ScreenTitleNotificationTargetDTO> findPublishedNotificationTargetsByIds(Set<UUID> titleIds) {
+        if (titleIds == null || titleIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<UUID, ScreenTitle> titles = screenTitleRepositoryPort.findTitlesByIds(titleIds);
+        if (titles == null || titles.isEmpty()) {
+            return Map.of();
+        }
+        Map<UUID, ScreenTitleNotificationTargetDTO> result = new HashMap<>();
+        titles.forEach((id, title) -> {
+            if (id != null && title != null && title.isPublished()
+                    && title.getSlug() != null && !title.getSlug().isBlank()) {
+                result.put(id, new ScreenTitleNotificationTargetDTO(
+                        title.getId(),
+                        title.getTitle() != null ? title.getTitle().trim() : "",
+                        title.getSlug().trim()
+                ));
+            }
+        });
+        return Collections.unmodifiableMap(result);
+    }
+
+    @Override
+    public Map<UUID, ScreenEntryNotificationOriginDTO> findPublishedEntryOriginsByIds(Set<UUID> entryIds) {
+        if (entryIds == null || entryIds.isEmpty()) {
+            return Map.of();
+        }
+        Set<UUID> cleanIds = new LinkedHashSet<>();
+        for (UUID entryId : entryIds) {
+            if (entryId != null) {
+                cleanIds.add(entryId);
+            }
+        }
+        if (cleanIds.isEmpty()) {
+            return Map.of();
+        }
+        List<ScreenEntryRepositoryPort.PublishedEntryOriginWithTitle> rows =
+                screenEntryRepositoryPort.findPublishedEntryOriginsByEntryIds(cleanIds);
+        if (rows == null || rows.isEmpty()) {
+            return Map.of();
+        }
+        Map<UUID, ScreenEntryNotificationOriginDTO> result = new HashMap<>();
+        for (ScreenEntryRepositoryPort.PublishedEntryOriginWithTitle row : rows) {
+            if (row == null || row.slug() == null || row.slug().isBlank()) {
+                continue;
+            }
+            result.put(row.id(), new ScreenEntryNotificationOriginDTO(
+                    row.id(),
+                    row.titleId(),
+                    row.slug().trim(),
+                    formatEntryBadge(row.type(), row.number())
+            ));
+        }
+        return Collections.unmodifiableMap(result);
     }
 
     public static String formatEntryBadge(ScreenEntry entry) {

@@ -344,8 +344,9 @@ test('renderSubtitleOptions toggles textTracks between Off and language tracks w
 
     ScreenPlayerHls.renderSubtitleOptions(doc, subSection, subContainer, elements.screenWatchVideo);
     assert.equal(subSection.hidden, false);
-    assert.equal(subContainer.children.length, 3); // Tắt + Tiếng Việt + English
-    assert.equal(subContainer.children[0].textContent, 'Tắt');
+    assert.equal(subContainer.children.length, 3); // Tắt phụ đề + Tiếng Việt + English
+    assert.equal(subContainer.children[0].textContent, 'Tắt phụ đề');
+    assert.equal(subContainer.children[0].getAttribute('role'), 'menuitemradio');
     assert.match(subContainer.children[1].className, /is-active/);
 
     // Switch to English
@@ -405,7 +406,8 @@ test('HLS-only entry (blank data-video-src) displays clear unavailable error ins
     assert.equal(res404.mode, 'HLS_UNAVAILABLE');
     assert.equal(elements.screenPlayerWrap.getAttribute('data-playback-mode'), 'HLS_UNAVAILABLE');
     assert.equal(errorCard.hidden, false);
-    assert.match(errorMsg.textContent, /HLS/);
+    assert.match(errorMsg.textContent, /chưa sẵn sàng phát/);
+    assert.doesNotMatch(errorMsg.textContent, /\bHLS\b|\bMP4\b/);
     assert.equal(elements.screenWatchVideo.src || '', '');
 
     // 2. Fatal HLS error on HLS-only entry does NOT set nonexistent MP4 src
@@ -437,4 +439,418 @@ test('HLS-only entry (blank data-video-src) displays clear unavailable error ins
     assert.equal(el2.screenPlayerWrap.getAttribute('data-playback-mode'), 'HLS_UNAVAILABLE');
     assert.equal(errCard2.hidden, false);
     assert.equal(el2.screenWatchVideo.src || '', '');
+});
+
+test('AUD-14: pinned self-hosted hls.js@1.5.18 URL, SRI integrity, shared script load promise, and zero external CDN fallback', async () => {
+    assert.equal(ScreenPlayerHls.PINNED_HLS_JS_VERSION, '1.5.18');
+    assert.equal(ScreenPlayerHls.PINNED_HLS_JS_URL, '/js/vendor/hls.js-1.5.18/hls.min.js');
+    assert.doesNotMatch(ScreenPlayerHls.PINNED_HLS_JS_URL, /^https?:\/\//i);
+    assert.match(ScreenPlayerHls.PINNED_HLS_JS_INTEGRITY, /^sha384-[A-Za-z0-9+/=]+$/);
+
+    ScreenPlayerHls._resetHlsLoaderState();
+    const { doc } = makeDoc();
+    const appendedScripts = [];
+    doc.head.appendChild = (el) => {
+        el.parentNode = doc.head;
+        appendedScripts.push(el);
+    };
+    doc.head.removeChild = (el) => {
+        const idx = appendedScripts.indexOf(el);
+        if (idx >= 0) appendedScripts.splice(idx, 1);
+    };
+
+    const prevWindow = globalThis.window;
+    globalThis.window = { MediaSource: function () {} };
+    try {
+        // Concurrent calls share one single script tag/promise
+        const p1 = ScreenPlayerHls.loadPinnedHlsLibraryIfNeeded(doc, {});
+        const p2 = ScreenPlayerHls.loadPinnedHlsLibraryIfNeeded(doc, {});
+        assert.equal(appendedScripts.length, 1);
+        assert.equal(appendedScripts[0].src, '/js/vendor/hls.js-1.5.18/hls.min.js');
+        assert.equal(appendedScripts[0].getAttribute('integrity'), ScreenPlayerHls.PINNED_HLS_JS_INTEGRITY);
+
+        // Simulate script load error -> resets promise cleanly without external CDN fallback
+        appendedScripts[0].onerror();
+        const [r1, r2] = await Promise.all([p1, p2]);
+        assert.equal(r1, null);
+        assert.equal(r2, null);
+        assert.equal(appendedScripts.length, 0);
+
+        // Subsequent retry loads again and resolves window.Hls on success
+        const FakeLoadedHls = function () {};
+        const p3 = ScreenPlayerHls.loadPinnedHlsLibraryIfNeeded(doc, {});
+        assert.equal(appendedScripts.length, 1);
+        globalThis.window.Hls = FakeLoadedHls;
+        appendedScripts[0].onload();
+        assert.equal(await p3, FakeLoadedHls);
+    } finally {
+        ScreenPlayerHls._resetHlsLoaderState();
+        globalThis.window = prevWindow;
+    }
+});
+
+test('AUD-06A: bounded network/media recovery, budget reset on playback, 401/403 fail-closed, and manual retry teardown', async () => {
+    const { doc, elements } = makeDoc();
+    elements.screenPlayerWrap.setAttribute('data-video-src', '');
+    elements.screenPlayerWrap.setAttribute('data-hls-only', 'true');
+    const errorCard = makeNode('div', 'screenPlayerError');
+    errorCard.hidden = true;
+    const errorMsg = makeNode('p', 'screenPlayerErrorMessage');
+    elements.screenPlayerError = errorCard;
+    elements.screenPlayerErrorMessage = errorMsg;
+
+    const scheduledTimers = [];
+    const createdInstances = [];
+    class RecoverableFakeHls {
+        static isSupported() { return true; }
+        static Events = {
+            MANIFEST_PARSED: 'hlsManifestParsed',
+            AUDIO_TRACKS_UPDATED: 'hlsAudioTracksUpdated',
+            LEVEL_SWITCHED: 'hlsLevelSwitched',
+            FRAG_BUFFERED: 'hlsFragBuffered',
+            ERROR: 'hlsError'
+        };
+        static ErrorTypes = { NETWORK_ERROR: 'networkError', MEDIA_ERROR: 'mediaError' };
+        constructor() {
+            this.handlers = {};
+            this.levels = [{ width: 1280, height: 720 }, { width: 1920, height: 1080 }];
+            this.audioTracks = [{ name: 'Gốc', lang: 'zh', url: 'https://cdn.kiemlai.vn/orig/playlist.m3u8' }];
+            this.currentLevel = 1;
+            this.autoLevelEnabled = true;
+            this.startLoadCalls = 0;
+            this.recoverMediaCalls = 0;
+            this.swapAudioCodecCalls = 0;
+            this.destroyed = false;
+            createdInstances.push(this);
+        }
+        loadSource(url) { this.loadedSource = url; }
+        attachMedia() {}
+        on(ev, fn) { (this.handlers[ev] = this.handlers[ev] || []).push(fn); }
+        emit(ev, ...args) { (this.handlers[ev] || []).forEach(fn => fn(...args)); }
+        startLoad() { this.startLoadCalls++; }
+        recoverMediaError() { this.recoverMediaCalls++; }
+        swapAudioCodec() { this.swapAudioCodecCalls++; }
+        destroy() { this.destroyed = true; }
+    }
+
+    const res = await ScreenPlayerHls.init(doc, {
+        fetch: async () => ({
+            ok: true,
+            status: 200,
+            json: async () => ({
+                enabled: true,
+                manifestUrl: `/api/screen/entries/${ENTRY_ID}/playback-manifest.m3u8`,
+                sourceIdentity: 'hls:asset-abc:v1',
+                tokenRenewalUrl: null,
+                subtitles: []
+            })
+        }),
+        Hls: RecoverableFakeHls,
+        setTimeout: (fn) => { scheduledTimers.push(fn); return scheduledTimers.length; },
+        clearTimeout: () => {}
+    });
+
+    assert.equal(res.mode, 'HLS_JS');
+    assert.equal(elements.screenPlayerWrap.getAttribute('data-progress-source-key'), 'hls:asset-abc:v1');
+
+    // 1. Bounded network retries (2 retries via startLoad)
+    res.hls.emit('hlsError', 'hlsError', { fatal: true, type: 'networkError' });
+    scheduledTimers.pop()();
+    assert.equal(res.hls.startLoadCalls, 1);
+    assert.equal(res.hls.destroyed, false);
+
+    res.hls.emit('hlsError', 'hlsError', { fatal: true, type: 'networkError' });
+    scheduledTimers.pop()();
+    assert.equal(res.hls.startLoadCalls, 2);
+    assert.equal(res.hls.destroyed, false);
+
+    // FRAG_BUFFERED resets recovery counters
+    res.hls.emit('hlsFragBuffered');
+    assert.deepEqual(res.getRecoveryStats(), { networkRetries: 0, mediaRetries: 0 });
+
+    // 2. Bounded media retries: 1st recoverMediaError, 2nd swapAudioCodec + recoverMediaError, 3rd exhausts budget -> HLS_UNAVAILABLE
+    res.hls.emit('hlsError', 'hlsError', { fatal: true, type: 'mediaError' });
+    assert.equal(res.hls.recoverMediaCalls, 1);
+    assert.equal(res.hls.swapAudioCodecCalls, 0);
+
+    res.hls.emit('hlsError', 'hlsError', { fatal: true, type: 'mediaError' });
+    assert.equal(res.hls.recoverMediaCalls, 2);
+    assert.equal(res.hls.swapAudioCodecCalls, 1);
+
+    res.hls.emit('hlsError', 'hlsError', { fatal: true, type: 'mediaError' });
+    assert.equal(res.hls.destroyed, true);
+    assert.equal(elements.screenPlayerWrap.getAttribute('data-playback-mode'), 'HLS_UNAVAILABLE');
+    assert.equal(errorCard.hidden, false);
+    assert.equal(elements.screenWatchVideo.src || '', '');
+
+    // 3. Manual retry creates fresh Hls instance and restores position cleanly
+    const retried = await res.retry({ resumePosition: 120, shouldPlay: false });
+    assert.equal(retried.mode, 'HLS_JS');
+    assert.equal(createdInstances.length, 2);
+    assert.equal(createdInstances[0].destroyed, true);
+    assert.equal(createdInstances[1].destroyed, false);
+
+    // 4. 401/403 fatal network error fails closed immediately without retry loop
+    retried.hls.emit('hlsError', 'hlsError', { fatal: true, type: 'networkError', response: { code: 403 } });
+    assert.equal(retried.hls.startLoadCalls, 0);
+    assert.equal(retried.hls.destroyed, true);
+    assert.equal(elements.screenPlayerWrap.getAttribute('data-playback-mode'), 'HLS_UNAVAILABLE');
+});
+
+test('AUD-06B: autoLevelEnabled + LEVEL_SWITCHED renders Tự động (1080p) accurately and deduplicates labels preserving highest bitrate index', () => {
+    const { doc } = makeDoc();
+    const container = makeNode('div', 'screenPlayerQualityOptions');
+    const qualitySection = makeNode('div', 'screenPlayerQualitySection');
+    const qualityState = { requestedManualLevel: -1 };
+    const hls = {
+        autoLevelEnabled: true,
+        manualLevel: -1,
+        currentLevel: 1,
+        levels: [
+            { width: 1280, height: 720, bitrate: 2000000 },
+            { width: 1920, height: 1080, bitrate: 4000000 },
+            { width: 1920, height: 1080, bitrate: 6000000 }, // duplicate 1080p higher bitrate -> index 2
+            { width: 3840, height: 1608, bitrate: 15000000 }
+        ]
+    };
+
+    ScreenPlayerHls.renderQualityOptions(doc, container, hls, qualityState, qualitySection);
+    assert.equal(qualitySection.hidden, false);
+    assert.deepEqual(
+        container.children.map((b) => b.textContent),
+        ['Tự động (1080p)', '720p', '1080p', '4K (2160p)']
+    );
+    assert.match(container.children[0].className, /is-active/);
+    assert.equal(container.children[0].getAttribute('aria-checked'), 'true');
+    assert.doesNotMatch(container.children[2].className, /is-active/);
+
+    // ABR switches down to 720p while still in Auto mode
+    hls.currentLevel = 0;
+    ScreenPlayerHls.renderQualityOptions(doc, container, hls, qualityState, qualitySection);
+    assert.equal(container.children[0].textContent, 'Tự động (720p)');
+    assert.match(container.children[0].className, /is-active/);
+
+    // Viewer selects 1080p manually -> targets highest-bitrate original index 2
+    hls.autoLevelEnabled = false;
+    hls.manualLevel = 2;
+    container.children[2].click();
+    assert.equal(hls.currentLevel, 2);
+    assert.equal(container.children[0].textContent, 'Tự động');
+    assert.doesNotMatch(container.children[0].className, /is-active/);
+    assert.match(container.children[2].className, /is-active/);
+    assert.equal(container.children[2].getAttribute('aria-checked'), 'true');
+
+    // Viewer switches back to Auto
+    hls.autoLevelEnabled = true;
+    hls.manualLevel = -1;
+    container.children[0].click();
+    assert.equal(hls.currentLevel, -1);
+    assert.match(container.children[0].className, /is-active/);
+});
+
+test('AUD-24B: Safari native HLS preserves playsinline, omits fake quality options, wires native audioTracks when present, and supports retry', async () => {
+    const { doc, elements } = makeDoc();
+    const qualitySection = makeNode('div', 'screenPlayerQualitySection');
+    const audioSection = makeNode('div', 'screenPlayerAudioSection');
+    elements.screenPlayerQualitySection = qualitySection;
+    elements.screenPlayerAudioSection = audioSection;
+    elements.screenPlayerWrap.setAttribute('data-video-src', '');
+    elements.screenWatchVideo.canPlayType = (mime) => mime === 'application/vnd.apple.mpegurl' ? 'probably' : '';
+    elements.screenWatchVideo.audioTracks = [
+        { label: 'Tiếng Trung (Gốc)', language: 'zh', enabled: true },
+        { label: 'Tiếng Việt', language: 'vi', enabled: false }
+    ];
+
+    const res = await ScreenPlayerHls.init(doc, {
+        fetch: async () => ({
+            ok: true,
+            status: 200,
+            json: async () => ({
+                enabled: true,
+                manifestUrl: `/api/screen/entries/${ENTRY_ID}/playback-manifest.m3u8`,
+                tokenRenewalUrl: null,
+                subtitles: [{ languageCode: 'vi', displayLabel: 'Tiếng Việt', isDefault: true, url: '/media/assets/sub/content' }]
+            })
+        }),
+        Hls: null
+    });
+
+    assert.equal(res.mode, 'NATIVE_HLS_SAFARI');
+    assert.equal(elements.screenWatchVideo.playsInline, true);
+    assert.equal(elements.screenWatchVideo.getAttribute('playsinline'), '');
+    assert.equal(qualitySection.hidden, true);
+    assert.equal(elements.screenPlayerQualityOptions.children.length, 0);
+    assert.equal(audioSection.hidden, false);
+    assert.equal(elements.screenPlayerAudioOptions.children.length, 2);
+
+    // Switch native audio track
+    elements.screenPlayerAudioOptions.children[1].click();
+    assert.equal(elements.screenWatchVideo.audioTracks[0].enabled, false);
+    assert.equal(elements.screenWatchVideo.audioTracks[1].enabled, true);
+
+    // Native retry succeeds cleanly without hls.js
+    const retried = await res.retry({ resumePosition: 45, shouldPlay: false });
+    assert.equal(retried.mode, 'NATIVE_HLS_SAFARI');
+    res.destroy();
+});
+
+test('AUD-24C: destroy during in-flight config fetch prevents stale Hls attachment and aborts fetch', async () => {
+    const { doc } = makeDoc();
+    let resolveFetch;
+    let aborted = false;
+    let hlsConstructed = 0;
+
+    class GuardedFakeHls {
+        static isSupported() { return true; }
+        constructor() { hlsConstructed++; }
+        loadSource() {}
+        attachMedia() {}
+        on() {}
+        destroy() {}
+    }
+
+    const initPromise = ScreenPlayerHls.init(doc, {
+        fetch: (_url, opts) => new Promise((resolve) => {
+            if (opts && opts.signal) {
+                opts.signal.addEventListener('abort', () => { aborted = true; });
+            }
+            resolveFetch = resolve;
+        }),
+        Hls: GuardedFakeHls
+    });
+
+    // Destroy immediately while fetch is still pending
+    doc.getElementById('screenWatchVideo')._screenPlayerHlsController.destroy();
+    assert.equal(aborted, true);
+
+    resolveFetch({
+        ok: true,
+        status: 200,
+        json: async () => ({
+            enabled: true,
+            manifestUrl: `/api/screen/entries/${ENTRY_ID}/playback-manifest.m3u8`,
+            subtitles: []
+        })
+    });
+
+    const result = await initPromise;
+    assert.equal(result.mode, 'STALE');
+    assert.equal(hlsConstructed, 0);
+});
+
+test('CP02-R1: retry preserves position on same identity with changed transient URL, but discards old position on incompatible asset/version replacement and blocks late stale callbacks', async () => {
+    const ScreenPlayer = require('../../../main/resources/static/js/screen/screen-player.js');
+    const { doc, elements } = makeDoc();
+    elements.screenPlayerWrap.setAttribute('data-video-src', '');
+    elements.screenPlayerWrap.setAttribute('data-hls-only', 'true');
+    elements.screenPlayerWrap.setAttribute('data-progress-source-key', 'hls:asset-1:v1');
+    elements.screenPlayerWrap.setAttribute('data-duration-seconds', '1800');
+    elements.screenWatchVideo.duration = 1800;
+    elements.screenWatchVideo.readyState = 2;
+
+    const errorCard = makeNode('div', 'screenPlayerError');
+    errorCard.hidden = true;
+    const errorMsg = makeNode('p', 'screenPlayerErrorMessage');
+    const retryBtn = makeNode('button', 'screenPlayerRetryBtn');
+    errorCard.appendChild(errorMsg);
+    errorCard.appendChild(retryBtn);
+    elements.screenPlayerError = errorCard;
+    elements.screenPlayerErrorMessage = errorMsg;
+    elements.screenPlayerRetryBtn = retryBtn;
+
+    // Minimal querySelector support on doc & errorCard so ScreenPlayer.init attaches cleanly
+    const origQuery = doc.querySelector.bind(doc);
+    doc.querySelector = (sel) => {
+        if (sel === '.screen-watch-video' || sel === 'video') return elements.screenWatchVideo;
+        if (sel === '#screenPlayerError') return errorCard;
+        if (sel === '#screenPlayerWrap') return elements.screenPlayerWrap;
+        return origQuery(sel);
+    };
+    errorCard.querySelector = (sel) => {
+        if (sel === '#screenPlayerErrorMessage') return errorMsg;
+        if (sel === '#screenPlayerRetryBtn') return retryBtn;
+        return null;
+    };
+
+    const hlsInstances = [];
+    class IdentityTestHls {
+        static isSupported() { return true; }
+        static Events = {
+            MANIFEST_PARSED: 'hlsManifestParsed',
+            AUDIO_TRACKS_UPDATED: 'hlsAudioTracksUpdated',
+            LEVEL_SWITCHED: 'hlsLevelSwitched',
+            ERROR: 'hlsError'
+        };
+        constructor() {
+            this.handlers = {};
+            this.levels = [{ width: 1920, height: 1080 }];
+            this.audioTracks = [];
+            this.currentLevel = 0;
+            this.autoLevelEnabled = true;
+            this.destroyed = false;
+            hlsInstances.push(this);
+        }
+        loadSource(url) { this.loadedSource = url; }
+        attachMedia() {}
+        on(ev, fn) { (this.handlers[ev] = this.handlers[ev] || []).push(fn); }
+        emit(ev, ...args) { (this.handlers[ev] || []).forEach(fn => fn(...args)); }
+        destroy() { this.destroyed = true; }
+    }
+
+    let currentConfig = {
+        enabled: true,
+        manifestUrl: `/api/screen/entries/${ENTRY_ID}/playback-manifest.m3u8?sig=initial`,
+        sourceIdentity: 'hls:asset-1:v1',
+        tokenRenewalUrl: null,
+        subtitles: []
+    };
+
+    const playerCtrl = ScreenPlayer.init(doc, { storage: null });
+    const hlsRes = await ScreenPlayerHls.init(doc, {
+        fetch: async () => ({ ok: true, status: 200, json: async () => currentConfig }),
+        Hls: IdentityTestHls
+    });
+    assert.equal(hlsRes.mode, 'HLS_JS');
+
+    // Play to 240s on hls:asset-1:v1
+    playerCtrl.seekTo(240);
+    assert.equal(elements.screenWatchVideo.currentTime, 240);
+
+    // 1. Retry with SAME sourceIdentity ('hls:asset-1:v1') but changed transient manifest URL -> MUST preserve 240s!
+    currentConfig = {
+        enabled: true,
+        manifestUrl: `/api/screen/entries/${ENTRY_ID}/playback-manifest.m3u8?sig=refreshed-token`,
+        sourceIdentity: 'hls:asset-1:v1',
+        tokenRenewalUrl: null,
+        subtitles: []
+    };
+    const retrySame = await hlsRes.retry({ resumePosition: 240, sourceKey: 'hls:asset-1:v1', shouldPlay: false });
+    assert.equal(retrySame.mode, 'HLS_JS');
+    elements.screenWatchVideo.currentTime = 0; // simulate freshly attached MSE before MANIFEST_PARSED
+    retrySame.hls.emit('hlsManifestParsed');
+    assert.equal(elements.screenWatchVideo.currentTime, 240);
+
+    // 2. Retry when backend returns INCOMPATIBLE replaced version ('hls:asset-1:v2') -> MUST NOT apply old 240s!
+    const oldInstance = retrySame.hls;
+    currentConfig = {
+        enabled: true,
+        manifestUrl: `/api/screen/entries/${ENTRY_ID}/playback-manifest.m3u8?sig=v2`,
+        sourceIdentity: 'hls:asset-1:v2',
+        tokenRenewalUrl: null,
+        subtitles: []
+    };
+    const retryReplaced = await hlsRes.retry({ resumePosition: 240, sourceKey: 'hls:asset-1:v1', shouldPlay: false });
+    assert.equal(retryReplaced.mode, 'HLS_JS');
+    assert.equal(elements.screenPlayerWrap.getAttribute('data-progress-source-key'), 'hls:asset-1:v2');
+    assert.equal(elements.screenWatchVideo.currentTime, 0);
+
+    // Emitting MANIFEST_PARSED on new replacement video keeps currentTime at 0 (never transfers 240s)
+    retryReplaced.hls.emit('hlsManifestParsed');
+    assert.equal(elements.screenWatchVideo.currentTime, 0);
+
+    // 3. Late asynchronous MANIFEST_PARSED emitted on superseded old Hls instance cannot seek replacement video
+    oldInstance.emit('hlsManifestParsed');
+    assert.equal(elements.screenWatchVideo.currentTime, 0);
+
+    playerCtrl.destroy();
 });
