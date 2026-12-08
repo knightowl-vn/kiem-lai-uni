@@ -78,7 +78,6 @@ class GetPublicScreenTitleDetailUseCaseWiringTest {
             );
 
             when(titleRepositoryPort.findPublishedBySlug("linh-kiem-su-ton")).thenReturn(Optional.of(title));
-            when(entryRepositoryPort.findLatestPublishedEpisodeNumberByTitleId(titleId)).thenReturn(1);
             when(entryRepositoryPort.findPublishedByTitleId(titleId)).thenReturn(List.of(ep1));
             when(franchiseMembershipRepositoryPort.findByTitleId(titleId)).thenReturn(List.of());
             when(videoDeliveryPort.resolvePlaybackDelivery(videoAssetId))
@@ -126,7 +125,6 @@ class GetPublicScreenTitleDetailUseCaseWiringTest {
             );
 
             when(titleRepositoryPort.findPublishedBySlug("linh-kiem-su-ton-2")).thenReturn(Optional.of(title));
-            when(entryRepositoryPort.findLatestPublishedEpisodeNumberByTitleId(titleId)).thenReturn(1);
             when(entryRepositoryPort.findPublishedByTitleId(titleId)).thenReturn(List.of(ep1));
             when(franchiseMembershipRepositoryPort.findByTitleId(titleId)).thenReturn(List.of());
             when(videoDeliveryPort.resolvePlaybackDelivery(videoAssetId)).thenReturn(Optional.empty());

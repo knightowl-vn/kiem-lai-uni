@@ -16,9 +16,14 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -109,5 +114,59 @@ public class ScreenVideoDeliveryAdapter implements ScreenVideoDeliveryPort {
 
         String deliveryUrl = MediaDeliveryUrlSupport.contentUrl(videoMediaAssetId);
         return Optional.of(new ScreenPlaybackDeliveryInfo(videoMediaAssetId, deliveryUrl, normalizedMime));
+    }
+
+    @Override
+    public boolean supportsBatchPlaybackDeliveryLookup() {
+        return mediaContract.supportsBatchCurrentMetadataLookup();
+    }
+
+    @Override
+    public Map<UUID, ScreenPlaybackDeliveryInfo> resolvePlaybackDeliveries(Collection<UUID> videoMediaAssetIds) {
+        if (videoMediaAssetIds == null || videoMediaAssetIds.isEmpty()) {
+            return Map.of();
+        }
+        Set<UUID> uniqueIds = new LinkedHashSet<>();
+        for (UUID id : videoMediaAssetIds) {
+            if (id != null) {
+                uniqueIds.add(id);
+            }
+        }
+        if (uniqueIds.isEmpty()) {
+            return Map.of();
+        }
+        if (!mediaContract.supportsBatchCurrentMetadataLookup()) {
+            return ScreenVideoDeliveryPort.super.resolvePlaybackDeliveries(uniqueIds);
+        }
+        Map<UUID, MediaContract.MediaAssetCurrentPlaybackMetadataDTO> batch =
+                mediaContract.getAssetsCurrentPlaybackMetadata(uniqueIds);
+        if (batch == null || batch.isEmpty()) {
+            return Map.of();
+        }
+        Map<UUID, ScreenPlaybackDeliveryInfo> results = new LinkedHashMap<>();
+        for (UUID id : uniqueIds) {
+            MediaContract.MediaAssetCurrentPlaybackMetadataDTO meta = batch.get(id);
+            if (meta == null
+                    || !id.equals(meta.id())
+                    || meta.localFirstSource()
+                    || meta.status() != MediaAssetStatusDTO.ACTIVE
+                    || meta.visibility() != MediaVisibilityDTO.PUBLIC
+                    || meta.mediaType() != MediaTypeDTO.VIDEO
+                    || meta.currentVersionNumber() < 1
+                    || meta.currentVersionMimeType() == null
+                    || meta.currentVersionMimeType().isBlank()) {
+                continue;
+            }
+            String normalizedMime = meta.currentVersionMimeType().trim().toLowerCase(Locale.ROOT);
+            if (!CANONICAL_VIDEO_MIME_TYPE.equals(normalizedMime)) {
+                continue;
+            }
+            results.put(id, new ScreenPlaybackDeliveryInfo(
+                    id,
+                    MediaDeliveryUrlSupport.contentUrl(id),
+                    normalizedMime
+            ));
+        }
+        return results;
     }
 }

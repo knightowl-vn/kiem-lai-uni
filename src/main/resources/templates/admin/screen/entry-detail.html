@@ -70,7 +70,18 @@
         .simple-drawer-header { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
         .simple-drawer-title { margin: 0; font-size: 15px; font-weight: 600; color: #202124; }
         .simple-field-stack { display: flex; flex-direction: column; gap: 12px; }
-        .simple-file-meta { font-size: 12px; color: #3c4043; background: #fff; border: 1px solid #e8eaed; border-radius: 6px; padding: 8px 10px; }
+        .simple-file-meta { font-size: 12px; color: #3c4043; background: #fff; border: 1px solid #e8eaed; border-radius: 6px; padding: 8px 10px; overflow-wrap: anywhere; word-break: break-word; }
+        .hls-field select, .hls-field input { max-width: 100%; min-width: 0; }
+        .entry-nav-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+        .entry-header-row { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 12px; }
+        .entry-header-meta { min-width: 0; flex: 1 1 260px; overflow-wrap: anywhere; }
+        .entry-header-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+        .entry-publish-hint { width: 100%; font-size: 12px; color: #b06000; background: #fef7e0; border: 1px solid #feefc3; border-radius: 6px; padding: 8px 12px; margin-top: 8px; }
+        .entry-meta-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 24px; }
+        .entry-meta-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+        .entry-meta-table td { overflow-wrap: anywhere; word-break: break-word; }
+        .entry-meta-table td:first-child { width: 38%; max-width: 180px; padding-right: 12px; }
+        .entry-meta-table code { overflow-wrap: anywhere; word-break: break-word; }
         @media (max-width: 640px) {
             .hls-card { padding: 12px; }
             .hls-form-grid { grid-template-columns: 1fr; }
@@ -79,6 +90,7 @@
             .simple-action-row { width: 100%; }
             .simple-action-row button, .simple-action-row a { flex: 1 1 auto; text-align: center; justify-content: center; }
             .simple-drawer { padding: 14px; }
+            .entry-meta-table td:first-child { width: 42%; }
         }
     </style>
 </head>
@@ -103,7 +115,7 @@
             </div>
 
             <div style="margin-bottom: 24px;">
-                <div style="display: flex; gap: 8px; margin-bottom: 12px;">
+                <div class="entry-nav-row">
                     <a th:href="@{/admin/screen/titles/{titleId}/entries(titleId=${title.id})}" class="admin-secondary-button"
                        style="text-decoration: none; padding: 6px 12px; font-size: 13px; display: inline-block;">
                         ← Quay lại danh sách Entries
@@ -114,8 +126,8 @@
                     </a>
                 </div>
 
-                <div style="display: flex; justify-content: space-between; align-items: flex-start;">
-                    <div>
+                <div class="entry-header-row">
+                    <div class="entry-header-meta">
                         <span style="font-size: 12px; font-weight: 600; text-transform: uppercase; color: #5f6368; letter-spacing: 0.5px;">SCREEN ENTRY DETAIL</span>
                         <h2 style="margin: 4px 0 6px; font-size: 26px;">
                             <span th:text="${entry.title}">Tên entry</span>
@@ -127,7 +139,7 @@
                     </div>
 
                     <!-- Action buttons -->
-                    <div style="display: flex; gap: 8px; align-items: center;">
+                    <div class="entry-header-actions">
                         <a th:href="@{/admin/screen/titles/{titleId}/entries/{entryId}/edit(titleId=${title.id}, entryId=${entry.id})}" class="admin-secondary-button"
                            style="text-decoration: none; padding: 8px 16px; font-size: 13px;">
                             Chỉnh sửa
@@ -136,7 +148,8 @@
                         <!-- Publish button for DRAFT -->
                         <form th:if="${entry.status.name() == 'DRAFT'}"
                               method="post" th:action="@{/admin/screen/titles/{titleId}/entries/{entryId}/publish(titleId=${title.id}, entryId=${entry.id})}" style="display: inline;">
-                            <button type="submit" class="admin-primary-button"
+                            <button type="submit" id="entryPublishBtn" class="admin-primary-button"
+                                    th:data-requires-public-hls-ready="${videoIsLocalFirst == true}"
                                     style="padding: 8px 16px; font-size: 13px; background: #137333; border-color: #137333; cursor: pointer;">
                                 Xuất bản
                             </button>
@@ -153,18 +166,19 @@
                         </form>
                     </div>
                 </div>
+                <div id="entryPublishReadinessHint" class="entry-publish-hint" style="display: none;" role="status" aria-live="polite"></div>
             </div>
 
             <!-- Detail Information Panels -->
-            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 24px;">
+            <div class="entry-meta-grid">
                 <!-- Main Metadata -->
-                <section class="admin-table-panel" style="padding: 24px;">
+                <section class="admin-table-panel" style="padding: 24px; min-width: 0;">
                     <h3 style="margin-top: 0; margin-bottom: 16px; font-size: 18px; border-bottom: 1px solid #eee; padding-bottom: 8px;">Thông tin chi tiết</h3>
 
-                    <table style="width: 100%; border-collapse: collapse; font-size: 14px;">
+                    <table class="entry-meta-table">
                         <tbody>
                         <tr style="border-bottom: 1px solid #f1f3f4;">
-                            <td style="padding: 10px 0; color: #5f6368; width: 180px; font-weight: 500;">Entry ID</td>
+                            <td style="padding: 10px 0; color: #5f6368; font-weight: 500;">Entry ID</td>
                             <td style="padding: 10px 0;"><code th:text="${entry.id}">00000000-0000-0000-0000-000000000000</code></td>
                         </tr>
                         <tr style="border-bottom: 1px solid #f1f3f4;">
@@ -204,7 +218,7 @@
                         </tr>
                         <tr style="border-bottom: 1px solid #f1f3f4;">
                             <td style="padding: 10px 0; color: #5f6368; font-weight: 500;">Thời lượng</td>
-                            <td style="padding: 10px 0;">
+                            <td id="entryDurationValue" style="padding: 10px 0;">
                                 <span th:if="${entry.durationSeconds != null}" th:text="${entry.durationSeconds} + ' giây'">1200 giây</span>
                                 <span th:unless="${entry.durationSeconds != null}" style="color: #80868b;">Chưa thiết lập</span>
                             </td>
@@ -351,6 +365,11 @@
                         </div>
                     </div>
                     <div class="hls-actions">
+                        <button type="button" id="simpleManualRefreshBtn"
+                                class="admin-secondary-button hls-btn-sm"
+                                style="display: none;">
+                            Kiểm tra lại trạng thái
+                        </button>
                         <a id="simplePublicWatchLink"
                            th:if="${entry.videoMediaAssetId != null and (videoVisibility == 'PUBLIC' or videoIsLocalFirst == true) and title.status.name() == 'PUBLISHED' and entry.status.name() == 'PUBLISHED'}"
                            th:href="@{/screen/{titleSlug}/watch/{entrySlug}(titleSlug=${title.slug}, entrySlug=${entry.slug})}"
@@ -409,16 +428,29 @@
                     <div id="simpleAudioSummaryList" class="simple-audio-list"></div>
                 </div>
 
+                <!-- Read-only notice when Entry or Parent Title is ARCHIVED -->
+                <div id="simpleArchivedReadOnlyNotice"
+                     th:if="${entry.status.name() == 'ARCHIVED' or title.status.name() == 'ARCHIVED'}"
+                     class="hls-alert hls-alert-warning"
+                     style="margin-top: 0; margin-bottom: 12px;">
+                    Tập phim hoặc tựa phim đang ở trạng thái <strong>Đã lưu trữ (ARCHIVED)</strong>. Không thể gắn, thay thế video hoặc bổ sung luồng âm thanh mới trên bản ghi đã lưu trữ.
+                </div>
+
                 <!-- Primary Action Buttons -->
                 <div id="simplePrimaryActions" class="simple-action-row">
                     <button type="button" id="openSimpleVideoPickerBtn" class="admin-primary-button"
+                            th:if="${entry.status.name() != 'ARCHIVED' and title.status.name() != 'ARCHIVED'}"
+                            aria-expanded="false"
+                            aria-controls="simpleVideoWorkflowPanel"
                             style="padding: 9px 18px; font-size: 13px; cursor: pointer;"
                             th:text="${entry.videoMediaAssetId != null} ? 'Thay thế video' : 'Chọn video mới'">
                         Chọn video mới
                     </button>
 
                     <button type="button" id="openSimpleDubPickerBtn"
-                            th:if="${localFirstEnabled == true}"
+                            th:if="${localFirstEnabled == true and entry.status.name() != 'ARCHIVED' and title.status.name() != 'ARCHIVED'}"
+                            aria-expanded="false"
+                            aria-controls="simpleDubbedAudioPanel"
                             class="admin-secondary-button"
                             style="padding: 9px 18px; font-size: 13px; cursor: pointer;">
                         Thêm file lồng tiếng
@@ -432,24 +464,26 @@
                 </div>
 
                 <!-- Inline Collapsible Simple Video Picker Workflow -->
-                <div id="simpleVideoWorkflowPanel" class="simple-drawer" style="display: none;">
+                <div id="simpleVideoWorkflowPanel"
+                     th:if="${entry.status.name() != 'ARCHIVED' and title.status.name() != 'ARCHIVED'}"
+                     class="simple-drawer" style="display: none;">
                     <div class="simple-drawer-header">
                         <h4 class="simple-drawer-title"
                             th:text="${entry.videoMediaAssetId != null} ? 'Thay thế video phát sóng' : 'Chọn video gốc và xử lý tự động'">
                             Chọn video gốc và xử lý tự động
                         </h4>
                         <button type="button" id="simpleRefreshSourcesBtn"
-                                th:if="${localFirstEnabled == true and !(entry.videoMediaAssetId != null and entry.status.name() == 'PUBLISHED')}"
+                                th:if="${localFirstEnabled == true and entry.status.name() == 'DRAFT' and title.status.name() != 'ARCHIVED'}"
                                 class="admin-secondary-button hls-btn-sm">
                             Làm mới danh sách tệp
                         </button>
                     </div>
 
-                    <!-- Honest LF-03 protection notice when PUBLISHED video replacement is requested -->
+                    <!-- Honest LF-03 protection notice when entry is PUBLISHED (with or without attached video) -->
                     <div id="simplePublishedReplacementNotice"
-                         th:if="${localFirstEnabled == true and entry.videoMediaAssetId != null and entry.status.name() == 'PUBLISHED'}">
+                         th:if="${localFirstEnabled == true and entry.status.name() == 'PUBLISHED' and title.status.name() != 'ARCHIVED'}">
                         <div class="hls-alert hls-alert-warning" style="margin-top: 0;">
-                            Tập phim đang ở trạng thái <strong>Đã xuất bản (PUBLISHED)</strong>. Hiện tạm thời chưa hỗ trợ thay thế trực tiếp video Local-First trên tập đã xuất bản để tránh gián đoạn phát sóng; video hiện tại vẫn được giữ nguyên cho người xem.
+                            Tập phim đang ở trạng thái <strong>Đã xuất bản (PUBLISHED)</strong>. Hiện chưa hỗ trợ thay thế trực tiếp video Local-First hoặc gắn nguồn Local-First mới trên tập đã xuất bản để tránh gián đoạn phát sóng; video hiện tại (nếu có) vẫn được giữ nguyên cho người xem.
                             Bạn vẫn có thể nhấn <strong>Thêm file lồng tiếng</strong> ngay bây giờ mà không làm gián đoạn bản phát công khai.
                         </div>
                         <div class="simple-action-row">
@@ -459,9 +493,9 @@
                         </div>
                     </div>
 
-                    <!-- Simplified 2-Step Ingest Form (Local-First Enabled & Safe to Attach/Replace) -->
+                    <!-- Simplified 2-Step Ingest Form (Local-First Enabled & DRAFT entry on non-ARCHIVED title) -->
                     <form id="simpleVideoIngestForm"
-                          th:if="${localFirstEnabled == true and !(entry.videoMediaAssetId != null and entry.status.name() == 'PUBLISHED')}"
+                          th:if="${localFirstEnabled == true and entry.status.name() == 'DRAFT' and title.status.name() != 'ARCHIVED'}"
                           class="simple-field-stack">
                         <div id="simpleSourcesStatusText" class="hls-subtext" style="margin-top: 0;"></div>
 
@@ -517,7 +551,9 @@
                 </div>
 
                 <!-- Inline Collapsible Simple Dubbed Audio Workflow (Independent Add Later) -->
-                <div id="simpleDubbedAudioPanel" th:if="${localFirstEnabled == true}" class="simple-drawer" style="display: none;">
+                <div id="simpleDubbedAudioPanel"
+                     th:if="${localFirstEnabled == true and entry.status.name() != 'ARCHIVED' and title.status.name() != 'ARCHIVED'}"
+                     class="simple-drawer" style="display: none;">
                     <div class="simple-drawer-header">
                         <h4 class="simple-drawer-title">Thêm file lồng tiếng (Riêng tư)</h4>
                         <button type="button" id="simpleRefreshDubSourcesBtn" class="admin-secondary-button hls-btn-sm">
@@ -529,7 +565,7 @@
                         <div id="simpleDubSourcesStatusText" class="hls-subtext" style="margin-top: 0;"></div>
 
                         <div class="hls-field">
-                            <label for="simpleDubAudioSelect">Chọn file âm thanh lồng tiếng (.m4a, .mp3, .aac, .wav, .ogg, .flac, .webm)</label>
+                            <label for="simpleDubAudioSelect">Chọn file âm thanh lồng tiếng (.m4a, .mp3, .aac, .wav, .ogg, .opus, .flac)</label>
                             <select id="simpleDubAudioSelect" required>
                                 <option value="">-- Đang tải danh sách tệp âm thanh... --</option>
                             </select>
@@ -757,7 +793,12 @@
                         <!-- Notice if entry is PUBLISHED and cannot be detached -->
                         <div th:if="${entry.status.name() == 'PUBLISHED'}"
                              style="background: #e8f0fe; border: 1px solid #d2e3fc; padding: 10px 14px; border-radius: 4px; font-size: 12px; color: #1967d2; margin-top: 12px;">
-                            Tập phim đang ở trạng thái PUBLISHED (Đã xuất bản). Để đảm bảo trải nghiệm người xem công khai không bị gián đoạn, bạn không thể gỡ bỏ video trực tiếp. Hãy sử dụng tính năng <strong>Thay thế video</strong> hoặc chuyển trạng thái sang <strong>Lưu trữ (Archive)</strong> trước khi gỡ bỏ.
+                            <span th:if="${videoIsLocalFirst == true}">
+                                Tập phim đang ở trạng thái PUBLISHED (Đã xuất bản). Để đảm bảo trải nghiệm người xem công khai không bị gián đoạn, bạn không thể gỡ bỏ hoặc thay thế trực tiếp video Local-First trên tập đã xuất bản (lưu ý: Lưu trữ / ARCHIVED là trạng thái vĩnh viễn và không thể xuất bản lại).
+                            </span>
+                            <span th:unless="${videoIsLocalFirst == true}">
+                                Tập phim đang ở trạng thái PUBLISHED (Đã xuất bản). Để đảm bảo trải nghiệm người xem công khai không bị gián đoạn, bạn không thể gỡ bỏ video trực tiếp. Hãy sử dụng tính năng <strong>Thay thế video (Multipart MP4)</strong>.
+                            </span>
                         </div>
                     </div>
 
@@ -884,6 +925,7 @@
                          th:data-video-is-local-first="${videoIsLocalFirst == true}"
                          th:data-local-first-enabled="${localFirstEnabled == true}"
                          th:data-entry-status="${entry.status.name()}"
+                         th:data-title-status="${title.status.name()}"
                          th:data-video-display-name="${videoDisplayName}"
                          th:data-default-original-audio-name="${defaultOriginalAudioDisplayName}"
                          th:data-default-dubbed-audio-name="${defaultDubbedAudioDisplayName}"
@@ -921,8 +963,22 @@
                                 Tính năng <strong>Local-First</strong> đang tắt (<code>media.hls.local-first.enabled=false</code>). Khi chạy giao diện quản trị trên máy tính cục bộ có FFmpeg, bật cờ này và cấu hình <code>media.hls.local-first.allowed-root-dir</code> để chọn tệp MP4/âm thanh trực tiếp mà không cần tải bản gốc lên Cloud.
                             </div>
 
+                            <div id="advancedLocalFirstArchivedNotice"
+                                 th:if="${localFirstEnabled == true and (entry.status.name() == 'ARCHIVED' or title.status.name() == 'ARCHIVED')}"
+                                 class="hls-alert hls-alert-warning"
+                                 style="margin-top: 10px;">
+                                Tập phim hoặc tựa phim đã ở trạng thái <strong>Đã lưu trữ (ARCHIVED)</strong>. Không thể gắn hoặc thay thế video Local-First trên bản ghi đã lưu trữ.
+                            </div>
+
+                            <div id="advancedLocalFirstPublishedNotice"
+                                 th:if="${localFirstEnabled == true and entry.status.name() == 'PUBLISHED' and title.status.name() != 'ARCHIVED'}"
+                                 class="hls-alert hls-alert-warning"
+                                 style="margin-top: 10px;">
+                                Tập phim đang ở trạng thái <strong>Đã xuất bản (PUBLISHED)</strong>. Để tránh gián đoạn phát sóng công khai (LF-03), không hỗ trợ gắn hoặc thay thế trực tiếp video Local-First trên tập đã xuất bản. Lưu ý: <strong>Lưu trữ (ARCHIVED)</strong> là vĩnh viễn và không thể xuất bản lại.
+                            </div>
+
                             <form id="localFirstVideoForm"
-                                  th:if="${localFirstEnabled == true}"
+                                  th:if="${localFirstEnabled == true and entry.status.name() == 'DRAFT' and title.status.name() != 'ARCHIVED'}"
                                   style="margin-top: 12px; padding-top: 12px; border-top: 1px solid #e8eaed;">
                                 <div class="hls-form-grid">
                                     <div class="hls-field">
@@ -1027,7 +1083,7 @@
 
                                 <div class="hls-form-grid">
                                     <div class="hls-field" id="audioUploadFileGroup">
-                                        <label for="hybridAudioFileInput">Tệp âm thanh (MP3, M4A, AAC, WAV, OGG, FLAC, WEBM)</label>
+                                        <label for="hybridAudioFileInput">Tệp âm thanh (MP3, M4A, AAC, WAV, OGG, OPUS, FLAC, WEBM)</label>
                                         <input type="file" id="hybridAudioFileInput" accept="audio/*,.mp3,.m4a,.aac,.wav,.ogg,.opus,.flac,.webm">
                                     </div>
 

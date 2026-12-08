@@ -57,6 +57,8 @@
                           data-video-src=${watchView.videoDeliveryUrl != null ? watchView.videoDeliveryUrl : ''},
                           data-progress-source-key=${watchView.progressSourceKey() != null ? watchView.progressSourceKey() : ''},
                           data-hls-only=${watchView.isPlayable() and (watchView.videoDeliveryUrl == null or watchView.videoDeliveryUrl.isBlank()) ? 'true' : 'false'},
+                          data-hybrid-bootstrap=${watchView.hybridBootstrapManifestUrl != null and !watchView.hybridBootstrapManifestUrl.isBlank() ? 'true' : 'false'},
+                          data-hybrid-manifest-url=${watchView.hybridBootstrapManifestUrl != null ? watchView.hybridBootstrapManifestUrl : ''},
                           data-duration-seconds=${watchView.durationSeconds != null ? watchView.durationSeconds : ''},
                           data-next-url=${watchView.hasNext() ? watchView.nextWatchUrl() : ''},
                           data-next-label=${watchView.hasNext() ? watchView.nextEntry().displayHeading() : ''},

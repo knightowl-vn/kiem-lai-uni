@@ -32,6 +32,14 @@ function makeNode(tag, id = '') {
         appendChild(child) { children.push(child); },
         replaceChildren(...args) { children.splice(0, children.length, ...args); },
         addEventListener(ev, fn) { (handlers[ev] = handlers[ev] || []).push(fn); },
+        removeEventListener(ev, fn) {
+            if (!handlers[ev]) return;
+            handlers[ev] = handlers[ev].filter(h => h !== fn);
+        },
+        dispatchEvent(evt) {
+            const type = typeof evt === 'string' ? evt : (evt && evt.type);
+            (handlers[type] || []).slice().forEach(fn => fn(evt));
+        },
         click() { (handlers.click || []).forEach(fn => fn()); },
         canPlayType() { return ''; }
     };
@@ -853,4 +861,321 @@ test('CP02-R1: retry preserves position on same identity with changed transient 
     assert.equal(elements.screenWatchVideo.currentTime, 0);
 
     playerCtrl.destroy();
+});
+
+test('AUD-16B: SSR hybrid bootstrap skips initial /hybrid-playback-config fetch while retry still fetches fresh config', async () => {
+    const { doc, elements } = makeDoc();
+    elements.screenPlayerWrap.setAttribute('data-video-src', '');
+    elements.screenPlayerWrap.setAttribute('data-hls-only', 'true');
+    elements.screenPlayerWrap.setAttribute('data-hybrid-bootstrap', 'true');
+    elements.screenPlayerWrap.setAttribute('data-hybrid-manifest-url', `/api/screen/entries/${ENTRY_ID}/playback-manifest.m3u8`);
+    elements.screenPlayerWrap.setAttribute('data-progress-source-key', 'hls:asset-boot:v1');
+
+    const loadedUrls = [];
+    class BootstrapHls {
+        static isSupported() { return true; }
+        static Events = {
+            MANIFEST_PARSED: 'hlsManifestParsed',
+            ERROR: 'hlsError',
+            AUDIO_TRACKS_UPDATED: 'hlsAudioTracksUpdated',
+            AUDIO_TRACK_SWITCHED: 'hlsAudioTrackSwitched',
+            LEVEL_SWITCHED: 'hlsLevelSwitched'
+        };
+        static ErrorTypes = { NETWORK_ERROR: 'networkError', MEDIA_ERROR: 'mediaError' };
+        constructor() {
+            this.listeners = new Map();
+            this.levels = [];
+            this.audioTracks = [];
+            this.currentLevel = -1;
+            this.autoLevelEnabled = true;
+        }
+        on(ev, fn) { this.listeners.set(ev, fn); }
+        loadSource(url) { loadedUrls.push(url); }
+        attachMedia() {}
+        destroy() {}
+    }
+
+    let configFetches = 0;
+    const hlsRes = await ScreenPlayerHls.init(doc, {
+        fetch: async (url) => {
+            if (String(url).includes('/hybrid-playback-config')) {
+                configFetches += 1;
+            }
+            return {
+                ok: true,
+                status: 200,
+                json: async () => ({
+                    enabled: true,
+                    manifestUrl: `/api/screen/entries/${ENTRY_ID}/playback-manifest.m3u8?retry=1`,
+                    sourceIdentity: 'hls:asset-boot:v2',
+                    tokenRenewalUrl: null,
+                    subtitles: []
+                })
+            };
+        },
+        Hls: BootstrapHls
+    });
+
+    // Initial page load MUST use SSR bootstrap manifest URL pinned with expectedSource and ZERO /hybrid-playback-config fetch!
+    assert.equal(hlsRes.mode, 'HLS_JS');
+    assert.equal(configFetches, 0);
+    assert.equal(loadedUrls.length, 1);
+    assert.equal(
+        loadedUrls[0],
+        `/api/screen/entries/${ENTRY_ID}/playback-manifest.m3u8?expectedSource=hls%3Aasset-boot%3Av1`
+    );
+
+    // Explicit retry MUST still fetch fresh /hybrid-playback-config (preserves CP02-R1 source identity check)
+    const retryRes = await hlsRes.retry({ resumePosition: 45, sourceKey: 'hls:asset-boot:v1', shouldPlay: false });
+    assert.equal(retryRes.mode, 'HLS_JS');
+    assert.equal(configFetches, 1);
+    assert.equal(loadedUrls.length, 2);
+    assert.equal(elements.screenPlayerWrap.getAttribute('data-progress-source-key'), 'hls:asset-boot:v2');
+});
+
+test('CP03-R2: stale SSR bootstrap receiving HTTP 409 discards stale resume/seek and refreshes authoritative config once (hls.js)', async () => {
+    const ScreenPlayer = require('../../../main/resources/static/js/screen/screen-player.js');
+    const { doc, elements } = makeDoc();
+    elements.screenPlayerWrap.setAttribute('data-video-src', '');
+    elements.screenPlayerWrap.setAttribute('data-hls-only', 'true');
+    elements.screenPlayerWrap.setAttribute('data-hybrid-bootstrap', 'true');
+    elements.screenPlayerWrap.setAttribute(
+        'data-hybrid-manifest-url',
+        `/api/screen/entries/${ENTRY_ID}/playback-manifest.m3u8?expectedSource=hls%3Aasset-old%3Av1`
+    );
+    elements.screenPlayerWrap.setAttribute('data-progress-source-key', 'hls:asset-old:v1');
+    elements.screenPlayerWrap.setAttribute('data-duration-seconds', '1800');
+    elements.screenWatchVideo.duration = 1800;
+    elements.screenWatchVideo.readyState = 2;
+    const errorCard = makeNode('div', 'screenPlayerError');
+    errorCard.hidden = true;
+    const errorMsg = makeNode('p', 'screenPlayerErrorMessage');
+    const retryBtn = makeNode('button', 'screenPlayerRetryBtn');
+    errorCard.appendChild(errorMsg);
+    errorCard.appendChild(retryBtn);
+    elements.screenPlayerError = errorCard;
+    elements.screenPlayerErrorMessage = errorMsg;
+    elements.screenPlayerRetryBtn = retryBtn;
+    const origQuery = doc.querySelector.bind(doc);
+    doc.querySelector = (sel) => {
+        if (sel === '.screen-watch-video' || sel === 'video') return elements.screenWatchVideo;
+        if (sel === '#screenPlayerError') return errorCard;
+        if (sel === '#screenPlayerWrap') return elements.screenPlayerWrap;
+        return origQuery(sel);
+    };
+    errorCard.querySelector = (sel) => {
+        if (sel === '#screenPlayerErrorMessage') return errorMsg;
+        if (sel === '#screenPlayerRetryBtn') return retryBtn;
+        return null;
+    };
+
+    const instances = [];
+    class ConflictTestHls {
+        static isSupported() { return true; }
+        static Events = {
+            MANIFEST_PARSED: 'hlsManifestParsed',
+            ERROR: 'hlsError',
+            AUDIO_TRACKS_UPDATED: 'hlsAudioTracksUpdated',
+            LEVEL_SWITCHED: 'hlsLevelSwitched'
+        };
+        static ErrorTypes = { NETWORK_ERROR: 'networkError', MEDIA_ERROR: 'mediaError' };
+        constructor() {
+            this.handlers = {};
+            this.levels = [{ width: 1920, height: 1080 }];
+            this.audioTracks = [];
+            this.currentLevel = 0;
+            this.autoLevelEnabled = true;
+            this.destroyed = false;
+            instances.push(this);
+        }
+        loadSource(url) { this.loadedSource = url; }
+        attachMedia() {}
+        on(ev, fn) { (this.handlers[ev] = this.handlers[ev] || []).push(fn); }
+        emit(ev, ...args) { (this.handlers[ev] || []).forEach(fn => fn(...args)); }
+        destroy() { this.destroyed = true; }
+    }
+
+    let configFetches = 0;
+    const playerCtrl = ScreenPlayer.init(doc, { storage: null });
+    elements.screenWatchVideo.currentTime = 185; // simulate stale resume position
+
+    const initRes = await ScreenPlayerHls.init(doc, {
+        fetch: async (url) => {
+            if (String(url).includes('/hybrid-playback-config')) {
+                configFetches += 1;
+            }
+            return {
+                ok: true,
+                status: 200,
+                json: async () => ({
+                    enabled: true,
+                    manifestUrl: `/api/screen/entries/${ENTRY_ID}/playback-manifest.m3u8`,
+                    sourceIdentity: 'hls:asset-new:v2',
+                    tokenRenewalUrl: null,
+                    subtitles: [
+                        { subtitleId: 'sub-new', languageCode: 'vi', displayLabel: 'Tiếng Việt Mới', isDefault: true, url: '/media/assets/sub-new/content' }
+                    ]
+                })
+            };
+        },
+        Hls: ConflictTestHls
+    });
+
+    assert.equal(initRes.mode, 'HLS_JS');
+    assert.equal(configFetches, 0);
+    assert.equal(instances.length, 1);
+    assert.match(instances[0].loadedSource, /expectedSource=hls%3Aasset-old%3Av1/);
+
+    // Server rejects stale expectedSource with HTTP 409 Conflict!
+    instances[0].emit('hlsError', 'hlsError', {
+        type: 'networkError',
+        details: 'manifestLoadError',
+        fatal: true,
+        response: { code: 409 },
+        context: { url: instances[0].loadedSource }
+    });
+
+    // Wait microtasks for async startSession refresh
+    await new Promise(resolve => setTimeout(resolve, 20));
+
+    assert.equal(configFetches, 1);
+    assert.equal(instances.length, 2);
+    assert.equal(instances[0].destroyed, true);
+    assert.equal(elements.screenPlayerWrap.getAttribute('data-hybrid-bootstrap'), 'false');
+    assert.equal(elements.screenPlayerWrap.getAttribute('data-progress-source-key'), 'hls:asset-new:v2');
+    assert.equal(elements.screenWatchVideo.currentTime, 0);
+    assert.match(instances[1].loadedSource, /expectedSource=hls%3Aasset-new%3Av2/);
+
+    // Late MANIFEST_PARSED from destroyed stale instance cannot restore old 185s
+    instances[0].emit('hlsManifestParsed');
+    assert.equal(elements.screenWatchVideo.currentTime, 0);
+
+    // Bounded: a second 409 on the refreshed session does NOT loop infinitely
+    instances[1].emit('hlsError', 'hlsError', {
+        type: 'networkError',
+        details: 'manifestLoadError',
+        fatal: true,
+        response: { code: 409 },
+        context: { url: instances[1].loadedSource }
+    });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(configFetches, 1);
+
+    playerCtrl.destroy();
+});
+
+test('CP03-R2: stale SSR bootstrap receiving HTTP 409 fails closed to HLS_UNAVAILABLE when entry became unavailable (404)', async () => {
+    const ScreenPlayer = require('../../../main/resources/static/js/screen/screen-player.js');
+    const { doc, elements } = makeDoc();
+    elements.screenPlayerWrap.setAttribute('data-video-src', '');
+    elements.screenPlayerWrap.setAttribute('data-hls-only', 'true');
+    elements.screenPlayerWrap.setAttribute('data-hybrid-bootstrap', 'true');
+    elements.screenPlayerWrap.setAttribute(
+        'data-hybrid-manifest-url',
+        `/api/screen/entries/${ENTRY_ID}/playback-manifest.m3u8?expectedSource=hls%3Aasset-old%3Av1`
+    );
+    elements.screenPlayerWrap.setAttribute('data-progress-source-key', 'hls:asset-old:v1');
+    elements.screenPlayerWrap.setAttribute('data-duration-seconds', '1800');
+    elements.screenWatchVideo.duration = 1800;
+    elements.screenWatchVideo.readyState = 2;
+    const errorCard = makeNode('div', 'screenPlayerError');
+    errorCard.hidden = true;
+    const errorMsg = makeNode('p', 'screenPlayerErrorMessage');
+    const retryBtn = makeNode('button', 'screenPlayerRetryBtn');
+    errorCard.appendChild(errorMsg);
+    errorCard.appendChild(retryBtn);
+    elements.screenPlayerError = errorCard;
+    elements.screenPlayerErrorMessage = errorMsg;
+    elements.screenPlayerRetryBtn = retryBtn;
+    const origQuery = doc.querySelector.bind(doc);
+    doc.querySelector = (sel) => {
+        if (sel === '.screen-watch-video' || sel === 'video') return elements.screenWatchVideo;
+        if (sel === '#screenPlayerError') return errorCard;
+        if (sel === '#screenPlayerWrap') return elements.screenPlayerWrap;
+        return origQuery(sel);
+    };
+    errorCard.querySelector = (sel) => {
+        if (sel === '#screenPlayerErrorMessage') return errorMsg;
+        if (sel === '#screenPlayerRetryBtn') return retryBtn;
+        return null;
+    };
+
+    const instances = [];
+    class UnavailableHls {
+        static isSupported() { return true; }
+        static Events = { MANIFEST_PARSED: 'hlsManifestParsed', ERROR: 'hlsError' };
+        static ErrorTypes = { NETWORK_ERROR: 'networkError', MEDIA_ERROR: 'mediaError' };
+        constructor() { this.handlers = {}; instances.push(this); }
+        loadSource(url) { this.loadedSource = url; }
+        attachMedia() {}
+        on(ev, fn) { (this.handlers[ev] = this.handlers[ev] || []).push(fn); }
+        emit(ev, ...args) { (this.handlers[ev] || []).forEach(fn => fn(...args)); }
+        destroy() {}
+    }
+
+    let configFetches = 0;
+    const initRes = await ScreenPlayerHls.init(doc, {
+        fetch: async () => {
+            configFetches += 1;
+            return { ok: false, status: 404 };
+        },
+        Hls: UnavailableHls
+    });
+
+    assert.equal(initRes.mode, 'HLS_JS');
+    instances[0].emit('hlsError', 'hlsError', {
+        type: 'networkError',
+        details: 'manifestLoadError',
+        fatal: true,
+        response: { code: 409 },
+        context: { url: instances[0].loadedSource }
+    });
+    await new Promise(resolve => setTimeout(resolve, 20));
+
+    assert.equal(configFetches, 1);
+    assert.equal(elements.screenPlayerWrap.getAttribute('data-playback-mode'), 'HLS_UNAVAILABLE');
+});
+
+test('CP03-R2: Safari native HLS stale SSR bootstrap refreshes authoritative config on manifest error', async () => {
+    const { doc, elements } = makeDoc();
+    elements.screenPlayerWrap.setAttribute('data-video-src', '');
+    elements.screenPlayerWrap.setAttribute('data-hls-only', 'true');
+    elements.screenPlayerWrap.setAttribute('data-hybrid-bootstrap', 'true');
+    elements.screenPlayerWrap.setAttribute(
+        'data-hybrid-manifest-url',
+        `/api/screen/entries/${ENTRY_ID}/playback-manifest.m3u8?expectedSource=hls%3Aasset-safari%3Av1`
+    );
+    elements.screenPlayerWrap.setAttribute('data-progress-source-key', 'hls:asset-safari:v1');
+    elements.screenWatchVideo.canPlayType = (mime) => mime === 'application/vnd.apple.mpegurl' ? 'maybe' : '';
+
+    let configFetches = 0;
+    const initRes = await ScreenPlayerHls.init(doc, {
+        fetch: async () => {
+            configFetches += 1;
+            return {
+                ok: true,
+                status: 200,
+                json: async () => ({
+                    enabled: true,
+                    manifestUrl: `/api/screen/entries/${ENTRY_ID}/playback-manifest.m3u8`,
+                    sourceIdentity: 'hls:asset-safari:v2',
+                    tokenRenewalUrl: null,
+                    subtitles: []
+                })
+            };
+        },
+        Hls: null
+    });
+
+    assert.equal(initRes.mode, 'NATIVE_HLS_SAFARI');
+    assert.equal(configFetches, 0);
+    assert.match(elements.screenWatchVideo.src, /expectedSource=hls%3Aasset-safari%3Av1/);
+
+    // Simulate HTTP 409 causing native <video> error event
+    elements.screenWatchVideo.dispatchEvent({ type: 'error' });
+    await new Promise(resolve => setTimeout(resolve, 20));
+
+    assert.equal(configFetches, 1);
+    assert.equal(elements.screenPlayerWrap.getAttribute('data-progress-source-key'), 'hls:asset-safari:v2');
+    assert.match(elements.screenWatchVideo.src, /expectedSource=hls%3Aasset-safari%3Av2/);
 });

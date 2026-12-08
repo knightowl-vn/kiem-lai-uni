@@ -36,8 +36,11 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileTime;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
@@ -73,6 +76,33 @@ public class MediaHlsLocalFirstContractService implements MediaHlsLocalFirstCont
     private static final int HASH_BUFFER_BYTES = 8192;
     private static final int DEFAULT_SEGMENT_DURATION_SECONDS = 6;
 
+    @FunctionalInterface
+    public interface LocalSourceFileHasher {
+        ContentHash computeSha256(Path realFile, long expectedSize, String normalizedRelative);
+    }
+
+    @FunctionalInterface
+    public interface LocalSourceFileIdentityReader {
+        BasicFileAttributes readAttributes(Path realFile) throws IOException;
+    }
+
+    private record VerifiedFileSnapshot(
+            String normalizedRelativePath,
+            Path realPath,
+            long sizeBytes,
+            FileTime lastModifiedTime,
+            Object fileKey
+    ) {
+        LocalSourceFileFingerprintDTO toFingerprintDto() {
+            return new LocalSourceFileFingerprintDTO(
+                    normalizedRelativePath,
+                    sizeBytes,
+                    lastModifiedTime != null ? lastModifiedTime.toInstant() : null,
+                    fileKey != null ? String.valueOf(fileKey) : null
+            );
+        }
+    }
+
     private final MediaAssetRepositoryPort mediaAssetRepositoryPort;
     private final MediaAssetVersionRepositoryPort mediaAssetVersionRepositoryPort;
     private final ClockPort clockPort;
@@ -80,6 +110,8 @@ public class MediaHlsLocalFirstContractService implements MediaHlsLocalFirstCont
     private final FfprobeMediaSourceProbe ffprobeSourceProbe;
     private final HlsLadderPlanner ladderPlanner;
     private final TransactionTemplate writeTransactionTemplate;
+    private final LocalSourceFileHasher sourceFileHasher;
+    private final LocalSourceFileIdentityReader fileIdentityReader;
 
     @Autowired
     public MediaHlsLocalFirstContractService(
@@ -103,7 +135,8 @@ public class MediaHlsLocalFirstContractService implements MediaHlsLocalFirstCont
                         ffprobeExecutable,
                         probeTimeoutRaw
                 ),
-                transactionManagerProvider != null ? transactionManagerProvider.getIfAvailable() : null
+                transactionManagerProvider != null ? transactionManagerProvider.getIfAvailable() : null,
+                MediaHlsLocalFirstContractService::computeStreamingSha256
         );
     }
 
@@ -115,6 +148,48 @@ public class MediaHlsLocalFirstContractService implements MediaHlsLocalFirstCont
             FfprobeMediaSourceProbe ffprobeSourceProbe,
             PlatformTransactionManager transactionManager
     ) {
+        this(
+                mediaAssetRepositoryPort,
+                mediaAssetVersionRepositoryPort,
+                clockPort,
+                localStorageAdapter,
+                ffprobeSourceProbe,
+                transactionManager,
+                MediaHlsLocalFirstContractService::computeStreamingSha256
+        );
+    }
+
+    public MediaHlsLocalFirstContractService(
+            MediaAssetRepositoryPort mediaAssetRepositoryPort,
+            MediaAssetVersionRepositoryPort mediaAssetVersionRepositoryPort,
+            ClockPort clockPort,
+            LocalFirstSourceStorageAdapter localStorageAdapter,
+            FfprobeMediaSourceProbe ffprobeSourceProbe,
+            PlatformTransactionManager transactionManager,
+            LocalSourceFileHasher sourceFileHasher
+    ) {
+        this(
+                mediaAssetRepositoryPort,
+                mediaAssetVersionRepositoryPort,
+                clockPort,
+                localStorageAdapter,
+                ffprobeSourceProbe,
+                transactionManager,
+                sourceFileHasher,
+                MediaHlsLocalFirstContractService::readNoFollowAttributes
+        );
+    }
+
+    public MediaHlsLocalFirstContractService(
+            MediaAssetRepositoryPort mediaAssetRepositoryPort,
+            MediaAssetVersionRepositoryPort mediaAssetVersionRepositoryPort,
+            ClockPort clockPort,
+            LocalFirstSourceStorageAdapter localStorageAdapter,
+            FfprobeMediaSourceProbe ffprobeSourceProbe,
+            PlatformTransactionManager transactionManager,
+            LocalSourceFileHasher sourceFileHasher,
+            LocalSourceFileIdentityReader fileIdentityReader
+    ) {
         this.mediaAssetRepositoryPort = Objects.requireNonNull(
                 mediaAssetRepositoryPort, "MediaAssetRepositoryPort cannot be null."
         );
@@ -125,6 +200,8 @@ public class MediaHlsLocalFirstContractService implements MediaHlsLocalFirstCont
         this.localStorageAdapter = localStorageAdapter;
         this.ffprobeSourceProbe = ffprobeSourceProbe;
         this.ladderPlanner = new HlsLadderPlanner();
+        this.sourceFileHasher = Objects.requireNonNull(sourceFileHasher, "LocalSourceFileHasher cannot be null.");
+        this.fileIdentityReader = Objects.requireNonNull(fileIdentityReader, "LocalSourceFileIdentityReader cannot be null.");
         if (transactionManager != null) {
             TransactionTemplate tt = new TransactionTemplate(transactionManager);
             tt.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
@@ -171,14 +248,19 @@ public class MediaHlsLocalFirstContractService implements MediaHlsLocalFirstCont
         requireOutsideTransaction("probeLocalVideoSource");
 
         String normalizedRelative = LocalFirstSourceStorageAdapter.normalizeAndValidateRelativePath(relativePath);
-        Path realFile = adapter.resolveConfinedRelativeFile(normalizedRelative);
         String filename = extractFilename(normalizedRelative);
         if (!LocalFirstSourceStorageAdapter.isSupportedVideoFilename(filename)) {
             throw new IllegalArgumentException("Chỉ chấp nhận tệp video định dạng .mp4: " + filename);
         }
 
-        long sizeBytes = readValidatedFileSize(realFile, adapter.properties().maxSourceBytes(), normalizedRelative);
-        HlsLadderPlanner.ProbedVideoSource probed = invokeVideoProbe(realFile, normalizedRelative);
+        VerifiedFileSnapshot snapshot = captureVerifiedFileSnapshot(adapter, normalizedRelative);
+        LocalVideoSourceProbeDTO probeDto = buildVideoProbeDtoForSnapshot(snapshot, filename);
+        verifyFileSnapshotUnchanged(adapter, snapshot, "kiểm tra thông số video");
+        return probeDto;
+    }
+
+    private LocalVideoSourceProbeDTO buildVideoProbeDtoForSnapshot(VerifiedFileSnapshot snapshot, String filename) {
+        HlsLadderPlanner.ProbedVideoSource probed = invokeVideoProbe(snapshot.realPath(), snapshot.normalizedRelativePath());
 
         List<LocalVideoTierPreviewDTO> eligibleTiers;
         boolean eligible;
@@ -209,9 +291,9 @@ public class MediaHlsLocalFirstContractService implements MediaHlsLocalFirstCont
         }
 
         return new LocalVideoSourceProbeDTO(
-                normalizedRelative,
+                snapshot.normalizedRelativePath(),
                 filename,
-                sizeBytes,
+                snapshot.sizeBytes(),
                 probed.rawWidth(),
                 probed.rawHeight(),
                 probed.displayWidth(),
@@ -226,12 +308,18 @@ public class MediaHlsLocalFirstContractService implements MediaHlsLocalFirstCont
                 probed.audioLanguage(),
                 eligibleTiers,
                 eligible,
-                rejectionReason
+                rejectionReason,
+                snapshot.toFingerprintDto()
         );
     }
 
     @Override
     public LocalAudioSourceProbeDTO probeLocalAudioSource(String relativePath) {
+        return probeLocalAudioSource(relativePath, null);
+    }
+
+    @Override
+    public LocalAudioSourceProbeDTO probeLocalAudioSource(String relativePath, Double targetVideoDurationSeconds) {
         LocalFirstSourceStorageAdapter adapter = requireEnabledAdapter();
         requireOutsideTransaction("probeLocalAudioSource");
 
@@ -239,11 +327,15 @@ public class MediaHlsLocalFirstContractService implements MediaHlsLocalFirstCont
         Path realFile = adapter.resolveConfinedRelativeFile(normalizedRelative);
         String filename = extractFilename(normalizedRelative);
         if (!LocalFirstSourceStorageAdapter.isSupportedAudioFilename(filename)) {
-            throw new IllegalArgumentException("Định dạng tệp âm thanh không được hỗ trợ: " + filename);
+            throw new IllegalArgumentException(
+                    "Định dạng tệp âm thanh không được hỗ trợ (" + filename
+                            + "). Các định dạng Local-First được hỗ trợ: .m4a, .aac, .mp3, .wav, .flac, .ogg, .opus, .mp4."
+            );
         }
 
         long sizeBytes = readValidatedFileSize(realFile, adapter.properties().maxSourceBytes(), normalizedRelative);
         FfprobeMediaSourceProbe.ProbedAudioSource probed = invokeAudioProbe(realFile, normalizedRelative);
+        validateAudioCompatibilityWithPlanner(probed, targetVideoDurationSeconds, normalizedRelative);
 
         return new LocalAudioSourceProbeDTO(
                 normalizedRelative,
@@ -260,31 +352,119 @@ public class MediaHlsLocalFirstContractService implements MediaHlsLocalFirstCont
 
     @Override
     public RegisteredLocalSourceDTO registerLocalVideoSource(String relativePath, String clientTag) {
-        LocalFirstSourceStorageAdapter adapter = requireEnabledAdapter();
-        requireOutsideTransaction("registerLocalVideoSource");
+        return registerLocalVideoWithOptionalEmbeddedAudio(
+                relativePath,
+                clientTag,
+                false,
+                null,
+                null
+        ).video();
+    }
 
-        // STEP 1: Probe and enforce strict 3-rendition policy OUTSIDE any DB transaction
-        LocalVideoSourceProbeDTO probe = probeLocalVideoSource(relativePath);
+    @Override
+    public RegisteredLocalVideoAndEmbeddedAudioDTO registerLocalVideoWithOptionalEmbeddedAudio(
+            String relativePath,
+            String videoClientTag,
+            boolean includeEmbeddedAudio,
+            MediaVisibilityDTO embeddedAudioVisibility,
+            String embeddedAudioClientTag
+    ) {
+        return registerLocalVideoWithOptionalEmbeddedAudio(
+                relativePath,
+                videoClientTag,
+                includeEmbeddedAudio,
+                embeddedAudioVisibility,
+                embeddedAudioClientTag,
+                null
+        );
+    }
+
+    @Override
+    public RegisteredLocalVideoAndEmbeddedAudioDTO registerLocalVideoWithOptionalEmbeddedAudio(
+            String relativePath,
+            String videoClientTag,
+            boolean includeEmbeddedAudio,
+            MediaVisibilityDTO embeddedAudioVisibility,
+            String embeddedAudioClientTag,
+            LocalSourceFileFingerprintDTO expectedSourceFingerprint
+    ) {
+        LocalFirstSourceStorageAdapter adapter = requireEnabledAdapter();
+        requireOutsideTransaction("registerLocalVideoWithOptionalEmbeddedAudio");
+
+        MediaVisibility domainAudioVisibility = null;
+        if (includeEmbeddedAudio) {
+            Objects.requireNonNull(embeddedAudioVisibility, "embeddedAudioVisibility cannot be null when includeEmbeddedAudio is true.");
+            domainAudioVisibility = toDomainVisibility(embeddedAudioVisibility);
+        }
+
+        String normalizedRelative = LocalFirstSourceStorageAdapter.normalizeAndValidateRelativePath(relativePath);
+        String filename = extractFilename(normalizedRelative);
+        if (!LocalFirstSourceStorageAdapter.isSupportedVideoFilename(filename)) {
+            throw new IllegalArgumentException("Chỉ chấp nhận tệp video định dạng .mp4: " + filename);
+        }
+
+        // STEP 1: Capture authoritative server-side physical snapshot (realPath, fileKey, size, mtime)
+        // strictly outside any DB transaction, and fail closed if the file changed since Phase 1B probing.
+        VerifiedFileSnapshot beforeSnapshot = captureVerifiedFileSnapshot(adapter, normalizedRelative);
+        if (expectedSourceFingerprint != null) {
+            verifyExpectedFingerprintMatches(beforeSnapshot, expectedSourceFingerprint);
+        }
+
+        // STEP 2: Authoritatively probe video & optional embedded audio bound to this exact snapshot
+        LocalVideoSourceProbeDTO probe = buildVideoProbeDtoForSnapshot(beforeSnapshot, filename);
         if (!probe.eligibleForThreeRenditionPolicy()) {
             throw new UnsupportedHlsSourceMediaException(
                     "Nguồn video không đạt chính sách 3 mức chất lượng (4K / 1080p / 720p): "
                             + (probe.policyRejectionReason() != null ? probe.policyRejectionReason() : "Độ phân giải dưới 720p hoặc không hỗ trợ.")
             );
         }
+        verifyFileSnapshotUnchanged(adapter, beforeSnapshot, "kiểm tra thông số video trước khi đăng ký");
 
-        Path realFile = adapter.resolveConfinedRelativeFile(probe.relativePath());
-        long sizeBytes = readValidatedFileSize(realFile, adapter.properties().maxSourceBytes(), probe.relativePath());
-        ContentHash contentHash = computeStreamingSha256(realFile, sizeBytes, probe.relativePath());
+        String audioMime = null;
+        if (includeEmbeddedAudio) {
+            if (!probe.hasEmbeddedAudio()) {
+                throw new UnsupportedHlsSourceMediaException(
+                        "Tệp video nguồn '" + probe.relativePath() + "' không có luồng âm thanh nhúng hợp lệ."
+                );
+            }
+            FfprobeMediaSourceProbe.ProbedAudioSource probedAudio = invokeAudioProbe(beforeSnapshot.realPath(), probe.relativePath());
+            Double targetVideoDuration = (Double.isFinite(probe.durationSeconds()) && probe.durationSeconds() > 0.0)
+                    ? probe.durationSeconds()
+                    : null;
+            validateAudioCompatibilityWithPlanner(probedAudio, targetVideoDuration, probe.relativePath());
+            verifyFileSnapshotUnchanged(adapter, beforeSnapshot, "kiểm tra âm thanh nhúng trước khi đăng ký");
+            audioMime = LocalFirstSourceStorageAdapter.resolveAudioMimeTypeForFilename(probe.filename());
+        }
 
-        // STEP 2: Persist MediaAsset (always PRIVATE for local-first video) + MediaAssetVersion in short DB TX
-        return persistRegisteredLocalSource(
-                MediaType.VIDEO,
-                MediaVisibility.PRIVATE,
-                clientTag,
-                probe.relativePath(),
-                probe.filename(),
-                MimeType.of("video/mp4"),
-                sizeBytes,
+        // STEP 3: Single streaming SHA-256 pass over the verified unchanged local file (AUD-15 / CP03-R1)
+        ContentHash contentHash = sourceFileHasher.computeSha256(
+                beforeSnapshot.realPath(), beforeSnapshot.sizeBytes(), beforeSnapshot.normalizedRelativePath()
+        );
+        verifyFileSnapshotUnchanged(adapter, beforeSnapshot, "kiểm tra mã băm SHA-256");
+
+        // STEP 4: Persist VIDEO (and optionally embedded AUDIO reusing the same verified hash) in one short DB TX
+        final MediaVisibility finalAudioVisibility = domainAudioVisibility;
+        final String finalAudioMime = audioMime;
+        if (writeTransactionTemplate != null && !TransactionSynchronizationManager.isActualTransactionActive()) {
+            return writeTransactionTemplate.execute(status -> persistVideoAndOptionalEmbeddedAudio(
+                    videoClientTag,
+                    includeEmbeddedAudio,
+                    finalAudioVisibility,
+                    embeddedAudioClientTag,
+                    finalAudioMime,
+                    probe,
+                    beforeSnapshot.sizeBytes(),
+                    contentHash
+            ));
+        }
+        return persistVideoAndOptionalEmbeddedAudio(
+                videoClientTag,
+                includeEmbeddedAudio,
+                finalAudioVisibility,
+                embeddedAudioClientTag,
+                finalAudioMime,
+                probe,
+                beforeSnapshot.sizeBytes(),
                 contentHash
         );
     }
@@ -301,12 +481,25 @@ public class MediaHlsLocalFirstContractService implements MediaHlsLocalFirstCont
         Objects.requireNonNull(visibility, "visibility cannot be null.");
         MediaVisibility domainVisibility = toDomainVisibility(visibility);
 
-        // STEP 1: Probe decodable audio stream and hash file OUTSIDE any DB transaction
-        LocalAudioSourceProbeDTO probe = probeLocalAudioSource(relativePath);
-        Path realFile = adapter.resolveConfinedRelativeFile(probe.relativePath());
-        long sizeBytes = readValidatedFileSize(realFile, adapter.properties().maxSourceBytes(), probe.relativePath());
-        String audioMime = LocalFirstSourceStorageAdapter.resolveAudioMimeTypeForFilename(probe.filename());
-        ContentHash contentHash = computeStreamingSha256(realFile, sizeBytes, probe.relativePath());
+        // STEP 1: Capture snapshot, probe & validate decodable audio stream, and hash file OUTSIDE any DB TX
+        String normalizedRelative = LocalFirstSourceStorageAdapter.normalizeAndValidateRelativePath(relativePath);
+        String filename = extractFilename(normalizedRelative);
+        if (!LocalFirstSourceStorageAdapter.isSupportedAudioFilename(filename)) {
+            throw new IllegalArgumentException(
+                    "Định dạng tệp âm thanh không được hỗ trợ (" + filename
+                            + "). Các định dạng Local-First được hỗ trợ: .m4a, .aac, .mp3, .wav, .flac, .ogg, .opus, .mp4."
+            );
+        }
+        VerifiedFileSnapshot beforeSnapshot = captureVerifiedFileSnapshot(adapter, normalizedRelative);
+        FfprobeMediaSourceProbe.ProbedAudioSource probed = invokeAudioProbe(beforeSnapshot.realPath(), normalizedRelative);
+        validateAudioCompatibilityWithPlanner(probed, null, normalizedRelative);
+        verifyFileSnapshotUnchanged(adapter, beforeSnapshot, "kiểm tra tệp âm thanh trước khi đăng ký");
+
+        String audioMime = LocalFirstSourceStorageAdapter.resolveAudioMimeTypeForFilename(filename);
+        ContentHash contentHash = sourceFileHasher.computeSha256(
+                beforeSnapshot.realPath(), beforeSnapshot.sizeBytes(), normalizedRelative
+        );
+        verifyFileSnapshotUnchanged(adapter, beforeSnapshot, "kiểm tra mã băm SHA-256 âm thanh");
 
         // STEP 2: Persist MediaAsset + MediaAssetVersion in short DB TX
         // Note: local-source assets are ALWAYS blocked from /media/assets/{id}/content regardless of visibility.
@@ -314,10 +507,10 @@ public class MediaHlsLocalFirstContractService implements MediaHlsLocalFirstCont
                 MediaType.AUDIO,
                 domainVisibility,
                 clientTag,
-                probe.relativePath(),
-                probe.filename(),
+                normalizedRelative,
+                filename,
                 MimeType.of(audioMime),
-                sizeBytes,
+                beforeSnapshot.sizeBytes(),
                 contentHash
         );
     }
@@ -374,9 +567,223 @@ public class MediaHlsLocalFirstContractService implements MediaHlsLocalFirstCont
         requireOutsideTransaction("computeLocalSourceContentHash");
 
         String normalizedRelative = LocalFirstSourceStorageAdapter.normalizeAndValidateRelativePath(relativePath);
-        Path realFile = adapter.resolveConfinedRelativeFile(normalizedRelative);
-        long sizeBytes = readValidatedFileSize(realFile, adapter.properties().maxSourceBytes(), normalizedRelative);
-        return computeStreamingSha256(realFile, sizeBytes, normalizedRelative).value();
+        VerifiedFileSnapshot beforeSnapshot = captureVerifiedFileSnapshot(adapter, normalizedRelative);
+        ContentHash hash = sourceFileHasher.computeSha256(
+                beforeSnapshot.realPath(), beforeSnapshot.sizeBytes(), normalizedRelative
+        );
+        verifyFileSnapshotUnchanged(adapter, beforeSnapshot, "tính mã băm SHA-256");
+        return hash.value();
+    }
+
+    private RegisteredLocalVideoAndEmbeddedAudioDTO persistVideoAndOptionalEmbeddedAudio(
+            String videoClientTag,
+            boolean includeEmbeddedAudio,
+            MediaVisibility embeddedAudioVisibility,
+            String embeddedAudioClientTag,
+            String embeddedAudioMime,
+            LocalVideoSourceProbeDTO verifiedProbe,
+            long sizeBytes,
+            ContentHash contentHash
+    ) {
+        RegisteredLocalSourceDTO video = doPersistRegisteredLocalSource(
+                MediaType.VIDEO,
+                MediaVisibility.PRIVATE,
+                videoClientTag,
+                verifiedProbe.relativePath(),
+                verifiedProbe.filename(),
+                MimeType.of("video/mp4"),
+                sizeBytes,
+                contentHash
+        );
+        RegisteredLocalSourceDTO embeddedAudio = null;
+        if (includeEmbeddedAudio) {
+            embeddedAudio = doPersistRegisteredLocalSource(
+                    MediaType.AUDIO,
+                    embeddedAudioVisibility,
+                    embeddedAudioClientTag,
+                    verifiedProbe.relativePath(),
+                    verifiedProbe.filename(),
+                    MimeType.of(embeddedAudioMime),
+                    sizeBytes,
+                    contentHash
+            );
+        }
+        return new RegisteredLocalVideoAndEmbeddedAudioDTO(video, embeddedAudio, verifiedProbe);
+    }
+
+    private void validateAudioCompatibilityWithPlanner(
+            FfprobeMediaSourceProbe.ProbedAudioSource probed,
+            Double targetVideoDurationSeconds,
+            String normalizedRelative
+    ) {
+        try {
+            ladderPlanner.planAudioOnly(
+                    probed,
+                    DEFAULT_SEGMENT_DURATION_SECONDS,
+                    targetVideoDurationSeconds,
+                    HlsLadderPlanner.DEFAULT_MAX_DURATION_DRIFT_SECONDS
+            );
+        } catch (HlsLadderPlanner.UnsupportedHlsSourceException ex) {
+            throw new UnsupportedHlsSourceMediaException(
+                    formatVietnameseAudioValidationError(probed, targetVideoDurationSeconds, normalizedRelative, ex),
+                    ex
+            );
+        }
+    }
+
+    private static String formatVietnameseAudioValidationError(
+            FfprobeMediaSourceProbe.ProbedAudioSource probed,
+            Double targetVideoDurationSeconds,
+            String normalizedRelative,
+            HlsLadderPlanner.UnsupportedHlsSourceException ex
+    ) {
+        String rawMsg = ex.getMessage() != null ? ex.getMessage() : "";
+        if (rawMsg.contains("diverges from target video duration") && targetVideoDurationSeconds != null) {
+            double drift = Math.abs(probed.durationSeconds() - targetVideoDurationSeconds);
+            return String.format(
+                    Locale.ROOT,
+                    "Thời lượng tệp âm thanh '%s' (%.1fs) lệch quá mức cho phép so với video gốc (%.1fs; độ lệch %.1fs > tối đa %.1fs). Vui lòng kiểm tra lại đúng tệp âm thanh của tập phim.",
+                    normalizedRelative,
+                    probed.durationSeconds(),
+                    targetVideoDurationSeconds,
+                    drift,
+                    HlsLadderPlanner.DEFAULT_MAX_DURATION_DRIFT_SECONDS
+            );
+        }
+        if (rawMsg.contains("start timestamp")) {
+            return String.format(
+                    Locale.ROOT,
+                    "Mốc bắt đầu của tệp âm thanh '%s' (%.2fs) nằm ngoài phạm vi đồng bộ cho phép [-0.05s, +0.25s]. Vui lòng căn chỉnh lại thời gian bắt đầu trước khi gắn.",
+                    normalizedRelative,
+                    probed.startTimeSeconds()
+            );
+        }
+        if (rawMsg.contains("Unsupported source audio codec")) {
+            return "Codec âm thanh '" + (probed.audioCodec() != null ? probed.audioCodec() : "unknown")
+                    + "' của tệp '" + normalizedRelative
+                    + "' không được hỗ trợ để đóng gói HLS (hỗ trợ: AAC, MP3, FLAC, ALAC, Opus, Vorbis, AC3/EAC3, MP2, PCM).";
+        }
+        if (rawMsg.contains("Unsupported source container format") || rawMsg.contains("Missing source container format_name")) {
+            return "Định dạng container của tệp âm thanh '" + normalizedRelative
+                    + "' không được hỗ trợ để đóng gói HLS (format=" + (probed.formatName() != null ? probed.formatName() : "unknown") + ").";
+        }
+        return "Tệp âm thanh '" + normalizedRelative + "' không đạt yêu cầu đóng gói HLS: " + sanitizeProbeError(rawMsg);
+    }
+
+    private static BasicFileAttributes readNoFollowAttributes(Path realFile) throws IOException {
+        return Files.readAttributes(realFile, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+    }
+
+    private VerifiedFileSnapshot captureVerifiedFileSnapshot(
+            LocalFirstSourceStorageAdapter adapter,
+            String normalizedRelative
+    ) {
+        Path confinedFile = adapter.resolveConfinedRelativeFile(normalizedRelative);
+        try {
+            Path realFile = confinedFile.toRealPath();
+            BasicFileAttributes attrs = fileIdentityReader.readAttributes(realFile);
+            if (attrs == null || !attrs.isRegularFile() || Files.isSymbolicLink(realFile)) {
+                throw new StorageException(
+                        "Tệp nguồn nội bộ không hợp lệ hoặc không phải tệp thường: " + normalizedRelative
+                );
+            }
+            long sizeBytes = attrs.size();
+            long maxBytes = adapter.properties().maxSourceBytes();
+            if (sizeBytes <= 0L) {
+                throw new IllegalArgumentException("Tệp nguồn nội bộ bị rỗng: " + normalizedRelative);
+            }
+            if (sizeBytes > maxBytes) {
+                throw new IllegalArgumentException(
+                        "Tệp nguồn nội bộ vượt quá giới hạn dung lượng cho phép (" + maxBytes + " bytes): " + normalizedRelative
+                );
+            }
+            return new VerifiedFileSnapshot(
+                    normalizedRelative,
+                    realFile,
+                    sizeBytes,
+                    attrs.lastModifiedTime(),
+                    attrs.fileKey()
+            );
+        } catch (IllegalArgumentException | StorageException e) {
+            throw e;
+        } catch (IOException e) {
+            throw new StorageException("Không thể đọc định danh tệp nguồn nội bộ: " + normalizedRelative, e);
+        }
+    }
+
+    private static void verifyExpectedFingerprintMatches(
+            VerifiedFileSnapshot current,
+            LocalSourceFileFingerprintDTO expected
+    ) {
+        String expectedPath = expected.normalizedRelativePath() != null
+                ? LocalFirstSourceStorageAdapter.normalizeAndValidateRelativePath(expected.normalizedRelativePath())
+                : null;
+        if (expectedPath == null || !expectedPath.equals(current.normalizedRelativePath())) {
+            throw new StorageException(
+                    "Đường dẫn tệp nguồn nội bộ không khớp với phiên kiểm tra trước đó: " + current.normalizedRelativePath()
+            );
+        }
+        Instant currentModified = current.lastModifiedTime() != null ? current.lastModifiedTime().toInstant() : null;
+        String currentFileKeySig = current.fileKey() != null ? String.valueOf(current.fileKey()) : null;
+        boolean fileKeyMismatch = (expected.fileKeySignature() != null || currentFileKeySig != null)
+                && !Objects.equals(expected.fileKeySignature(), currentFileKeySig);
+        if (current.sizeBytes() != expected.sizeBytes()
+                || !Objects.equals(currentModified, expected.lastModifiedAt())
+                || fileKeyMismatch) {
+            throw new StorageException(
+                    "Tệp nguồn nội bộ đã bị thay đổi hoặc thay thế giữa bước kiểm tra và đăng ký: "
+                            + current.normalizedRelativePath()
+            );
+        }
+    }
+
+    private void verifyFileSnapshotUnchanged(
+            LocalFirstSourceStorageAdapter adapter,
+            VerifiedFileSnapshot expected,
+            String operationStage
+    ) {
+        final Path resolvedAfter;
+        try {
+            resolvedAfter = adapter.resolveConfinedRelativeFile(expected.normalizedRelativePath());
+        } catch (IllegalArgumentException unsafePathOrLink) {
+            throw new StorageException(
+                    "Tệp nguồn nội bộ bị thay thế đường dẫn hoặc liên kết không hợp lệ trong quá trình "
+                            + operationStage + ": " + expected.normalizedRelativePath(),
+                    unsafePathOrLink
+            );
+        }
+        try {
+            Path realAfter = resolvedAfter.toRealPath();
+            if (!realAfter.equals(expected.realPath())) {
+                throw new StorageException(
+                        "Đường dẫn thực tế của tệp nguồn nội bộ đã thay đổi trong quá trình "
+                                + operationStage + ": " + expected.normalizedRelativePath()
+                );
+            }
+            BasicFileAttributes afterAttrs = fileIdentityReader.readAttributes(realAfter);
+            boolean fileKeyChanged = expected.fileKey() != null || (afterAttrs != null && afterAttrs.fileKey() != null)
+                    ? !Objects.equals(expected.fileKey(), afterAttrs != null ? afterAttrs.fileKey() : null)
+                    : false;
+            if (afterAttrs == null
+                    || !afterAttrs.isRegularFile()
+                    || Files.isSymbolicLink(realAfter)
+                    || afterAttrs.size() != expected.sizeBytes()
+                    || !Objects.equals(expected.lastModifiedTime(), afterAttrs.lastModifiedTime())
+                    || fileKeyChanged) {
+                throw new StorageException(
+                        "Tệp nguồn nội bộ đã bị thay đổi hoặc thay thế trong quá trình "
+                                + operationStage + ": " + expected.normalizedRelativePath()
+                );
+            }
+        } catch (StorageException e) {
+            throw e;
+        } catch (IOException e) {
+            throw new StorageException(
+                    "Không thể xác minh tính toàn vẹn tệp nguồn nội bộ trong quá trình "
+                            + operationStage + ": " + expected.normalizedRelativePath(),
+                    e
+            );
+        }
     }
 
     private RegisteredLocalSourceDTO persistRegisteredLocalSource(
@@ -522,7 +929,7 @@ public class MediaHlsLocalFirstContractService implements MediaHlsLocalFirstCont
         }
     }
 
-    private static ContentHash computeStreamingSha256(Path realFile, long expectedSize, String normalizedRelative) {
+    static ContentHash computeStreamingSha256(Path realFile, long expectedSize, String normalizedRelative) {
         MessageDigest digest;
         try {
             digest = MessageDigest.getInstance("SHA-256");

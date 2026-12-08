@@ -4,6 +4,7 @@ import com.universe.screen.application.ports.ScreenEntryAudioTrackRepositoryPort
 import com.universe.screen.application.ports.ScreenEntryRepositoryPort;
 import com.universe.screen.application.ports.ScreenEntrySubtitleRepositoryPort;
 import com.universe.screen.application.ports.ScreenHybridPlaybackPort;
+import com.universe.screen.application.ports.ScreenHybridPlaybackPort.BatchPlaybackReadinessInput;
 import com.universe.screen.application.ports.ScreenHybridPlaybackPort.EntitledAudioTrackInput;
 import com.universe.screen.application.ports.ScreenHybridPlaybackPort.IssuedPrivateAudioToken;
 import com.universe.screen.application.ports.ScreenTitleRepositoryPort;
@@ -17,16 +18,20 @@ import com.universe.screen.domain.ScreenPublicationStatus;
 import com.universe.screen.domain.ScreenTitle;
 import com.universe.screen.domain.ScreenTrackAccessMode;
 import com.universe.screen.domain.ScreenTrackEntitlementDecision;
+import com.universe.screen.domain.ScreenTrackPublicationStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -71,6 +76,19 @@ public class GetScreenHybridPlaybackUseCase {
     }
 
     public Optional<String> getAuthorizedMasterPlaylist(UUID entryId, UUID viewerUserId) {
+        return getAuthorizedMasterPlaylistWithSourceIdentity(entryId, viewerUserId)
+                .map(AuthorizedMasterPlaylistView::playlist);
+    }
+
+    /**
+     * Composes the authorized dynamic HLS master playlist alongside its authoritative
+     * {@code sourceIdentity} ({@code hls:<videoAssetId>:v<videoSourceVersionNumber>}) so
+     * manifest resolution can enforce fail-closed source-identity pinning (CP03-R2).
+     */
+    public Optional<AuthorizedMasterPlaylistView> getAuthorizedMasterPlaylistWithSourceIdentity(
+            UUID entryId,
+            UUID viewerUserId
+    ) {
         if (entryId == null || !hybridPlaybackPort.isHybridPlaybackEnabled()) {
             return Optional.empty();
         }
@@ -90,6 +108,7 @@ public class GetScreenHybridPlaybackUseCase {
         if (entitledInputs.isEmpty()) {
             return Optional.empty();
         }
+        String sourceIdentity = "hls:" + ctx.entry().getVideoMediaAssetId() + ":v" + videoSourceVersionNumber;
         return hybridPlaybackPort.composeAuthorizedMasterPlaylist(
                 ctx.entry().getId(),
                 ctx.entry().getVideoMediaAssetId(),
@@ -97,7 +116,7 @@ public class GetScreenHybridPlaybackUseCase {
                 viewerUserId,
                 entitledInputs,
                 Instant.now()
-        );
+        ).map(playlist -> new AuthorizedMasterPlaylistView(playlist, sourceIdentity));
     }
 
     public Optional<HybridPlaybackConfigView> getPlaybackConfig(UUID entryId, UUID viewerUserId) {
@@ -108,7 +127,194 @@ public class GetScreenHybridPlaybackUseCase {
         if (ctxOpt.isEmpty()) {
             return Optional.empty();
         }
-        PublishedContext ctx = ctxOpt.get();
+        return buildPlaybackConfig(ctxOpt.get(), viewerUserId);
+    }
+
+    /**
+     * Resolves Hybrid HLS playback config reusing already-loaded published {@link ScreenTitle} and
+     * {@link ScreenEntry} aggregates (eliminates duplicate title/entry SQL round trips on SSR watch).
+     */
+    public Optional<HybridPlaybackConfigView> getPlaybackConfigForLoadedEntry(
+            ScreenTitle title,
+            ScreenEntry entry,
+            UUID viewerUserId
+    ) {
+        if (title == null || entry == null || !hybridPlaybackPort.isHybridPlaybackEnabled()) {
+            return Optional.empty();
+        }
+        if (title.getStatus() != ScreenPublicationStatus.PUBLISHED
+                || entry.getStatus() != ScreenPublicationStatus.PUBLISHED
+                || entry.getVideoMediaAssetId() == null) {
+            return Optional.empty();
+        }
+        List<ScreenEntryAudioTrack> audioTracks = audioTrackRepository.findByScreenEntryId(entry.getId());
+        List<ScreenEntrySubtitle> subtitles = subtitleRepository.findByScreenEntryId(entry.getId());
+        return buildPlaybackConfig(new PublishedContext(title, entry, audioTracks, subtitles), viewerUserId);
+    }
+
+    /**
+     * Lightweight readiness check for already-loaded published {@link ScreenTitle} and {@link ScreenEntry}
+     * (used by Public Title Detail for HLS-only playability without hydrating subtitles or re-querying title/entry).
+     */
+    public boolean isPublicPlaybackReadyForLoadedEntry(ScreenTitle title, ScreenEntry entry) {
+        if (title == null || entry == null || !hybridPlaybackPort.isHybridPlaybackEnabled()) {
+            return false;
+        }
+        if (title.getStatus() != ScreenPublicationStatus.PUBLISHED
+                || entry.getStatus() != ScreenPublicationStatus.PUBLISHED
+                || entry.getVideoMediaAssetId() == null) {
+            return false;
+        }
+        Optional<ActiveAssetVersionInfo> videoVersionOpt =
+                trackMediaContractPort.findActiveAssetVersion(entry.getVideoMediaAssetId(), "VIDEO");
+        if (videoVersionOpt.isEmpty()) {
+            return false;
+        }
+        List<ScreenEntryAudioTrack> audioTracks = audioTrackRepository.findByScreenEntryId(entry.getId());
+        PublishedContext ctx = new PublishedContext(title, entry, audioTracks, List.of());
+        List<EntitledAudioTrackInput> entitledInputs = buildEntitledAudioInputs(ctx, null);
+        if (entitledInputs.isEmpty()) {
+            return false;
+        }
+        return hybridPlaybackPort.evaluatePlaybackReadiness(
+                entry.getId(),
+                entry.getVideoMediaAssetId(),
+                videoVersionOpt.get().currentVersionNumber(),
+                entitledInputs
+        );
+    }
+
+    /**
+     * Indicates whether batch public Hybrid HLS readiness evaluation is supported without N+1 queries (CP03-R3).
+     */
+    public boolean supportsBatchPublicPlaybackReadiness() {
+        return true;
+    }
+
+    /**
+     * Evaluates public Hybrid HLS playback readiness across ALL supplied published entries of a title
+     * in bounded constant batched queries (zero per-episode N+1 lookups; CP03-R3):
+     * 1 batch {@code screen_entry_audio_tracks} query, 1 batch VIDEO + 1 batch AUDIO Media metadata lookup,
+     * and 1 batch VIDEO_ONLY + 1 batch AUDIO_ONLY lightweight READY package metadata lookup.
+     */
+    public Set<UUID> findPublicPlaybackReadyEntryIds(ScreenTitle title, List<ScreenEntry> entries) {
+        if (title == null || entries == null || entries.isEmpty()
+                || title.getStatus() != ScreenPublicationStatus.PUBLISHED
+                || !hybridPlaybackPort.isHybridPlaybackEnabled()) {
+            return Set.of();
+        }
+        List<ScreenEntry> candidates = entries.stream()
+                .filter(Objects::nonNull)
+                .filter(e -> e.getStatus() == ScreenPublicationStatus.PUBLISHED && e.getVideoMediaAssetId() != null)
+                .toList();
+        if (candidates.isEmpty()) {
+            return Set.of();
+        }
+
+        List<UUID> candidateEntryIds = candidates.stream().map(ScreenEntry::getId).distinct().toList();
+        List<ScreenEntryAudioTrack> allAudioTracks = audioTrackRepository.findByScreenEntryIdIn(candidateEntryIds);
+        if (allAudioTracks == null || allAudioTracks.isEmpty()) {
+            return Set.of();
+        }
+
+        Map<UUID, List<ScreenEntryAudioTrack>> tracksByEntryId = new HashMap<>();
+        for (ScreenEntryAudioTrack track : allAudioTracks) {
+            if (track != null && track.getScreenEntryId() != null) {
+                tracksByEntryId.computeIfAbsent(track.getScreenEntryId(), k -> new ArrayList<>()).add(track);
+            }
+        }
+
+        // Filter strictly to PUBLIC audio tracks (exclude DRAFT, ARCHIVED, and PRIVATE-only audio)
+        Map<UUID, List<ScreenEntryAudioTrack>> publicAudioByEntryId = new HashMap<>();
+        Set<UUID> videoAssetIds = new LinkedHashSet<>();
+        Set<UUID> audioAssetIds = new LinkedHashSet<>();
+        for (ScreenEntry entry : candidates) {
+            List<ScreenEntryAudioTrack> entryTracks = tracksByEntryId.getOrDefault(entry.getId(), List.of());
+            List<ScreenEntryAudioTrack> publicTracks = new ArrayList<>();
+            for (ScreenEntryAudioTrack track : entryTracks) {
+                if (entitlementPort.evaluateAudioTrackAccess(title, entry, track, null)
+                        == ScreenTrackEntitlementDecision.PUBLIC
+                        && track.getAudioMediaAssetId() != null) {
+                    publicTracks.add(track);
+                    audioAssetIds.add(track.getAudioMediaAssetId());
+                }
+            }
+            if (!publicTracks.isEmpty()) {
+                publicAudioByEntryId.put(entry.getId(), publicTracks);
+                videoAssetIds.add(entry.getVideoMediaAssetId());
+            }
+        }
+        if (publicAudioByEntryId.isEmpty() || videoAssetIds.isEmpty() || audioAssetIds.isEmpty()) {
+            return Set.of();
+        }
+
+        Map<UUID, ActiveAssetVersionInfo> videoVersions = resolveActiveAssetVersions(videoAssetIds, "VIDEO");
+        if (videoVersions.isEmpty()) {
+            return Set.of();
+        }
+        Map<UUID, ActiveAssetVersionInfo> audioVersions = resolveActiveAssetVersions(audioAssetIds, "AUDIO");
+        if (audioVersions.isEmpty()) {
+            return Set.of();
+        }
+
+        List<BatchPlaybackReadinessInput> batchInputs = new ArrayList<>();
+        for (ScreenEntry entry : candidates) {
+            List<ScreenEntryAudioTrack> publicTracks = publicAudioByEntryId.get(entry.getId());
+            if (publicTracks == null || publicTracks.isEmpty()) {
+                continue;
+            }
+            ActiveAssetVersionInfo videoVer = videoVersions.get(entry.getVideoMediaAssetId());
+            if (videoVer == null || videoVer.currentVersionNumber() < 1) {
+                continue;
+            }
+            List<EntitledAudioTrackInput> audioInputs = new ArrayList<>();
+            for (ScreenEntryAudioTrack track : publicTracks) {
+                ActiveAssetVersionInfo audioVer = audioVersions.get(track.getAudioMediaAssetId());
+                if (audioVer == null || !audioVer.publicVisible() || audioVer.currentVersionNumber() < 1) {
+                    continue;
+                }
+                audioInputs.add(new EntitledAudioTrackInput(
+                        track.getId(),
+                        track.getAudioMediaAssetId(),
+                        audioVer.currentVersionNumber(),
+                        track.getLanguageCode(),
+                        track.getDisplayLabel(),
+                        track.isDefault(),
+                        false,
+                        track.getRevocationEpoch()
+                ));
+            }
+            if (!audioInputs.isEmpty()) {
+                batchInputs.add(new BatchPlaybackReadinessInput(
+                        entry.getId(),
+                        entry.getVideoMediaAssetId(),
+                        videoVer.currentVersionNumber(),
+                        audioInputs
+                ));
+            }
+        }
+        if (batchInputs.isEmpty()) {
+            return Set.of();
+        }
+        if (hybridPlaybackPort.supportsBatchPublicPlaybackReadiness()) {
+            Set<UUID> readyIds = hybridPlaybackPort.evaluateBatchPublicPlaybackReadiness(batchInputs);
+            return readyIds != null ? readyIds : Set.of();
+        }
+        Set<UUID> readyIds = new LinkedHashSet<>();
+        for (BatchPlaybackReadinessInput input : batchInputs) {
+            if (hybridPlaybackPort.evaluatePlaybackReadiness(
+                    input.entryId(),
+                    input.videoMediaAssetId(),
+                    input.videoSourceVersionNumber(),
+                    input.audioTracks()
+            )) {
+                readyIds.add(input.entryId());
+            }
+        }
+        return readyIds;
+    }
+
+    private Optional<HybridPlaybackConfigView> buildPlaybackConfig(PublishedContext ctx, UUID viewerUserId) {
         Optional<ActiveAssetVersionInfo> videoVersionOpt =
                 trackMediaContractPort.findActiveAssetVersion(ctx.entry().getVideoMediaAssetId(), "VIDEO");
         if (videoVersionOpt.isEmpty()) {
@@ -132,13 +338,23 @@ public class GetScreenHybridPlaybackUseCase {
             return Optional.empty();
         }
 
-        List<SubtitleView> subtitles = new ArrayList<>();
+        List<ScreenEntrySubtitle> publicCandidateSubtitles = new ArrayList<>();
+        Set<UUID> subtitleAssetIds = new LinkedHashSet<>();
         for (ScreenEntrySubtitle s : ctx.subtitles()) {
             if (entitlementPort.evaluateSubtitleAccess(ctx.title(), ctx.entry(), s, viewerUserId)
                     == ScreenTrackEntitlementDecision.PUBLIC
-                    && trackMediaContractPort.findActiveAssetVersion(s.getSubtitleMediaAssetId(), "DOCUMENT")
-                            .map(ActiveAssetVersionInfo::publicVisible)
-                            .orElse(false)) {
+                    && s.getSubtitleMediaAssetId() != null) {
+                publicCandidateSubtitles.add(s);
+                subtitleAssetIds.add(s.getSubtitleMediaAssetId());
+            }
+        }
+        Map<UUID, ActiveAssetVersionInfo> resolvedSubtitleAssets =
+                resolveActiveAssetVersions(subtitleAssetIds, "DOCUMENT");
+
+        List<SubtitleView> subtitles = new ArrayList<>();
+        for (ScreenEntrySubtitle s : publicCandidateSubtitles) {
+            ActiveAssetVersionInfo info = resolvedSubtitleAssets.get(s.getSubtitleMediaAssetId());
+            if (info != null && info.publicVisible()) {
                 subtitles.add(new SubtitleView(
                         s.getId(),
                         s.getLanguageCode(),
@@ -150,13 +366,18 @@ public class GetScreenHybridPlaybackUseCase {
         }
         // Only expose entitled private track identifiers to viewers who actually hold entitlement (zero metadata leakage for DENIED)
         boolean hasEntitledPrivateAudio = entitledInputs.stream().anyMatch(EntitledAudioTrackInput::entitledPrivate);
+        boolean hasPublishedPrivateAudioTracks = ctx.audioTracks().stream()
+                .anyMatch(t -> t.getAccessMode() == ScreenTrackAccessMode.PRIVATE
+                        && t.getPublicationStatus() == ScreenTrackPublicationStatus.PUBLISHED);
         String sourceIdentity = "hls:" + ctx.entry().getVideoMediaAssetId() + ":v" + videoSourceVersionNumber;
+        UUID entryId = ctx.entry().getId();
         return Optional.of(new HybridPlaybackConfigView(
                 true,
                 "/api/screen/entries/" + entryId + "/playback-manifest.m3u8",
                 hasEntitledPrivateAudio ? "/api/screen/entries/" + entryId + "/audio-token" : null,
                 subtitles,
-                sourceIdentity
+                sourceIdentity,
+                hasPublishedPrivateAudioTracks
         ));
     }
 
@@ -205,8 +426,9 @@ public class GetScreenHybridPlaybackUseCase {
     }
 
     private List<EntitledAudioTrackInput> buildEntitledAudioInputs(PublishedContext ctx, UUID viewerUserId) {
-        List<EntitledAudioTrackInput> entitledInputs = new ArrayList<>();
-        Map<UUID, Optional<ActiveAssetVersionInfo>> resolvedCache = new HashMap<>();
+        List<ScreenEntryAudioTrack> eligibleTracks = new ArrayList<>();
+        List<ScreenTrackEntitlementDecision> decisions = new ArrayList<>();
+        Set<UUID> audioAssetIds = new LinkedHashSet<>();
         for (ScreenEntryAudioTrack track : ctx.audioTracks()) {
             ScreenTrackEntitlementDecision decision = entitlementPort.evaluateAudioTrackAccess(
                     ctx.title(), ctx.entry(), track, viewerUserId
@@ -214,20 +436,31 @@ public class GetScreenHybridPlaybackUseCase {
             if (decision != ScreenTrackEntitlementDecision.PUBLIC && decision != ScreenTrackEntitlementDecision.ENTITLED) {
                 continue;
             }
-            Optional<ActiveAssetVersionInfo> audioVerOpt = resolvedCache.computeIfAbsent(
-                    track.getAudioMediaAssetId(),
-                    id -> trackMediaContractPort.findActiveAssetVersion(id, "AUDIO")
-            );
-            if (audioVerOpt.isEmpty()) {
+            eligibleTracks.add(track);
+            decisions.add(decision);
+            if (track.getAudioMediaAssetId() != null) {
+                audioAssetIds.add(track.getAudioMediaAssetId());
+            }
+        }
+        if (eligibleTracks.isEmpty()) {
+            return List.of();
+        }
+        Map<UUID, ActiveAssetVersionInfo> resolvedAudio = resolveActiveAssetVersions(audioAssetIds, "AUDIO");
+        List<EntitledAudioTrackInput> entitledInputs = new ArrayList<>();
+        for (int i = 0; i < eligibleTracks.size(); i++) {
+            ScreenEntryAudioTrack track = eligibleTracks.get(i);
+            ScreenTrackEntitlementDecision decision = decisions.get(i);
+            ActiveAssetVersionInfo audioVer = resolvedAudio.get(track.getAudioMediaAssetId());
+            if (audioVer == null) {
                 continue;
             }
-            if (decision == ScreenTrackEntitlementDecision.PUBLIC && !audioVerOpt.get().publicVisible()) {
+            if (decision == ScreenTrackEntitlementDecision.PUBLIC && !audioVer.publicVisible()) {
                 continue;
             }
             entitledInputs.add(new EntitledAudioTrackInput(
                     track.getId(),
                     track.getAudioMediaAssetId(),
-                    audioVerOpt.get().currentVersionNumber(),
+                    audioVer.currentVersionNumber(),
                     track.getLanguageCode(),
                     track.getDisplayLabel(),
                     track.isDefault(),
@@ -236,6 +469,28 @@ public class GetScreenHybridPlaybackUseCase {
             ));
         }
         return entitledInputs;
+    }
+
+    private Map<UUID, ActiveAssetVersionInfo> resolveActiveAssetVersions(
+            Collection<UUID> assetIds,
+            String expectedMediaType
+    ) {
+        if (assetIds == null || assetIds.isEmpty()) {
+            return Map.of();
+        }
+        if (trackMediaContractPort.supportsBatchActiveAssetVersionLookup()) {
+            Map<UUID, ActiveAssetVersionInfo> batched =
+                    trackMediaContractPort.findActiveAssetVersions(assetIds, expectedMediaType);
+            return batched != null ? batched : Map.of();
+        }
+        Map<UUID, ActiveAssetVersionInfo> resolved = new HashMap<>();
+        for (UUID id : assetIds) {
+            if (id != null && !resolved.containsKey(id)) {
+                trackMediaContractPort.findActiveAssetVersion(id, expectedMediaType)
+                        .ifPresent(info -> resolved.put(id, info));
+            }
+        }
+        return resolved;
     }
 
     private Optional<PublishedContext> loadPublishedContext(UUID entryId) {
@@ -279,20 +534,37 @@ public class GetScreenHybridPlaybackUseCase {
     ) {
     }
 
+    public record AuthorizedMasterPlaylistView(
+            String playlist,
+            String sourceIdentity
+    ) {
+    }
+
     public record HybridPlaybackConfigView(
             boolean enabled,
             String manifestUrl,
             String tokenRenewalUrl,
             List<SubtitleView> subtitles,
-            String sourceIdentity
+            String sourceIdentity,
+            boolean hasPublishedPrivateAudioTracks
     ) {
+        public HybridPlaybackConfigView(
+                boolean enabled,
+                String manifestUrl,
+                String tokenRenewalUrl,
+                List<SubtitleView> subtitles,
+                String sourceIdentity
+        ) {
+            this(enabled, manifestUrl, tokenRenewalUrl, subtitles, sourceIdentity, false);
+        }
+
         public HybridPlaybackConfigView(
                 boolean enabled,
                 String manifestUrl,
                 String tokenRenewalUrl,
                 List<SubtitleView> subtitles
         ) {
-            this(enabled, manifestUrl, tokenRenewalUrl, subtitles, null);
+            this(enabled, manifestUrl, tokenRenewalUrl, subtitles, null, false);
         }
     }
 }

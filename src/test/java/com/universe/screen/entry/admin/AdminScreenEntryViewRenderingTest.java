@@ -659,4 +659,71 @@ class AdminScreenEntryViewRenderingTest {
                 .doesNotContain("Lưu trữ")
                 .doesNotContain("V106");
     }
+
+    @Test
+    @WithMockUser(username = ADMIN_EMAIL, roles = {"ADMIN"})
+    @DisplayName("AUD-20 Rendering: PUBLISHED entry (even with null video) hides Simple & Advanced Local-First forms; ARCHIVED shows read-only notice; dub formats match backend (.opus, no .webm)")
+    void shouldGuardLocalFirstFormsOnPublishedAndArchivedAndMatchSupportedAudioFormats() throws Exception {
+        ScreenTitleDTO publishedTitle = new ScreenTitleDTO(
+                TITLE_ID, "kiem-lai", "Kiếm Lai", null, "Synopsis",
+                ScreenStructure.SERIES, ScreenPresentation.ANIMATION_3D,
+                null, null, ScreenPublicationStatus.PUBLISHED, Instant.now(), Instant.now(), Instant.now()
+        );
+        ScreenEntryDTO publishedNoVideo = new ScreenEntryDTO(
+                ENTRY_ID, TITLE_ID, "tap-1", ScreenEntryType.EPISODE, 1, "Tập 1",
+                null, null, null, 1200L, ScreenPublicationStatus.PUBLISHED,
+                Instant.now(), Instant.now(), Instant.now()
+        );
+        when(getScreenTitleDetailUseCase.execute(TITLE_ID)).thenReturn(publishedTitle);
+        when(getScreenEntryDetailUseCase.execute(TITLE_ID, ENTRY_ID)).thenReturn(publishedNoVideo);
+        when(mediaHlsLocalFirstContract.isLocalFirstEnabled()).thenReturn(true);
+
+        mockMvc.perform(get("/admin/screen/titles/{titleId}/entries/{entryId}", TITLE_ID, ENTRY_ID))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("id=\"simplePublishedReplacementNotice\"")))
+                .andExpect(content().string(containsString("id=\"advancedLocalFirstPublishedNotice\"")))
+                .andExpect(content().string(not(containsString("id=\"simpleVideoIngestForm\""))))
+                .andExpect(content().string(not(containsString("id=\"localFirstVideoForm\""))))
+                .andExpect(content().string(containsString("(.m4a, .mp3, .aac, .wav, .ogg, .opus, .flac)")))
+                .andExpect(content().string(not(containsString(".flac, .webm)"))));
+
+        // ARCHIVED entry renders read-only notices and hides mutation pickers/forms
+        ScreenEntryDTO archivedEntry = new ScreenEntryDTO(
+                ENTRY_ID, TITLE_ID, "tap-1", ScreenEntryType.EPISODE, 1, "Tập 1",
+                null, null, null, 1200L, ScreenPublicationStatus.ARCHIVED,
+                Instant.now(), Instant.now(), Instant.now()
+        );
+        when(getScreenEntryDetailUseCase.execute(TITLE_ID, ENTRY_ID)).thenReturn(archivedEntry);
+        mockMvc.perform(get("/admin/screen/titles/{titleId}/entries/{entryId}", TITLE_ID, ENTRY_ID))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("id=\"simpleArchivedReadOnlyNotice\"")))
+                .andExpect(content().string(containsString("id=\"advancedLocalFirstArchivedNotice\"")))
+                .andExpect(content().string(not(containsString("id=\"openSimpleVideoPickerBtn\""))))
+                .andExpect(content().string(not(containsString("id=\"simpleVideoIngestForm\""))))
+                .andExpect(content().string(not(containsString("id=\"localFirstVideoForm\""))));
+    }
+
+    @Test
+    @WithMockUser(username = ADMIN_EMAIL, roles = {"ADMIN"})
+    @DisplayName("AUD-28 Rendering: entry-create slug input is optional (auto-generated when blank) and entry-detail exposes inline manual refresh & publish readiness hooks")
+    void shouldRenderOptionalSlugOnEntryCreateAndCp03HooksOnEntryDetail() throws Exception {
+        when(getScreenTitleDetailUseCase.execute(TITLE_ID)).thenReturn(sampleTitle);
+        when(getScreenEntryDetailUseCase.execute(TITLE_ID, ENTRY_ID)).thenReturn(sampleEntry);
+
+        String createHtml = mockMvc.perform(get("/admin/screen/titles/{titleId}/entries/new", TITLE_ID))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("tùy chọn — tự động sinh nếu để trống")))
+                .andReturn().getResponse().getContentAsString();
+        org.assertj.core.api.Assertions.assertThat(createHtml)
+                .doesNotContain("id=\"slug\" name=\"slug\" value=\"\" required");
+
+        mockMvc.perform(get("/admin/screen/titles/{titleId}/entries/{entryId}", TITLE_ID, ENTRY_ID))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("id=\"entryPublishBtn\"")))
+                .andExpect(content().string(containsString("id=\"entryPublishReadinessHint\"")))
+                .andExpect(content().string(containsString("id=\"entryDurationValue\"")))
+                .andExpect(content().string(containsString("id=\"simpleManualRefreshBtn\"")))
+                .andExpect(content().string(containsString("aria-expanded=\"false\"")))
+                .andExpect(content().string(containsString("data-title-status=\"DRAFT\"")));
+    }
 }

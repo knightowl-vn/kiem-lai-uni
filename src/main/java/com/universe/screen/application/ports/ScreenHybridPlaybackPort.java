@@ -1,8 +1,10 @@
 package com.universe.screen.application.ports;
 
 import java.time.Instant;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 public interface ScreenHybridPlaybackPort {
@@ -16,6 +18,36 @@ public interface ScreenHybridPlaybackPort {
             List<EntitledAudioTrackInput> audioTracks
     ) {
         return false;
+    }
+
+    default boolean supportsBatchPublicPlaybackReadiness() {
+        return false;
+    }
+
+    default Set<UUID> evaluateBatchPublicPlaybackReadiness(List<BatchPlaybackReadinessInput> inputs) {
+        if (inputs == null || inputs.isEmpty() || !isHybridPlaybackEnabled()) {
+            return Set.of();
+        }
+        Set<UUID> readyIds = new LinkedHashSet<>();
+        for (BatchPlaybackReadinessInput input : inputs) {
+            if (input != null && input.entryId() != null && evaluatePlaybackReadiness(
+                    input.entryId(),
+                    input.videoMediaAssetId(),
+                    input.videoSourceVersionNumber(),
+                    input.audioTracks()
+            )) {
+                readyIds.add(input.entryId());
+            }
+        }
+        return readyIds;
+    }
+
+    record BatchPlaybackReadinessInput(
+            UUID entryId,
+            UUID videoMediaAssetId,
+            int videoSourceVersionNumber,
+            List<EntitledAudioTrackInput> audioTracks
+    ) {
     }
 
     Optional<String> composeAuthorizedMasterPlaylist(

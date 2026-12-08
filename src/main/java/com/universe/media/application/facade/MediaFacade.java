@@ -626,6 +626,39 @@ public class MediaFacade implements MediaContract {
     }
 
     @Override
+    public boolean supportsBatchCurrentMetadataLookup() {
+        return true;
+    }
+
+    @Override
+    public Map<UUID, MediaAssetCurrentPlaybackMetadataDTO> getAssetsCurrentPlaybackMetadata(Collection<UUID> assetIds) {
+        if (assetIds == null || assetIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Map<UUID, GetMediaAssetCurrentMetadataUseCase.MediaAssetCurrentPlaybackMetadataResult> batch =
+                getMediaAssetCurrentMetadataUseCase.executePlaybackBatch(assetIds);
+        if (batch == null || batch.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Map<UUID, MediaAssetCurrentPlaybackMetadataDTO> results = new java.util.LinkedHashMap<>();
+        for (Map.Entry<UUID, GetMediaAssetCurrentMetadataUseCase.MediaAssetCurrentPlaybackMetadataResult> entry : batch.entrySet()) {
+            GetMediaAssetCurrentMetadataUseCase.MediaAssetCurrentPlaybackMetadataResult r = entry.getValue();
+            if (r != null) {
+                results.put(entry.getKey(), new MediaAssetCurrentPlaybackMetadataDTO(
+                        r.id(),
+                        r.mediaType() != null ? toMediaTypeDTO(r.mediaType()) : null,
+                        toMediaAssetStatusDTO(r.status()),
+                        toMediaVisibilityDTO(r.visibility()),
+                        r.currentVersionNumber(),
+                        r.currentVersionMimeType(),
+                        r.localFirstSource()
+                ));
+            }
+        }
+        return results;
+    }
+
+    @Override
     public Optional<MediaAssetVersionSnapshotDTO> getCurrentVersionSnapshot(UUID assetId) {
         Objects.requireNonNull(
                 assetId,

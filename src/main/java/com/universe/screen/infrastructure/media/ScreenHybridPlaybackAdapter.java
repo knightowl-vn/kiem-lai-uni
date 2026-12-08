@@ -12,6 +12,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 @Component
@@ -38,6 +39,28 @@ public class ScreenHybridPlaybackAdapter implements ScreenHybridPlaybackPort {
         return playbackContract.evaluatePlaybackReadiness(
                 new PlaybackReadinessQuery(entryId, videoMediaAssetId, videoSourceVersionNumber, mapTracks(audioTracks))
         );
+    }
+
+    @Override
+    public boolean supportsBatchPublicPlaybackReadiness() {
+        return true;
+    }
+
+    @Override
+    public Set<UUID> evaluateBatchPublicPlaybackReadiness(List<BatchPlaybackReadinessInput> inputs) {
+        if (inputs == null || inputs.isEmpty()) {
+            return Set.of();
+        }
+        List<PlaybackReadinessQuery> queries = inputs.stream()
+                .filter(Objects::nonNull)
+                .map(i -> new PlaybackReadinessQuery(
+                        i.entryId(),
+                        i.videoMediaAssetId(),
+                        i.videoSourceVersionNumber(),
+                        mapTracks(i.audioTracks())
+                ))
+                .toList();
+        return playbackContract.evaluateBatchPublicPlaybackReadiness(queries);
     }
 
     @Override

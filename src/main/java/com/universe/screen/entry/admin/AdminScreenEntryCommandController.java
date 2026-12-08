@@ -72,7 +72,7 @@ public class AdminScreenEntryCommandController {
             if (form == null) {
                 throw new IllegalArgumentException("Dữ liệu biểu mẫu không hợp lệ.");
             }
-            validateEntryForm(form.getTitle(), form.getSlug(), form.getType());
+            validateEntryForm(form.getTitle(), form.getSlug(), form.getType(), false);
 
             ScreenEntryDTO created = createScreenEntryUseCase.execute(
                     new CreateScreenEntryCommand(
@@ -118,7 +118,7 @@ public class AdminScreenEntryCommandController {
             if (form == null) {
                 throw new IllegalArgumentException("Dữ liệu biểu mẫu không hợp lệ.");
             }
-            validateEntryForm(form.getTitle(), form.getSlug(), form.getType());
+            validateEntryForm(form.getTitle(), form.getSlug(), form.getType(), true);
 
             boolean updateTimeline = form.hasTimelineUpdateIntent();
             UpdateScreenEntryCommand command;
@@ -251,11 +251,16 @@ public class AdminScreenEntryCommandController {
         return "redirect:/admin/screen/titles/" + titleId + "/entries/" + entryId;
     }
 
-    private void validateEntryForm(String title, String slug, com.universe.screen.domain.ScreenEntryType type) {
+    private void validateEntryForm(
+            String title,
+            String slug,
+            com.universe.screen.domain.ScreenEntryType type,
+            boolean requireSlug
+    ) {
         if (title == null || title.isBlank()) {
             throw new IllegalArgumentException("Tiêu đề Screen entry không được để trống.");
         }
-        if (slug == null || slug.isBlank()) {
+        if (requireSlug && (slug == null || slug.isBlank())) {
             throw new IllegalArgumentException("Slug URL không được để trống.");
         }
         if (type == null) {

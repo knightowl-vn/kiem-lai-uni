@@ -1,5 +1,6 @@
 package com.universe.screen.infrastructure.media;
 
+import com.universe.media.contracts.dto.MediaAssetCurrentMetadataDTO;
 import com.universe.media.contracts.dto.MediaAssetDetailDTO;
 import com.universe.media.contracts.dto.MediaAssetStatusDTO;
 import com.universe.media.contracts.dto.MediaAssetVersionContentDTO;
@@ -21,9 +22,14 @@ import org.springframework.stereotype.Component;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -144,6 +150,60 @@ public class ScreenTrackMediaContractAdapter implements ScreenTrackMediaContract
                 detail.currentVersionNumber(),
                 detail.visibility() == MediaVisibilityDTO.PUBLIC
         ));
+    }
+
+    @Override
+    public boolean supportsBatchActiveAssetVersionLookup() {
+        return mediaContract.supportsBatchCurrentMetadataLookup();
+    }
+
+    @Override
+    public Map<UUID, ActiveAssetVersionInfo> findActiveAssetVersions(
+            Collection<UUID> mediaAssetIds,
+            String expectedMediaType
+    ) {
+        if (mediaAssetIds == null || mediaAssetIds.isEmpty() || expectedMediaType == null) {
+            return Map.of();
+        }
+        Set<UUID> uniqueIds = new LinkedHashSet<>();
+        for (UUID id : mediaAssetIds) {
+            if (id != null) {
+                uniqueIds.add(id);
+            }
+        }
+        if (uniqueIds.isEmpty()) {
+            return Map.of();
+        }
+        if (!mediaContract.supportsBatchCurrentMetadataLookup()) {
+            Map<UUID, ActiveAssetVersionInfo> fallback = new LinkedHashMap<>();
+            for (UUID id : uniqueIds) {
+                findActiveAssetVersion(id, expectedMediaType).ifPresent(info -> fallback.put(id, info));
+            }
+            return fallback;
+        }
+        Map<UUID, MediaContract.MediaAssetCurrentPlaybackMetadataDTO> batch =
+                mediaContract.getAssetsCurrentPlaybackMetadata(uniqueIds);
+        if (batch == null || batch.isEmpty()) {
+            return Map.of();
+        }
+        Map<UUID, ActiveAssetVersionInfo> results = new LinkedHashMap<>();
+        for (UUID id : uniqueIds) {
+            MediaContract.MediaAssetCurrentPlaybackMetadataDTO meta = batch.get(id);
+            if (meta == null
+                    || !id.equals(meta.id())
+                    || meta.status() != MediaAssetStatusDTO.ACTIVE
+                    || meta.currentVersionNumber() < 1
+                    || meta.mediaType() == null
+                    || !expectedMediaType.equalsIgnoreCase(meta.mediaType().name())) {
+                continue;
+            }
+            results.put(id, new ActiveAssetVersionInfo(
+                    meta.id(),
+                    meta.currentVersionNumber(),
+                    meta.visibility() == MediaVisibilityDTO.PUBLIC
+            ));
+        }
+        return results;
     }
 
     @Override

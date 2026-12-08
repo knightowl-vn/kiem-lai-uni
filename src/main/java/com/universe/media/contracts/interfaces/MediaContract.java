@@ -10,6 +10,7 @@ import com.universe.media.contracts.dto.MediaAssetCandidateDTO;
 import com.universe.media.contracts.dto.MediaAssetDetailDTO;
 import com.universe.media.contracts.dto.MediaAssetCurrentMetadataDTO;
 import com.universe.media.contracts.dto.MediaAssetInspectionDTO;
+import com.universe.media.contracts.dto.MediaAssetStatusDTO;
 import com.universe.media.contracts.dto.MediaAssetStreamDTO;
 import com.universe.media.contracts.dto.MediaAssetVersionContentDTO;
 import com.universe.media.contracts.dto.MediaAssetVersionReferenceDTO;
@@ -17,6 +18,7 @@ import com.universe.media.contracts.dto.MediaAssetVersionSnapshotDTO;
 import com.universe.media.contracts.dto.MediaUploadSessionPageDTO;
 import com.universe.media.contracts.dto.MediaUploadSessionResponseDTO;
 import com.universe.media.contracts.dto.MediaTypeDTO;
+import com.universe.media.contracts.dto.MediaVisibilityDTO;
 import com.universe.media.contracts.dto.UploadMediaAssetRequestDTO;
 import com.universe.media.contracts.dto.UploadMediaAssetResponseDTO;
 import com.universe.media.contracts.dto.UploadMediaAssetVersionConditionalResponseDTO;
@@ -113,6 +115,35 @@ public interface MediaContract extends MediaStreamingContract {
     Optional<MediaAssetCurrentMetadataDTO> getAssetCurrentMetadata(
             UUID assetId
     );
+
+    /**
+     * Consumer-neutral batch playback metadata DTO omitting storage provider IDs, keys, buckets,
+     * and public URLs while supporting 1-SQL batch resolution for public read paths (AUD-16B / CP03-R3).
+     */
+    record MediaAssetCurrentPlaybackMetadataDTO(
+            UUID id,
+            MediaTypeDTO mediaType,
+            MediaAssetStatusDTO status,
+            MediaVisibilityDTO visibility,
+            int currentVersionNumber,
+            String currentVersionMimeType,
+            boolean localFirstSource
+    ) {
+    }
+
+    /**
+     * Indicates whether this {@link MediaContract} implementation supports single-query batch
+     * current playback metadata lookup via {@link #getAssetsCurrentPlaybackMetadata(Collection)}.
+     */
+    default boolean supportsBatchCurrentMetadataLookup() {
+        return false;
+    }
+
+    default Map<UUID, MediaAssetCurrentPlaybackMetadataDTO> getAssetsCurrentPlaybackMetadata(
+            Collection<UUID> assetIds
+    ) {
+        return Collections.emptyMap();
+    }
 
     /**
      * Retrieves immutable provenance for the current binary version of a non-deleted media asset.

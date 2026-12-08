@@ -58,7 +58,9 @@ public class AdminScreenTitlePageController {
     public String createPage(Model model, HttpServletResponse response) {
         disableCaching(response);
 
-        model.addAttribute("form", new CreateScreenTitleForm());
+        if (!model.containsAttribute("form") || model.getAttribute("form") == null) {
+            model.addAttribute("form", new CreateScreenTitleForm());
+        }
         model.addAttribute("structures", ScreenStructure.values());
         model.addAttribute("presentations", ScreenPresentation.values());
         model.addAttribute("airingStatuses", ScreenAiringStatus.values());

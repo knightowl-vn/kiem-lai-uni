@@ -50,8 +50,10 @@ import static org.hamcrest.Matchers.notNullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -298,65 +300,46 @@ class PublicScreenControllerTest {
 
     @Test
     @WithAnonymousUser
-    @DisplayName("Guest GET /screen/{titleSlug}/entries/{entrySlug} redirects 302 to canonical watch route")
+    @DisplayName("Guest GET /screen/{titleSlug}/entries/{entrySlug} redirects 302 to canonical watch route via lightweight existence check")
     void guestGetEntryDetailRedirectsToCanonicalWatchRoute() throws Exception {
-        PublicScreenWatchDTO watchDTO = new PublicScreenWatchDTO(
-                UUID.randomUUID(), "kiem-lai-1", "Kiếm Lai Phần 1", ScreenStructure.SERIES,
-                ScreenPresentation.ANIMATION_3D, null, UUID.randomUUID(), "tap-1",
-                ScreenEntryType.EPISODE, 1, "Tập 1", null, 1440L, null,
-                true, "/media/videos/ep1.mp4", "video/mp4", null, null, List.of()
-        );
-        when(getPublicScreenWatchUseCase.execute("kiem-lai-1", "tap-1")).thenReturn(watchDTO);
-
         mockMvc.perform(get("/screen/kiem-lai-1/entries/tap-1"))
                 .andExpect(status().is3xxRedirection())
                 .andExpect(redirectedUrl("/screen/kiem-lai-1/watch/tap-1"));
 
-        verify(getPublicScreenWatchUseCase).execute("kiem-lai-1", "tap-1");
+        verify(getPublicScreenWatchUseCase).verifyPublishedEntryExists("kiem-lai-1", "tap-1");
+        verify(getPublicScreenWatchUseCase, never()).execute(anyString(), anyString());
     }
 
     @Test
     @WithMockUser(username = "reader@example.com", roles = "USER")
-    @DisplayName("Authenticated user GET /screen/{titleSlug}/entries/{entrySlug} redirects 302 to canonical watch route")
+    @DisplayName("Authenticated user GET /screen/{titleSlug}/entries/{entrySlug} redirects 302 to canonical watch route via lightweight existence check")
     void authenticatedUserGetEntryDetailRedirectsToCanonicalWatchRoute() throws Exception {
-        PublicScreenWatchDTO watchDTO = new PublicScreenWatchDTO(
-                UUID.randomUUID(), "kiem-lai-movie", "Kiếm Lai Điện Ảnh", ScreenStructure.FEATURE,
-                ScreenPresentation.ANIMATION_3D, null, UUID.randomUUID(), "ban-chieu-chinh",
-                ScreenEntryType.FEATURE, null, "Bản Chiếu Chính", null, 7200L, null,
-                true, "/media/videos/movie.mp4", "video/mp4", null, null, List.of()
-        );
-        when(getPublicScreenWatchUseCase.execute("kiem-lai-movie", "ban-chieu-chinh")).thenReturn(watchDTO);
-
         mockMvc.perform(get("/screen/kiem-lai-movie/entries/ban-chieu-chinh"))
                 .andExpect(status().is3xxRedirection())
                 .andExpect(redirectedUrl("/screen/kiem-lai-movie/watch/ban-chieu-chinh"));
 
-        verify(getPublicScreenWatchUseCase).execute("kiem-lai-movie", "ban-chieu-chinh");
+        verify(getPublicScreenWatchUseCase).verifyPublishedEntryExists("kiem-lai-movie", "ban-chieu-chinh");
+        verify(getPublicScreenWatchUseCase, never()).execute(anyString(), anyString());
     }
 
     @Test
     @WithAnonymousUser
     @DisplayName("GET /screen/{titleSlug}/entries/{entrySlug} preserves comment query params and adds screenDiscussion fragment")
     void entryDetailRedirectPreservesCommentDeepLinksAndFragment() throws Exception {
-        PublicScreenWatchDTO watchDTO = new PublicScreenWatchDTO(
-                UUID.randomUUID(), "kiem-lai-1", "Kiếm Lai Phần 1", ScreenStructure.SERIES,
-                ScreenPresentation.ANIMATION_3D, null, UUID.randomUUID(), "tap-1",
-                ScreenEntryType.EPISODE, 1, "Tập 1", null, 1440L, null,
-                true, "/media/videos/ep1.mp4", "video/mp4", null, null, List.of()
-        );
-        when(getPublicScreenWatchUseCase.execute("kiem-lai-1", "tap-1")).thenReturn(watchDTO);
-
         mockMvc.perform(get("/screen/kiem-lai-1/entries/tap-1?commentId=c123&threadId=t456"))
                 .andExpect(status().is3xxRedirection())
                 .andExpect(redirectedUrl("/screen/kiem-lai-1/watch/tap-1?commentId=c123&threadId=t456#screenDiscussion"));
+
+        verify(getPublicScreenWatchUseCase).verifyPublishedEntryExists("kiem-lai-1", "tap-1");
+        verify(getPublicScreenWatchUseCase, never()).execute(anyString(), anyString());
     }
 
     @Test
     @WithAnonymousUser
     @DisplayName("Nonexistent or unpublished entry slug returns 404 NOT FOUND with not-found view")
     void nonexistentEntryReturns404WithNotFoundView() throws Exception {
-        when(getPublicScreenWatchUseCase.execute("kiem-lai-1", "nonexistent-entry"))
-                .thenThrow(new PublishedScreenEntryNotFoundException("kiem-lai-1", "nonexistent-entry"));
+        org.mockito.Mockito.doThrow(new PublishedScreenEntryNotFoundException("kiem-lai-1", "nonexistent-entry"))
+                .when(getPublicScreenWatchUseCase).verifyPublishedEntryExists("kiem-lai-1", "nonexistent-entry");
 
         mockMvc.perform(get("/screen/kiem-lai-1/entries/nonexistent-entry"))
                 .andExpect(status().isNotFound())
@@ -371,8 +354,8 @@ class PublicScreenControllerTest {
     @WithAnonymousUser
     @DisplayName("Nonexistent parent title slug for entry detail returns 404 NOT FOUND with not-found view")
     void nonexistentTitleForEntryDetailReturns404WithNotFoundView() throws Exception {
-        when(getPublicScreenWatchUseCase.execute("nonexistent-title", "tap-1"))
-                .thenThrow(new PublishedScreenTitleNotFoundException("nonexistent-title"));
+        org.mockito.Mockito.doThrow(new PublishedScreenTitleNotFoundException("nonexistent-title"))
+                .when(getPublicScreenWatchUseCase).verifyPublishedEntryExists("nonexistent-title", "tap-1");
 
         mockMvc.perform(get("/screen/nonexistent-title/entries/tap-1"))
                 .andExpect(status().isNotFound())

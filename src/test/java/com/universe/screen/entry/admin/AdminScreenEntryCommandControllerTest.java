@@ -137,19 +137,24 @@ class AdminScreenEntryCommandControllerTest {
         }
 
         @Test
-        @DisplayName("Command: createEntry with blank slug redirects to /new with error message and retains form")
-        void shouldRedirectWhenSlugIsBlank() {
+        @DisplayName("AUD-28 Command: createEntry with blank slug delegates to use case for automatic slug generation")
+        void shouldAllowBlankSlugOnCreateAndDelegateToAutoGenerationUseCase() {
             CreateScreenEntryForm form = new CreateScreenEntryForm("Tập 1", "  ", ScreenEntryType.EPISODE, 1, null, null);
             BindingResult bindingResult = new BeanPropertyBindingResult(form, "form");
             RedirectAttributesModelMap redirectAttributes = new RedirectAttributesModelMap();
 
+            UUID createdId = UUID.randomUUID();
+            ScreenEntryDTO created = new ScreenEntryDTO(
+                    createdId, titleId, "tap-1", ScreenEntryType.EPISODE, 1, "Tập 1",
+                    null, null, null, null, ScreenPublicationStatus.DRAFT, null, Instant.now(), Instant.now()
+            );
+            when(createScreenEntryUseCase.execute(any())).thenReturn(created);
+
             String view = controller.createEntry(titleId, form, bindingResult, redirectAttributes);
 
-            assertThat(view).isEqualTo("redirect:/admin/screen/titles/" + titleId + "/entries/new");
-            assertThat(redirectAttributes.getFlashAttributes()).containsKey("errorMessage");
-            assertThat((String) redirectAttributes.getFlashAttributes().get("errorMessage")).contains("Slug URL không được để trống");
-            assertThat(redirectAttributes.getFlashAttributes().get("form")).isSameAs(form);
-            verify(createScreenEntryUseCase, never()).execute(any());
+            assertThat(view).isEqualTo("redirect:/admin/screen/titles/" + titleId + "/entries/" + createdId);
+            assertThat(redirectAttributes.getFlashAttributes()).containsKey("successMessage");
+            verify(createScreenEntryUseCase).execute(any());
         }
 
         @Test

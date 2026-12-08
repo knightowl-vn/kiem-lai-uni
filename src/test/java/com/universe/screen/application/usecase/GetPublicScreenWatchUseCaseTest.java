@@ -103,7 +103,6 @@ class GetPublicScreenWatchUseCaseTest {
             when(videoDeliveryPort.resolvePlaybackDelivery(videoAssetId))
                     .thenReturn(Optional.of(new ScreenPlaybackDeliveryInfo(videoAssetId, "/media/assets/" + videoAssetId + "/content", "video/mp4")));
             when(entryRepositoryPort.findPublishedByTitleId(titleId)).thenReturn(List.of(entry));
-            when(entryRepositoryPort.findPublishedEpisodesByTitleId(titleId)).thenReturn(List.of(entry));
 
             PublicScreenWatchDTO result = useCase.execute("kiem-lai-1", "tap-1");
 
@@ -142,7 +141,6 @@ class GetPublicScreenWatchUseCaseTest {
             when(titleRepositoryPort.findPublishedBySlug("kiem-lai-1")).thenReturn(Optional.of(title));
             when(entryRepositoryPort.findPublishedByTitleIdAndSlug(titleId, "tap-1")).thenReturn(Optional.of(entry));
             when(entryRepositoryPort.findPublishedByTitleId(titleId)).thenReturn(List.of(entry));
-            when(entryRepositoryPort.findPublishedEpisodesByTitleId(titleId)).thenReturn(List.of(entry));
 
             PublicScreenWatchDTO result = useCase.execute("kiem-lai-1", "tap-1");
 
@@ -165,7 +163,6 @@ class GetPublicScreenWatchUseCaseTest {
             when(entryRepositoryPort.findPublishedByTitleIdAndSlug(titleId, "tap-1")).thenReturn(Optional.of(entry));
             when(videoDeliveryPort.resolvePlaybackDelivery(videoAssetId)).thenReturn(Optional.empty());
             when(entryRepositoryPort.findPublishedByTitleId(titleId)).thenReturn(List.of(entry));
-            when(entryRepositoryPort.findPublishedEpisodesByTitleId(titleId)).thenReturn(List.of(entry));
 
             PublicScreenWatchDTO result = useCase.execute("kiem-lai-1", "tap-1");
 
@@ -261,7 +258,6 @@ class GetPublicScreenWatchUseCaseTest {
             when(titleRepositoryPort.findPublishedBySlug("kiem-lai-1")).thenReturn(Optional.of(title));
             when(entryRepositoryPort.findPublishedByTitleIdAndSlug(titleId, "tap-1")).thenReturn(Optional.of(ep1));
             when(entryRepositoryPort.findPublishedByTitleId(titleId)).thenReturn(List.of(ep1, ep2, ep3));
-            when(entryRepositoryPort.findPublishedEpisodesByTitleId(titleId)).thenReturn(List.of(ep1, ep2, ep3));
 
             PublicScreenWatchDTO result = useCase.execute("kiem-lai-1", "tap-1");
 
@@ -284,7 +280,6 @@ class GetPublicScreenWatchUseCaseTest {
             when(titleRepositoryPort.findPublishedBySlug("kiem-lai-1")).thenReturn(Optional.of(title));
             when(entryRepositoryPort.findPublishedByTitleIdAndSlug(titleId, "tap-2")).thenReturn(Optional.of(ep2));
             when(entryRepositoryPort.findPublishedByTitleId(titleId)).thenReturn(List.of(ep1, ep2, ep3));
-            when(entryRepositoryPort.findPublishedEpisodesByTitleId(titleId)).thenReturn(List.of(ep1, ep2, ep3));
 
             PublicScreenWatchDTO result = useCase.execute("kiem-lai-1", "tap-2");
 
@@ -308,7 +303,6 @@ class GetPublicScreenWatchUseCaseTest {
             when(titleRepositoryPort.findPublishedBySlug("kiem-lai-1")).thenReturn(Optional.of(title));
             when(entryRepositoryPort.findPublishedByTitleIdAndSlug(titleId, "tap-2")).thenReturn(Optional.of(ep2));
             when(entryRepositoryPort.findPublishedByTitleId(titleId)).thenReturn(List.of(ep1, ep2));
-            when(entryRepositoryPort.findPublishedEpisodesByTitleId(titleId)).thenReturn(List.of(ep1, ep2));
 
             PublicScreenWatchDTO result = useCase.execute("kiem-lai-1", "tap-2");
 
@@ -330,7 +324,6 @@ class GetPublicScreenWatchUseCaseTest {
             when(titleRepositoryPort.findPublishedBySlug("kiem-lai-1")).thenReturn(Optional.of(title));
             when(entryRepositoryPort.findPublishedByTitleIdAndSlug(titleId, "tap-1")).thenReturn(Optional.of(ep1));
             when(entryRepositoryPort.findPublishedByTitleId(titleId)).thenReturn(List.of(ep1, ep3));
-            when(entryRepositoryPort.findPublishedEpisodesByTitleId(titleId)).thenReturn(List.of(ep1, ep3));
 
             PublicScreenWatchDTO result = useCase.execute("kiem-lai-1", "tap-1");
 
@@ -482,7 +475,6 @@ class GetPublicScreenWatchUseCaseTest {
             when(titleRepositoryPort.findPublishedBySlug("kiem-lai-1")).thenReturn(Optional.of(title));
             when(entryRepositoryPort.findPublishedByTitleIdAndSlug(titleId, "tap-1")).thenReturn(Optional.of(ep1));
             when(entryRepositoryPort.findPublishedByTitleId(titleId)).thenReturn(List.of(ep1));
-            when(entryRepositoryPort.findPublishedEpisodesByTitleId(titleId)).thenReturn(List.of(ep1));
 
             PublicScreenWatchDTO result = useCase.execute("kiem-lai-1", "tap-1");
 
@@ -514,7 +506,6 @@ class GetPublicScreenWatchUseCaseTest {
             when(titleRepositoryPort.findPublishedBySlug("kiem-lai-1")).thenReturn(Optional.of(title));
             when(entryRepositoryPort.findPublishedByTitleIdAndSlug(titleId, "tap-1")).thenReturn(Optional.of(ep1));
             when(entryRepositoryPort.findPublishedByTitleId(titleId)).thenReturn(List.of(ep1));
-            when(entryRepositoryPort.findPublishedEpisodesByTitleId(titleId)).thenReturn(List.of(ep1));
 
             PublicScreenWatchDTO result = useCase.execute("kiem-lai-1", "tap-1");
 
@@ -539,7 +530,6 @@ class GetPublicScreenWatchUseCaseTest {
             when(titleRepositoryPort.findPublishedBySlug("kiem-lai-1")).thenReturn(Optional.of(title));
             when(entryRepositoryPort.findPublishedByTitleIdAndSlug(titleId, "tap-1")).thenReturn(Optional.of(ep1));
             when(entryRepositoryPort.findPublishedByTitleId(titleId)).thenReturn(List.of(ep1));
-            when(entryRepositoryPort.findPublishedEpisodesByTitleId(titleId)).thenReturn(List.of(ep1));
 
             PublicScreenWatchDTO result = useCase.execute("kiem-lai-1", "tap-1");
 
@@ -577,7 +567,6 @@ class GetPublicScreenWatchUseCaseTest {
             when(titleRepositoryPort.findPublishedBySlug("kiem-lai-1")).thenReturn(Optional.of(title));
             when(entryRepositoryPort.findPublishedByTitleIdAndSlug(titleId, "tap-1")).thenReturn(Optional.of(entry));
             when(entryRepositoryPort.findPublishedByTitleId(titleId)).thenReturn(List.of(entry));
-            when(entryRepositoryPort.findPublishedEpisodesByTitleId(titleId)).thenReturn(List.of(entry));
             when(stageImageDeliveryPort.resolvePublicImageUrl(thumbnailId, 600))
                     .thenReturn(Optional.of(directCloudinaryUrl));
 
@@ -609,7 +598,6 @@ class GetPublicScreenWatchUseCaseTest {
             when(titleRepositoryPort.findPublishedBySlug("kiem-lai-1")).thenReturn(Optional.of(title));
             when(entryRepositoryPort.findPublishedByTitleIdAndSlug(titleId, "tap-1")).thenReturn(Optional.of(entry));
             when(entryRepositoryPort.findPublishedByTitleId(titleId)).thenReturn(List.of(entry));
-            when(entryRepositoryPort.findPublishedEpisodesByTitleId(titleId)).thenReturn(List.of(entry));
             when(stageImageDeliveryPort.resolvePublicImageUrl(thumbnailId, 600))
                     .thenReturn(Optional.empty());
 
@@ -643,7 +631,6 @@ class GetPublicScreenWatchUseCaseTest {
             when(titleRepositoryPort.findPublishedBySlug("kiem-lai-1")).thenReturn(Optional.of(title));
             when(entryRepositoryPort.findPublishedByTitleIdAndSlug(titleId, "tap-1")).thenReturn(Optional.of(entry));
             when(entryRepositoryPort.findPublishedByTitleId(titleId)).thenReturn(List.of(entry));
-            when(entryRepositoryPort.findPublishedEpisodesByTitleId(titleId)).thenReturn(List.of(entry));
             when(stageImageDeliveryPort.resolvePublicImageUrl(backdropId, null))
                     .thenReturn(Optional.of(directBackdropUrl));
 
@@ -677,7 +664,6 @@ class GetPublicScreenWatchUseCaseTest {
             when(titleRepositoryPort.findPublishedBySlug("kiem-lai-1")).thenReturn(Optional.of(title));
             when(entryRepositoryPort.findPublishedByTitleIdAndSlug(titleId, "tap-1")).thenReturn(Optional.of(entry));
             when(entryRepositoryPort.findPublishedByTitleId(titleId)).thenReturn(List.of(entry));
-            when(entryRepositoryPort.findPublishedEpisodesByTitleId(titleId)).thenReturn(List.of(entry));
             when(stageImageDeliveryPort.resolvePublicImageUrl(posterId, null))
                     .thenReturn(Optional.of(directPosterUrl));
 
@@ -710,7 +696,6 @@ class GetPublicScreenWatchUseCaseTest {
             when(titleRepositoryPort.findPublishedBySlug("kiem-lai-1")).thenReturn(Optional.of(title));
             when(entryRepositoryPort.findPublishedByTitleIdAndSlug(titleId, "tap-1")).thenReturn(Optional.of(entry));
             when(entryRepositoryPort.findPublishedByTitleId(titleId)).thenReturn(List.of(entry));
-            when(entryRepositoryPort.findPublishedEpisodesByTitleId(titleId)).thenReturn(List.of(entry));
 
             PublicScreenWatchDTO result = useCase.execute("kiem-lai-1", "tap-1");
 
@@ -745,7 +730,7 @@ class GetPublicScreenWatchUseCaseTest {
             when(titleRepositoryPort.findPublishedBySlug("kiem-lai-1")).thenReturn(Optional.of(title));
             when(entryRepositoryPort.findPublishedByTitleIdAndSlug(titleId, "tap-1")).thenReturn(Optional.of(entry));
             when(videoDeliveryPort.resolvePlaybackDelivery(videoAssetId)).thenReturn(Optional.empty());
-            when(hybridPlaybackUseCase.getPlaybackConfig(entryId, null)).thenReturn(Optional.of(
+            when(hybridPlaybackUseCase.getPlaybackConfigForLoadedEntry(title, entry, null)).thenReturn(Optional.of(
                     new GetScreenHybridPlaybackUseCase.HybridPlaybackConfigView(
                             true,
                             "/api/screen/entries/" + entryId + "/playback-manifest.m3u8",
@@ -755,7 +740,6 @@ class GetPublicScreenWatchUseCaseTest {
                     )
             ));
             when(entryRepositoryPort.findPublishedByTitleId(titleId)).thenReturn(List.of(entry));
-            when(entryRepositoryPort.findPublishedEpisodesByTitleId(titleId)).thenReturn(List.of(entry));
 
             PublicScreenWatchDTO result = hlsWatchUseCase.execute("kiem-lai-1", "tap-1");
 

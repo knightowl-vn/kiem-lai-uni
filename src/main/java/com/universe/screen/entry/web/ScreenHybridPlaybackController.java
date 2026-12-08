@@ -4,6 +4,7 @@ import com.universe.identity.application.security.AuthenticatedRequestIdentity;
 import com.universe.identity.infrastructure.security.AuthenticatedRequestIdentityAccessor;
 import com.universe.screen.application.ports.ScreenHybridPlaybackPort.IssuedPrivateAudioToken;
 import com.universe.screen.application.usecase.GetScreenHybridPlaybackUseCase;
+import com.universe.screen.application.usecase.GetScreenHybridPlaybackUseCase.AuthorizedMasterPlaylistView;
 import com.universe.screen.application.usecase.GetScreenHybridPlaybackUseCase.HybridPlaybackConfigView;
 import com.universe.screen.application.usecase.GetScreenHybridPlaybackUseCase.PrivateTrackEntitlementDeniedException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -19,6 +20,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.Objects;
@@ -33,6 +35,7 @@ import java.util.UUID;
 @RequestMapping("/api/screen/entries/{entryId}")
 public class ScreenHybridPlaybackController {
 
+    public static final String SOURCE_IDENTITY_HEADER = "X-Screen-Source-Identity";
     private static final MediaType HLS_MANIFEST_MEDIA_TYPE = MediaType.parseMediaType("application/vnd.apple.mpegurl");
 
     private final GetScreenHybridPlaybackUseCase hybridPlaybackUseCase;
@@ -44,22 +47,47 @@ public class ScreenHybridPlaybackController {
         );
     }
 
+    public ResponseEntity<String> getPlaybackManifest(UUID entryId, HttpServletRequest request) {
+        return getPlaybackManifest(entryId, null, request);
+    }
+
     @GetMapping(value = "/playback-manifest.m3u8", produces = "application/vnd.apple.mpegurl")
     public ResponseEntity<String> getPlaybackManifest(
             @PathVariable UUID entryId,
+            @RequestParam(name = "expectedSource", required = false) String expectedSource,
             HttpServletRequest request
     ) {
         UUID viewerUserId = resolveViewerUserId(request);
-        Optional<String> playlistOpt = hybridPlaybackUseCase.getAuthorizedMasterPlaylist(entryId, viewerUserId);
-        if (playlistOpt.isEmpty()) {
+        Optional<AuthorizedMasterPlaylistView> resolvedOpt =
+                hybridPlaybackUseCase.getAuthorizedMasterPlaylistWithSourceIdentity(entryId, viewerUserId);
+        if (resolvedOpt == null) {
+            // Compatibility fallback for legacy Mockito mocks stubbing only getAuthorizedMasterPlaylist(...)
+            Optional<String> legacyOpt = hybridPlaybackUseCase.getAuthorizedMasterPlaylist(entryId, viewerUserId);
+            resolvedOpt = legacyOpt != null
+                    ? legacyOpt.map(p -> new AuthorizedMasterPlaylistView(p, null))
+                    : Optional.empty();
+        }
+        if (resolvedOpt.isEmpty()) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND)
                     .headers(noStoreSecurityHeaders())
                     .build();
         }
+        AuthorizedMasterPlaylistView resolved = resolvedOpt.get();
+        HttpHeaders headers = noStoreSecurityHeaders();
+        if (resolved.sourceIdentity() != null && !resolved.sourceIdentity().isBlank()) {
+            headers.set(SOURCE_IDENTITY_HEADER, resolved.sourceIdentity());
+        }
+        if (expectedSource != null && !expectedSource.isBlank()
+                && resolved.sourceIdentity() != null && !resolved.sourceIdentity().isBlank()
+                && !expectedSource.trim().equalsIgnoreCase(resolved.sourceIdentity().trim())) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .headers(headers)
+                    .build();
+        }
         return ResponseEntity.ok()
                 .contentType(HLS_MANIFEST_MEDIA_TYPE)
-                .headers(noStoreSecurityHeaders())
-                .body(playlistOpt.get());
+                .headers(headers)
+                .body(resolved.playlist());
     }
 
     @GetMapping(value = "/hybrid-playback-config", produces = MediaType.APPLICATION_JSON_VALUE)

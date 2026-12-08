@@ -32,7 +32,7 @@ public record ScreenTitleSearchItemDTO(
 
     public String displayPosterUrl() {
         return posterMediaAssetId != null
-                ? "/media/assets/" + posterMediaAssetId + "/variants/w600"
+                ? "/media/assets/" + posterMediaAssetId + "/variants/w300"
                 : null;
     }
 

@@ -71,6 +71,9 @@ public class AdminScreenFranchiseCommandController {
             return "redirect:/admin/screen/franchises/" + created.id() + "/memberships";
 
         } catch (ScreenFranchiseSlugAlreadyExistsException | IllegalArgumentException ex) {
+            if (form != null) {
+                redirectAttributes.addFlashAttribute("form", form);
+            }
             redirectAttributes.addFlashAttribute("errorMessage", ex.getMessage());
             return "redirect:/admin/screen/franchises/new";
         }
@@ -93,6 +96,9 @@ public class AdminScreenFranchiseCommandController {
             return "redirect:/admin/screen/franchises/" + franchiseId + "/memberships";
 
         } catch (ScreenFranchiseSlugAlreadyExistsException | IllegalArgumentException ex) {
+            if (form != null) {
+                redirectAttributes.addFlashAttribute("form", form);
+            }
             redirectAttributes.addFlashAttribute("errorMessage", ex.getMessage());
             return "redirect:/admin/screen/franchises/" + franchiseId + "/edit";
         } catch (ScreenFranchiseNotFoundException ex) {

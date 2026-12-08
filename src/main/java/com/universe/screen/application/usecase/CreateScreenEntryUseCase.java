@@ -9,6 +9,7 @@ import com.universe.screen.application.ports.ScreenTitleRepositoryPort;
 import com.universe.screen.domain.ScreenEntry;
 import com.universe.screen.domain.ScreenEntryCompatibility;
 import com.universe.screen.domain.ScreenPublicationStatus;
+import com.universe.screen.domain.ScreenSlugGenerator;
 import com.universe.screen.domain.ScreenSlugValidator;
 import com.universe.screen.domain.ScreenTitle;
 import com.universe.shared.time.ClockPort;
@@ -56,10 +57,14 @@ public class CreateScreenEntryUseCase {
 
         ScreenEntryCompatibility.validateCompatibility(title.getStructure(), command.type());
 
-        String normalizedSlug = ScreenSlugValidator.validate(command.slug());
-
-        if (entryRepository.existsByTitleIdAndSlug(command.titleId(), normalizedSlug)) {
-            throw new ScreenEntrySlugAlreadyExistsException(normalizedSlug);
+        String normalizedSlug;
+        if (command.slug() == null || command.slug().isBlank()) {
+            normalizedSlug = resolveUniqueAutoSlug(command.titleId(), command.title(), command.number());
+        } else {
+            normalizedSlug = ScreenSlugValidator.validate(command.slug());
+            if (entryRepository.existsByTitleIdAndSlug(command.titleId(), normalizedSlug)) {
+                throw new ScreenEntrySlugAlreadyExistsException(normalizedSlug);
+            }
         }
 
         Instant now = clockPort.now();
@@ -82,6 +87,38 @@ public class CreateScreenEntryUseCase {
         ScreenEntry saved = entryRepository.save(draft);
 
         return toDTO(saved);
+    }
+
+    private String resolveUniqueAutoSlug(UUID titleId, String rawTitle, Integer number) {
+        String baseSlug = ScreenSlugGenerator.generate(rawTitle);
+        if (ScreenSlugGenerator.DEFAULT_FALLBACK_SLUG.equals(baseSlug)) {
+            if (number != null && number > 0) {
+                baseSlug = "tap-" + number;
+            } else {
+                baseSlug = "entry";
+            }
+        }
+        String candidate = ScreenSlugValidator.validate(baseSlug);
+        if (!entryRepository.existsByTitleIdAndSlug(titleId, candidate)) {
+            return candidate;
+        }
+        int suffix = 2;
+        while (suffix <= 1000) {
+            String suffixText = "-" + suffix;
+            int maxBaseLength = ScreenSlugGenerator.MAX_SLUG_LENGTH - suffixText.length();
+            String truncatedBase = baseSlug.length() > maxBaseLength
+                    ? baseSlug.substring(0, maxBaseLength).replaceAll("-+$", "")
+                    : baseSlug;
+            if (truncatedBase.isBlank()) {
+                truncatedBase = "entry";
+            }
+            String nextCandidate = ScreenSlugValidator.validate(truncatedBase + suffixText);
+            if (!entryRepository.existsByTitleIdAndSlug(titleId, nextCandidate)) {
+                return nextCandidate;
+            }
+            suffix++;
+        }
+        throw new ScreenEntrySlugAlreadyExistsException(candidate);
     }
 
     private static ScreenEntryDTO toDTO(ScreenEntry entry) {

@@ -52,17 +52,17 @@
 
                     <div style="margin-bottom: 20px;">
                         <label for="slug" style="display: block; font-weight: 600; margin-bottom: 6px; font-size: 14px;">
-                            Slug URL <span style="color: #c5221f;">*</span>
+                            Slug URL <span style="font-weight: 400; color: #5f6368; font-size: 12px;">(tùy chọn — tự động sinh nếu để trống)</span>
                         </label>
-                        <input type="text" id="slug" th:field="*{slug}" required
-                               placeholder="Ví dụ: tap-1 (chỉ gồm chữ thường, số và dấu gạch ngang, duy nhất trong title)"
+                        <input type="text" id="slug" th:field="*{slug}"
+                               placeholder="Để trống để tự động sinh từ tiêu đề (vd: tap-1), hoặc nhập thủ công"
                                style="width: 100%; padding: 10px 12px; border: 1px solid #dadce0; border-radius: 6px; font-size: 14px; box-sizing: border-box;">
                         <small th:if="${#fields.hasErrors('slug')}" th:errors="*{slug}"
                                style="color: #c5221f; font-size: 12px; display: block; margin-top: 4px; font-weight: 500;">Lỗi slug</small>
-                        <small style="color: #5f6368; font-size: 12px;">Slug định danh duy nhất trong phạm vi của Screen Title này.</small>
+                        <small style="color: #5f6368; font-size: 12px;">Nếu để trống, hệ thống sẽ tự động tạo slug duy nhất từ tiêu đề tập phim trong phạm vi của Screen Title này.</small>
                     </div>
 
-                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 20px;">
+                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 20px; margin-bottom: 20px;">
                         <div>
                             <label for="type" style="display: block; font-weight: 600; margin-bottom: 6px; font-size: 14px;">
                                 Loại entry (Type) <span style="color: #c5221f;">*</span>
@@ -110,7 +110,7 @@
                                style="color: #c5221f; font-size: 12px; display: block; margin-top: 4px; font-weight: 500;">Lỗi tóm tắt</small>
                     </div>
 
-                    <div style="display: flex; gap: 12px; align-items: center;">
+                    <div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: center;">
                         <button type="submit" class="admin-primary-button" style="padding: 10px 20px; font-size: 14px; cursor: pointer;">
                             Tạo Screen Entry
                         </button>

@@ -7,8 +7,11 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -79,6 +82,32 @@ public class ScreenFranchisePersistenceAdapter implements ScreenFranchiseReposit
             return Optional.empty();
         }
         return repository.findById(id.toString()).map(ScreenFranchisePersistenceMapper::toDomain);
+    }
+
+    @Override
+    public boolean supportsBatchFindByIds() {
+        return true;
+    }
+
+    @Override
+    public Map<UUID, ScreenFranchise> findByIds(Collection<UUID> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return Map.of();
+        }
+        List<String> idStrings = ids.stream()
+                .filter(Objects::nonNull)
+                .map(UUID::toString)
+                .distinct()
+                .toList();
+        if (idStrings.isEmpty()) {
+            return Map.of();
+        }
+        Map<UUID, ScreenFranchise> result = new LinkedHashMap<>();
+        for (ScreenFranchiseJpaEntity entity : repository.findAllById(idStrings)) {
+            ScreenFranchise domain = ScreenFranchisePersistenceMapper.toDomain(entity);
+            result.put(domain.getId(), domain);
+        }
+        return result;
     }
 
     @Override

@@ -2,6 +2,7 @@ package com.universe.media.infrastructure.persistence;
 
 import com.universe.media.application.ports.storage.HlsPackageMode;
 import com.universe.media.application.ports.storage.HlsStorageDestination;
+import com.universe.media.application.ports.storage.MediaHlsTrackPackageBatchReadPort;
 import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -30,7 +31,7 @@ import java.util.concurrent.locks.LockSupport;
 
 @Component
 @Transactional(readOnly = true)
-public class JpaMediaHlsTrackPackageAdapter implements MediaHlsTrackPackagePort {
+public class JpaMediaHlsTrackPackageAdapter implements MediaHlsTrackPackagePort, MediaHlsTrackPackageBatchReadPort {
 
     public static final int MAX_ENQUEUE_CONCURRENCY_ATTEMPTS = 5;
 
@@ -85,6 +86,60 @@ public class JpaMediaHlsTrackPackageAdapter implements MediaHlsTrackPackagePort 
 
     @Override
     public Optional<TrackPackageRecord> findReadyPackage(
+            UUID assetId,
+            int sourceVersionNumber,
+            HlsPackageMode packageMode,
+            HlsStorageDestination destination
+    ) {
+        if (assetId == null || packageMode == null || destination == null) {
+            return Optional.empty();
+        }
+        if (sourceVersionNumber <= 0) {
+            throw new IllegalArgumentException(
+                    "sourceVersionNumber must be explicitly pinned (>= 1); got: " + sourceVersionNumber
+            );
+        }
+        return packageRepository.findReadyPackageMetadata(
+                        assetId.toString(),
+                        sourceVersionNumber,
+                        packageMode.name(),
+                        destination.name()
+                ).stream()
+                .findFirst()
+                .map(JpaMediaHlsTrackPackageAdapter::toMetadataRecord);
+    }
+
+    @Override
+    public List<TrackPackageRecord> findReadyPackagesByAssetIds(
+            java.util.Collection<UUID> assetIds,
+            HlsPackageMode packageMode,
+            HlsStorageDestination destination
+    ) {
+        if (assetIds == null || assetIds.isEmpty() || packageMode == null || destination == null) {
+            return List.of();
+        }
+        List<String> idStrings = assetIds.stream()
+                .filter(Objects::nonNull)
+                .map(UUID::toString)
+                .distinct()
+                .toList();
+        if (idStrings.isEmpty()) {
+            return List.of();
+        }
+        return packageRepository.findReadyPackageMetadataByAssetIds(
+                        idStrings,
+                        packageMode.name(),
+                        destination.name()
+                ).stream()
+                .map(JpaMediaHlsTrackPackageAdapter::toMetadataRecord)
+                .toList();
+    }
+
+    /**
+     * Full read of a pinned READY track package INCLUDING {@code artifacts_manifest_json},
+     * reserved for verification, lifecycle copy, and cleanup callers that require the manifest payload.
+     */
+    public Optional<TrackPackageRecord> findReadyPackageWithArtifactsManifest(
             UUID assetId,
             int sourceVersionNumber,
             HlsPackageMode packageMode,
@@ -541,6 +596,38 @@ public class JpaMediaHlsTrackPackageAdapter implements MediaHlsTrackPackagePort 
         return outboxRepository.findFirstByScopeKeyAndStatusOrderByScopeSequenceDesc(scopeKey, "ACKNOWLEDGED")
                 .map(latestAck -> latestAck.getRevokedBeforeEpoch() >= requiredEpoch)
                 .orElse(false);
+    }
+
+    private static TrackPackageRecord toMetadataRecord(
+            SpringDataMediaHlsTrackPackageJpaRepository.MediaHlsTrackPackageMetadataProjection p
+    ) {
+        return new TrackPackageRecord(
+                UUID.fromString(p.getId()),
+                UUID.fromString(p.getAssetId()),
+                UUID.fromString(p.getSourceVersionId()),
+                p.getSourceVersionNumber(),
+                UUID.fromString(p.getPackageUuid()),
+                HlsPackageMode.valueOf(p.getPackageMode()),
+                HlsStorageDestination.valueOf(p.getStorageDestination()),
+                p.getStorageProviderId(),
+                p.getStorageBucketName(),
+                p.getBasePrefix(),
+                p.getEntryManifestKey(),
+                p.getEntryManifestSha256(),
+                p.getTargetVideoPackageId() != null ? UUID.fromString(p.getTargetVideoPackageId()) : null,
+                p.getSegmentDurationSeconds(),
+                p.getDurationSeconds(),
+                p.getSampleRateHz(),
+                p.getChannels(),
+                p.getRenditionsJson(),
+                null,
+                p.getTotalSizeBytes() != null ? p.getTotalSizeBytes() : 0L,
+                p.getObjectCount() != null ? p.getObjectCount() : 0,
+                p.getStatus(),
+                p.getCreatedAt(),
+                p.getVerifiedAt(),
+                p.getReadyAt()
+        );
     }
 
     private static TrackPackageRecord toRecord(MediaHlsTrackPackageJpaEntity e) {

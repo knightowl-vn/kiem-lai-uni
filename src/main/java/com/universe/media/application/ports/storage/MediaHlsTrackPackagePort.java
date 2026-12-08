@@ -11,6 +11,12 @@ import java.util.UUID;
  */
 public interface MediaHlsTrackPackagePort {
 
+    /**
+     * Lightweight read of a pinned READY track package for hot playback, status, and readiness paths.
+     * Implementations exclude large {@code artifacts_manifest_json} payloads from SQL selection;
+     * callers requiring {@code artifacts_manifest_json} hydrate explicitly via {@link #findById(UUID)}
+     * or {@link #findReadyPackageForUpdate(UUID, int, HlsPackageMode, HlsStorageDestination)}.
+     */
     Optional<TrackPackageRecord> findReadyPackage(
             UUID assetId,
             int sourceVersionNumber,
@@ -19,7 +25,8 @@ public interface MediaHlsTrackPackagePort {
     );
 
     /**
-     * Looks up a typed track package by primary key (read-only or within caller transaction).
+     * Looks up a typed track package by primary key (read-only or within caller transaction),
+     * including the full {@code artifacts_manifest_json} payload.
      */
     Optional<TrackPackageRecord> findById(UUID packageId);
 

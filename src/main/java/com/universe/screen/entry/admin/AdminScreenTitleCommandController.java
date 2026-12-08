@@ -189,11 +189,13 @@ public class AdminScreenTitleCommandController {
                  | InvalidScreenTitleTotalEpisodeCountException ex) {
             compensateNewlyUploadedMedia(newlyUploadedPosterId, newlyUploadedBackdropId, ex);
             LOGGER.warn("Screen Title creation rejected due to validation failure: {}", ex.getMessage());
+            preserveCreateTitleFormForRetry(form, redirectAttributes);
             redirectAttributes.addFlashAttribute("errorMessage", ex.getMessage());
             return "redirect:/admin/screen/titles/new";
         } catch (Exception ex) {
             compensateNewlyUploadedMedia(newlyUploadedPosterId, newlyUploadedBackdropId, ex);
             LOGGER.error("Screen Title creation failed unexpectedly: {}", ex.getMessage(), ex);
+            preserveCreateTitleFormForRetry(form, redirectAttributes);
             redirectAttributes.addFlashAttribute("errorMessage", "Đã xảy ra lỗi hệ thống khi tạo Screen Title. Vui lòng thử lại sau.");
             return "redirect:/admin/screen/titles/new";
         }
@@ -556,6 +558,14 @@ public class AdminScreenTitleCommandController {
             return new ParsedDefaultTimeline(introStartSeconds, introEndSeconds, outroStartSeconds, defaultOutroEndProvided, outroEndSeconds);
         } catch (IllegalArgumentException ex) {
             throw new AdminScreenValidationException(ex.getMessage(), ex);
+        }
+    }
+
+    private static void preserveCreateTitleFormForRetry(CreateScreenTitleForm form, RedirectAttributes redirectAttributes) {
+        if (form != null && redirectAttributes != null) {
+            form.setPosterFile(null);
+            form.setBackdropFile(null);
+            redirectAttributes.addFlashAttribute("form", form);
         }
     }
 

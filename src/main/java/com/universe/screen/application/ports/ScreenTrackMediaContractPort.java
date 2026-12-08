@@ -3,6 +3,9 @@ package com.universe.screen.application.ports;
 import com.universe.screen.domain.ScreenTrackAccessMode;
 
 import java.io.InputStream;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -39,6 +42,30 @@ public interface ScreenTrackMediaContractPort {
 
     default Optional<ActiveAssetVersionInfo> findActiveAssetVersion(UUID mediaAssetId, String expectedMediaType) {
         return Optional.empty();
+    }
+
+    default boolean supportsBatchActiveAssetVersionLookup() {
+        return false;
+    }
+
+    /**
+     * Batch-resolves active asset versions for multiple media asset IDs matching {@code expectedMediaType}
+     * in a single Media query (eliminates N+1 lookups for multi-subtitle / multi-audio watch pages).
+     */
+    default Map<UUID, ActiveAssetVersionInfo> findActiveAssetVersions(
+            Collection<UUID> mediaAssetIds,
+            String expectedMediaType
+    ) {
+        if (mediaAssetIds == null || mediaAssetIds.isEmpty() || expectedMediaType == null) {
+            return Map.of();
+        }
+        Map<UUID, ActiveAssetVersionInfo> result = new LinkedHashMap<>();
+        for (UUID id : mediaAssetIds) {
+            if (id != null && !result.containsKey(id)) {
+                findActiveAssetVersion(id, expectedMediaType).ifPresent(info -> result.put(id, info));
+            }
+        }
+        return result;
     }
 
     /**

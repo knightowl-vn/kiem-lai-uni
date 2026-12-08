@@ -89,7 +89,6 @@ class GetPublicScreenTitleDetailUseCaseTest {
         );
 
         when(titleRepositoryPort.findPublishedBySlug("kiem-lai-donghua-1")).thenReturn(Optional.of(title));
-        when(entryRepositoryPort.findLatestPublishedEpisodeNumberByTitleId(titleId)).thenReturn(12);
 
         // Entries inserted in arbitrary order to verify sorting: Episode 2, Special 1, Episode 1
         UUID ep1Id = UUID.fromString("00000000-0000-0000-0000-000000000001");
@@ -133,7 +132,8 @@ class GetPublicScreenTitleDetailUseCaseTest {
         assertThat(result.presentation()).isEqualTo(ScreenPresentation.ANIMATION_3D);
         assertThat(result.posterMediaAssetId()).isEqualTo(posterId);
         assertThat(result.backdropMediaAssetId()).isEqualTo(backdropId);
-        assertThat(result.latestPublishedEpisodeNumber()).isEqualTo(12);
+        assertThat(result.latestPublishedEpisodeNumber()).isEqualTo(2);
+        verify(entryRepositoryPort, never()).findLatestPublishedEpisodeNumberByTitleId(any());
         assertThat(result.totalEpisodeCount()).isEqualTo(24);
 
         // Verify entry deterministic ordering: ep1 -> ep2 -> sp1
@@ -256,7 +256,6 @@ class GetPublicScreenTitleDetailUseCaseTest {
         );
 
         when(titleRepositoryPort.findPublishedBySlug("kiem-lai-empty")).thenReturn(Optional.of(title));
-        when(entryRepositoryPort.findLatestPublishedEpisodeNumberByTitleId(titleId)).thenReturn(null);
         when(entryRepositoryPort.findPublishedByTitleId(titleId)).thenReturn(List.of());
         when(franchiseMembershipRepositoryPort.findByTitleId(titleId)).thenReturn(List.of());
 
@@ -465,7 +464,6 @@ class GetPublicScreenTitleDetailUseCaseTest {
 
         when(titleRepositoryPort.findPublishedBySlug("series-playable")).thenReturn(Optional.of(title));
         when(entryRepositoryPort.findPublishedByTitleId(titleId)).thenReturn(List.of(episode1));
-        when(entryRepositoryPort.findLatestPublishedEpisodeNumberByTitleId(titleId)).thenReturn(1);
         when(franchiseMembershipRepositoryPort.findByTitleId(titleId)).thenReturn(List.of());
         when(videoDeliveryPort.resolvePlaybackDelivery(videoId)).thenReturn(Optional.of(new ScreenPlaybackDeliveryInfo(videoId, "/media/assets/" + videoId + "/content", "video/mp4")));
 
@@ -492,7 +490,6 @@ class GetPublicScreenTitleDetailUseCaseTest {
 
         when(titleRepositoryPort.findPublishedBySlug("series-unplayable")).thenReturn(Optional.of(title));
         when(entryRepositoryPort.findPublishedByTitleId(titleId)).thenReturn(List.of(episode1));
-        when(entryRepositoryPort.findLatestPublishedEpisodeNumberByTitleId(titleId)).thenReturn(1);
         when(franchiseMembershipRepositoryPort.findByTitleId(titleId)).thenReturn(List.of());
         when(videoDeliveryPort.resolvePlaybackDelivery(videoId)).thenReturn(Optional.empty());
 
@@ -518,7 +515,6 @@ class GetPublicScreenTitleDetailUseCaseTest {
 
         when(titleRepositoryPort.findPublishedBySlug("series-no-video")).thenReturn(Optional.of(title));
         when(entryRepositoryPort.findPublishedByTitleId(titleId)).thenReturn(List.of(episode1));
-        when(entryRepositoryPort.findLatestPublishedEpisodeNumberByTitleId(titleId)).thenReturn(1);
         when(franchiseMembershipRepositoryPort.findByTitleId(titleId)).thenReturn(List.of());
 
         PublicScreenTitleDetailDTO result = useCase.execute("series-no-video");
@@ -545,7 +541,6 @@ class GetPublicScreenTitleDetailUseCaseTest {
 
         when(titleRepositoryPort.findPublishedBySlug("series-direct-images")).thenReturn(Optional.of(title));
         when(entryRepositoryPort.findPublishedByTitleId(titleId)).thenReturn(List.of());
-        when(entryRepositoryPort.findLatestPublishedEpisodeNumberByTitleId(titleId)).thenReturn(null);
         when(franchiseMembershipRepositoryPort.findByTitleId(titleId)).thenReturn(List.of());
 
         when(stageImageDeliveryPort.resolvePublicImageUrl(posterId, 300, true))
@@ -576,7 +571,6 @@ class GetPublicScreenTitleDetailUseCaseTest {
 
         when(titleRepositoryPort.findPublishedBySlug("series-empty-images")).thenReturn(Optional.of(title));
         when(entryRepositoryPort.findPublishedByTitleId(titleId)).thenReturn(List.of());
-        when(entryRepositoryPort.findLatestPublishedEpisodeNumberByTitleId(titleId)).thenReturn(null);
         when(franchiseMembershipRepositoryPort.findByTitleId(titleId)).thenReturn(List.of());
 
         when(stageImageDeliveryPort.resolvePublicImageUrl(posterId, 300, true))
@@ -602,7 +596,6 @@ class GetPublicScreenTitleDetailUseCaseTest {
 
         when(titleRepositoryPort.findPublishedBySlug("series-no-assets")).thenReturn(Optional.of(title));
         when(entryRepositoryPort.findPublishedByTitleId(titleId)).thenReturn(List.of());
-        when(entryRepositoryPort.findLatestPublishedEpisodeNumberByTitleId(titleId)).thenReturn(null);
         when(franchiseMembershipRepositoryPort.findByTitleId(titleId)).thenReturn(List.of());
 
         PublicScreenTitleDetailDTO result = useCase.execute("series-no-assets");

@@ -268,11 +268,10 @@ class ScreenLocalFirstAndHlsOnlyPlaybackTest {
         when(titleRepo.findPublishedBySlug("kiem-lai")).thenReturn(Optional.of(title));
         when(entryRepo.findPublishedByTitleIdAndSlug(titleId, "tap-1")).thenReturn(Optional.of(entry));
         when(entryRepo.findPublishedByTitleId(titleId)).thenReturn(List.of(entry));
-        when(entryRepo.findPublishedEpisodesByTitleId(titleId)).thenReturn(List.of(entry));
         when(videoDeliveryPort.resolvePlaybackDelivery(localVideoId)).thenReturn(Optional.empty());
 
         // HLS READY -> playable HLS-only (videoDeliveryUrl == null)
-        when(hybridPlayback.getPlaybackConfig(entryId, null)).thenReturn(Optional.of(new HybridPlaybackConfigView(
+        when(hybridPlayback.getPlaybackConfigForLoadedEntry(title, entry, null)).thenReturn(Optional.of(new HybridPlaybackConfigView(
                 true, "/api/screen/entries/" + entryId + "/playback-manifest.m3u8", null, List.of()
         )));
         PublicScreenWatchDTO readyWatch = watchUseCase.execute("kiem-lai", "tap-1");
@@ -281,7 +280,7 @@ class ScreenLocalFirstAndHlsOnlyPlaybackTest {
         assertThat(readyWatch.videoMimeType()).isNull();
 
         // HLS disabled or NOT ready -> fail closed (isPlayable == false)
-        when(hybridPlayback.getPlaybackConfig(entryId, null)).thenReturn(Optional.empty());
+        when(hybridPlayback.getPlaybackConfigForLoadedEntry(title, entry, null)).thenReturn(Optional.empty());
         PublicScreenWatchDTO unreadyWatch = watchUseCase.execute("kiem-lai", "tap-1");
         assertThat(unreadyWatch.isPlayable()).isFalse();
         assertThat(unreadyWatch.videoDeliveryUrl()).isNull();

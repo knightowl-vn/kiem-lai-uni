@@ -800,6 +800,38 @@ public final class ScreenEntry {
         this.updatedAt = authoritativeUpdatedAt;
     }
 
+    /**
+     * Populates entry duration strictly when it is currently unset ({@code null}),
+     * preserving any explicitly configured duration.
+     *
+     * @param positiveDurationSeconds positive duration in seconds (&gt; 0)
+     * @param authoritativeUpdatedAt authoritative modification timestamp
+     * @return {@code true} if duration was populated, {@code false} if already set
+     */
+    public boolean populateDurationIfUnset(
+            long positiveDurationSeconds,
+            Instant authoritativeUpdatedAt
+    ) {
+        Objects.requireNonNull(authoritativeUpdatedAt, "UpdatedAt timestamp cannot be null.");
+
+        if (positiveDurationSeconds <= 0) {
+            throw new IllegalArgumentException("Duration must be greater than 0 seconds.");
+        }
+        if (authoritativeUpdatedAt.isBefore(this.createdAt)) {
+            throw new IllegalArgumentException("UpdatedAt timestamp cannot be before createdAt timestamp.");
+        }
+        if (authoritativeUpdatedAt.isBefore(this.updatedAt)) {
+            throw new IllegalArgumentException("UpdatedAt timestamp cannot be before current updatedAt timestamp.");
+        }
+        if (this.durationSeconds != null) {
+            return false;
+        }
+
+        this.durationSeconds = positiveDurationSeconds;
+        this.updatedAt = authoritativeUpdatedAt;
+        return true;
+    }
+
     private static Integer validateNumberForType(ScreenEntryType type, Integer number) {
         Objects.requireNonNull(type, "ScreenEntryType cannot be null.");
         switch (type) {

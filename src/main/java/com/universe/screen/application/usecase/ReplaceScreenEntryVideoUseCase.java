@@ -109,6 +109,16 @@ public class ReplaceScreenEntryVideoUseCase {
             UUID newVideoMediaAssetId,
             UUID expectedCurrentVideoMediaAssetId
     ) {
+        return execute(titleId, entryId, newVideoMediaAssetId, expectedCurrentVideoMediaAssetId, null);
+    }
+
+    public ScreenEntryDTO execute(
+            UUID titleId,
+            UUID entryId,
+            UUID newVideoMediaAssetId,
+            UUID expectedCurrentVideoMediaAssetId,
+            Long autoPopulateDurationSecondsIfUnset
+    ) {
         Objects.requireNonNull(titleId, "Title ID cannot be null.");
         Objects.requireNonNull(entryId, "Entry ID cannot be null.");
         Objects.requireNonNull(newVideoMediaAssetId, "New Video Media Asset ID cannot be null.");
@@ -182,6 +192,9 @@ public class ReplaceScreenEntryVideoUseCase {
         // STEP 4: Mutate and save ScreenEntry
         Instant now = clockPort.now();
         entry.replaceVideo(newVideoMediaAssetId, now);
+        if (autoPopulateDurationSecondsIfUnset != null && autoPopulateDurationSecondsIfUnset > 0) {
+            entry.populateDurationIfUnset(autoPopulateDurationSecondsIfUnset, now);
+        }
 
         ScreenEntry saved = entryRepository.save(entry);
 

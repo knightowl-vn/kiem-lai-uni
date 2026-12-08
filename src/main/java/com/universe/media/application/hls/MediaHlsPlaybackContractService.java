@@ -6,6 +6,7 @@ import com.universe.media.application.hls.HlsMasterManifestComposer.AudioRenditi
 import com.universe.media.application.hls.HlsMasterManifestComposer.VideoVariant;
 import com.universe.media.application.ports.storage.HlsPackageMode;
 import com.universe.media.application.ports.storage.HlsStorageDestination;
+import com.universe.media.application.ports.storage.MediaHlsTrackPackageBatchReadPort;
 import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort;
 import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort.TrackPackageRecord;
 import com.universe.media.contracts.interfaces.MediaHlsPlaybackContract;
@@ -14,9 +15,13 @@ import org.springframework.stereotype.Service;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -82,6 +87,135 @@ public class MediaHlsPlaybackContractService implements MediaHlsPlaybackContract
             }
         }
         return false;
+    }
+
+    @Override
+    public Set<UUID> evaluateBatchPublicPlaybackReadiness(List<PlaybackReadinessQuery> queries) {
+        if (queries == null || queries.isEmpty() || !properties.isEnabled()) {
+            return Set.of();
+        }
+        String publicCdnBase = properties.getPublicCdnBaseUrl();
+        if (publicCdnBase == null || publicCdnBase.isBlank()) {
+            return Set.of();
+        }
+        if (!(trackPackagePort instanceof MediaHlsTrackPackageBatchReadPort batchReadPort)) {
+            return MediaHlsPlaybackContract.super.evaluateBatchPublicPlaybackReadiness(queries);
+        }
+
+        Set<UUID> videoAssetIds = new LinkedHashSet<>();
+        for (PlaybackReadinessQuery q : queries) {
+            if (q != null && q.entryId() != null && q.videoMediaAssetId() != null
+                    && q.videoSourceVersionNumber() >= 1 && q.audioTracks() != null && !q.audioTracks().isEmpty()) {
+                videoAssetIds.add(q.videoMediaAssetId());
+            }
+        }
+        if (videoAssetIds.isEmpty()) {
+            return Set.of();
+        }
+
+        // 1 SQL: All READY VIDEO_ONLY PUBLIC_HLS packages for candidate videos (omitting artifacts_manifest_json)
+        List<TrackPackageRecord> videoPkgs = batchReadPort.findReadyPackagesByAssetIds(
+                videoAssetIds,
+                HlsPackageMode.VIDEO_ONLY,
+                HlsStorageDestination.PUBLIC_HLS
+        );
+        // Key by (assetId, sourceVersionNumber) preserving first deterministic winner (readyAt DESC, id ASC)
+        Map<AssetVersionKey, TrackPackageRecord> readyVideoByKey = new HashMap<>();
+        for (TrackPackageRecord rec : videoPkgs) {
+            if (rec != null
+                    && "READY".equals(rec.status())
+                    && rec.packageMode() == HlsPackageMode.VIDEO_ONLY
+                    && rec.destination() == HlsStorageDestination.PUBLIC_HLS
+                    && rec.assetId() != null
+                    && rec.sourceVersionNumber() >= 1) {
+                readyVideoByKey.putIfAbsent(new AssetVersionKey(rec.assetId(), rec.sourceVersionNumber()), rec);
+            }
+        }
+        if (readyVideoByKey.isEmpty()) {
+            return Set.of();
+        }
+
+        Map<UUID, TrackPackageRecord> matchedVideoByEntry = new HashMap<>();
+        Set<UUID> candidatePublicAudioAssetIds = new LinkedHashSet<>();
+        for (PlaybackReadinessQuery q : queries) {
+            if (q == null || q.entryId() == null || q.videoMediaAssetId() == null
+                    || q.videoSourceVersionNumber() < 1 || q.audioTracks() == null) {
+                continue;
+            }
+            TrackPackageRecord videoPkg = readyVideoByKey.get(
+                    new AssetVersionKey(q.videoMediaAssetId(), q.videoSourceVersionNumber())
+            );
+            if (videoPkg == null || parseVideoVariants(videoPkg.renditionsJson()).isEmpty()) {
+                continue;
+            }
+            boolean hasPublicAudioCandidate = false;
+            for (AudioTrackPlaybackInput track : q.audioTracks()) {
+                if (track != null && !track.entitledPrivate()
+                        && track.audioMediaAssetId() != null && track.audioSourceVersionNumber() >= 1) {
+                    candidatePublicAudioAssetIds.add(track.audioMediaAssetId());
+                    hasPublicAudioCandidate = true;
+                }
+            }
+            if (hasPublicAudioCandidate) {
+                matchedVideoByEntry.put(q.entryId(), videoPkg);
+            }
+        }
+        if (matchedVideoByEntry.isEmpty() || candidatePublicAudioAssetIds.isEmpty()) {
+            return Set.of();
+        }
+
+        // 1 SQL: All READY AUDIO_ONLY PUBLIC_HLS packages for candidate public audio tracks (omitting artifacts_manifest_json)
+        List<TrackPackageRecord> audioPkgs = batchReadPort.findReadyPackagesByAssetIds(
+                candidatePublicAudioAssetIds,
+                HlsPackageMode.AUDIO_ONLY,
+                HlsStorageDestination.PUBLIC_HLS
+        );
+        Map<AssetVersionKey, List<TrackPackageRecord>> readyAudioByKey = new HashMap<>();
+        for (TrackPackageRecord rec : audioPkgs) {
+            if (rec != null
+                    && "READY".equals(rec.status())
+                    && rec.packageMode() == HlsPackageMode.AUDIO_ONLY
+                    && rec.destination() == HlsStorageDestination.PUBLIC_HLS
+                    && rec.assetId() != null
+                    && rec.sourceVersionNumber() >= 1) {
+                readyAudioByKey
+                        .computeIfAbsent(new AssetVersionKey(rec.assetId(), rec.sourceVersionNumber()), k -> new ArrayList<>())
+                        .add(rec);
+            }
+        }
+
+        Set<UUID> readyEntryIds = new LinkedHashSet<>();
+        for (PlaybackReadinessQuery q : queries) {
+            if (q == null || q.entryId() == null || q.audioTracks() == null) {
+                continue;
+            }
+            TrackPackageRecord videoPkg = matchedVideoByEntry.get(q.entryId());
+            if (videoPkg == null) {
+                continue;
+            }
+            for (AudioTrackPlaybackInput track : q.audioTracks()) {
+                if (track == null || track.entitledPrivate()
+                        || track.audioMediaAssetId() == null || track.audioSourceVersionNumber() < 1) {
+                    continue;
+                }
+                List<TrackPackageRecord> matchingAudioPkgs = readyAudioByKey.get(
+                        new AssetVersionKey(track.audioMediaAssetId(), track.audioSourceVersionNumber())
+                );
+                if (matchingAudioPkgs != null) {
+                    // Preserve exact single-entry semantics: inspect the deterministic latest READY winner
+                    // for (audioAssetId, audioSourceVersionNumber, AUDIO_ONLY, PUBLIC_HLS).
+                    TrackPackageRecord latestAudioPkg = matchingAudioPkgs.get(0);
+                    if (isValidCompatibleAudioPackage(videoPkg, latestAudioPkg, track.audioSourceVersionNumber())) {
+                        readyEntryIds.add(q.entryId());
+                        break;
+                    }
+                }
+            }
+        }
+        return readyEntryIds;
+    }
+
+    private record AssetVersionKey(UUID assetId, int versionNumber) {
     }
 
     @Override

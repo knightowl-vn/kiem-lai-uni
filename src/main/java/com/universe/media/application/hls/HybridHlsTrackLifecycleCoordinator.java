@@ -330,8 +330,14 @@ public class HybridHlsTrackLifecycleCoordinator implements MediaHlsHybridTrackCo
             );
         }
 
+        String rawArtifactsManifestJson = sourcePkg.artifactsManifestJson();
+        if (rawArtifactsManifestJson == null) {
+            rawArtifactsManifestJson = trackPackagePort.findById(sourcePkg.id())
+                    .map(TrackPackageRecord::artifactsManifestJson)
+                    .orElse(null);
+        }
         HlsTypedPackageManifest sourceManifest = HlsTypedPackageManifestJsonCodec.deserialize(
-                sourcePkg.artifactsManifestJson()
+                rawArtifactsManifestJson
         );
         if (sourceManifest.identity().destination() != sourceDest
                 || !sourceManifest.identity().assetId().equals(sourcePkg.assetId())

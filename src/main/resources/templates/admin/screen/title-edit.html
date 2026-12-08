@@ -103,7 +103,8 @@
                             <select id="airingStatus" th:field="*{airingStatus}"
                                     style="width: 100%; padding: 10px 12px; border: 1px solid #dadce0; border-radius: 4px; box-sizing: border-box; font-size: 14px; background: #fff;">
                                 <option value="">-- Chưa xác định --</option>
-                                <option th:each="as : ${airingStatuses}" th:value="${as}" th:text="${as.displayName}">Đang chiếu</option>
+                                <option th:each="as : ${airingStatuses}" th:value="${as}" th:text="${as.displayName}"
+                                        th:attr="data-structures=${as.name() == 'UPCOMING' ? 'SERIES,FEATURE' : (as.name() == 'RELEASED' ? 'FEATURE' : 'SERIES')}">Đang chiếu</option>
                             </select>
                             <small style="color: #5f6368; display: block; margin-top: 4px;">Sắp chiếu / Đang chiếu / Trọn bộ (SERIES) hoặc Đã phát hành (FEATURE).</small>
                         </div>
@@ -275,6 +276,32 @@ function previewImage(input, previewId, containerId) {
     }
 }
 
+function syncAiringStatusOptions() {
+    var structureSelect = document.getElementById('structure');
+    var airingSelect = document.getElementById('airingStatus');
+    if (!structureSelect || !airingSelect) {
+        return;
+    }
+    var selectedStructure = structureSelect.value;
+    var options = airingSelect.options;
+    for (var i = 0; i < options.length; i++) {
+        var opt = options[i];
+        var allowedRaw = opt.getAttribute('data-structures');
+        if (!allowedRaw) {
+            opt.disabled = false;
+            opt.hidden = false;
+            continue;
+        }
+        var allowed = !selectedStructure || allowedRaw.split(',').indexOf(selectedStructure) !== -1;
+        opt.disabled = !allowed;
+        opt.hidden = !allowed;
+    }
+    var selectedOpt = airingSelect.options[airingSelect.selectedIndex];
+    if (selectedOpt && selectedOpt.disabled) {
+        airingSelect.value = '';
+    }
+}
+
 function updateEpisodeCountVisibility() {
     var structureSelect = document.getElementById('structure');
     var group = document.getElementById('totalEpisodeCountGroup');
@@ -289,6 +316,7 @@ function updateEpisodeCountVisibility() {
             input.disabled = false;
         }
     }
+    syncAiringStatusOptions();
 }
 document.getElementById('structure').addEventListener('change', updateEpisodeCountVisibility);
 updateEpisodeCountVisibility();

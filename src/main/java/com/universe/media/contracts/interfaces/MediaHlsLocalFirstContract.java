@@ -33,6 +33,15 @@ public interface MediaHlsLocalFirstContract {
 
     LocalAudioSourceProbeDTO probeLocalAudioSource(String relativePath);
 
+    /**
+     * Probes an authorized local-first audio source and validates it against authoritative
+     * {@code AUDIO_ONLY} HLS packaging constraints (codec, container, stream parameters, start-time skew,
+     * and optional duration drift against {@code targetVideoDurationSeconds}) strictly outside any DB TX.
+     */
+    default LocalAudioSourceProbeDTO probeLocalAudioSource(String relativePath, Double targetVideoDurationSeconds) {
+        return probeLocalAudioSource(relativePath);
+    }
+
     RegisteredLocalSourceDTO registerLocalVideoSource(String relativePath, String clientTag);
 
     RegisteredLocalSourceDTO registerLocalAudioSource(
@@ -40,6 +49,50 @@ public interface MediaHlsLocalFirstContract {
             MediaVisibilityDTO visibility,
             String clientTag
     );
+
+    /**
+     * Registers a local-first video source and optionally its embedded audio stream from the exact same
+     * unchanged local file using a single streaming SHA-256 pass strictly outside any DB transaction,
+     * preserving {@code SERVER_COMPUTED} hash provenance without re-reading multi-GB files twice.
+     */
+    default RegisteredLocalVideoAndEmbeddedAudioDTO registerLocalVideoWithOptionalEmbeddedAudio(
+            String relativePath,
+            String videoClientTag,
+            boolean includeEmbeddedAudio,
+            MediaVisibilityDTO embeddedAudioVisibility,
+            String embeddedAudioClientTag
+    ) {
+        return registerLocalVideoWithOptionalEmbeddedAudio(
+                relativePath,
+                videoClientTag,
+                includeEmbeddedAudio,
+                embeddedAudioVisibility,
+                embeddedAudioClientTag,
+                null
+        );
+    }
+
+    /**
+     * Operation-scoped trusted-snapshot overload of {@link #registerLocalVideoWithOptionalEmbeddedAudio}.
+     * When {@code expectedSourceFingerprint} is supplied (originating strictly from a server-side
+     * {@link #probeLocalVideoSource(String)} call within the same ingest operation), registration
+     * fails closed before hashing or persisting if the underlying physical file identity, size,
+     * modification timestamp, or {@code fileKey} changed since probing.
+     */
+    default RegisteredLocalVideoAndEmbeddedAudioDTO registerLocalVideoWithOptionalEmbeddedAudio(
+            String relativePath,
+            String videoClientTag,
+            boolean includeEmbeddedAudio,
+            MediaVisibilityDTO embeddedAudioVisibility,
+            String embeddedAudioClientTag,
+            LocalSourceFileFingerprintDTO expectedSourceFingerprint
+    ) {
+        RegisteredLocalSourceDTO video = registerLocalVideoSource(relativePath, videoClientTag);
+        RegisteredLocalSourceDTO embeddedAudio = includeEmbeddedAudio
+                ? registerLocalAudioSource(relativePath, embeddedAudioVisibility, embeddedAudioClientTag)
+                : null;
+        return new RegisteredLocalVideoAndEmbeddedAudioDTO(video, embeddedAudio, null);
+    }
 
     Optional<LocalFirstAssetInfoDTO> inspectLocalFirstAsset(UUID mediaAssetId);
 
@@ -77,6 +130,18 @@ public interface MediaHlsLocalFirstContract {
     ) {
     }
 
+    /**
+     * Server-originated physical file identity fingerprint captured during local-first probing.
+     * Never exposes absolute host paths and is never accepted from external HTTP clients.
+     */
+    record LocalSourceFileFingerprintDTO(
+            String normalizedRelativePath,
+            long sizeBytes,
+            Instant lastModifiedAt,
+            String fileKeySignature
+    ) {
+    }
+
     record LocalVideoSourceProbeDTO(
             String relativePath,
             String filename,
@@ -95,10 +160,40 @@ public interface MediaHlsLocalFirstContract {
             String embeddedAudioLanguage,
             List<LocalVideoTierPreviewDTO> eligibleTiers,
             boolean eligibleForThreeRenditionPolicy,
-            String policyRejectionReason
+            String policyRejectionReason,
+            LocalSourceFileFingerprintDTO sourceFingerprint
     ) {
         public LocalVideoSourceProbeDTO {
             eligibleTiers = eligibleTiers != null ? List.copyOf(eligibleTiers) : List.of();
+        }
+
+        public LocalVideoSourceProbeDTO(
+                String relativePath,
+                String filename,
+                long sizeBytes,
+                int rawWidth,
+                int rawHeight,
+                int displayWidth,
+                int displayHeight,
+                double durationSeconds,
+                String videoCodec,
+                boolean hasEmbeddedAudio,
+                int embeddedAudioStreamCount,
+                String embeddedAudioCodec,
+                int embeddedAudioChannels,
+                int embeddedAudioSampleRateHz,
+                String embeddedAudioLanguage,
+                List<LocalVideoTierPreviewDTO> eligibleTiers,
+                boolean eligibleForThreeRenditionPolicy,
+                String policyRejectionReason
+        ) {
+            this(
+                    relativePath, filename, sizeBytes, rawWidth, rawHeight,
+                    displayWidth, displayHeight, durationSeconds, videoCodec,
+                    hasEmbeddedAudio, embeddedAudioStreamCount, embeddedAudioCodec,
+                    embeddedAudioChannels, embeddedAudioSampleRateHz, embeddedAudioLanguage,
+                    eligibleTiers, eligibleForThreeRenditionPolicy, policyRejectionReason, null
+            );
         }
     }
 
@@ -126,6 +221,19 @@ public interface MediaHlsLocalFirstContract {
             String contentHash,
             String mimeType
     ) {
+    }
+
+    record RegisteredLocalVideoAndEmbeddedAudioDTO(
+            RegisteredLocalSourceDTO video,
+            RegisteredLocalSourceDTO embeddedAudio,
+            LocalVideoSourceProbeDTO verifiedProbe
+    ) {
+        public RegisteredLocalVideoAndEmbeddedAudioDTO(
+                RegisteredLocalSourceDTO video,
+                RegisteredLocalSourceDTO embeddedAudio
+        ) {
+            this(video, embeddedAudio, null);
+        }
     }
 
     record LocalFirstAssetInfoDTO(

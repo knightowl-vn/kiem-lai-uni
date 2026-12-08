@@ -146,12 +146,17 @@ public class ManageScreenEntryLocalFirstIngestUseCase {
             );
         }
 
-        // 1C. Probe optional dubbed audio upfront so invalid dub NEVER causes an earlier video mutation
+        // 1C. Probe optional dubbed audio upfront against target video duration (AUD-31)
+        // so invalid/drifted/incompatible dub NEVER causes an earlier video registration or DB mutation
         boolean hasOptionalDub = command.dubbedAudioRelativePath() != null
                 && !command.dubbedAudioRelativePath().isBlank();
         LocalAudioProbeView dubbedAudioProbe = null;
         if (hasOptionalDub) {
-            dubbedAudioProbe = localFirstSourcePort.probeLocalAudio(command.dubbedAudioRelativePath().trim());
+            String dubRelPath = command.dubbedAudioRelativePath().trim();
+            Double targetVideoDuration = (Double.isFinite(probe.durationSeconds()) && probe.durationSeconds() > 0.0)
+                    ? probe.durationSeconds()
+                    : null;
+            dubbedAudioProbe = probeLocalAudioWithOptionalVideoDuration(dubRelPath, targetVideoDuration);
         }
 
         // 1D. Check safe retry reconciliation against an already-attached identical video source
@@ -207,31 +212,84 @@ public class ManageScreenEntryLocalFirstIngestUseCase {
             );
         }
 
+        // 2A & 2B. Register video and optional embedded original audio in a single SHA-256 pass (AUD-15 / CP03-R1)
+        // bound to the Phase 1B server-side source fingerprint, or reconcile existing attachments safely on retry.
         RegisteredLocalMediaView registeredVideo = null;
-        if (!reconciledExistingVideo) {
-            registeredVideo = localFirstSourcePort.registerLocalVideo(
-                    probe.relativePath(),
-                    command.entryId()
-            );
-            cachedVideoContentHash = registeredVideo.contentHash();
-        }
-
-        // 2B. Prepare embedded original audio (reconcile if exact same source already attached on retry)
+        LocalVideoProbeView effectiveVideoProbe = probe;
         boolean embeddedAudioMissing = false;
         ScreenEntryAudioTrack reconciledOriginalTrack = null;
         RegisteredLocalMediaView registeredOriginalAudio = null;
-        if (command.extractEmbeddedOriginalAudio()) {
-            if (probe.hasEmbeddedAudio()) {
-                if (reconciledExistingVideo) {
-                    reconciledOriginalTrack = findMatchingActiveAudioTrack(
-                            existingTracks,
-                            ScreenTrackKind.ORIGINAL,
-                            ScreenTrackAccessMode.PUBLIC,
+        if (!reconciledExistingVideo) {
+            boolean includeEmbeddedAudio = command.extractEmbeddedOriginalAudio() && probe.hasEmbeddedAudio();
+            if (command.extractEmbeddedOriginalAudio() && !probe.hasEmbeddedAudio()) {
+                embeddedAudioMissing = true;
+            }
+            ScreenLocalFirstSourcePort.RegisteredLocalVideoAndEmbeddedAudioView bundle =
+                    probe.sourceFingerprint() != null
+                            ? localFirstSourcePort.registerLocalVideoWithOptionalEmbeddedAudio(
+                                    probe.relativePath(),
+                                    command.entryId(),
+                                    includeEmbeddedAudio,
+                                    ScreenTrackAccessMode.PUBLIC,
+                                    probe.sourceFingerprint()
+                            )
+                            : null;
+            if (bundle == null) {
+                bundle = localFirstSourcePort.registerLocalVideoWithOptionalEmbeddedAudio(
+                        probe.relativePath(),
+                        command.entryId(),
+                        includeEmbeddedAudio,
+                        ScreenTrackAccessMode.PUBLIC
+                );
+            }
+            if (bundle != null && bundle.video() != null) {
+                registeredVideo = bundle.video();
+                registeredOriginalAudio = bundle.embeddedAudio();
+                if (bundle.verifiedProbe() != null) {
+                    effectiveVideoProbe = bundle.verifiedProbe();
+                    if (command.extractEmbeddedOriginalAudio() && !effectiveVideoProbe.hasEmbeddedAudio()) {
+                        embeddedAudioMissing = true;
+                    }
+                }
+            } else {
+                registeredVideo = localFirstSourcePort.registerLocalVideo(
+                        probe.relativePath(),
+                        command.entryId()
+                );
+                if (includeEmbeddedAudio) {
+                    registeredOriginalAudio = localFirstSourcePort.registerLocalAudio(
                             probe.relativePath(),
-                            probe.sizeBytes(),
-                            cachedVideoContentHash
+                            ScreenTrackAccessMode.PUBLIC,
+                            command.entryId()
                     );
                 }
+            }
+            cachedVideoContentHash = registeredVideo.contentHash();
+
+            // CP03-R1: If an authoritative registration probe reported a different duration (e.g. same-size/same-mtime
+            // in-place rewrite), re-validate optional dubbed audio compatibility BEFORE any Screen DB mutations!
+            if (hasOptionalDub
+                    && bundle != null
+                    && bundle.verifiedProbe() != null
+                    && Double.isFinite(effectiveVideoProbe.durationSeconds())
+                    && effectiveVideoProbe.durationSeconds() > 0.0
+                    && (!Double.isFinite(probe.durationSeconds())
+                            || Math.abs(effectiveVideoProbe.durationSeconds() - probe.durationSeconds()) > 0.001)) {
+                dubbedAudioProbe = probeLocalAudioWithOptionalVideoDuration(
+                        command.dubbedAudioRelativePath().trim(),
+                        effectiveVideoProbe.durationSeconds()
+                );
+            }
+        } else if (command.extractEmbeddedOriginalAudio()) {
+            if (probe.hasEmbeddedAudio()) {
+                reconciledOriginalTrack = findMatchingActiveAudioTrack(
+                        existingTracks,
+                        ScreenTrackKind.ORIGINAL,
+                        ScreenTrackAccessMode.PUBLIC,
+                        probe.relativePath(),
+                        probe.sizeBytes(),
+                        cachedVideoContentHash
+                );
                 if (reconciledOriginalTrack == null) {
                     registeredOriginalAudio = localFirstSourcePort.registerLocalAudio(
                             probe.relativePath(),
@@ -301,6 +359,9 @@ public class ManageScreenEntryLocalFirstIngestUseCase {
         long effectiveVideoSizeBytes;
         ScreenEntryDTO updatedEntry;
 
+        Long probedDurationSeconds = resolveProbedDurationSeconds(effectiveVideoProbe);
+        Long autoPopulateDuration = existingEntry.getDurationSeconds() == null ? probedDurationSeconds : null;
+
         if (reconciledExistingVideo) {
             // Re-verify current entry state right before Phase 3 mutations to detect concurrent swaps or publication
             ScreenEntry latestEntry = entryRepository.findById(command.entryId())
@@ -331,18 +392,39 @@ public class ManageScreenEntryLocalFirstIngestUseCase {
             updatedEntry = ScreenEntryDTO.from(latestEntry);
         } else {
             if (command.replaceExisting()) {
-                updatedEntry = replaceVideoUseCase.execute(
-                        command.titleId(),
-                        command.entryId(),
-                        registeredVideo.assetId(),
-                        command.expectedCurrentVideoMediaAssetId()
-                );
+                updatedEntry = autoPopulateDuration != null
+                        ? replaceVideoUseCase.execute(
+                                command.titleId(),
+                                command.entryId(),
+                                registeredVideo.assetId(),
+                                command.expectedCurrentVideoMediaAssetId(),
+                                autoPopulateDuration
+                        )
+                        : null;
+                if (updatedEntry == null) {
+                    updatedEntry = replaceVideoUseCase.execute(
+                            command.titleId(),
+                            command.entryId(),
+                            registeredVideo.assetId(),
+                            command.expectedCurrentVideoMediaAssetId()
+                    );
+                }
             } else {
-                updatedEntry = attachVideoUseCase.execute(
-                        command.titleId(),
-                        command.entryId(),
-                        registeredVideo.assetId()
-                );
+                updatedEntry = autoPopulateDuration != null
+                        ? attachVideoUseCase.execute(
+                                command.titleId(),
+                                command.entryId(),
+                                registeredVideo.assetId(),
+                                autoPopulateDuration
+                        )
+                        : null;
+                if (updatedEntry == null) {
+                    updatedEntry = attachVideoUseCase.execute(
+                            command.titleId(),
+                            command.entryId(),
+                            registeredVideo.assetId()
+                    );
+                }
             }
             effectiveVideoAssetId = registeredVideo.assetId();
             effectiveVideoRelPath = registeredVideo.relativePath();
@@ -396,7 +478,7 @@ public class ManageScreenEntryLocalFirstIngestUseCase {
                 } else if (registeredOriginalAudio != null) {
                     boolean hasRemainingDefaultAudio = audioTrackRepository.findByScreenEntryId(command.entryId()).stream()
                             .anyMatch(t -> t.getPublicationStatus() != ScreenTrackPublicationStatus.ARCHIVED && t.isDefault());
-                    String lang = normalizeOriginalAudioLanguage(command.originalAudioLanguage(), probe.embeddedAudioLanguage());
+                    String lang = normalizeOriginalAudioLanguage(command.originalAudioLanguage(), effectiveVideoProbe.embeddedAudioLanguage());
                     String label = (command.originalAudioLabel() != null && !command.originalAudioLabel().isBlank())
                             ? command.originalAudioLabel().trim()
                             : ScreenEntryMediaDisplayNamePolicy.originalAudioDisplayName(existingEntry);
@@ -517,14 +599,15 @@ public class ManageScreenEntryLocalFirstIngestUseCase {
                 effectiveVideoRelPath,
                 effectiveVideoFilename,
                 effectiveVideoSizeBytes,
-                probe,
+                effectiveVideoProbe,
                 embeddedOriginalAudioTrack,
                 packagingOutcome,
                 packagingNotice,
                 dubbedAudioTrack,
                 embeddedAudioMissing,
                 ScreenEntryMediaDisplayNamePolicy.videoDisplayName(existingEntry),
-                reconciledExistingVideo
+                reconciledExistingVideo,
+                updatedEntry.durationSeconds()
         );
     }
 
@@ -540,8 +623,9 @@ public class ManageScreenEntryLocalFirstIngestUseCase {
         requireEnabled();
         ScreenEntry entry = validateEntryBelongsToTitle(command.titleId(), command.entryId());
 
-        // STEP 1: Probe dubbed audio strictly outside any DB transaction
-        LocalAudioProbeView probe = localFirstSourcePort.probeLocalAudio(command.relativePath());
+        // STEP 1: Probe & validate dubbed audio strictly outside any DB transaction (AUD-31)
+        Double targetVideoDuration = resolveReferenceVideoDurationSeconds(entry);
+        LocalAudioProbeView probe = probeLocalAudioWithOptionalVideoDuration(command.relativePath(), targetVideoDuration);
 
         // STEP 2: Check existing active DUBBED PRIVATE tracks for exact source identity (path + size + SHA-256)
         // so an ambiguous retry NEVER duplicates the dubbed track, while a modified file on disk IS registered fresh.
@@ -858,14 +942,15 @@ public class ManageScreenEntryLocalFirstIngestUseCase {
     public LocalFirstAudioAttachResult attachLocalAudioTrack(AttachLocalAudioCommand command) {
         Objects.requireNonNull(command, "AttachLocalAudioCommand cannot be null.");
         requireEnabled();
-        validateEntryBelongsToTitle(command.titleId(), command.entryId());
+        ScreenEntry entry = validateEntryBelongsToTitle(command.titleId(), command.entryId());
 
         ScreenTrackAccessMode effectiveAccessMode = command.accessMode() != null
                 ? command.accessMode()
                 : ScreenTrackAccessMode.PUBLIC;
 
-        // STEP 1: Probe & register local audio source (streaming SHA-256 outside DB tx, zero cloud upload)
-        LocalAudioProbeView probe = localFirstSourcePort.probeLocalAudio(command.relativePath());
+        // STEP 1: Probe, validate & register local audio source (streaming SHA-256 outside DB tx, zero cloud upload)
+        Double targetVideoDuration = resolveReferenceVideoDurationSeconds(entry);
+        LocalAudioProbeView probe = probeLocalAudioWithOptionalVideoDuration(command.relativePath(), targetVideoDuration);
         RegisteredLocalMediaView registeredAudio = localFirstSourcePort.registerLocalAudio(
                 probe.relativePath(),
                 effectiveAccessMode,
@@ -908,6 +993,43 @@ public class ManageScreenEntryLocalFirstIngestUseCase {
                 packagingOutcome,
                 packagingNotice
         );
+    }
+
+    private LocalAudioProbeView probeLocalAudioWithOptionalVideoDuration(
+            String relativePath,
+            Double targetVideoDurationSeconds
+    ) {
+        LocalAudioProbeView probe = localFirstSourcePort.probeLocalAudio(relativePath, targetVideoDurationSeconds);
+        if (probe == null) {
+            probe = localFirstSourcePort.probeLocalAudio(relativePath);
+        }
+        return probe;
+    }
+
+    private Double resolveReferenceVideoDurationSeconds(ScreenEntry entry) {
+        if (entry == null) {
+            return null;
+        }
+        if (entry.getVideoMediaAssetId() != null) {
+            Optional<LocalFirstAssetSnapshot> localVideoOpt =
+                    localFirstSourcePort.inspectLocalFirstAsset(entry.getVideoMediaAssetId());
+            if (localVideoOpt.isPresent()
+                    && localVideoOpt.get().relativePath() != null
+                    && !localVideoOpt.get().relativePath().isBlank()) {
+                try {
+                    LocalVideoProbeView videoProbe = localFirstSourcePort.probeLocalVideo(localVideoOpt.get().relativePath());
+                    if (videoProbe != null && Double.isFinite(videoProbe.durationSeconds()) && videoProbe.durationSeconds() > 0.0) {
+                        return videoProbe.durationSeconds();
+                    }
+                } catch (RuntimeException ignored) {
+                    // Fallback to persisted entry durationSeconds if local source probe is temporarily unavailable
+                }
+            }
+        }
+        if (entry.getDurationSeconds() != null && entry.getDurationSeconds() > 0L) {
+            return entry.getDurationSeconds().doubleValue();
+        }
+        return null;
     }
 
     private void requireEnabled() {
@@ -1051,6 +1173,17 @@ public class ManageScreenEntryLocalFirstIngestUseCase {
         }
     }
 
+    private static Long resolveProbedDurationSeconds(LocalVideoProbeView probe) {
+        if (probe == null) {
+            return null;
+        }
+        double duration = probe.durationSeconds();
+        if (!Double.isFinite(duration) || duration < 0.5) {
+            return null;
+        }
+        return Math.max(1L, Math.round(duration));
+    }
+
     public record LocalFirstVideoIngestResult(
             UUID entryId,
             UUID videoMediaAssetId,
@@ -1064,8 +1197,41 @@ public class ManageScreenEntryLocalFirstIngestUseCase {
             ScreenEntryAudioTrackDTO dubbedAudioTrack,
             boolean embeddedAudioMissing,
             String videoDisplayName,
-            boolean reconciledExistingVideo
+            boolean reconciledExistingVideo,
+            Long updatedDurationSeconds
     ) {
+        public LocalFirstVideoIngestResult(
+                UUID entryId,
+                UUID videoMediaAssetId,
+                String relativePath,
+                String originalFilename,
+                long sizeBytes,
+                LocalVideoProbeView probe,
+                ScreenEntryAudioTrackDTO embeddedOriginalAudioTrack,
+                HybridPackagingRequestOutcomeView packagingOutcome,
+                String packagingNotice,
+                ScreenEntryAudioTrackDTO dubbedAudioTrack,
+                boolean embeddedAudioMissing,
+                String videoDisplayName,
+                boolean reconciledExistingVideo
+        ) {
+            this(
+                    entryId,
+                    videoMediaAssetId,
+                    relativePath,
+                    originalFilename,
+                    sizeBytes,
+                    probe,
+                    embeddedOriginalAudioTrack,
+                    packagingOutcome,
+                    packagingNotice,
+                    dubbedAudioTrack,
+                    embeddedAudioMissing,
+                    videoDisplayName,
+                    reconciledExistingVideo,
+                    null
+            );
+        }
         public LocalFirstVideoIngestResult(
                 UUID entryId,
                 UUID videoMediaAssetId,

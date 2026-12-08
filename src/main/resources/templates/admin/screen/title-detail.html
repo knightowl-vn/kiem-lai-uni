@@ -30,7 +30,7 @@
                 <a th:href="@{/admin/screen/titles}" class="admin-secondary-button" style="text-decoration: none; padding: 6px 12px; font-size: 13px; margin-bottom: 12px; display: inline-block;">
                     ← Quay lại danh sách
                 </a>
-                <div style="display: flex; justify-content: space-between; align-items: flex-start;">
+                <div style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 12px;">
                     <div>
                         <span style="font-size: 12px; font-weight: 600; text-transform: uppercase; color: #5f6368; letter-spacing: 0.5px;">SCREEN TITLE DETAIL</span>
                         <h2 style="margin: 4px 0 6px; font-size: 26px;">
@@ -43,7 +43,7 @@
                     </div>
 
                     <!-- Action buttons -->
-                    <div style="display: flex; gap: 8px; align-items: center;">
+                    <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
                         <a th:href="@{/admin/screen/titles/{id}/entries(id=${title.id})}" class="admin-primary-button"
                            style="text-decoration: none; padding: 8px 16px; font-size: 13px;">
                             Danh sách Entries
@@ -76,7 +76,7 @@
             </div>
 
             <!-- Detail Information Panels -->
-            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 24px;">
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 24px;">
                 <!-- Main Metadata -->
                 <section class="admin-table-panel" style="padding: 24px;">
                     <h3 style="margin-top: 0; margin-bottom: 16px; font-size: 18px; border-bottom: 1px solid #eee; padding-bottom: 8px;">Thông tin chi tiết</h3>

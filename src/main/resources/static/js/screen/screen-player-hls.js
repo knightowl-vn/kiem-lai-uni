@@ -43,6 +43,41 @@
         sharedHlsLoadPromise = null;
     }
 
+    function appendExpectedSourceParam(manifestUrl, sourceIdentity) {
+        if (!manifestUrl || typeof manifestUrl !== 'string') {
+            return manifestUrl;
+        }
+        var normIdentity = normalizeSourceIdentity(sourceIdentity);
+        if (!normIdentity || !/^hls:/i.test(normIdentity)) {
+            return manifestUrl;
+        }
+        if (manifestUrl.indexOf('/playback-manifest.m3u8') === -1) {
+            return manifestUrl;
+        }
+        if (/[?&]expectedSource=/i.test(manifestUrl)) {
+            return manifestUrl;
+        }
+        var sep = manifestUrl.indexOf('?') === -1 ? '?' : '&';
+        return manifestUrl + sep + 'expectedSource=' + encodeURIComponent(normIdentity);
+    }
+
+    function isSourceIdentityMismatchError(data) {
+        if (!data || typeof data !== 'object') {
+            return false;
+        }
+        var code = data.response && typeof data.response.code === 'number' ? data.response.code : 0;
+        if (code !== 409) {
+            return false;
+        }
+        var url = (data.context && typeof data.context.url === 'string')
+            ? data.context.url
+            : (data.url && typeof data.url === 'string' ? data.url : '');
+        var details = typeof data.details === 'string' ? data.details : '';
+        return url.indexOf('/playback-manifest.m3u8') !== -1
+            || details.indexOf('manifest') !== -1
+            || details === '';
+    }
+
     function normalizeSourceIdentity(rawKey) {
         if (!rawKey || typeof rawKey !== 'string') {
             return '';
@@ -840,6 +875,7 @@
         var activeRecoveryTimer = null;
         var activeRecovering = false;
         var nativeMetadataHandler = null;
+        var nativeBootstrapErrorHandler = null;
         var nativeAudioChangeHandler = null;
         var textTrackChangeHandler = null;
         var playingResetHandler = null;
@@ -870,6 +906,11 @@
                 video.removeEventListener('loadedmetadata', nativeMetadataHandler);
             }
             nativeMetadataHandler = null;
+
+            if (nativeBootstrapErrorHandler && typeof video.removeEventListener === 'function') {
+                video.removeEventListener('error', nativeBootstrapErrorHandler);
+            }
+            nativeBootstrapErrorHandler = null;
 
             if (playingResetHandler && typeof video.removeEventListener === 'function') {
                 video.removeEventListener('playing', playingResetHandler);
@@ -972,43 +1013,66 @@
                 return handleUnavailableOrFallback('Trình duyệt của bạn hiện không hỗ trợ phát video này.');
             }
 
-            var fetchOpts = { credentials: 'same-origin' };
-            if (typeof AbortController === 'function') {
-                activeAbortController = new AbortController();
-                fetchOpts.signal = activeAbortController.signal;
-            }
+            var cfg = null;
+            var usedBootstrap = false;
+            var sourceRefreshAttempt = (typeof opts.sourceRefreshAttempt === 'number' && opts.sourceRefreshAttempt > 0)
+                ? opts.sourceRefreshAttempt
+                : 0;
+            var bootstrapEnabled = !opts.isRetry
+                && !opts.forceConfigFetch
+                && !(deps && deps.forceConfigFetch)
+                && wrap.getAttribute('data-hybrid-bootstrap') === 'true';
+            var bootstrapManifestUrl = bootstrapEnabled ? wrap.getAttribute('data-hybrid-manifest-url') : '';
+            var bootstrapSourceIdentity = bootstrapEnabled
+                ? normalizeSourceIdentity(wrap.getAttribute('data-progress-source-key'))
+                : '';
+            if (bootstrapEnabled && bootstrapManifestUrl && bootstrapManifestUrl.trim() && bootstrapSourceIdentity) {
+                usedBootstrap = true;
+                cfg = {
+                    enabled: true,
+                    manifestUrl: bootstrapManifestUrl.trim(),
+                    tokenRenewalUrl: null,
+                    subtitles: [],
+                    sourceIdentity: bootstrapSourceIdentity
+                };
+            } else {
+                var fetchOpts = { credentials: 'same-origin' };
+                if (typeof AbortController === 'function') {
+                    activeAbortController = new AbortController();
+                    fetchOpts.signal = activeAbortController.signal;
+                }
 
-            var configResp;
-            try {
-                configResp = await fetchFn('/api/screen/entries/' + entryId + '/hybrid-playback-config', fetchOpts);
-            } catch (_) {
+                var configResp;
+                try {
+                    configResp = await fetchFn('/api/screen/entries/' + entryId + '/hybrid-playback-config', fetchOpts);
+                } catch (_) {
+                    if (destroyed || gen !== currentGen) {
+                        return { mode: 'STALE', destroy: destroy, retry: retryPlayback };
+                    }
+                    return handleUnavailableOrFallback('Không thể kết nối máy chủ để tải video. Vui lòng kiểm tra kết nối mạng và thử lại.');
+                }
+                activeAbortController = null;
+
                 if (destroyed || gen !== currentGen) {
                     return { mode: 'STALE', destroy: destroy, retry: retryPlayback };
                 }
-                return handleUnavailableOrFallback('Không thể kết nối máy chủ để tải video. Vui lòng kiểm tra kết nối mạng và thử lại.');
-            }
-            activeAbortController = null;
 
-            if (destroyed || gen !== currentGen) {
-                return { mode: 'STALE', destroy: destroy, retry: retryPlayback };
-            }
+                if (!configResp || !configResp.ok) {
+                    return handleUnavailableOrFallback('Video hiện chưa sẵn sàng phát. Vui lòng thử lại sau.');
+                }
 
-            if (!configResp || !configResp.ok) {
-                return handleUnavailableOrFallback('Video hiện chưa sẵn sàng phát. Vui lòng thử lại sau.');
-            }
+                try {
+                    cfg = await configResp.json();
+                } catch (_) {
+                    if (destroyed || gen !== currentGen) {
+                        return { mode: 'STALE', destroy: destroy, retry: retryPlayback };
+                    }
+                    return handleUnavailableOrFallback('Không thể đọc cấu hình phát video. Vui lòng thử lại sau.');
+                }
 
-            var cfg;
-            try {
-                cfg = await configResp.json();
-            } catch (_) {
                 if (destroyed || gen !== currentGen) {
                     return { mode: 'STALE', destroy: destroy, retry: retryPlayback };
                 }
-                return handleUnavailableOrFallback('Không thể đọc cấu hình phát video. Vui lòng thử lại sau.');
-            }
-
-            if (destroyed || gen !== currentGen) {
-                return { mode: 'STALE', destroy: destroy, retry: retryPlayback };
             }
 
             if (!cfg || !cfg.enabled || !cfg.manifestUrl) {
@@ -1133,7 +1197,8 @@
                 hlsRef = hls;
                 activeHls = hls;
 
-                hls.loadSource(cfg.manifestUrl);
+                var pinnedManifestUrl = appendExpectedSourceParam(cfg.manifestUrl, nextSourceIdentity);
+                hls.loadSource(pinnedManifestUrl);
                 hls.attachMedia(video);
                 currentMode = 'HLS_JS';
                 wrap.setAttribute('data-playback-mode', currentMode);
@@ -1215,7 +1280,31 @@
                     });
 
                     hls.on(evError, function (_ev, data) {
-                        if (destroyed || gen !== currentGen || !data || !data.fatal || fellBackOnFatalError) {
+                        if (destroyed || gen !== currentGen || !data || fellBackOnFatalError) {
+                            return;
+                        }
+
+                        // CP03-R2: Manifest rejected with HTTP 409 because the episode's video sourceIdentity changed
+                        // between SSR/config and manifest fetch. Discard stale bootstrap, invalidate stale resume/seeks,
+                        // and re-fetch authoritative /hybrid-playback-config once (bounded; never infinite loop).
+                        if (isSourceIdentityMismatchError(data) && sourceRefreshAttempt < 1) {
+                            fellBackOnFatalError = true;
+                            if (wrap && typeof wrap.setAttribute === 'function') {
+                                wrap.setAttribute('data-hybrid-bootstrap', 'false');
+                            }
+                            clearRecoveryTimer();
+                            startSession({
+                                isRetry: true,
+                                forceConfigFetch: true,
+                                sourceRefreshAttempt: sourceRefreshAttempt + 1,
+                                sourceKey: activeSourceIdentity,
+                                resumePosition: 0,
+                                shouldPlay: Boolean(opts.shouldPlay)
+                            });
+                            return;
+                        }
+
+                        if (!data.fatal) {
                             return;
                         }
 
@@ -1332,6 +1421,10 @@
                     if (destroyed || gen !== currentGen) {
                         return;
                     }
+                    if (nativeBootstrapErrorHandler && typeof video.removeEventListener === 'function') {
+                        video.removeEventListener('error', nativeBootstrapErrorHandler);
+                        nativeBootstrapErrorHandler = null;
+                    }
                     if (preservedPosition > 0) {
                         try { video.currentTime = preservedPosition; } catch (_) {}
                     }
@@ -1347,9 +1440,28 @@
                 };
                 if (typeof video.addEventListener === 'function') {
                     video.addEventListener('loadedmetadata', nativeMetadataHandler);
+                    if (usedBootstrap && sourceRefreshAttempt < 1) {
+                        nativeBootstrapErrorHandler = function () {
+                            if (destroyed || gen !== currentGen) {
+                                return;
+                            }
+                            if (wrap && typeof wrap.setAttribute === 'function') {
+                                wrap.setAttribute('data-hybrid-bootstrap', 'false');
+                            }
+                            startSession({
+                                isRetry: true,
+                                forceConfigFetch: true,
+                                sourceRefreshAttempt: sourceRefreshAttempt + 1,
+                                sourceKey: activeSourceIdentity,
+                                resumePosition: 0,
+                                shouldPlay: Boolean(opts.shouldPlay)
+                            });
+                        };
+                        video.addEventListener('error', nativeBootstrapErrorHandler);
+                    }
                 }
 
-                video.src = cfg.manifestUrl;
+                video.src = appendExpectedSourceParam(cfg.manifestUrl, nextSourceIdentity);
                 currentMode = 'NATIVE_HLS_SAFARI';
                 wrap.setAttribute('data-playback-mode', currentMode);
                 if (playerController && typeof playerController.setPlaybackMode === 'function') {
@@ -1383,7 +1495,8 @@
                 return Promise.resolve({ mode: 'DESTROYED' });
             }
             tornDownByPageHide = false;
-            return startSession(retryOpts || { shouldPlay: true });
+            var merged = retryOpts ? Object.assign({ isRetry: true }, retryOpts) : { shouldPlay: true, isRetry: true };
+            return startSession(merged);
         }
 
         function onPageHide() {
@@ -1401,7 +1514,7 @@
             }
             if (e && e.persisted) {
                 tornDownByPageHide = false;
-                startSession({ shouldPlay: false });
+                startSession({ shouldPlay: false, isRetry: true });
             }
         }
 

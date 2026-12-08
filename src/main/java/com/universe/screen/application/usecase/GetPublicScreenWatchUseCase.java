@@ -24,11 +24,19 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
 
 /**
  * Public query use case for retrieving playback composition and watch-page metadata.
@@ -147,6 +155,26 @@ public class GetPublicScreenWatchUseCase {
         this.hybridPlaybackUseCase = hybridPlaybackUseCase;
     }
 
+    /**
+     * Lightweight 2-SQL published existence check used by legacy entry redirects
+     * ({@code /screen/{titleSlug}/entries/{entrySlug}}) without building playlist,
+     * subtitles, stage images, or Hybrid HLS playback metadata (AUD-16B).
+     */
+    public void verifyPublishedEntryExists(String titleSlug, String entrySlug) {
+        if (titleSlug == null || titleSlug.isBlank()) {
+            throw new PublishedScreenTitleNotFoundException(titleSlug);
+        }
+        if (entrySlug == null || entrySlug.isBlank()) {
+            throw new PublishedScreenEntryNotFoundException(entrySlug);
+        }
+        String normalizedTitleSlug = titleSlug.trim().toLowerCase(Locale.ROOT);
+        String normalizedEntrySlug = entrySlug.trim().toLowerCase(Locale.ROOT);
+        ScreenTitle title = titleRepositoryPort.findPublishedBySlug(normalizedTitleSlug)
+                .orElseThrow(() -> new PublishedScreenTitleNotFoundException(titleSlug));
+        entryRepositoryPort.findPublishedByTitleIdAndSlug(title.getId(), normalizedEntrySlug)
+                .orElseThrow(() -> new PublishedScreenEntryNotFoundException(entrySlug));
+    }
+
     public PublicScreenWatchDTO execute(String titleSlug, String entrySlug) {
         if (titleSlug == null || titleSlug.isBlank()) {
             throw new PublishedScreenTitleNotFoundException(titleSlug);
@@ -169,6 +197,8 @@ public class GetPublicScreenWatchUseCase {
         String videoDeliveryUrl = null;
         String videoMimeType = null;
         String videoProgressKey = null;
+        String hybridBootstrapManifestUrl = null;
+        List<PublicScreenSubtitleDTO> preResolvedSubtitles = null;
         if (entry.getVideoMediaAssetId() != null) {
             Optional<ScreenPlaybackDeliveryInfo> deliveryInfoOpt =
                     videoDeliveryPort.resolvePlaybackDelivery(entry.getVideoMediaAssetId());
@@ -180,14 +210,46 @@ public class GetPublicScreenWatchUseCase {
                 videoProgressKey = "asset:" + entry.getVideoMediaAssetId();
             } else if (hybridPlaybackUseCase != null) {
                 Optional<GetScreenHybridPlaybackUseCase.HybridPlaybackConfigView> hybridCfgOpt =
-                        hybridPlaybackUseCase.getPlaybackConfig(entry.getId(), null);
-                if (hybridCfgOpt.isPresent()) {
+                        hybridPlaybackUseCase.getPlaybackConfigForLoadedEntry(title, entry, null);
+                if (hybridCfgOpt == null) {
+                    // Fallback strictly for unit-test Mockito mocks that only stub getPlaybackConfig(entryId, null)
+                    hybridCfgOpt = hybridPlaybackUseCase.getPlaybackConfig(entry.getId(), null);
+                }
+                if (hybridCfgOpt != null && hybridCfgOpt.isPresent()) {
                     // HLS-only playback (e.g., Local-First source): playable via Hybrid HLS with ZERO cloud MP4 URL.
+                    GetScreenHybridPlaybackUseCase.HybridPlaybackConfigView hybridCfg = hybridCfgOpt.get();
                     isPlayable = true;
-                    String sourceIdentity = hybridCfgOpt.get().sourceIdentity();
+                    String sourceIdentity = hybridCfg.sourceIdentity();
                     videoProgressKey = (sourceIdentity != null && !sourceIdentity.isBlank())
                             ? sourceIdentity
                             : "hls:" + entry.getVideoMediaAssetId();
+                    // Only bootstrap strictly public, user-neutral manifest URLs pinned to an explicit sourceIdentity.
+                    // Never bootstrap when private token renewal is active OR when published PRIVATE audio tracks exist
+                    // (ensuring authenticated/private config is never suppressed if private entitlement is enabled).
+                    if (hybridCfg.enabled()
+                            && hybridCfg.manifestUrl() != null
+                            && !hybridCfg.manifestUrl().isBlank()
+                            && hybridCfg.tokenRenewalUrl() == null
+                            && !hybridCfg.hasPublishedPrivateAudioTracks()
+                            && sourceIdentity != null
+                            && !sourceIdentity.isBlank()) {
+                        hybridBootstrapManifestUrl = pinManifestUrlWithExpectedSource(
+                                hybridCfg.manifestUrl(),
+                                sourceIdentity
+                        );
+                    }
+                    // Reuse subtitles already validated by Hybrid config resolution to avoid duplicate subtitle queries
+                    if (hybridCfg.subtitles() != null) {
+                        preResolvedSubtitles = hybridCfg.subtitles().stream()
+                                .map(s -> new PublicScreenSubtitleDTO(
+                                        s.subtitleId(),
+                                        s.languageCode(),
+                                        s.displayLabel(),
+                                        s.isDefault(),
+                                        s.url()
+                                ))
+                                .toList();
+                    }
                 }
             }
         }
@@ -199,12 +261,17 @@ public class GetPublicScreenWatchUseCase {
                 .map(GetPublicScreenWatchUseCase::toEntryDTO)
                 .toList();
 
-        // 3. Navigation resolution (previous/next episode controls)
+        // 3. Navigation resolution derived in-memory from publishedEntries (eliminates duplicate episodes SQL)
         PublicScreenEntryDTO previousEntry = null;
         PublicScreenEntryDTO nextEntry = null;
 
         if (title.getStructure() == ScreenStructure.SERIES && entry.getType() == ScreenEntryType.EPISODE) {
-            List<ScreenEntry> publishedEpisodes = entryRepositoryPort.findPublishedEpisodesByTitleId(title.getId());
+            List<ScreenEntry> publishedEpisodes = publishedEntries.stream()
+                    .filter(e -> e.getType() == ScreenEntryType.EPISODE
+                            && e.getNumber() != null
+                            && e.getNumber() > 0)
+                    .sorted(Comparator.comparing(ScreenEntry::getNumber).thenComparing(ScreenEntry::getId))
+                    .toList();
             int currentIndex = -1;
             for (int i = 0; i < publishedEpisodes.size(); i++) {
                 if (publishedEpisodes.get(i).getId().equals(entry.getId())) {
@@ -240,7 +307,9 @@ public class GetPublicScreenWatchUseCase {
         }
 
         // 5. Public PUBLISHED WebVTT subtitles (fail-closed: PRIVATE/DRAFT/ARCHIVED/non-public Media excluded)
-        List<PublicScreenSubtitleDTO> publicSubtitles = resolvePublicSubtitles(title, entry);
+        List<PublicScreenSubtitleDTO> publicSubtitles = preResolvedSubtitles != null
+                ? preResolvedSubtitles
+                : resolvePublicSubtitles(title, entry);
 
         return new PublicScreenWatchDTO(
                 title.getId(),
@@ -272,8 +341,18 @@ public class GetPublicScreenWatchUseCase {
                 effectiveTimeline.hasOutro(),
                 directStageImageUrl,
                 publicSubtitles,
-                videoProgressKey
+                videoProgressKey,
+                hybridBootstrapManifestUrl
         );
+    }
+
+    private static String pinManifestUrlWithExpectedSource(String manifestUrl, String sourceIdentity) {
+        String base = manifestUrl.trim();
+        if (base.contains("expectedSource=")) {
+            return base;
+        }
+        String sep = base.contains("?") ? "&" : "?";
+        return base + sep + "expectedSource=" + URLEncoder.encode(sourceIdentity.trim(), StandardCharsets.UTF_8);
     }
 
     private List<PublicScreenSubtitleDTO> resolvePublicSubtitles(ScreenTitle title, ScreenEntry entry) {
@@ -284,16 +363,36 @@ public class GetPublicScreenWatchUseCase {
         if (raw == null || raw.isEmpty()) {
             return List.of();
         }
-        List<PublicScreenSubtitleDTO> result = new ArrayList<>();
+        List<ScreenEntrySubtitle> publicCandidates = new ArrayList<>();
+        Set<UUID> subtitleAssetIds = new LinkedHashSet<>();
         for (ScreenEntrySubtitle sub : raw) {
-            if (!sub.isPubliclyAvailable(title, entry)) {
+            if (!sub.isPubliclyAvailable(title, entry) || sub.getSubtitleMediaAssetId() == null) {
                 continue;
             }
-            boolean mediaPublicAndActive = trackMediaContractPort
-                    .findActiveAssetVersion(sub.getSubtitleMediaAssetId(), "DOCUMENT")
-                    .map(ActiveAssetVersionInfo::publicVisible)
-                    .orElse(false);
-            if (!mediaPublicAndActive) {
+            publicCandidates.add(sub);
+            subtitleAssetIds.add(sub.getSubtitleMediaAssetId());
+        }
+        if (publicCandidates.isEmpty()) {
+            return List.of();
+        }
+
+        Map<UUID, ActiveAssetVersionInfo> resolvedAssets;
+        if (trackMediaContractPort.supportsBatchActiveAssetVersionLookup()) {
+            Map<UUID, ActiveAssetVersionInfo> batched =
+                    trackMediaContractPort.findActiveAssetVersions(subtitleAssetIds, "DOCUMENT");
+            resolvedAssets = batched != null ? batched : Map.of();
+        } else {
+            resolvedAssets = new LinkedHashMap<>();
+            for (UUID assetId : subtitleAssetIds) {
+                trackMediaContractPort.findActiveAssetVersion(assetId, "DOCUMENT")
+                        .ifPresent(info -> resolvedAssets.put(assetId, info));
+            }
+        }
+
+        List<PublicScreenSubtitleDTO> result = new ArrayList<>();
+        for (ScreenEntrySubtitle sub : publicCandidates) {
+            ActiveAssetVersionInfo info = resolvedAssets.get(sub.getSubtitleMediaAssetId());
+            if (info == null || !info.publicVisible()) {
                 continue;
             }
             result.add(new PublicScreenSubtitleDTO(

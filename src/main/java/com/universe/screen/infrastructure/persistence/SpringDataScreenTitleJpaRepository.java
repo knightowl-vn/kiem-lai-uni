@@ -42,6 +42,13 @@ public interface SpringDataScreenTitleJpaRepository extends JpaRepository<Screen
             """)
     List<ScreenTitleJpaEntity> findPublishedByFranchiseId(@Param("franchiseId") String franchiseId);
 
+    @Query("""
+            SELECT m.franchiseId, t FROM ScreenTitleJpaEntity t, ScreenFranchiseMembershipJpaEntity m
+            WHERE m.titleId = t.id AND m.franchiseId IN :franchiseIds AND t.status = 'PUBLISHED'
+            ORDER BY m.franchiseId ASC, m.displayOrder ASC, m.id ASC
+            """)
+    List<Object[]> findPublishedByFranchiseIds(@Param("franchiseIds") java.util.Collection<String> franchiseIds);
+
     @Query(
             value = """
                     SELECT t FROM ScreenTitleJpaEntity t

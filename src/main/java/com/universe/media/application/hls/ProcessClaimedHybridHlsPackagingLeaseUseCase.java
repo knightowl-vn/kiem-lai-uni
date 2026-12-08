@@ -17,6 +17,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -552,7 +554,12 @@ public class ProcessClaimedHybridHlsPackagingLeaseUseCase implements ClaimedHlsP
                 deduplicated.putIfAbsent(dedupKey, new ResolvedAudioTarget(target.audioMediaAssetId(), dest));
             }
         }
-        return List.copyOf(deduplicated.values());
+        // AUD-31: Prioritize required PUBLIC_HLS audio targets strictly before optional PRIVATE_HLS
+        // targets (stable sort preserving relative order within each destination) so an optional
+        // private dubbed-audio failure never blocks PUBLIC audio from reaching READY.
+        List<ResolvedAudioTarget> ordered = new ArrayList<>(deduplicated.values());
+        ordered.sort(Comparator.comparingInt(t -> t.destination() == HlsStorageDestination.PUBLIC_HLS ? 0 : 1));
+        return List.copyOf(ordered);
     }
 
     public static HlsStorageDestination resolveDestinationForAccessMode(String accessMode) {

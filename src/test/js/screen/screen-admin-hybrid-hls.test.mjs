@@ -126,9 +126,9 @@ function createFakeDomHarness() {
             if (!docListeners.has(type)) docListeners.set(type, []);
             docListeners.get(type).push(fn);
         },
-        dispatch(type) {
+        dispatch(type, event = {}) {
             const list = docListeners.get(type) || [];
-            for (const fn of list) fn({});
+            for (const fn of list) fn(event);
         }
     };
 
@@ -617,11 +617,9 @@ test('resolveSimpleProcessingState maps authoritative backend statuses to clear 
 
     const processing = adminHls.resolveSimpleProcessingState(backendStatusPayload({ latestJobStatus: 'LEASED' }), { hasVideo: true, videoIsLocalFirst: true, loadedOnce: true });
     assert.equal(processing.label, 'Đang xử lý video và âm thanh');
+    assert.equal(processing.key, 'PROCESSING');
     assert.equal(processing.active, true);
-
-    const uploading = adminHls.resolveSimpleProcessingState(backendStatusPayload({ latestJobStatus: 'LEASED', latestJobStage: 'UPLOADING' }), { hasVideo: true, videoIsLocalFirst: true, loadedOnce: true });
-    assert.equal(uploading.label, 'Đang tải lên Cloud');
-    assert.equal(uploading.active, true);
+    assert.equal(processing.publicReady, false);
 
     const ready = adminHls.resolveSimpleProcessingState(backendStatusPayload({
         latestJobStatus: 'SUCCEEDED',
@@ -907,8 +905,12 @@ test('simplified workflow lazy-loads sources on picker open, submits Lưu và x�
         adminHls.initHybridHlsAdmin();
         await harness.flushMicrotasks();
 
-        // 1. Page load with NO video makes ZERO wasted HTTP requests!
-        assert.equal(calls.length, 0);
+        // 1. AUD-21: Page load with NO video calls ONLY /tracks (loads pre-attached dubs & subtitle badge),
+        // making ZERO /hybrid-packaging/status and ZERO /local-first/sources requests!
+        assert.equal(calls.length, 1);
+        assert.equal(calls[0].url, '/admin/screen/titles/t1/entries/e1/tracks');
+        assert.equal(calls.filter((c) => c.url.includes('/hybrid-packaging/status')).length, 0);
+        assert.equal(calls.filter((c) => c.url.includes('/local-first/sources')).length, 0);
         assert.equal(simpleBadge.textContent, 'Chưa có video');
         assert.equal(simpleProgressWrap.style.display, 'none');
 
@@ -1091,5 +1093,294 @@ test('AUD-19 & AUD-26 prereq: Admin subtitle preview targets visible adminAttach
         assert.equal(previewBtn.disabled, true);
         assert.equal(previewBtn.getAttribute('aria-disabled'), 'true');
         assert.match(previewBtn.title, /Local-First/);
+    });
+});
+
+test('AUD-20: ARCHIVED audio/subtitle rows never render Publish button and Advanced localFirstVideoForm uses unified ingest handler', async () => {
+    const harness = createFakeDomHarness();
+    const extraElements = new Map();
+    const origGetById = harness.doc.getElementById.bind(harness.doc);
+    harness.doc.getElementById = (id) => extraElements.get(id) || origGetById(id);
+    const makeEl = (id, tag = 'DIV') => {
+        const el = harness.doc.createElement(tag);
+        el.id = id;
+        extraElements.set(id, el);
+        return el;
+    };
+
+    harness.section.setAttribute('data-has-video', 'false');
+    harness.section.setAttribute('data-video-is-local-first', 'false');
+    harness.section.setAttribute('data-local-first-enabled', 'true');
+    harness.section.setAttribute('data-entry-status', 'DRAFT');
+    harness.section.setAttribute('data-title-status', 'DRAFT');
+    harness.section.setAttribute('data-local-first-api', '/admin/screen/titles/t1/entries/e1/local-first');
+
+    const advForm = makeEl('localFirstVideoForm', 'FORM');
+    const pathInput = makeEl('localFirstVideoPathInput', 'INPUT');
+    pathInput.value = 'movies/ep01.mp4';
+    const extractCb = makeEl('localFirstExtractAudioCheckbox', 'INPUT');
+    extractCb.checked = true;
+    const enqueueCb = makeEl('localFirstAutoEnqueueCheckbox', 'INPUT');
+    enqueueCb.checked = true;
+    const ingestBtn = makeEl('ingestLocalVideoBtn', 'BUTTON');
+    const durationEl = makeEl('entryDurationValue', 'TD');
+    durationEl.textContent = 'Chưa thiết lập';
+
+    const fetchImpl = (url, init = {}) => {
+        if ((init.method || 'GET') === 'POST' && url.endsWith('/local-first/ingest-video')) {
+            return Promise.resolve(makeJsonResponse(201, {
+                entryId: 'e1',
+                videoMediaAssetId: VIDEO_ID,
+                relativePath: 'movies/ep01.mp4',
+                updatedDurationSeconds: 1425,
+                packagingOutcome: { outcome: 'ENQUEUED', jobId: JOB_ID, jobStatus: 'PENDING' }
+            }));
+        }
+        if (url.endsWith('/hybrid-packaging/status')) {
+            return Promise.resolve(makeJsonResponse(200, backendStatusPayload({ latestJobStatus: 'NONE' })));
+        }
+        return Promise.resolve(makeJsonResponse(200, {
+            audioTracks: [
+                { id: 'a-draft', audioMediaAssetId: AUDIO_ID, trackKind: 'ORIGINAL', languageCode: 'zh', displayLabel: 'Draft Audio', accessMode: 'PUBLIC', publicationStatus: 'DRAFT', isDefault: true, displayOrder: 0, revocationEpoch: 1 },
+                { id: 'a-arch', audioMediaAssetId: AUDIO_ID_2, trackKind: 'DUBBED', languageCode: 'vi', displayLabel: 'Archived Audio', accessMode: 'PRIVATE', publicationStatus: 'ARCHIVED', isDefault: false, displayOrder: 1, revocationEpoch: 1 }
+            ],
+            subtitles: [
+                { id: 's-draft', subtitleMediaAssetId: '99999999-9999-4999-8999-999999999991', languageCode: 'vi', displayLabel: 'Draft Sub', accessMode: 'PUBLIC', publicationStatus: 'DRAFT', isDefault: true, displayOrder: 0 },
+                { id: 's-arch', subtitleMediaAssetId: '99999999-9999-4999-8999-999999999992', languageCode: 'en', displayLabel: 'Archived Sub', accessMode: 'PUBLIC', publicationStatus: 'ARCHIVED', isDefault: false, displayOrder: 1 }
+            ]
+        }));
+    };
+
+    await withDomEnvironment(harness, fetchImpl, async () => {
+        adminHls.initHybridHlsAdmin();
+        await harness.flushMicrotasks();
+
+        // Audio table: DRAFT has Xuất bản + Lưu trữ; ARCHIVED has NEITHER!
+        const audioRows = harness.doc.getElementById('hybridAudioTracksBody').children;
+        assert.equal(audioRows.length, 2);
+        const draftAudioButtons = audioRows[0].children[4].children[0].children.map((c) => c.textContent);
+        const archAudioButtons = audioRows[1].children[4].children[0].children.map((c) => c.textContent);
+        assert.deepEqual(draftAudioButtons, ['Xuất bản', 'Lưu trữ']);
+        assert.deepEqual(archAudioButtons, []);
+
+        // Subtitle table: DRAFT has Thay tệp .vtt, Xem thử, Xuất bản, Lưu trữ; ARCHIVED has NO Xuất bản/Lưu trữ/Thay tệp!
+        const subRows = harness.doc.getElementById('hybridSubtitlesBody').children;
+        assert.equal(subRows.length, 2);
+        const draftSubButtons = subRows[0].children[3].children[0].children.filter((c) => c.tagName === 'BUTTON').map((c) => c.textContent);
+        const archSubButtons = subRows[1].children[3].children[0].children.filter((c) => c.tagName === 'BUTTON').map((c) => c.textContent);
+        assert.ok(draftSubButtons.includes('Xuất bản'));
+        assert.ok(!archSubButtons.includes('Xuất bản'));
+        assert.ok(!archSubButtons.includes('Lưu trữ'));
+        assert.ok(!archSubButtons.includes('Thay tệp .vtt'));
+
+        // Submitting Advanced localFirstVideoForm sets videoIsLocalFirst=true & updates duration live
+        advForm.dispatch('submit', { preventDefault() {} });
+        await harness.flushMicrotasks();
+        assert.equal(harness.section.getAttribute('data-video-is-local-first'), 'true');
+        assert.equal(durationEl.textContent, '1425 giây');
+        assert.equal(ingestBtn.disabled, false);
+    });
+});
+
+test('AUD-21: Active polls use status-only endpoint, discard stale poll on overlapping mutation refresh, and show inline manual refresh button on cap', async () => {
+    const harness = createFakeDomHarness();
+    const extraElements = new Map();
+    const origGetById = harness.doc.getElementById.bind(harness.doc);
+    harness.doc.getElementById = (id) => extraElements.get(id) || origGetById(id);
+    const makeEl = (id, tag = 'DIV') => {
+        const el = harness.doc.createElement(tag);
+        el.id = id;
+        extraElements.set(id, el);
+        return el;
+    };
+
+    const simpleBadge = makeEl('simpleProcessingBadge', 'SPAN');
+    const simpleManualRefreshBtn = makeEl('simpleManualRefreshBtn', 'BUTTON');
+    simpleManualRefreshBtn.style.display = 'none';
+    const simplePollingNote = makeEl('simplePollingNote', 'DIV');
+
+    const calls = [];
+    let deferredPollResolve = null;
+    let pollNumber = 0;
+
+    const fetchImpl = (url) => {
+        calls.push(url);
+        if (url.endsWith('/hybrid-packaging/status')) {
+            pollNumber += 1;
+            if (pollNumber === 1) {
+                return Promise.resolve(makeJsonResponse(200, backendStatusPayload({ latestJobStatus: 'PENDING' })));
+            }
+            if (pollNumber === 2) {
+                // Slow in-flight poll that will be superseded by an overlapping manual refresh
+                return new Promise((resolve) => {
+                    deferredPollResolve = () => resolve(makeJsonResponse(200, backendStatusPayload({
+                        latestJobStatus: 'PENDING',
+                        latestJobLastError: 'STALE_POLL_PAYLOAD'
+                    })));
+                });
+            }
+            // Authoritative manual refresh returns terminal READY
+            return Promise.resolve(makeJsonResponse(200, backendStatusPayload({
+                latestJobStatus: 'SUCCEEDED',
+                videoOnlyReady: true,
+                hybridPlaybackArtifactsReady: true,
+                publicPlaybackReady: true,
+                publicReadinessReason: 'READY'
+            })));
+        }
+        return Promise.resolve(makeJsonResponse(200, { audioTracks: [], subtitles: [] }));
+    };
+
+    await withDomEnvironment(harness, fetchImpl, async () => {
+        adminHls.initHybridHlsAdmin();
+        await harness.flushMicrotasks();
+
+        // Initial load fetched status + tracks once
+        assert.equal(calls.filter((u) => u.endsWith('/hybrid-packaging/status')).length, 1);
+        assert.equal(calls.filter((u) => u.endsWith('/tracks')).length, 1);
+
+        // Trigger active poll #1 -> must fetch ONLY /hybrid-packaging/status (NO /tracks!)
+        const pollTimer = harness.activeTimers()[0];
+        pollTimer.cleared = true;
+        pollTimer.fn();
+        await harness.flushMicrotasks();
+        assert.equal(calls.filter((u) => u.endsWith('/hybrid-packaging/status')).length, 2);
+        assert.equal(calls.filter((u) => u.endsWith('/tracks')).length, 1);
+
+        // While poll is in-flight, user clicks manual refresh -> queued full refresh, stale poll discarded!
+        harness.refreshBtn.dispatch('click');
+        deferredPollResolve();
+        await harness.flushMicrotasks();
+
+        assert.equal(simpleBadge.textContent, 'Sẵn sàng phát sóng');
+        assert.equal(calls.filter((u) => u.endsWith('/hybrid-packaging/status')).length, 3);
+        assert.equal(calls.filter((u) => u.endsWith('/tracks')).length, 2);
+    });
+
+    // Part 2: Poll cap reveals inline #simpleManualRefreshBtn in primary UI
+    const capHarness = createFakeDomHarness();
+    const capExtra = new Map();
+    const capOrigGetById = capHarness.doc.getElementById.bind(capHarness.doc);
+    capHarness.doc.getElementById = (id) => capExtra.get(id) || capOrigGetById(id);
+    const capMakeEl = (id, tag = 'DIV') => {
+        const el = capHarness.doc.createElement(tag);
+        el.id = id;
+        capExtra.set(id, el);
+        return el;
+    };
+    capMakeEl('simpleProcessingBadge', 'SPAN');
+    const capManualBtn = capMakeEl('simpleManualRefreshBtn', 'BUTTON');
+    capManualBtn.style.display = 'none';
+    const capNote = capMakeEl('simplePollingNote', 'DIV');
+
+    const capCalls = [];
+    const capFetch = (url) => {
+        capCalls.push(url);
+        if (url.endsWith('/hybrid-packaging/status')) {
+            return Promise.resolve(makeJsonResponse(200, backendStatusPayload({ latestJobStatus: 'LEASED' })));
+        }
+        return Promise.resolve(makeJsonResponse(200, { audioTracks: [], subtitles: [] }));
+    };
+
+    await withDomEnvironment(capHarness, capFetch, async () => {
+        adminHls.initHybridHlsAdmin();
+        await capHarness.flushMicrotasks();
+
+        for (let i = 0; i < adminHls.MAX_POLL_ATTEMPTS; i++) {
+            const t = capHarness.activeTimers()[0];
+            assert.ok(t, `Expected active timer on attempt ${i}`);
+            t.cleared = true;
+            t.fn();
+            await capHarness.flushMicrotasks();
+        }
+        // Poll cap hit: inline manual refresh button MUST be visible; tracks was only fetched once!
+        assert.equal(capHarness.activeTimers().length, 0);
+        assert.equal(capManualBtn.style.display, 'inline-block');
+        assert.match(capNote.textContent, /Kiểm tra lại trạng thái/);
+        assert.equal(capCalls.filter((u) => u.endsWith('/tracks')).length, 1);
+
+        // Clicking inline manual refresh button resets poll loop and refreshes cleanly
+        capManualBtn.dispatch('click');
+        await capHarness.flushMicrotasks();
+        assert.equal(capHarness.activeTimers().length, 1);
+        assert.equal(capManualBtn.style.display, 'none');
+        capHarness.win.dispatch('pagehide');
+    });
+});
+
+test('AUD-28: Entry publish button reflects authoritative publicReady (unblocked by optional private dub) and drawers sync aria-expanded + Escape', async () => {
+    const harness = createFakeDomHarness();
+    const extraElements = new Map();
+    const origGetById = harness.doc.getElementById.bind(harness.doc);
+    harness.doc.getElementById = (id) => extraElements.get(id) || origGetById(id);
+    const makeEl = (id, tag = 'DIV') => {
+        const el = harness.doc.createElement(tag);
+        el.id = id;
+        extraElements.set(id, el);
+        return el;
+    };
+
+    harness.section.setAttribute('data-video-is-local-first', 'true');
+    harness.section.setAttribute('data-entry-status', 'DRAFT');
+    harness.section.setAttribute('data-title-status', 'DRAFT');
+
+    makeEl('simpleProcessingBadge', 'SPAN');
+    const publishBtn = makeEl('entryPublishBtn', 'BUTTON');
+    publishBtn.setAttribute('data-requires-public-hls-ready', 'true');
+    const publishHint = makeEl('entryPublishReadinessHint', 'DIV');
+    publishHint.style.display = 'none';
+
+    const openVideoBtn = makeEl('openSimpleVideoPickerBtn', 'BUTTON');
+    let focusedBtn = false;
+    openVideoBtn.focus = () => { focusedBtn = true; };
+    const videoPanel = makeEl('simpleVideoWorkflowPanel', 'DIV');
+    videoPanel.style.display = 'none';
+
+    const statusSeq = [
+        backendStatusPayload({ latestJobStatus: 'LEASED', publicPlaybackReady: false, publicReadinessReason: 'VIDEO_NOT_READY' }),
+        backendStatusPayload({
+            latestJobStatus: 'PENDING',
+            videoOnlyReady: true,
+            publicPlaybackReady: true,
+            publicReadinessReason: 'READY',
+            hasPendingOrUnreadyOptionalPrivateAudio: true
+        })
+    ];
+
+    const fetchImpl = (url) => {
+        if (url.endsWith('/hybrid-packaging/status')) {
+            return Promise.resolve(makeJsonResponse(200, statusSeq.shift()));
+        }
+        return Promise.resolve(makeJsonResponse(200, { audioTracks: [], subtitles: [] }));
+    };
+
+    await withDomEnvironment(harness, fetchImpl, async () => {
+        adminHls.initHybridHlsAdmin();
+        await harness.flushMicrotasks();
+
+        // While public playback is NOT ready -> Publish button disabled with Vietnamese hint
+        assert.equal(publishBtn.disabled, true);
+        assert.equal(publishHint.style.display, 'block');
+        assert.match(publishHint.textContent, /Chưa thể xuất bản tập phim Local-First/);
+
+        // When public playback IS ready (even while optional PRIVATE dub is still PENDING!) -> Publish button ENABLED!
+        const t = harness.activeTimers()[0];
+        t.cleared = true;
+        t.fn();
+        await harness.flushMicrotasks();
+        assert.equal(publishBtn.disabled, false);
+        assert.equal(publishHint.style.display, 'none');
+
+        // Drawer aria-expanded + Escape focus restoration
+        openVideoBtn.dispatch('click');
+        assert.equal(videoPanel.style.display, 'block');
+        assert.equal(openVideoBtn.getAttribute('aria-expanded'), 'true');
+
+        harness.doc.dispatch('keydown', { key: 'Escape' });
+        assert.equal(videoPanel.style.display, 'none');
+        assert.equal(openVideoBtn.getAttribute('aria-expanded'), 'false');
+        assert.equal(focusedBtn, true);
+
+        harness.win.dispatch('pagehide');
     });
 });

@@ -114,8 +114,8 @@ public class PublicScreenController {
             @PathVariable String entrySlug,
             HttpServletRequest request
     ) {
-        // Enforce published-only and title/entry ownership verification to preserve privacy contract
-        getPublicScreenWatchUseCase.execute(titleSlug, entrySlug);
+        // Lightweight 2-SQL published existence & ownership verification (AUD-16B: avoids building full Watch model on 302)
+        getPublicScreenWatchUseCase.verifyPublishedEntryExists(titleSlug, entrySlug);
 
         // Build canonical redirect URL with query params and discussion anchor preserved
         UriComponentsBuilder builder = UriComponentsBuilder.fromPath("/screen/{titleSlug}/watch/{entrySlug}");

@@ -66,7 +66,9 @@ public class AdminScreenFranchisePageController {
     public String createPage(Model model, HttpServletResponse response) {
         disableCaching(response);
 
-        model.addAttribute("form", new CreateScreenFranchiseForm());
+        if (!model.containsAttribute("form") || model.getAttribute("form") == null) {
+            model.addAttribute("form", new CreateScreenFranchiseForm());
+        }
         model.addAttribute("pageTitle", "Tạo Franchise");
         model.addAttribute("activeMenu", ACTIVE_MENU);
         model.addAttribute("activeSubMenu", ACTIVE_SUB_MENU);
@@ -92,7 +94,9 @@ public class AdminScreenFranchisePageController {
             ScreenFranchiseDTO franchise = getScreenFranchiseDetailUseCase.execute(franchiseId);
 
             model.addAttribute("franchise", franchise);
-            model.addAttribute("form", new EditScreenFranchiseForm(franchise.name(), franchise.slug()));
+            if (!model.containsAttribute("form") || model.getAttribute("form") == null) {
+                model.addAttribute("form", new EditScreenFranchiseForm(franchise.name(), franchise.slug()));
+            }
             model.addAttribute("pageTitle", "Chỉnh sửa Franchise");
             model.addAttribute("activeMenu", ACTIVE_MENU);
             model.addAttribute("activeSubMenu", ACTIVE_SUB_MENU);

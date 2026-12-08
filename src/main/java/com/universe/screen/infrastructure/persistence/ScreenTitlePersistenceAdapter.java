@@ -9,7 +9,10 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -153,6 +156,40 @@ public class ScreenTitlePersistenceAdapter implements ScreenTitleRepositoryPort 
                 .stream()
                 .map(ScreenTitlePersistenceMapper::toDomain)
                 .toList();
+    }
+
+    @Override
+    public boolean supportsBatchFindPublishedByFranchiseIds() {
+        return true;
+    }
+
+    @Override
+    public Map<UUID, List<ScreenTitle>> findPublishedByFranchiseIds(Collection<UUID> franchiseIds) {
+        if (franchiseIds == null || franchiseIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        List<String> idStrings = franchiseIds.stream()
+                .filter(Objects::nonNull)
+                .map(UUID::toString)
+                .distinct()
+                .toList();
+        if (idStrings.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Map<UUID, List<ScreenTitle>> grouped = new LinkedHashMap<>();
+        for (Object[] row : repository.findPublishedByFranchiseIds(idStrings)) {
+            if (row == null || row.length < 2 || row[0] == null || !(row[1] instanceof ScreenTitleJpaEntity entity)) {
+                continue;
+            }
+            UUID franchiseId = UUID.fromString(String.valueOf(row[0]));
+            grouped.computeIfAbsent(franchiseId, k -> new ArrayList<>())
+                    .add(ScreenTitlePersistenceMapper.toDomain(entity));
+        }
+        Map<UUID, List<ScreenTitle>> immutable = new LinkedHashMap<>();
+        for (Map.Entry<UUID, List<ScreenTitle>> entry : grouped.entrySet()) {
+            immutable.put(entry.getKey(), List.copyOf(entry.getValue()));
+        }
+        return immutable;
     }
 
     @Override

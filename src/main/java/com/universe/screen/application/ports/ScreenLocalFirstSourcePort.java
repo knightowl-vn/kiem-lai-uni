@@ -23,6 +23,10 @@ public interface ScreenLocalFirstSourcePort {
 
     LocalAudioProbeView probeLocalAudio(String relativePath);
 
+    default LocalAudioProbeView probeLocalAudio(String relativePath, Double targetVideoDurationSeconds) {
+        return probeLocalAudio(relativePath);
+    }
+
     RegisteredLocalMediaView registerLocalVideo(String relativePath, UUID entryId);
 
     RegisteredLocalMediaView registerLocalAudio(
@@ -30,6 +34,35 @@ public interface ScreenLocalFirstSourcePort {
             ScreenTrackAccessMode accessMode,
             UUID entryId
     );
+
+    default RegisteredLocalVideoAndEmbeddedAudioView registerLocalVideoWithOptionalEmbeddedAudio(
+            String relativePath,
+            UUID entryId,
+            boolean includeEmbeddedAudio,
+            ScreenTrackAccessMode embeddedAudioAccessMode
+    ) {
+        return registerLocalVideoWithOptionalEmbeddedAudio(
+                relativePath,
+                entryId,
+                includeEmbeddedAudio,
+                embeddedAudioAccessMode,
+                null
+        );
+    }
+
+    default RegisteredLocalVideoAndEmbeddedAudioView registerLocalVideoWithOptionalEmbeddedAudio(
+            String relativePath,
+            UUID entryId,
+            boolean includeEmbeddedAudio,
+            ScreenTrackAccessMode embeddedAudioAccessMode,
+            LocalSourceFileFingerprint expectedSourceFingerprint
+    ) {
+        RegisteredLocalMediaView video = registerLocalVideo(relativePath, entryId);
+        RegisteredLocalMediaView embeddedAudio = includeEmbeddedAudio
+                ? registerLocalAudio(relativePath, embeddedAudioAccessMode, entryId)
+                : null;
+        return new RegisteredLocalVideoAndEmbeddedAudioView(video, embeddedAudio, null);
+    }
 
     Optional<LocalFirstAssetSnapshot> inspectLocalFirstAsset(UUID mediaAssetId);
 
@@ -56,6 +89,14 @@ public interface ScreenLocalFirstSourcePort {
     ) {
     }
 
+    record LocalSourceFileFingerprint(
+            String normalizedRelativePath,
+            long sizeBytes,
+            Instant lastModifiedAt,
+            String fileKeySignature
+    ) {
+    }
+
     record LocalVideoProbeView(
             String relativePath,
             String filename,
@@ -74,10 +115,40 @@ public interface ScreenLocalFirstSourcePort {
             String embeddedAudioLanguage,
             List<LocalVideoTierView> eligibleTiers,
             boolean eligibleForThreeRenditionPolicy,
-            String policyRejectionReason
+            String policyRejectionReason,
+            LocalSourceFileFingerprint sourceFingerprint
     ) {
         public LocalVideoProbeView {
             eligibleTiers = eligibleTiers != null ? List.copyOf(eligibleTiers) : List.of();
+        }
+
+        public LocalVideoProbeView(
+                String relativePath,
+                String filename,
+                long sizeBytes,
+                int rawWidth,
+                int rawHeight,
+                int displayWidth,
+                int displayHeight,
+                double durationSeconds,
+                String videoCodec,
+                boolean hasEmbeddedAudio,
+                int embeddedAudioStreamCount,
+                String embeddedAudioCodec,
+                int embeddedAudioChannels,
+                int embeddedAudioSampleRateHz,
+                String embeddedAudioLanguage,
+                List<LocalVideoTierView> eligibleTiers,
+                boolean eligibleForThreeRenditionPolicy,
+                String policyRejectionReason
+        ) {
+            this(
+                    relativePath, filename, sizeBytes, rawWidth, rawHeight,
+                    displayWidth, displayHeight, durationSeconds, videoCodec,
+                    hasEmbeddedAudio, embeddedAudioStreamCount, embeddedAudioCodec,
+                    embeddedAudioChannels, embeddedAudioSampleRateHz, embeddedAudioLanguage,
+                    eligibleTiers, eligibleForThreeRenditionPolicy, policyRejectionReason, null
+            );
         }
     }
 
@@ -105,6 +176,19 @@ public interface ScreenLocalFirstSourcePort {
             String contentHash,
             String mimeType
     ) {
+    }
+
+    record RegisteredLocalVideoAndEmbeddedAudioView(
+            RegisteredLocalMediaView video,
+            RegisteredLocalMediaView embeddedAudio,
+            LocalVideoProbeView verifiedProbe
+    ) {
+        public RegisteredLocalVideoAndEmbeddedAudioView(
+                RegisteredLocalMediaView video,
+                RegisteredLocalMediaView embeddedAudio
+        ) {
+            this(video, embeddedAudio, null);
+        }
     }
 
     record LocalFirstAssetSnapshot(

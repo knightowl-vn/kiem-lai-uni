@@ -17,16 +17,21 @@ import com.universe.screen.domain.ScreenFranchise;
 import com.universe.screen.domain.ScreenFranchiseMembership;
 import com.universe.screen.domain.ScreenStructure;
 import com.universe.screen.domain.ScreenTitle;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -52,6 +57,7 @@ public class GetPublicScreenTitleDetailUseCase {
     private final ScreenFranchiseRepositoryPort franchiseRepositoryPort;
     private final ScreenVideoDeliveryPort videoDeliveryPort;
     private final ScreenStageImageDeliveryPort stageImageDeliveryPort;
+    private final GetScreenHybridPlaybackUseCase hybridPlaybackUseCase;
 
     public GetPublicScreenTitleDetailUseCase(
             ScreenTitleRepositoryPort titleRepositoryPort,
@@ -66,7 +72,27 @@ public class GetPublicScreenTitleDetailUseCase {
                 franchiseMembershipRepositoryPort,
                 franchiseRepositoryPort,
                 videoDeliveryPort,
-                (assetId, targetWidth) -> Optional.empty()
+                (assetId, targetWidth) -> Optional.empty(),
+                (GetScreenHybridPlaybackUseCase) null
+        );
+    }
+
+    public GetPublicScreenTitleDetailUseCase(
+            ScreenTitleRepositoryPort titleRepositoryPort,
+            ScreenEntryRepositoryPort entryRepositoryPort,
+            ScreenFranchiseMembershipRepositoryPort franchiseMembershipRepositoryPort,
+            ScreenFranchiseRepositoryPort franchiseRepositoryPort,
+            ScreenVideoDeliveryPort videoDeliveryPort,
+            ScreenStageImageDeliveryPort stageImageDeliveryPort
+    ) {
+        this(
+                titleRepositoryPort,
+                entryRepositoryPort,
+                franchiseMembershipRepositoryPort,
+                franchiseRepositoryPort,
+                videoDeliveryPort,
+                stageImageDeliveryPort,
+                (GetScreenHybridPlaybackUseCase) null
         );
     }
 
@@ -77,7 +103,28 @@ public class GetPublicScreenTitleDetailUseCase {
             ScreenFranchiseMembershipRepositoryPort franchiseMembershipRepositoryPort,
             ScreenFranchiseRepositoryPort franchiseRepositoryPort,
             ScreenVideoDeliveryPort videoDeliveryPort,
-            ScreenStageImageDeliveryPort stageImageDeliveryPort
+            ScreenStageImageDeliveryPort stageImageDeliveryPort,
+            ObjectProvider<GetScreenHybridPlaybackUseCase> hybridPlaybackUseCaseProvider
+    ) {
+        this(
+                titleRepositoryPort,
+                entryRepositoryPort,
+                franchiseMembershipRepositoryPort,
+                franchiseRepositoryPort,
+                videoDeliveryPort,
+                stageImageDeliveryPort,
+                hybridPlaybackUseCaseProvider != null ? hybridPlaybackUseCaseProvider.getIfAvailable() : null
+        );
+    }
+
+    public GetPublicScreenTitleDetailUseCase(
+            ScreenTitleRepositoryPort titleRepositoryPort,
+            ScreenEntryRepositoryPort entryRepositoryPort,
+            ScreenFranchiseMembershipRepositoryPort franchiseMembershipRepositoryPort,
+            ScreenFranchiseRepositoryPort franchiseRepositoryPort,
+            ScreenVideoDeliveryPort videoDeliveryPort,
+            ScreenStageImageDeliveryPort stageImageDeliveryPort,
+            GetScreenHybridPlaybackUseCase hybridPlaybackUseCase
     ) {
         this.titleRepositoryPort = Objects.requireNonNull(titleRepositoryPort, "ScreenTitleRepositoryPort cannot be null.");
         this.entryRepositoryPort = Objects.requireNonNull(entryRepositoryPort, "ScreenEntryRepositoryPort cannot be null.");
@@ -85,6 +132,7 @@ public class GetPublicScreenTitleDetailUseCase {
         this.franchiseRepositoryPort = Objects.requireNonNull(franchiseRepositoryPort, "ScreenFranchiseRepositoryPort cannot be null.");
         this.videoDeliveryPort = Objects.requireNonNull(videoDeliveryPort, "ScreenVideoDeliveryPort cannot be null.");
         this.stageImageDeliveryPort = Objects.requireNonNull(stageImageDeliveryPort, "ScreenStageImageDeliveryPort cannot be null.");
+        this.hybridPlaybackUseCase = hybridPlaybackUseCase;
     }
 
     public PublicScreenTitleDetailDTO execute(String titleSlug) {
@@ -96,43 +144,26 @@ public class GetPublicScreenTitleDetailUseCase {
         ScreenTitle title = titleRepositoryPort.findPublishedBySlug(normalizedSlug)
                 .orElseThrow(() -> new PublishedScreenTitleNotFoundException(titleSlug));
 
-        Integer latestPublishedEpisodeNumber = title.getStructure() == ScreenStructure.SERIES
-                ? entryRepositoryPort.findLatestPublishedEpisodeNumberByTitleId(title.getId())
-                : null;
-
         List<ScreenEntry> publishedEntries = entryRepositoryPort.findPublishedByTitleId(title.getId());
+        Integer latestPublishedEpisodeNumber = title.getStructure() == ScreenStructure.SERIES
+                ? computeLatestPublishedEpisodeNumber(publishedEntries)
+                : null;
         List<ScreenEntry> sortedScreenEntries = publishedEntries.stream()
                 .sorted(ENTRY_ORDER_COMPARATOR)
                 .toList();
 
-        // 1. Identify default main entry for authoritative playback capability check
+        // 1. Identify default main entry (used for single-entry fallback only when batch ports are unstubbed in unit tests)
         ScreenEntry defaultMainEntry = sortedScreenEntries.stream()
                 .filter(e -> isEligibleMainEntry(title.getStructure(), e))
                 .findFirst()
                 .orElse(null);
 
-        // 2. Authoritatively validate playback capability ONLY for the default main entry (prevents N+1 queries)
-        UUID playableDefaultEntryId = null;
-        if (defaultMainEntry != null && defaultMainEntry.getVideoMediaAssetId() != null) {
-            boolean isPlayable = videoDeliveryPort.resolvePlaybackDelivery(defaultMainEntry.getVideoMediaAssetId()).isPresent();
-            if (isPlayable) {
-                playableDefaultEntryId = defaultMainEntry.getId();
-            }
-        }
-
-        final UUID finalPlayableDefaultEntryId = playableDefaultEntryId;
-        final UUID finalDefaultMainEntryId = defaultMainEntry != null ? defaultMainEntry.getId() : null;
+        // 2. Authoritatively resolve truthful playability across ALL published entries in bounded O(1) batched queries
+        // (CP03-R3: never fabricate playable = (videoMediaAssetId != null) for non-default entries; zero N+1 queries).
+        Set<UUID> playableEntryIds = resolvePlayableEntryIds(title, sortedScreenEntries, defaultMainEntry);
 
         List<PublicScreenEntryDTO> sortedEntries = sortedScreenEntries.stream()
-                .map(e -> {
-                    boolean playable;
-                    if (e.getId().equals(finalDefaultMainEntryId)) {
-                        playable = e.getId().equals(finalPlayableDefaultEntryId);
-                    } else {
-                        playable = e.getVideoMediaAssetId() != null;
-                    }
-                    return toEntryDTO(e, playable);
-                })
+                .map(e -> toEntryDTO(e, playableEntryIds.contains(e.getId())))
                 .toList();
 
         List<PublicScreenFranchiseDTO> franchises = resolveFranchiseNavigation(title);
@@ -232,15 +263,50 @@ public class GetPublicScreenTitleDetailUseCase {
                 .distinct()
                 .toList();
 
+        if (franchiseIds.isEmpty()) {
+            return List.of();
+        }
+
+        Map<UUID, ScreenFranchise> franchisesById = new LinkedHashMap<>();
+        if (franchiseRepositoryPort.supportsBatchFindByIds()) {
+            Map<UUID, ScreenFranchise> batch = franchiseRepositoryPort.findByIds(franchiseIds);
+            if (batch != null) {
+                franchisesById.putAll(batch);
+            }
+        } else {
+            for (UUID franchiseId : franchiseIds) {
+                franchiseRepositoryPort.findById(franchiseId)
+                        .ifPresent(franchise -> franchisesById.put(franchiseId, franchise));
+            }
+        }
+
+        List<UUID> resolvedFranchiseIds = franchiseIds.stream()
+                .filter(franchisesById::containsKey)
+                .toList();
+        if (resolvedFranchiseIds.isEmpty()) {
+            return List.of();
+        }
+
+        Map<UUID, List<ScreenTitle>> siblingsByFranchiseId = new LinkedHashMap<>();
+        if (titleRepositoryPort.supportsBatchFindPublishedByFranchiseIds()) {
+            Map<UUID, List<ScreenTitle>> batch = titleRepositoryPort.findPublishedByFranchiseIds(resolvedFranchiseIds);
+            if (batch != null) {
+                siblingsByFranchiseId.putAll(batch);
+            }
+        } else {
+            for (UUID franchiseId : resolvedFranchiseIds) {
+                siblingsByFranchiseId.put(franchiseId, titleRepositoryPort.findPublishedByFranchiseId(franchiseId));
+            }
+        }
+
         List<PublicScreenFranchiseDTO> franchiseDTOs = new ArrayList<>();
-        for (UUID franchiseId : franchiseIds) {
-            Optional<ScreenFranchise> franchiseOpt = franchiseRepositoryPort.findById(franchiseId);
-            if (franchiseOpt.isEmpty()) {
+        for (UUID franchiseId : resolvedFranchiseIds) {
+            ScreenFranchise franchise = franchisesById.get(franchiseId);
+            if (franchise == null) {
                 continue;
             }
 
-            ScreenFranchise franchise = franchiseOpt.get();
-            List<ScreenTitle> siblingTitles = titleRepositoryPort.findPublishedByFranchiseId(franchiseId);
+            List<ScreenTitle> siblingTitles = siblingsByFranchiseId.getOrDefault(franchiseId, List.of());
 
             List<PublicScreenFranchiseInstallmentDTO> installments = siblingTitles.stream()
                     .map(s -> new PublicScreenFranchiseInstallmentDTO(
@@ -264,6 +330,74 @@ public class GetPublicScreenTitleDetailUseCase {
         }
 
         return List.copyOf(franchiseDTOs);
+    }
+
+    private Set<UUID> resolvePlayableEntryIds(
+            ScreenTitle title,
+            List<ScreenEntry> sortedScreenEntries,
+            ScreenEntry defaultMainEntry
+    ) {
+        List<ScreenEntry> entriesWithVideo = sortedScreenEntries.stream()
+                .filter(e -> e.getVideoMediaAssetId() != null)
+                .toList();
+        if (entriesWithVideo.isEmpty()) {
+            return Set.of();
+        }
+
+        Set<UUID> playableEntryIds = new LinkedHashSet<>();
+
+        // Step A: Progressive MP4 resolution in ONE single batch query (falls back to default entry only on mock ports)
+        if (videoDeliveryPort.supportsBatchPlaybackDeliveryLookup()) {
+            Set<UUID> videoAssetIds = new LinkedHashSet<>();
+            for (ScreenEntry e : entriesWithVideo) {
+                videoAssetIds.add(e.getVideoMediaAssetId());
+            }
+            Map<UUID, com.universe.screen.application.dto.ScreenPlaybackDeliveryInfo> playableMp4 =
+                    videoDeliveryPort.resolvePlaybackDeliveries(videoAssetIds);
+            if (playableMp4 != null && !playableMp4.isEmpty()) {
+                for (ScreenEntry e : entriesWithVideo) {
+                    if (playableMp4.containsKey(e.getVideoMediaAssetId())) {
+                        playableEntryIds.add(e.getId());
+                    }
+                }
+            }
+        } else if (defaultMainEntry != null && defaultMainEntry.getVideoMediaAssetId() != null) {
+            if (videoDeliveryPort.resolvePlaybackDelivery(defaultMainEntry.getVideoMediaAssetId()).isPresent()) {
+                playableEntryIds.add(defaultMainEntry.getId());
+            }
+        }
+
+        // Step B: Hybrid HLS-only readiness for remaining entries with attached video (bounded O(1) batched queries)
+        List<ScreenEntry> hlsCandidates = entriesWithVideo.stream()
+                .filter(e -> !playableEntryIds.contains(e.getId()))
+                .toList();
+        if (!hlsCandidates.isEmpty() && hybridPlaybackUseCase != null) {
+            if (hybridPlaybackUseCase.supportsBatchPublicPlaybackReadiness()) {
+                Set<UUID> hlsReady = hybridPlaybackUseCase.findPublicPlaybackReadyEntryIds(title, hlsCandidates);
+                if (hlsReady != null) {
+                    playableEntryIds.addAll(hlsReady);
+                }
+            } else if (defaultMainEntry != null
+                    && !playableEntryIds.contains(defaultMainEntry.getId())
+                    && defaultMainEntry.getVideoMediaAssetId() != null
+                    && hybridPlaybackUseCase.isPublicPlaybackReadyForLoadedEntry(title, defaultMainEntry)) {
+                playableEntryIds.add(defaultMainEntry.getId());
+            }
+        }
+
+        return playableEntryIds;
+    }
+
+    private static Integer computeLatestPublishedEpisodeNumber(List<ScreenEntry> publishedEntries) {
+        if (publishedEntries == null || publishedEntries.isEmpty()) {
+            return null;
+        }
+        return publishedEntries.stream()
+                .filter(e -> e.getType() == ScreenEntryType.EPISODE)
+                .map(ScreenEntry::getNumber)
+                .filter(n -> n != null && n > 0)
+                .max(Integer::compareTo)
+                .orElse(null);
     }
 
     private static boolean isEligibleMainEntry(ScreenStructure structure, ScreenEntry entry) {

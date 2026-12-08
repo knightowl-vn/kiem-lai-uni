@@ -22,9 +22,12 @@ import com.universe.screen.application.usecase.ManageScreenEntryLocalFirstIngest
 import com.universe.screen.application.usecase.ManageScreenEntryLocalFirstIngestUseCase.LocalFirstVideoIngestResult;
 import com.universe.screen.domain.ScreenTrackAccessMode;
 import com.universe.screen.domain.ScreenTrackKind;
+import com.universe.shared.exceptions.BaseApplicationException;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -38,8 +41,10 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 /**
  * Admin REST endpoints for opt-in Local-First Hybrid HLS source browsing, probing,
@@ -51,6 +56,10 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/admin/screen/titles/{titleId}/entries/{entryId}/local-first")
 public class AdminScreenEntryLocalFirstController {
+
+    private static final Logger log = LoggerFactory.getLogger(AdminScreenEntryLocalFirstController.class);
+    private static final Pattern WINDOWS_ABSOLUTE_PATH = Pattern.compile("[A-Za-z]:\\\\[^\\s\"'<>|]+");
+    private static final Pattern UNIX_ABSOLUTE_PATH = Pattern.compile("(?<![A-Za-z0-9._-])/(?:[A-Za-z0-9._-]+/){2,}[^\\s\"'<>|]*");
 
     private final ManageScreenEntryLocalFirstIngestUseCase localFirstIngestUseCase;
 
@@ -222,7 +231,69 @@ public class AdminScreenEntryLocalFirstController {
     })
     public ResponseEntity<LocalFirstApiError> handleBadRequest(RuntimeException ex) {
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                .body(new LocalFirstApiError("INVALID_LOCAL_FIRST_REQUEST", ex.getMessage()));
+                .body(new LocalFirstApiError("INVALID_LOCAL_FIRST_REQUEST", sanitizePathMessage(ex.getMessage(),
+                        "Yêu cầu xử lý nguồn Local-First không hợp lệ.")));
+    }
+
+    @ExceptionHandler(BaseApplicationException.class)
+    public ResponseEntity<LocalFirstApiError> handleMediaApplicationException(BaseApplicationException ex) {
+        String errorCode = ex.getErrorCode() != null ? ex.getErrorCode().trim() : "";
+        String rawMessage = ex.getMessage() != null ? ex.getMessage() : "";
+        String lower = rawMessage.toLowerCase(Locale.ROOT);
+        log.warn("Local-First Admin API failed with application error [{}]: {}", errorCode, rawMessage);
+
+        if ("UNSUPPORTED_HLS_SOURCE_MEDIA".equalsIgnoreCase(errorCode)) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                    .body(new LocalFirstApiError(
+                            "UNSUPPORTED_LOCAL_FIRST_MEDIA",
+                            sanitizePathMessage(rawMessage,
+                                    "Tệp nguồn Local-First không tương thích với chuẩn đóng gói HLS của hệ thống.")
+                    ));
+        }
+
+        if ("STORAGE_OBJECT_NOT_FOUND".equalsIgnoreCase(errorCode)
+                || lower.contains("does not exist")
+                || lower.contains("not found")
+                || lower.contains("no such file")
+                || lower.contains("không tồn tại")) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                    .body(new LocalFirstApiError(
+                            "LOCAL_FIRST_SOURCE_NOT_FOUND",
+                            "Không tìm thấy tệp nguồn Local-First trong thư mục media đã cấu hình. Hãy kiểm tra lại tên tệp và tải lại danh sách."
+                    ));
+        }
+
+        if (lower.contains("ffprobe")
+                || lower.contains("ffmpeg")
+                || lower.contains("timed out")
+                || lower.contains("timeout")
+                || lower.contains("unavailable")
+                || lower.contains("not configured")
+                || lower.contains("cannot execute")
+                || lower.contains("failed to start")) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .body(new LocalFirstApiError(
+                            "LOCAL_FIRST_PROBE_UNAVAILABLE",
+                            "Không thể kiểm tra tệp nguồn bằng công cụ phân tích media lúc này (hết thời gian chờ hoặc công cụ chưa sẵn sàng). Vui lòng thử lại sau."
+                    ));
+        }
+
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .body(new LocalFirstApiError(
+                        "LOCAL_FIRST_STORAGE_ERROR",
+                        sanitizePathMessage(rawMessage,
+                                "Không thể đọc hoặc xác thực tệp nguồn Local-First. Vui lòng kiểm tra lại định dạng tệp và quyền truy cập thư mục media.")
+                ));
+    }
+
+    private static String sanitizePathMessage(String message, String fallback) {
+        if (message == null || message.isBlank()) {
+            return fallback;
+        }
+        String sanitized = WINDOWS_ABSOLUTE_PATH.matcher(message).replaceAll("[local-media]");
+        sanitized = UNIX_ABSOLUTE_PATH.matcher(sanitized).replaceAll("[local-media]");
+        sanitized = sanitized.replaceAll("\\s{2,}", " ").trim();
+        return sanitized.isBlank() ? fallback : sanitized;
     }
 
     public record LocalSourcesListResponse(

@@ -2,6 +2,8 @@ package com.universe.screen.application.ports;
 
 import com.universe.screen.domain.ScreenTitle;
 
+import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -37,6 +39,23 @@ public interface ScreenTitleRepositoryPort {
     List<ScreenTitle> findByFranchiseId(UUID franchiseId);
 
     List<ScreenTitle> findPublishedByFranchiseId(UUID franchiseId);
+
+    default boolean supportsBatchFindPublishedByFranchiseIds() {
+        return false;
+    }
+
+    default Map<UUID, List<ScreenTitle>> findPublishedByFranchiseIds(Collection<UUID> franchiseIds) {
+        if (franchiseIds == null || franchiseIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<UUID, List<ScreenTitle>> result = new LinkedHashMap<>();
+        for (UUID franchiseId : franchiseIds) {
+            if (franchiseId != null && !result.containsKey(franchiseId)) {
+                result.put(franchiseId, findPublishedByFranchiseId(franchiseId));
+            }
+        }
+        return result;
+    }
 
     List<ScreenTitle> findAll();
 
