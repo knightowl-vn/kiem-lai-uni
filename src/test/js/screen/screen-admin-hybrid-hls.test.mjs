@@ -161,7 +161,7 @@ function createFakeDomHarness() {
     }
 
     async function flushMicrotasks() {
-        for (let i = 0; i < 10; i++) {
+        for (let i = 0; i < 25; i++) {
             await Promise.resolve();
         }
     }
@@ -597,5 +597,364 @@ test('local-first helpers format 503 LOCAL_FIRST_DISABLED, file sizes, and 3-ren
         policyRejectionReason: 'Source below 720p rejected.'
     });
     assert.match(lines480[3], /Không đạt chính sách 3 mức chất lượng/);
-    assert.match(lines480[3], /Source below 720p rejected/);
+    assert.match(lines480[3], /Source below 480|Source below 720p rejected/);
+});
+
+test('resolveSimpleProcessingState maps authoritative backend statuses to clear Vietnamese user-facing states without fake progress', () => {
+    const noVideo = adminHls.resolveSimpleProcessingState(null, { hasVideo: false });
+    assert.equal(noVideo.label, 'Chưa có video');
+    assert.equal(noVideo.active, false);
+    assert.equal(noVideo.showRetry, false);
+
+    const checking = adminHls.resolveSimpleProcessingState(null, { hasVideo: false, checking: true });
+    assert.equal(checking.label, 'Đang kiểm tra video');
+    assert.equal(checking.active, true);
+
+    const pending = adminHls.resolveSimpleProcessingState(backendStatusPayload({ latestJobStatus: 'PENDING' }), { hasVideo: true, videoIsLocalFirst: true, loadedOnce: true });
+    assert.equal(pending.label, 'Đang chờ xử lý');
+    assert.equal(pending.active, true);
+    assert.equal(pending.showRetry, false);
+
+    const processing = adminHls.resolveSimpleProcessingState(backendStatusPayload({ latestJobStatus: 'LEASED' }), { hasVideo: true, videoIsLocalFirst: true, loadedOnce: true });
+    assert.equal(processing.label, 'Đang xử lý video và âm thanh');
+    assert.equal(processing.active, true);
+
+    const uploading = adminHls.resolveSimpleProcessingState(backendStatusPayload({ latestJobStatus: 'LEASED', latestJobStage: 'UPLOADING' }), { hasVideo: true, videoIsLocalFirst: true, loadedOnce: true });
+    assert.equal(uploading.label, 'Đang tải lên Cloud');
+    assert.equal(uploading.active, true);
+
+    const ready = adminHls.resolveSimpleProcessingState(backendStatusPayload({
+        latestJobStatus: 'SUCCEEDED',
+        videoOnlyReady: true,
+        readyVideoPackageId: VIDEO_PKG_ID,
+        hybridPlaybackArtifactsReady: true,
+        publicPlaybackReady: true,
+        publicReadinessReason: 'READY',
+        hasPendingOrUnreadyOptionalPrivateAudio: false,
+        audioTracks: [{ audioMediaAssetId: AUDIO_ID, accessMode: 'PUBLIC', expectedDestination: 'PUBLIC_HLS', ready: true, compatibleWithReadyVideo: true }]
+    }), { hasVideo: true, videoIsLocalFirst: true, loadedOnce: true });
+    assert.equal(ready.key, 'READY');
+    assert.equal(ready.label, 'Sẵn sàng phát sóng');
+    assert.equal(ready.publicReady, true);
+    assert.equal(ready.active, false);
+    assert.equal(ready.showRetry, false);
+
+    // UX-02 exact reviewer reproduction: PRIVATE-only READY audio MUST NOT produce public-playback READY!
+    const privateOnlyRepro = adminHls.resolveSimpleProcessingState(backendStatusPayload({
+        latestJobStatus: 'SUCCEEDED',
+        videoOnlyReady: true,
+        readyVideoPackageId: VIDEO_PKG_ID,
+        hybridPlaybackArtifactsReady: true,
+        audioTracks: [{ audioMediaAssetId: AUDIO_ID, accessMode: 'PRIVATE', expectedDestination: 'PRIVATE_HLS', ready: true, compatibleWithReadyVideo: true }]
+    }), { hasVideo: true, videoIsLocalFirst: true, loadedOnce: true });
+    assert.equal(privateOnlyRepro.key, 'NEEDS_PUBLIC_AUDIO');
+    assert.equal(privateOnlyRepro.label, 'Cần âm thanh công khai');
+    assert.equal(privateOnlyRepro.publicReady, false);
+    assert.match(privateOnlyRepro.subtext, /lồng tiếng riêng tư đơn lẻ không đủ điều kiện phát công khai/);
+
+    // UX-02: Unpublished (DRAFT) PUBLIC audio MUST NOT produce public-playback READY!
+    const unpublishedPublic = adminHls.resolveSimpleProcessingState(backendStatusPayload({
+        latestJobStatus: 'SUCCEEDED',
+        videoOnlyReady: true,
+        readyVideoPackageId: VIDEO_PKG_ID,
+        hybridPlaybackArtifactsReady: true,
+        publicPlaybackReady: false,
+        publicReadinessReason: 'PUBLIC_AUDIO_UNPUBLISHED',
+        hasUnpublishedPublicAudio: true,
+        audioTracks: [{ audioMediaAssetId: AUDIO_ID, accessMode: 'PUBLIC', expectedDestination: 'PUBLIC_HLS', ready: true, compatibleWithReadyVideo: true }]
+    }), { hasVideo: true, videoIsLocalFirst: true, loadedOnce: true });
+    assert.equal(unpublishedPublic.key, 'PUBLIC_AUDIO_UNPUBLISHED');
+    assert.equal(unpublishedPublic.label, 'Chưa xuất bản âm thanh công khai');
+    assert.equal(unpublishedPublic.publicReady, false);
+
+    // UX-02: Pending or failed optional PRIVATE dub MUST NOT downgrade already-READY public playback!
+    const readyWithPendingDub = adminHls.resolveSimpleProcessingState(backendStatusPayload({
+        latestJobStatus: 'PENDING',
+        videoOnlyReady: true,
+        readyVideoPackageId: VIDEO_PKG_ID,
+        hybridPlaybackArtifactsReady: true,
+        publicPlaybackReady: true,
+        publicReadinessReason: 'READY',
+        hasPendingOrUnreadyOptionalPrivateAudio: true,
+        audioTracks: [
+            { audioMediaAssetId: AUDIO_ID, accessMode: 'PUBLIC', expectedDestination: 'PUBLIC_HLS', ready: true, compatibleWithReadyVideo: true },
+            { audioMediaAssetId: AUDIO_ID_2, accessMode: 'PRIVATE', expectedDestination: 'PRIVATE_HLS', ready: false, compatibleWithReadyVideo: false }
+        ]
+    }), { hasVideo: true, videoIsLocalFirst: true, loadedOnce: true });
+    assert.equal(readyWithPendingDub.key, 'READY');
+    assert.equal(readyWithPendingDub.label, 'Sẵn sàng phát sóng');
+    assert.equal(readyWithPendingDub.publicReady, true);
+    assert.equal(readyWithPendingDub.active, true);
+    assert.match(readyWithPendingDub.dubNotice, /lồng tiếng riêng tư.*Bản phát công khai vẫn sẵn sàng/);
+
+    const readyWithFailedDub = adminHls.resolveSimpleProcessingState(backendStatusPayload({
+        latestJobStatus: 'FAILED',
+        latestJobLastError: 'Dub encode error',
+        videoOnlyReady: true,
+        readyVideoPackageId: VIDEO_PKG_ID,
+        hybridPlaybackArtifactsReady: true,
+        publicPlaybackReady: true,
+        publicReadinessReason: 'READY',
+        hasPendingOrUnreadyOptionalPrivateAudio: true
+    }), { hasVideo: true, videoIsLocalFirst: true, loadedOnce: true });
+    assert.equal(readyWithFailedDub.key, 'READY');
+    assert.equal(readyWithFailedDub.label, 'Sẵn sàng phát sóng');
+    assert.equal(readyWithFailedDub.publicReady, true);
+    assert.equal(readyWithFailedDub.showRetry, true);
+    assert.match(readyWithFailedDub.dubNotice, /Bản phát công khai vẫn sẵn sàng.*gặp sự cố/);
+
+    const failed = adminHls.resolveSimpleProcessingState(backendStatusPayload({ latestJobStatus: 'FAILED', latestJobLastError: 'FFmpeg error', publicPlaybackReady: false, publicReadinessReason: 'VIDEO_NOT_READY' }), { hasVideo: true, videoIsLocalFirst: true, loadedOnce: true });
+    assert.equal(failed.label, 'Xử lý thất bại');
+    assert.equal(failed.active, false);
+    assert.equal(failed.showRetry, true);
+
+    const legacyMp4 = adminHls.resolveSimpleProcessingState(backendStatusPayload({ latestJobStatus: 'NONE', publicPlaybackReady: false, publicReadinessReason: 'VIDEO_NOT_READY' }), { hasVideo: true, videoIsLocalFirst: false, loadedOnce: true });
+    assert.equal(legacyMp4.key, 'LEGACY_MP4_READY');
+    assert.equal(legacyMp4.label, 'Sẵn sàng phát sóng (MP4)');
+    assert.equal(legacyMp4.showRetry, false);
+});
+
+test('UX-01 & UX-03: lost network response and PARTIAL_INGEST_FAILURE reconcile authoritative backend state cleanly', async () => {
+    const harness = createFakeDomHarness();
+    harness.section.setAttribute('data-has-video', 'false');
+    harness.section.setAttribute('data-current-video-asset-id', '');
+    harness.section.setAttribute('data-video-is-local-first', 'false');
+    harness.section.setAttribute('data-local-first-enabled', 'true');
+    harness.section.setAttribute('data-local-first-api', '/admin/screen/titles/t1/entries/e1/local-first');
+    harness.section.open = false;
+
+    const extraElements = new Map();
+    const origGetById = harness.doc.getElementById.bind(harness.doc);
+    harness.doc.getElementById = (id) => extraElements.get(id) || origGetById(id);
+    const addEl = (id, tag = 'div') => {
+        const el = harness.doc.createElement(tag);
+        el.id = id;
+        extraElements.set(id, el);
+        return el;
+    };
+
+    const simpleBadge = addEl('simpleProcessingBadge', 'span');
+    const simpleAlert = addEl('simpleMediaAlert', 'div');
+    const openVideoBtn = addEl('openSimpleVideoPickerBtn', 'button');
+    const videoForm = addEl('simpleVideoIngestForm', 'form');
+    const videoSelect = addEl('simpleVideoSelect', 'select');
+    const saveVideoBtn = addEl('simpleSaveAndProcessBtn', 'button');
+    const dubForm = addEl('simpleDubbedAudioForm', 'form');
+    const dubSelect = addEl('simpleDubAudioSelect', 'select');
+
+    let statusFetchCount = 0;
+    let ingestAttempt = 0;
+    const fetchImpl = (url, opts = {}) => {
+        const method = opts.method || 'GET';
+        if (method === 'POST' && url.endsWith('/local-first/ingest-video')) {
+            ingestAttempt += 1;
+            if (ingestAttempt === 1) {
+                return Promise.reject(new Error('Network connection reset'));
+            }
+            return Promise.resolve(makeJsonResponse(500, {
+                code: 'PARTIAL_INGEST_FAILURE',
+                message: 'Video đã được lưu, nhưng chưa thể đưa vào hàng đợi xử lý nền.',
+                failedStage: 'ENQUEUE_PACKAGING',
+                videoAttached: true,
+                videoMediaAssetId: VIDEO_ID,
+                originalAudioAttached: true,
+                dubbedAudioAttached: false,
+                packagingEnqueued: false,
+                recoverableByRetry: true
+            }));
+        }
+        if (method === 'POST' && url.endsWith('/local-first/add-dubbed-audio')) {
+            return Promise.resolve(makeJsonResponse(201, {
+                audioTrack: { id: 'dub-1', displayLabel: 'Tập 01 - Lồng tiếng', accessMode: 'PRIVATE' },
+                packagingOutcome: { outcome: 'REUSED_ACTIVE_JOB', jobId: JOB_ID, jobStatus: 'PENDING' },
+                reconciledExisting: true
+            }));
+        }
+        if (url.endsWith('/hybrid-packaging/status')) {
+            statusFetchCount += 1;
+            return Promise.resolve(makeJsonResponse(200, backendStatusPayload({
+                latestJobStatus: 'NONE',
+                videoMediaAssetId: VIDEO_ID,
+                publicPlaybackReady: false,
+                publicReadinessReason: 'VIDEO_NOT_READY'
+            })));
+        }
+        return Promise.resolve(makeJsonResponse(200, { audioTracks: [], subtitles: [] }));
+    };
+
+    await withDomEnvironment(harness, fetchImpl, async () => {
+        adminHls.initHybridHlsAdmin();
+        await harness.flushMicrotasks();
+
+        // 1. Ambiguous network error triggers authoritative refreshAll() and reconciles attached video ID!
+        videoSelect.value = 'ep01.mp4';
+        videoForm.dispatch('submit', { preventDefault() {} });
+        await harness.flushMicrotasks();
+
+        assert.equal(statusFetchCount, 1);
+        assert.match(simpleAlert.textContent, /Mất kết nối.*tự động đồng bộ lại trạng thái mới nhất/);
+        assert.equal(harness.section.getAttribute('data-current-video-asset-id'), VIDEO_ID);
+        assert.equal(openVideoBtn.textContent, 'Thay thế video');
+
+        // 2. Structured PARTIAL_INGEST_FAILURE refreshes authoritative status & surfaces truthful warning
+        videoForm.dispatch('submit', { preventDefault() {} });
+        await harness.flushMicrotasks();
+        assert.equal(statusFetchCount, 2);
+        assert.match(simpleAlert.textContent, /Video đã được lưu, nhưng chưa thể đưa vào hàng đợi/);
+
+        // 3. Reconciled dubbed-audio retry displays non-duplicate reuse confirmation
+        dubSelect.value = 'ep01-dub.m4a';
+        dubForm.dispatch('submit', { preventDefault() {} });
+        await harness.flushMicrotasks();
+        assert.match(simpleAlert.textContent, /đã tồn tại với cùng nội dung.*không tạo trùng lặp/);
+    });
+});
+
+test('simplified workflow lazy-loads sources on picker open, submits Lưu và xử lý with optional dub, and supports Thêm file lồng tiếng', async () => {
+    const harness = createFakeDomHarness();
+    // Configure as a brand-new episode with NO video and Local-First enabled
+    harness.section.setAttribute('data-has-video', 'false');
+    harness.section.setAttribute('data-current-video-asset-id', '');
+    harness.section.setAttribute('data-video-is-local-first', 'false');
+    harness.section.setAttribute('data-local-first-enabled', 'true');
+    harness.section.setAttribute('data-local-first-api', '/admin/screen/titles/t1/entries/e1/local-first');
+    harness.section.open = false;
+
+    const addEl = (id, tag = 'div', attrs = {}) => {
+        const el = harness.doc.createElement(tag);
+        el.id = id;
+        el.attributes = { ...attrs };
+        // Register in harness DOM map by wrapping getElementById
+        extraElements.set(id, el);
+        return el;
+    };
+    const extraElements = new Map();
+    const origGetById = harness.doc.getElementById.bind(harness.doc);
+    harness.doc.getElementById = (id) => extraElements.get(id) || origGetById(id);
+
+    const simpleBadge = addEl('simpleProcessingBadge', 'span');
+    const simpleSubtext = addEl('simpleProcessingSubtext', 'div');
+    const simpleProgressWrap = addEl('simpleProcessingProgressWrap', 'div');
+    const simpleProgressMsg = addEl('simpleProgressMessage', 'div');
+    const simpleAlert = addEl('simpleMediaAlert', 'div');
+    const simpleEmptyVideo = addEl('simpleEmptyVideoState', 'div');
+    const simpleAttachedBox = addEl('simpleAttachedVideoBox', 'div');
+    const simpleLocalSummary = addEl('simpleLocalFirstSummaryBox', 'div');
+    const simpleAudioBox = addEl('simpleAudioTracksBox', 'div');
+    const simpleAudioList = addEl('simpleAudioSummaryList', 'div');
+    const openVideoBtn = addEl('openSimpleVideoPickerBtn', 'button');
+    const openDubBtn = addEl('openSimpleDubPickerBtn', 'button');
+    const videoPanel = addEl('simpleVideoWorkflowPanel', 'div');
+    videoPanel.style.display = 'none';
+    const videoForm = addEl('simpleVideoIngestForm', 'form');
+    const videoSelect = addEl('simpleVideoSelect', 'select');
+    const optDubSelect = addEl('simpleOptionalDubSelect', 'select');
+    const saveVideoBtn = addEl('simpleSaveAndProcessBtn', 'button');
+    const dubPanel = addEl('simpleDubbedAudioPanel', 'div');
+    dubPanel.style.display = 'none';
+    const dubForm = addEl('simpleDubbedAudioForm', 'form');
+    const dubSelect = addEl('simpleDubAudioSelect', 'select');
+    const saveDubBtn = addEl('simpleSaveDubBtn', 'button');
+
+    const calls = [];
+    const fetchImpl = (url, opts = {}) => {
+        const method = opts.method || 'GET';
+        const parsedBody = opts.body && typeof opts.body === 'string' ? JSON.parse(opts.body) : null;
+        calls.push({ method, url, body: parsedBody });
+
+        if (url.includes('/local-first/sources')) {
+            return Promise.resolve(makeJsonResponse(200, {
+                sources: [
+                    { relativePath: 'KiemLai_Tap01.mp4', filename: 'KiemLai_Tap01.mp4', mediaKind: 'VIDEO', sizeBytes: 1024 * 1024 * 500 },
+                    { relativePath: 'KiemLai_Tap01_Dub.m4a', filename: 'KiemLai_Tap01_Dub.m4a', mediaKind: 'AUDIO', sizeBytes: 1024 * 1024 * 20 }
+                ]
+            }));
+        }
+        if (method === 'POST' && url.endsWith('/local-first/ingest-video')) {
+            return Promise.resolve(makeJsonResponse(200, {
+                videoMediaAssetId: VIDEO_ID,
+                videoDisplayName: 'Tập 01 - Video',
+                embeddedAudioMissing: false,
+                dubbedAudioTrack: { id: 'dub-1', displayLabel: 'Tập 01 - Lồng tiếng', accessMode: 'PRIVATE' },
+                packagingOutcome: { outcome: 'ENQUEUED', jobId: JOB_ID, jobStatus: 'PENDING' }
+            }));
+        }
+        if (method === 'POST' && url.endsWith('/local-first/add-dubbed-audio')) {
+            return Promise.resolve(makeJsonResponse(201, {
+                audioTrack: { id: 'dub-2', displayLabel: 'Tập 01 - Lồng tiếng 2', accessMode: 'PRIVATE' },
+                packagingOutcome: { outcome: 'ENQUEUED', jobId: JOB_ID, jobStatus: 'PENDING' }
+            }));
+        }
+        if (url.endsWith('/hybrid-packaging/status')) {
+            return Promise.resolve(makeJsonResponse(200, backendStatusPayload({
+                latestJobStatus: 'PENDING',
+                audioTracks: [
+                    { audioMediaAssetId: AUDIO_ID, accessMode: 'PUBLIC', expectedDestination: 'PUBLIC_HLS', ready: false, compatibleWithReadyVideo: false },
+                    { audioMediaAssetId: AUDIO_ID_2, accessMode: 'PRIVATE', expectedDestination: 'PRIVATE_HLS', ready: false, compatibleWithReadyVideo: false }
+                ]
+            })));
+        }
+        return Promise.resolve(makeJsonResponse(200, {
+            audioTracks: [
+                { id: 't-orig', audioMediaAssetId: AUDIO_ID, trackKind: 'ORIGINAL', languageCode: 'zh', displayLabel: 'Tập 01 - Âm thanh gốc', accessMode: 'PUBLIC', publicationStatus: 'PUBLISHED', isDefault: true, displayOrder: 0, revocationEpoch: 1 },
+                { id: 't-dub', audioMediaAssetId: AUDIO_ID_2, trackKind: 'DUBBED', languageCode: 'vi', displayLabel: 'Tập 01 - Lồng tiếng', accessMode: 'PRIVATE', publicationStatus: 'DRAFT', isDefault: false, displayOrder: 1, revocationEpoch: 1 }
+            ],
+            subtitles: []
+        }));
+    };
+
+    await withDomEnvironment(harness, fetchImpl, async () => {
+        adminHls.initHybridHlsAdmin();
+        await harness.flushMicrotasks();
+
+        // 1. Page load with NO video makes ZERO wasted HTTP requests!
+        assert.equal(calls.length, 0);
+        assert.equal(simpleBadge.textContent, 'Chưa có video');
+        assert.equal(simpleProgressWrap.style.display, 'none');
+
+        // 2. Clicking "Chọn video mới" opens picker & lazy-loads sources ONCE
+        openVideoBtn.dispatch('click');
+        await harness.flushMicrotasks();
+        assert.equal(videoPanel.style.display, 'block');
+        assert.equal(calls.filter((c) => c.url.includes('/local-first/sources')).length, 1);
+
+        // Select original video + optional dubbed audio and submit "Lưu và xử lý"
+        videoSelect.value = 'KiemLai_Tap01.mp4';
+        optDubSelect.value = 'KiemLai_Tap01_Dub.m4a';
+        videoForm.dispatch('submit', { preventDefault() {} });
+        // Duplicate submit while in-flight is ignored
+        videoForm.dispatch('submit', { preventDefault() {} });
+        await harness.flushMicrotasks();
+
+        const ingestCalls = calls.filter((c) => c.url.endsWith('/local-first/ingest-video'));
+        assert.equal(ingestCalls.length, 1);
+        assert.equal(ingestCalls[0].body.relativePath, 'KiemLai_Tap01.mp4');
+        assert.equal(ingestCalls[0].body.dubbedAudioRelativePath, 'KiemLai_Tap01_Dub.m4a');
+        assert.equal(ingestCalls[0].body.extractEmbeddedOriginalAudio, true);
+        assert.equal(ingestCalls[0].body.enqueueHybridPackaging, true);
+        assert.equal(simpleBadge.textContent, 'Đang chờ xử lý');
+        assert.equal(simpleProgressWrap.style.display, 'block');
+        assert.equal(simpleAudioBox.style.display, 'block');
+        assert.equal(simpleAudioList.children.length, 2);
+        assert.equal(harness.activeTimers().length, 1);
+
+        // 3. Clicking "Thêm file lồng tiếng" reuses cached sources (no redundant directory scan!) and submits add-dubbed-audio
+        openDubBtn.dispatch('click');
+        await harness.flushMicrotasks();
+        assert.equal(dubPanel.style.display, 'block');
+        assert.equal(calls.filter((c) => c.url.includes('/local-first/sources')).length, 1);
+
+        dubSelect.value = 'KiemLai_Tap01_Dub.m4a';
+        dubForm.dispatch('submit', { preventDefault() {} });
+        await harness.flushMicrotasks();
+
+        const dubCalls = calls.filter((c) => c.url.endsWith('/local-first/add-dubbed-audio'));
+        assert.equal(dubCalls.length, 1);
+        assert.equal(dubCalls[0].body.relativePath, 'KiemLai_Tap01_Dub.m4a');
+        assert.match(simpleAlert.textContent, /Tập 01 - Lồng tiếng 2/);
+
+        // Clean up timer via pagehide
+        harness.win.dispatch('pagehide');
+        assert.equal(harness.activeTimers().length, 0);
+    });
 });

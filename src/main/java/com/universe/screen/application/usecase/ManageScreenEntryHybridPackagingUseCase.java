@@ -60,9 +60,20 @@ public class ManageScreenEntryHybridPackagingUseCase {
                     "ScreenEntry [" + entryId + "] has no attached video media asset for Hybrid HLS packaging."
             );
         }
-        return hybridPackagingPort.requestHybridPackaging(
+        HybridPackagingRequestOutcomeView rawOutcome = hybridPackagingPort.requestHybridPackaging(
                 context.videoMediaAssetId(),
                 context.audioExpectations()
+        );
+        if (rawOutcome == null || rawOutcome.status() == null) {
+            return rawOutcome;
+        }
+        return new HybridPackagingRequestOutcomeView(
+                rawOutcome.outcome(),
+                rawOutcome.jobId(),
+                rawOutcome.jobStatus(),
+                rawOutcome.videoMediaAssetId(),
+                rawOutcome.videoSourceVersionNumber(),
+                enrichWithAuthoritativePublicReadiness(context.allTracks(), rawOutcome.status())
         );
     }
 
@@ -73,12 +84,31 @@ public class ManageScreenEntryHybridPackagingUseCase {
             return new HybridPackagingStatusView(
                     null, null, false, null,
                     null, "NONE", 0, 0, null, null,
-                    List.of(), false
+                    List.of(), false,
+                    false, "NO_VIDEO", false, false
             );
         }
-        return hybridPackagingPort.getHybridPackagingStatus(
+        HybridPackagingStatusView rawStatus = hybridPackagingPort.getHybridPackagingStatus(
                 context.videoMediaAssetId(),
                 context.audioExpectations()
+        );
+        return enrichWithAuthoritativePublicReadiness(context.allTracks(), rawStatus);
+    }
+
+    private static HybridPackagingStatusView enrichWithAuthoritativePublicReadiness(
+            List<ScreenEntryAudioTrack> allTracks,
+            HybridPackagingStatusView rawStatus
+    ) {
+        if (rawStatus == null) {
+            return null;
+        }
+        PublishScreenEntryUseCase.PublicHlsReadinessAssessment assessment =
+                PublishScreenEntryUseCase.evaluatePublicHlsReadiness(allTracks, rawStatus);
+        return rawStatus.withPublicReadiness(
+                assessment.publicPlaybackReady(),
+                assessment.reason(),
+                assessment.hasPendingOrUnreadyOptionalPrivateAudio(),
+                assessment.hasUnpublishedPublicAudio()
         );
     }
 
@@ -96,11 +126,12 @@ public class ManageScreenEntryHybridPackagingUseCase {
                 .filter(t -> t.getPublicationStatus() != ScreenTrackPublicationStatus.ARCHIVED)
                 .map(t -> new AudioTrackPackagingExpectation(t.getAudioMediaAssetId(), t.getAccessMode()))
                 .toList();
-        return new EntryPackagingContext(entry.getVideoMediaAssetId(), expectations);
+        return new EntryPackagingContext(entry.getVideoMediaAssetId(), tracks, expectations);
     }
 
     private record EntryPackagingContext(
             UUID videoMediaAssetId,
+            List<ScreenEntryAudioTrack> allTracks,
             List<AudioTrackPackagingExpectation> audioExpectations
     ) {
     }

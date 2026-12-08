@@ -11,6 +11,7 @@ import com.universe.screen.application.exceptions.ScreenTitleNotFoundException;
 import com.universe.screen.application.usecase.GetScreenEntryDetailUseCase;
 import com.universe.screen.application.usecase.GetScreenEntryListUseCase;
 import com.universe.screen.application.usecase.GetScreenTitleDetailUseCase;
+import com.universe.screen.application.usecase.ScreenEntryMediaDisplayNamePolicy;
 import com.universe.screen.domain.ScreenEntryType;
 import com.universe.screen.domain.ScreenTimelineMode;
 import com.universe.screen.entry.admin.form.CreateScreenEntryForm;
@@ -203,8 +204,21 @@ public class AdminScreenEntryPageController {
                 }
             }
 
+            String videoDisplayName = ScreenEntryMediaDisplayNamePolicy.videoDisplayName(
+                    entry.type(), entry.number(), entry.title()
+            );
+            String defaultOriginalAudioDisplayName = ScreenEntryMediaDisplayNamePolicy.originalAudioDisplayName(
+                    entry.type(), entry.number(), entry.title()
+            );
+            String defaultDubbedAudioDisplayName = ScreenEntryMediaDisplayNamePolicy.dubbedAudioDisplayName(
+                    entry.type(), entry.number(), entry.title(), 0
+            );
+
             model.addAttribute("title", title);
             model.addAttribute("entry", entry);
+            model.addAttribute("videoDisplayName", videoDisplayName);
+            model.addAttribute("defaultOriginalAudioDisplayName", defaultOriginalAudioDisplayName);
+            model.addAttribute("defaultDubbedAudioDisplayName", defaultDubbedAudioDisplayName);
             model.addAttribute("videoVisibility", videoVisibility);
             model.addAttribute("videoAssetStatus", videoAssetStatus);
             model.addAttribute("localFirstEnabled", localFirstEnabled);

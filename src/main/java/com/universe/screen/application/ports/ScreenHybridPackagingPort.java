@@ -61,7 +61,70 @@ public interface ScreenHybridPackagingPort {
             String latestJobLastError,
             Instant latestJobUpdatedAt,
             List<AudioTrackPackagingStatusView> audioTracks,
-            boolean hybridPlaybackArtifactsReady
+            boolean hybridPlaybackArtifactsReady,
+            boolean publicPlaybackReady,
+            String publicReadinessReason,
+            boolean hasPendingOrUnreadyOptionalPrivateAudio,
+            boolean hasUnpublishedPublicAudio
     ) {
+        public HybridPackagingStatusView(
+                UUID videoMediaAssetId,
+                Integer currentVideoVersionNumber,
+                boolean videoOnlyReady,
+                UUID readyVideoPackageId,
+                UUID latestJobId,
+                String latestJobStatus,
+                int latestJobAttemptCount,
+                int latestJobMaxAttempts,
+                String latestJobLastError,
+                Instant latestJobUpdatedAt,
+                List<AudioTrackPackagingStatusView> audioTracks,
+                boolean hybridPlaybackArtifactsReady
+        ) {
+            this(
+                    videoMediaAssetId,
+                    currentVideoVersionNumber,
+                    videoOnlyReady,
+                    readyVideoPackageId,
+                    latestJobId,
+                    latestJobStatus,
+                    latestJobAttemptCount,
+                    latestJobMaxAttempts,
+                    latestJobLastError,
+                    latestJobUpdatedAt,
+                    audioTracks,
+                    hybridPlaybackArtifactsReady,
+                    false,
+                    null,
+                    false,
+                    false
+            );
+        }
+
+        public HybridPackagingStatusView withPublicReadiness(
+                boolean publicPlaybackReady,
+                String publicReadinessReason,
+                boolean hasPendingOrUnreadyOptionalPrivateAudio,
+                boolean hasUnpublishedPublicAudio
+        ) {
+            return new HybridPackagingStatusView(
+                    videoMediaAssetId,
+                    currentVideoVersionNumber,
+                    videoOnlyReady,
+                    readyVideoPackageId,
+                    latestJobId,
+                    latestJobStatus,
+                    latestJobAttemptCount,
+                    latestJobMaxAttempts,
+                    latestJobLastError,
+                    latestJobUpdatedAt,
+                    audioTracks,
+                    hybridPlaybackArtifactsReady,
+                    publicPlaybackReady,
+                    publicReadinessReason,
+                    hasPendingOrUnreadyOptionalPrivateAudio,
+                    hasUnpublishedPublicAudio
+            );
+        }
     }
 }

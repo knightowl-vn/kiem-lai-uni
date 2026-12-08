@@ -8,12 +8,14 @@ import com.universe.screen.application.exceptions.ScreenEntryVideoNotAttachedExc
 import com.universe.screen.application.exceptions.ScreenHybridPackagingConflictException;
 import com.universe.screen.application.exceptions.ScreenHybridPackagingDisabledException;
 import com.universe.screen.application.exceptions.ScreenLocalFirstDisabledException;
+import com.universe.screen.application.exceptions.ScreenLocalFirstPartialIngestException;
 import com.universe.screen.application.exceptions.ScreenMediaAssetNotFoundException;
 import com.universe.screen.application.exceptions.ScreenTitleNotFoundException;
 import com.universe.screen.application.ports.ScreenLocalFirstSourcePort.LocalAudioProbeView;
 import com.universe.screen.application.ports.ScreenLocalFirstSourcePort.LocalSourceCandidateView;
 import com.universe.screen.application.ports.ScreenLocalFirstSourcePort.LocalVideoProbeView;
 import com.universe.screen.application.usecase.ManageScreenEntryLocalFirstIngestUseCase;
+import com.universe.screen.application.usecase.ManageScreenEntryLocalFirstIngestUseCase.AddDubbedLocalAudioCommand;
 import com.universe.screen.application.usecase.ManageScreenEntryLocalFirstIngestUseCase.AttachLocalAudioCommand;
 import com.universe.screen.application.usecase.ManageScreenEntryLocalFirstIngestUseCase.IngestLocalVideoCommand;
 import com.universe.screen.application.usecase.ManageScreenEntryLocalFirstIngestUseCase.LocalFirstAudioAttachResult;
@@ -116,7 +118,30 @@ public class AdminScreenEntryLocalFirstController {
                 request.originalAudioLanguage(),
                 request.originalAudioLabel(),
                 request.publishOriginalAudioTrack() == null || request.publishOriginalAudioTrack(),
-                request.enqueueHybridPackaging() == null || request.enqueueHybridPackaging()
+                request.enqueueHybridPackaging() == null || request.enqueueHybridPackaging(),
+                request.dubbedAudioRelativePath(),
+                request.dubbedAudioLanguage(),
+                request.dubbedAudioLabel()
+        ));
+        return ResponseEntity.status(HttpStatus.CREATED).body(result);
+    }
+
+    @PostMapping(
+            value = "/add-dubbed-audio",
+            consumes = MediaType.APPLICATION_JSON_VALUE,
+            produces = MediaType.APPLICATION_JSON_VALUE
+    )
+    public ResponseEntity<LocalFirstAudioAttachResult> addDubbedAudio(
+            @PathVariable UUID titleId,
+            @PathVariable UUID entryId,
+            @Valid @RequestBody AddDubbedLocalAudioRequest request
+    ) {
+        LocalFirstAudioAttachResult result = localFirstIngestUseCase.addDubbedAudioTrack(new AddDubbedLocalAudioCommand(
+                titleId,
+                entryId,
+                request.relativePath(),
+                request.languageCode(),
+                request.displayLabel()
         ));
         return ResponseEntity.status(HttpStatus.CREATED).body(result);
     }
@@ -164,6 +189,24 @@ public class AdminScreenEntryLocalFirstController {
                 .body(new LocalFirstApiError("NOT_FOUND", ex.getMessage()));
     }
 
+    @ExceptionHandler(ScreenLocalFirstPartialIngestException.class)
+    public ResponseEntity<PartialLocalFirstIngestError> handlePartialIngestFailure(
+            ScreenLocalFirstPartialIngestException ex
+    ) {
+        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                .body(new PartialLocalFirstIngestError(
+                        "PARTIAL_INGEST_FAILURE",
+                        ex.getMessage(),
+                        ex.getFailedStage(),
+                        ex.isVideoAttached(),
+                        ex.getVideoMediaAssetId(),
+                        ex.isOriginalAudioAttached(),
+                        ex.isDubbedAudioAttached(),
+                        ex.isPackagingEnqueued(),
+                        ex.isRecoverableByRetry()
+                ));
+    }
+
     @ExceptionHandler({ScreenEntryVideoConflictException.class, ScreenHybridPackagingConflictException.class})
     public ResponseEntity<LocalFirstApiError> handleConflict(RuntimeException ex) {
         return ResponseEntity.status(HttpStatus.CONFLICT)
@@ -201,7 +244,17 @@ public class AdminScreenEntryLocalFirstController {
             String originalAudioLanguage,
             String originalAudioLabel,
             Boolean publishOriginalAudioTrack,
-            Boolean enqueueHybridPackaging
+            Boolean enqueueHybridPackaging,
+            String dubbedAudioRelativePath,
+            String dubbedAudioLanguage,
+            String dubbedAudioLabel
+    ) {
+    }
+
+    public record AddDubbedLocalAudioRequest(
+            @NotBlank String relativePath,
+            String languageCode,
+            String displayLabel
     ) {
     }
 
@@ -220,6 +273,19 @@ public class AdminScreenEntryLocalFirstController {
     public record LocalFirstApiError(
             String code,
             String message
+    ) {
+    }
+
+    public record PartialLocalFirstIngestError(
+            String code,
+            String message,
+            String failedStage,
+            boolean videoAttached,
+            UUID videoMediaAssetId,
+            boolean originalAudioAttached,
+            boolean dubbedAudioAttached,
+            boolean packagingEnqueued,
+            boolean recoverableByRetry
     ) {
     }
 }

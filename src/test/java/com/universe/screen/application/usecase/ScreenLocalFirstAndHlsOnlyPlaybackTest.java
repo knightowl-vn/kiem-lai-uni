@@ -39,7 +39,9 @@ import com.universe.screen.application.dto.ReconcileScreenVideoVisibilityResult;
 import com.universe.screen.application.dto.ScreenEntryAudioTrackDTO;
 import com.universe.screen.application.dto.ScreenEntryDTO;
 import com.universe.screen.application.exceptions.ScreenLocalFirstDisabledException;
+import com.universe.screen.application.exceptions.ScreenLocalFirstPartialIngestException;
 import com.universe.screen.application.exceptions.ScreenVideoProvenanceException;
+import com.universe.screen.application.ports.ScreenLocalFirstSourcePort.LocalFirstAssetSnapshot;
 import com.universe.screen.application.ports.ScreenEntryAudioTrackRepositoryPort;
 import com.universe.screen.application.ports.ScreenEntryRepositoryPort;
 import com.universe.screen.application.ports.ScreenEntrySubtitleRepositoryPort;
@@ -48,6 +50,7 @@ import com.universe.screen.application.ports.ScreenHybridPackagingPort.AudioTrac
 import com.universe.screen.application.ports.ScreenHybridPackagingPort.HybridPackagingRequestOutcomeView;
 import com.universe.screen.application.ports.ScreenHybridPackagingPort.HybridPackagingStatusView;
 import com.universe.screen.application.ports.ScreenLocalFirstSourcePort;
+import com.universe.screen.application.ports.ScreenLocalFirstSourcePort.LocalAudioProbeView;
 import com.universe.screen.application.ports.ScreenLocalFirstSourcePort.LocalVideoProbeView;
 import com.universe.screen.application.ports.ScreenLocalFirstSourcePort.LocalVideoTierView;
 import com.universe.screen.application.ports.ScreenLocalFirstSourcePort.RegisteredLocalMediaView;
@@ -752,5 +755,799 @@ class ScreenLocalFirstAndHlsOnlyPlaybackTest {
         PublicScreenWatchDTO cloudWatch = realPublicWatchUseCase.execute("kiem-lai", "tap-cloud");
         assertThat(cloudWatch.isPlayable()).isTrue();
         assertThat(cloudWatch.videoDeliveryUrl()).isEqualTo("/media/assets/" + cloudVideoId + "/content");
+    }
+
+    @Test
+    @DisplayName("ScreenEntryMediaDisplayNamePolicy generates episode-based Vietnamese display names for video, original audio, and multiple dubbed tracks")
+    void shouldGenerateEpisodeBasedDisplayNamesWithoutRenamingSourceFiles() {
+        UUID titleId = UUID.randomUUID();
+        ScreenEntry ep1 = ScreenEntry.createDraft(UUID.randomUUID(), titleId, "tap-1", ScreenEntryType.EPISODE, 1, "Tập 1: Xuất Thế", null, null, null, 1200L, NOW);
+        ScreenEntry ep12 = ScreenEntry.createDraft(UUID.randomUUID(), titleId, "tap-12", ScreenEntryType.EPISODE, 12, "Tập 12", null, null, null, 1200L, NOW);
+        ScreenEntry feature = ScreenEntry.createDraft(UUID.randomUUID(), titleId, "ban-chieu-rap", ScreenEntryType.FEATURE, null, "Kiếm Lai Bản Chiếu Rạp", null, null, null, 5400L, NOW);
+        ScreenEntry special = ScreenEntry.createDraft(UUID.randomUUID(), titleId, "ova-2", ScreenEntryType.SPECIAL, 2, "OVA 2", null, null, null, 900L, NOW);
+        ScreenEntry trailer = ScreenEntry.createDraft(UUID.randomUUID(), titleId, "trailer", ScreenEntryType.TRAILER, null, "Trailer 1", null, null, null, 120L, NOW);
+
+        assertThat(ScreenEntryMediaDisplayNamePolicy.videoDisplayName(ep1)).isEqualTo("Tập 01 - Video");
+        assertThat(ScreenEntryMediaDisplayNamePolicy.originalAudioDisplayName(ep1)).isEqualTo("Tập 01 - Âm thanh gốc");
+        assertThat(ScreenEntryMediaDisplayNamePolicy.dubbedAudioDisplayName(ep1, 0)).isEqualTo("Tập 01 - Lồng tiếng");
+        assertThat(ScreenEntryMediaDisplayNamePolicy.dubbedAudioDisplayName(ep1, 1)).isEqualTo("Tập 01 - Lồng tiếng 2");
+
+        assertThat(ScreenEntryMediaDisplayNamePolicy.videoDisplayName(ep12)).isEqualTo("Tập 12 - Video");
+        assertThat(ScreenEntryMediaDisplayNamePolicy.videoDisplayName(feature)).isEqualTo("Kiếm Lai Bản Chiếu Rạp - Video");
+        assertThat(ScreenEntryMediaDisplayNamePolicy.originalAudioDisplayName(special)).isEqualTo("Tập đặc biệt 02 - Âm thanh gốc");
+        assertThat(ScreenEntryMediaDisplayNamePolicy.videoDisplayName(trailer)).isEqualTo("Trailer - Video");
+    }
+
+    @Test
+    @DisplayName("Simplified Admin ingest enforces server-side episode naming, optional PRIVATE dubbed audio, single HYBRID job, and missing-audio guidance")
+    void shouldApplyServerDefaultsAndHandleOptionalDubbedAudioAndMissingEmbeddedAudio() {
+        ScreenTitleRepositoryPort titleRepo = mock(ScreenTitleRepositoryPort.class);
+        ScreenEntryRepositoryPort entryRepo = mock(ScreenEntryRepositoryPort.class);
+        ScreenEntryAudioTrackRepositoryPort audioRepo = mock(ScreenEntryAudioTrackRepositoryPort.class);
+        ScreenLocalFirstSourcePort localPort = mock(ScreenLocalFirstSourcePort.class);
+        AttachScreenEntryVideoUseCase attachVideo = mock(AttachScreenEntryVideoUseCase.class);
+        ReplaceScreenEntryVideoUseCase replaceVideo = mock(ReplaceScreenEntryVideoUseCase.class);
+        ManageScreenEntryTracksUseCase tracksUseCase = mock(ManageScreenEntryTracksUseCase.class);
+        ManageScreenEntryHybridPackagingUseCase hybridUseCase = mock(ManageScreenEntryHybridPackagingUseCase.class);
+
+        ManageScreenEntryLocalFirstIngestUseCase ingestUseCase = new ManageScreenEntryLocalFirstIngestUseCase(
+                titleRepo, entryRepo, audioRepo, localPort, attachVideo, replaceVideo, tracksUseCase, hybridUseCase
+        );
+
+        UUID titleId = UUID.randomUUID();
+        UUID entryId = UUID.randomUUID();
+        ScreenTitle title = ScreenTitle.createDraft(titleId, "kiem-lai", "Kiếm Lai", ScreenStructure.SERIES, ScreenPresentation.ANIMATION_3D, NOW);
+        ScreenEntry ep1 = ScreenEntry.createDraft(entryId, titleId, "tap-1", ScreenEntryType.EPISODE, 1, "Tập 1", null, null, null, 1200L, NOW);
+
+        when(localPort.isLocalFirstEnabled()).thenReturn(true);
+        when(titleRepo.findById(titleId)).thenReturn(Optional.of(title));
+        when(entryRepo.findById(entryId)).thenReturn(Optional.of(ep1));
+        when(audioRepo.findByScreenEntryId(entryId)).thenReturn(List.of());
+
+        UUID videoId = UUID.randomUUID();
+        UUID origAudioId = UUID.randomUUID();
+        UUID dubAudioId = UUID.randomUUID();
+        UUID origTrackId = UUID.randomUUID();
+        UUID dubTrackId = UUID.randomUUID();
+        UUID jobId = UUID.randomUUID();
+
+        LocalVideoProbeView probeWithUndLang = new LocalVideoProbeView(
+                "KiemLai_Tap01_4K_Raw.mp4", "KiemLai_Tap01_4K_Raw.mp4", 3_500_000_000L,
+                3840, 1608, 3840, 1608, 1260.0, "h264",
+                true, 1, "aac", 2, 48000, "und",
+                List.of(new LocalVideoTierView("2160p", "4K (2160p) — 3840x1608", 3840, 1608, 22, 14000)),
+                true, null
+        );
+        when(localPort.probeLocalVideo("KiemLai_Tap01_4K_Raw.mp4")).thenReturn(probeWithUndLang);
+        when(localPort.registerLocalVideo("KiemLai_Tap01_4K_Raw.mp4", entryId)).thenReturn(new RegisteredLocalMediaView(
+                videoId, 1, "VIDEO", "PRIVATE", "KiemLai_Tap01_4K_Raw.mp4", "KiemLai_Tap01_4K_Raw.mp4", 3_500_000_000L, "a".repeat(64), "video/mp4"
+        ));
+        when(attachVideo.execute(titleId, entryId, videoId)).thenReturn(ScreenEntryDTO.from(ep1));
+        when(localPort.registerLocalAudio("KiemLai_Tap01_4K_Raw.mp4", ScreenTrackAccessMode.PUBLIC, entryId)).thenReturn(new RegisteredLocalMediaView(
+                origAudioId, 1, "AUDIO", "PUBLIC", "KiemLai_Tap01_4K_Raw.mp4", "KiemLai_Tap01_4K_Raw.mp4", 3_500_000_000L, "a".repeat(64), "audio/mp4"
+        ));
+        when(localPort.registerLocalAudio("KiemLai_Tap01_Dub_VI.m4a", ScreenTrackAccessMode.PRIVATE, entryId)).thenReturn(new RegisteredLocalMediaView(
+                dubAudioId, 1, "AUDIO", "PRIVATE", "KiemLai_Tap01_Dub_VI.m4a", "KiemLai_Tap01_Dub_VI.m4a", 24_000_000L, "b".repeat(64), "audio/mp4"
+        ));
+        when(localPort.probeLocalAudio("KiemLai_Tap01_Dub_VI.m4a")).thenReturn(new LocalAudioProbeView(
+                "KiemLai_Tap01_Dub_VI.m4a", "KiemLai_Tap01_Dub_VI.m4a", 24_000_000L,
+                "aac", 2, 48000, 1260.0, "und", false
+        ));
+
+        ScreenEntryAudioTrackDTO origDraft = new ScreenEntryAudioTrackDTO(
+                origTrackId, entryId, origAudioId, ScreenTrackKind.ORIGINAL, "zh", "Tập 01 - Âm thanh gốc",
+                ScreenTrackAccessMode.PUBLIC, ScreenTrackPublicationStatus.DRAFT, true, 0, 1L, NOW, NOW
+        );
+        ScreenEntryAudioTrackDTO origPub = new ScreenEntryAudioTrackDTO(
+                origTrackId, entryId, origAudioId, ScreenTrackKind.ORIGINAL, "zh", "Tập 01 - Âm thanh gốc",
+                ScreenTrackAccessMode.PUBLIC, ScreenTrackPublicationStatus.PUBLISHED, true, 0, 1L, NOW, NOW
+        );
+        ScreenEntryAudioTrackDTO dubDraft = new ScreenEntryAudioTrackDTO(
+                dubTrackId, entryId, dubAudioId, ScreenTrackKind.DUBBED, "vi", "Tập 01 - Lồng tiếng",
+                ScreenTrackAccessMode.PRIVATE, ScreenTrackPublicationStatus.DRAFT, false, 1, 1L, NOW, NOW
+        );
+        when(tracksUseCase.attachAudioTrack(
+                titleId, entryId, origAudioId, ScreenTrackKind.ORIGINAL, "zh", "Tập 01 - Âm thanh gốc", ScreenTrackAccessMode.PUBLIC, true, 0
+        )).thenReturn(origDraft);
+        when(tracksUseCase.publishAudioTrack(titleId, entryId, origTrackId)).thenReturn(origPub);
+        when(tracksUseCase.attachAudioTrack(
+                titleId, entryId, dubAudioId, ScreenTrackKind.DUBBED, "vi", "Tập 01 - Lồng tiếng", ScreenTrackAccessMode.PRIVATE, false, 1
+        )).thenReturn(dubDraft);
+        when(hybridUseCase.requestHybridPackaging(titleId, entryId)).thenReturn(new HybridPackagingRequestOutcomeView(
+                "ENQUEUED", jobId, "PENDING", videoId, 1, null
+        ));
+
+        // Minimal client request: null language/label overrides + optional dubbed audio path
+        var result = ingestUseCase.ingestLocalVideo(new IngestLocalVideoCommand(
+                titleId, entryId, "KiemLai_Tap01_4K_Raw.mp4", false, null,
+                true, null, null, true, true,
+                "KiemLai_Tap01_Dub_VI.m4a", null, null
+        ));
+
+        assertThat(result.videoDisplayName()).isEqualTo("Tập 01 - Video");
+        assertThat(result.embeddedAudioMissing()).isFalse();
+        assertThat(result.embeddedOriginalAudioTrack()).isNotNull();
+        assertThat(result.embeddedOriginalAudioTrack().displayLabel()).isEqualTo("Tập 01 - Âm thanh gốc");
+        assertThat(result.embeddedOriginalAudioTrack().languageCode()).isEqualTo("zh");
+        assertThat(result.dubbedAudioTrack()).isNotNull();
+        assertThat(result.dubbedAudioTrack().trackKind()).isEqualTo(ScreenTrackKind.DUBBED);
+        assertThat(result.dubbedAudioTrack().accessMode()).isEqualTo(ScreenTrackAccessMode.PRIVATE);
+        assertThat(result.dubbedAudioTrack().isDefault()).isFalse();
+        assertThat(result.dubbedAudioTrack().displayLabel()).isEqualTo("Tập 01 - Lồng tiếng");
+        assertThat(result.packagingOutcome()).isNotNull();
+        // Exactly ONE Hybrid packaging request enqueued for video + original + dubbed together
+        verify(hybridUseCase).requestHybridPackaging(titleId, entryId);
+
+        // Video with NO embedded audio sets embeddedAudioMissing=true with clear Vietnamese guidance
+        LocalVideoProbeView probeSilent = new LocalVideoProbeView(
+                "silent.mp4", "silent.mp4", 1_000_000_000L,
+                1920, 1080, 1920, 1080, 1200.0, "h264",
+                false, 0, null, 0, 0, null,
+                List.of(new LocalVideoTierView("1080p", "1080p — 1920x1080", 1920, 1080, 22, 5000)),
+                true, null
+        );
+        when(localPort.probeLocalVideo("silent.mp4")).thenReturn(probeSilent);
+        when(localPort.registerLocalVideo("silent.mp4", entryId)).thenReturn(new RegisteredLocalMediaView(
+                videoId, 1, "VIDEO", "PRIVATE", "silent.mp4", "silent.mp4", 1_000_000_000L, "c".repeat(64), "video/mp4"
+        ));
+        var silentResult = ingestUseCase.ingestLocalVideo(new IngestLocalVideoCommand(
+                titleId, entryId, "silent.mp4", false, null, true, null, null, true, false
+        ));
+        assertThat(silentResult.embeddedAudioMissing()).isTrue();
+        assertThat(silentResult.embeddedOriginalAudioTrack()).isNull();
+        assertThat(silentResult.packagingNotice()).contains("không có luồng âm thanh nhúng sẵn");
+    }
+
+    @Test
+    @DisplayName("Independent Add Dubbed Audio works on PUBLISHED entries without re-encoding video, enforces PRIVATE DUBBED defaults, and auto-enqueues Hybrid job")
+    void shouldAddPrivateDubbedAudioLaterOnPublishedEntryWithAutoDisplayOrderAndAutoEnqueue() {
+        ScreenTitleRepositoryPort titleRepo = mock(ScreenTitleRepositoryPort.class);
+        ScreenEntryRepositoryPort entryRepo = mock(ScreenEntryRepositoryPort.class);
+        ScreenEntryAudioTrackRepositoryPort audioRepo = mock(ScreenEntryAudioTrackRepositoryPort.class);
+        ScreenLocalFirstSourcePort localPort = mock(ScreenLocalFirstSourcePort.class);
+        AttachScreenEntryVideoUseCase attachVideo = mock(AttachScreenEntryVideoUseCase.class);
+        ReplaceScreenEntryVideoUseCase replaceVideo = mock(ReplaceScreenEntryVideoUseCase.class);
+        ManageScreenEntryTracksUseCase tracksUseCase = mock(ManageScreenEntryTracksUseCase.class);
+        ManageScreenEntryHybridPackagingUseCase hybridUseCase = mock(ManageScreenEntryHybridPackagingUseCase.class);
+
+        ManageScreenEntryLocalFirstIngestUseCase ingestUseCase = new ManageScreenEntryLocalFirstIngestUseCase(
+                titleRepo, entryRepo, audioRepo, localPort, attachVideo, replaceVideo, tracksUseCase, hybridUseCase
+        );
+        AdminScreenEntryLocalFirstController controller = new AdminScreenEntryLocalFirstController(ingestUseCase);
+
+        UUID titleId = UUID.randomUUID();
+        UUID entryId = UUID.randomUUID();
+        UUID existingVideoId = UUID.randomUUID();
+        UUID existingOrigAudioId = UUID.randomUUID();
+        UUID existingDubAudioId = UUID.randomUUID();
+        UUID newDubAudioId = UUID.randomUUID();
+        UUID newDubTrackId = UUID.randomUUID();
+        UUID jobId = UUID.randomUUID();
+
+        ScreenTitle title = ScreenTitle.createDraft(titleId, "kiem-lai", "Kiếm Lai", ScreenStructure.SERIES, ScreenPresentation.ANIMATION_3D, NOW);
+        title.publish(NOW);
+        ScreenEntry publishedEp = ScreenEntry.createDraft(entryId, titleId, "tap-1", ScreenEntryType.EPISODE, 1, "Tập 1", null, existingVideoId, null, 1200L, NOW);
+        publishedEp.publish(NOW);
+
+        ScreenEntryAudioTrack existingOrig = ScreenEntryAudioTrack.createDraft(
+                UUID.randomUUID(), entryId, existingOrigAudioId, ScreenTrackKind.ORIGINAL, "zh", "Tập 01 - Âm thanh gốc",
+                ScreenTrackAccessMode.PUBLIC, true, 0, NOW
+        );
+        ScreenEntryAudioTrack existingDub = ScreenEntryAudioTrack.createDraft(
+                UUID.randomUUID(), entryId, existingDubAudioId, ScreenTrackKind.DUBBED, "vi", "Tập 01 - Lồng tiếng",
+                ScreenTrackAccessMode.PRIVATE, false, 1, NOW
+        );
+
+        when(localPort.isLocalFirstEnabled()).thenReturn(true);
+        when(titleRepo.findById(titleId)).thenReturn(Optional.of(title));
+        when(entryRepo.findById(entryId)).thenReturn(Optional.of(publishedEp));
+        when(audioRepo.findByScreenEntryId(entryId)).thenReturn(List.of(existingOrig, existingDub));
+        when(localPort.registerLocalAudio("dubs/ep01-dub-v2.m4a", ScreenTrackAccessMode.PRIVATE, entryId)).thenReturn(new RegisteredLocalMediaView(
+                newDubAudioId, 1, "AUDIO", "PRIVATE", "ep01-dub-v2.m4a", "dubs/ep01-dub-v2.m4a", 20_000_000L, "d".repeat(64), "audio/mp4"
+        ));
+        when(localPort.probeLocalAudio("dubs/ep01-dub-v2.m4a")).thenReturn(new LocalAudioProbeView(
+                "dubs/ep01-dub-v2.m4a", "ep01-dub-v2.m4a", 20_000_000L,
+                "aac", 2, 48000, 1200.0, "vi", false
+        ));
+        ScreenEntryAudioTrackDTO attachedDub = new ScreenEntryAudioTrackDTO(
+                newDubTrackId, entryId, newDubAudioId, ScreenTrackKind.DUBBED, "vi", "Tập 01 - Lồng tiếng 2",
+                ScreenTrackAccessMode.PRIVATE, ScreenTrackPublicationStatus.DRAFT, false, 2, 1L, NOW, NOW
+        );
+        when(tracksUseCase.attachAudioTrack(
+                titleId, entryId, newDubAudioId, ScreenTrackKind.DUBBED, "vi", "Tập 01 - Lồng tiếng 2", ScreenTrackAccessMode.PRIVATE, false, 2
+        )).thenReturn(attachedDub);
+        when(hybridUseCase.requestHybridPackaging(titleId, entryId)).thenReturn(new HybridPackagingRequestOutcomeView(
+                "ENQUEUED", jobId, "PENDING", existingVideoId, 1, null
+        ));
+
+        var response = controller.addDubbedAudio(
+                titleId, entryId,
+                new AdminScreenEntryLocalFirstController.AddDubbedLocalAudioRequest("dubs/ep01-dub-v2.m4a", null, null)
+        );
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(response.getBody()).isNotNull();
+        assertThat(response.getBody().audioTrack().trackKind()).isEqualTo(ScreenTrackKind.DUBBED);
+        assertThat(response.getBody().audioTrack().accessMode()).isEqualTo(ScreenTrackAccessMode.PRIVATE);
+        assertThat(response.getBody().audioTrack().isDefault()).isFalse();
+        assertThat(response.getBody().audioTrack().displayLabel()).isEqualTo("Tập 01 - Lồng tiếng 2");
+        assertThat(response.getBody().audioTrack().displayOrder()).isEqualTo(2);
+        assertThat(response.getBody().packagingOutcome()).isNotNull();
+        assertThat(response.getBody().packagingOutcome().outcome()).isEqualTo("ENQUEUED");
+
+        // Never touches or replaces the published video!
+        verifyNoInteractions(attachVideo);
+        verifyNoInteractions(replaceVideo);
+    }
+
+    @Test
+    @DisplayName("UX-01: Invalid optional dub fails in Phase 1 BEFORE any video registration or Screen DB mutation; Phase 2 registration failure leaves Screen untouched")
+    void shouldRejectInvalidOptionalDubBeforeAnyVideoMutationAndAvoidScreenMutationOnPhase2Failure() {
+        ScreenTitleRepositoryPort titleRepo = mock(ScreenTitleRepositoryPort.class);
+        ScreenEntryRepositoryPort entryRepo = mock(ScreenEntryRepositoryPort.class);
+        ScreenEntryAudioTrackRepositoryPort audioRepo = mock(ScreenEntryAudioTrackRepositoryPort.class);
+        ScreenLocalFirstSourcePort localPort = mock(ScreenLocalFirstSourcePort.class);
+        AttachScreenEntryVideoUseCase attachVideo = mock(AttachScreenEntryVideoUseCase.class);
+        ReplaceScreenEntryVideoUseCase replaceVideo = mock(ReplaceScreenEntryVideoUseCase.class);
+        ManageScreenEntryTracksUseCase tracksUseCase = mock(ManageScreenEntryTracksUseCase.class);
+        ManageScreenEntryHybridPackagingUseCase hybridUseCase = mock(ManageScreenEntryHybridPackagingUseCase.class);
+
+        ManageScreenEntryLocalFirstIngestUseCase ingestUseCase = new ManageScreenEntryLocalFirstIngestUseCase(
+                titleRepo, entryRepo, audioRepo, localPort, attachVideo, replaceVideo, tracksUseCase, hybridUseCase
+        );
+
+        UUID titleId = UUID.randomUUID();
+        UUID entryId = UUID.randomUUID();
+        ScreenTitle title = ScreenTitle.createDraft(titleId, "kiem-lai", "Kiếm Lai", ScreenStructure.SERIES, ScreenPresentation.ANIMATION_3D, NOW);
+        ScreenEntry ep1 = ScreenEntry.createDraft(entryId, titleId, "tap-1", ScreenEntryType.EPISODE, 1, "Tập 1", null, null, null, 1200L, NOW);
+
+        when(localPort.isLocalFirstEnabled()).thenReturn(true);
+        when(titleRepo.findById(titleId)).thenReturn(Optional.of(title));
+        when(entryRepo.findById(entryId)).thenReturn(Optional.of(ep1));
+        when(audioRepo.findByScreenEntryId(entryId)).thenReturn(List.of());
+
+        LocalVideoProbeView validVideoProbe = new LocalVideoProbeView(
+                "ep01.mp4", "ep01.mp4", 2_000_000_000L,
+                1920, 1080, 1920, 1080, 1200.0, "h264",
+                true, 1, "aac", 2, 48000, "zh",
+                List.of(new LocalVideoTierView("1080p", "1080p — 1920x1080", 1920, 1080, 22, 5000)),
+                true, null
+        );
+        when(localPort.probeLocalVideo("ep01.mp4")).thenReturn(validVideoProbe);
+
+        // 1. Invalid optional dub fails upfront during Phase 1 probe -> ZERO video registration or Screen mutations!
+        when(localPort.probeLocalAudio("bad-dub.txt")).thenThrow(new IllegalArgumentException("Định dạng tệp âm thanh không được hỗ trợ: bad-dub.txt"));
+        assertThatThrownBy(() -> ingestUseCase.ingestLocalVideo(new IngestLocalVideoCommand(
+                titleId, entryId, "ep01.mp4", false, null, true, null, null, true, true,
+                "bad-dub.txt", null, null
+        )))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("bad-dub.txt");
+        verify(localPort, never()).registerLocalVideo(any(), any());
+        verifyNoInteractions(attachVideo, replaceVideo, tracksUseCase, hybridUseCase);
+
+        // 2. Failure during Phase 2 dubbed audio hashing/registration -> ZERO Screen DB mutations!
+        when(localPort.probeLocalAudio("corrupt-dub.m4a")).thenReturn(new LocalAudioProbeView(
+                "corrupt-dub.m4a", "corrupt-dub.m4a", 5_000_000L, "aac", 2, 48000, 1200.0, "vi", false
+        ));
+        when(localPort.registerLocalVideo("ep01.mp4", entryId)).thenReturn(new RegisteredLocalMediaView(
+                UUID.randomUUID(), 1, "VIDEO", "PRIVATE", "ep01.mp4", "ep01.mp4", 2_000_000_000L, "a".repeat(64), "video/mp4"
+        ));
+        when(localPort.registerLocalAudio("ep01.mp4", ScreenTrackAccessMode.PUBLIC, entryId)).thenReturn(new RegisteredLocalMediaView(
+                UUID.randomUUID(), 1, "AUDIO", "PUBLIC", "ep01.mp4", "ep01.mp4", 2_000_000_000L, "a".repeat(64), "audio/mp4"
+        ));
+        when(localPort.registerLocalAudio("corrupt-dub.m4a", ScreenTrackAccessMode.PRIVATE, entryId))
+                .thenThrow(new IllegalStateException("I/O error while hashing dubbed audio"));
+
+        assertThatThrownBy(() -> ingestUseCase.ingestLocalVideo(new IngestLocalVideoCommand(
+                titleId, entryId, "ep01.mp4", false, null, true, null, null, true, true,
+                "corrupt-dub.m4a", null, null
+        )))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("I/O error");
+        verifyNoInteractions(attachVideo, replaceVideo, tracksUseCase, hybridUseCase);
+    }
+
+    @Test
+    @DisplayName("UX-01: Failures after video attachment report truthful partial completion metadata via ScreenLocalFirstPartialIngestException")
+    void shouldReportTruthfulPartialCompletionWhenFailureOccursAfterVideoAttachment() {
+        ScreenTitleRepositoryPort titleRepo = mock(ScreenTitleRepositoryPort.class);
+        ScreenEntryRepositoryPort entryRepo = mock(ScreenEntryRepositoryPort.class);
+        ScreenEntryAudioTrackRepositoryPort audioRepo = mock(ScreenEntryAudioTrackRepositoryPort.class);
+        ScreenLocalFirstSourcePort localPort = mock(ScreenLocalFirstSourcePort.class);
+        AttachScreenEntryVideoUseCase attachVideo = mock(AttachScreenEntryVideoUseCase.class);
+        ReplaceScreenEntryVideoUseCase replaceVideo = mock(ReplaceScreenEntryVideoUseCase.class);
+        ManageScreenEntryTracksUseCase tracksUseCase = mock(ManageScreenEntryTracksUseCase.class);
+        ManageScreenEntryHybridPackagingUseCase hybridUseCase = mock(ManageScreenEntryHybridPackagingUseCase.class);
+
+        ManageScreenEntryLocalFirstIngestUseCase ingestUseCase = new ManageScreenEntryLocalFirstIngestUseCase(
+                titleRepo, entryRepo, audioRepo, localPort, attachVideo, replaceVideo, tracksUseCase, hybridUseCase
+        );
+        AdminScreenEntryLocalFirstController controller = new AdminScreenEntryLocalFirstController(ingestUseCase);
+
+        UUID titleId = UUID.randomUUID();
+        UUID entryId = UUID.randomUUID();
+        UUID videoId = UUID.randomUUID();
+        UUID origAudioId = UUID.randomUUID();
+        UUID origTrackId = UUID.randomUUID();
+
+        ScreenTitle title = ScreenTitle.createDraft(titleId, "kiem-lai", "Kiếm Lai", ScreenStructure.SERIES, ScreenPresentation.ANIMATION_3D, NOW);
+        ScreenEntry ep1 = ScreenEntry.createDraft(entryId, titleId, "tap-1", ScreenEntryType.EPISODE, 1, "Tập 1", null, null, null, 1200L, NOW);
+
+        when(localPort.isLocalFirstEnabled()).thenReturn(true);
+        when(titleRepo.findById(titleId)).thenReturn(Optional.of(title));
+        when(entryRepo.findById(entryId)).thenReturn(Optional.of(ep1));
+        when(audioRepo.findByScreenEntryId(entryId)).thenReturn(List.of());
+        when(localPort.probeLocalVideo("ep01.mp4")).thenReturn(new LocalVideoProbeView(
+                "ep01.mp4", "ep01.mp4", 2_000_000_000L,
+                1920, 1080, 1920, 1080, 1200.0, "h264",
+                true, 1, "aac", 2, 48000, "zh",
+                List.of(new LocalVideoTierView("1080p", "1080p — 1920x1080", 1920, 1080, 22, 5000)),
+                true, null
+        ));
+        when(localPort.registerLocalVideo("ep01.mp4", entryId)).thenReturn(new RegisteredLocalMediaView(
+                videoId, 1, "VIDEO", "PRIVATE", "ep01.mp4", "ep01.mp4", 2_000_000_000L, "a".repeat(64), "video/mp4"
+        ));
+        when(localPort.registerLocalAudio("ep01.mp4", ScreenTrackAccessMode.PUBLIC, entryId)).thenReturn(new RegisteredLocalMediaView(
+                origAudioId, 1, "AUDIO", "PUBLIC", "ep01.mp4", "ep01.mp4", 2_000_000_000L, "a".repeat(64), "audio/mp4"
+        ));
+        when(attachVideo.execute(titleId, entryId, videoId)).thenReturn(ScreenEntryDTO.from(ep1));
+
+        // Scenario A: Original audio attach fails AFTER video attach committed
+        when(tracksUseCase.attachAudioTrack(any(), any(), eq(origAudioId), any(), any(), any(), any(), eq(true), eq(0)))
+                .thenThrow(new RuntimeException("DB lock timeout on audio track"));
+
+        assertThatThrownBy(() -> ingestUseCase.ingestLocalVideo(new IngestLocalVideoCommand(
+                titleId, entryId, "ep01.mp4", false, null, true, null, null, true, true
+        )))
+                .isInstanceOf(ScreenLocalFirstPartialIngestException.class)
+                .satisfies(ex -> {
+                    ScreenLocalFirstPartialIngestException pe = (ScreenLocalFirstPartialIngestException) ex;
+                    assertThat(pe.getFailedStage()).isEqualTo("ATTACH_ORIGINAL_AUDIO");
+                    assertThat(pe.isVideoAttached()).isTrue();
+                    assertThat(pe.getVideoMediaAssetId()).isEqualTo(videoId);
+                    assertThat(pe.isOriginalAudioAttached()).isFalse();
+                    assertThat(pe.isPackagingEnqueued()).isFalse();
+                    assertThat(pe.isRecoverableByRetry()).isTrue();
+                    var resp = controller.handlePartialIngestFailure(pe);
+                    assertThat(resp.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+                    assertThat(resp.getBody().code()).isEqualTo("PARTIAL_INGEST_FAILURE");
+                    assertThat(resp.getBody().videoAttached()).isTrue();
+                    assertThat(resp.getBody().videoMediaAssetId()).isEqualTo(videoId);
+                });
+
+        // Scenario B: Enqueue fails AFTER video + original audio attached
+        ScreenEntryAudioTrackDTO origDto = new ScreenEntryAudioTrackDTO(
+                origTrackId, entryId, origAudioId, ScreenTrackKind.ORIGINAL, "zh", "Tập 01 - Âm thanh gốc",
+                ScreenTrackAccessMode.PUBLIC, ScreenTrackPublicationStatus.PUBLISHED, true, 0, 1L, NOW, NOW
+        );
+        when(tracksUseCase.attachAudioTrack(any(), any(), eq(origAudioId), any(), any(), any(), any(), eq(true), eq(0)))
+                .thenReturn(origDto);
+        when(tracksUseCase.publishAudioTrack(titleId, entryId, origTrackId)).thenReturn(origDto);
+        when(hybridUseCase.requestHybridPackaging(titleId, entryId))
+                .thenThrow(new RuntimeException("Transient packaging queue error"));
+
+        assertThatThrownBy(() -> ingestUseCase.ingestLocalVideo(new IngestLocalVideoCommand(
+                titleId, entryId, "ep01.mp4", false, null, true, null, null, true, true
+        )))
+                .isInstanceOf(ScreenLocalFirstPartialIngestException.class)
+                .satisfies(ex -> {
+                    ScreenLocalFirstPartialIngestException pe = (ScreenLocalFirstPartialIngestException) ex;
+                    assertThat(pe.getFailedStage()).isEqualTo("ENQUEUE_PACKAGING");
+                    assertThat(pe.isVideoAttached()).isTrue();
+                    assertThat(pe.isOriginalAudioAttached()).isTrue();
+                    assertThat(pe.isPackagingEnqueued()).isFalse();
+                });
+    }
+
+    @Test
+    @DisplayName("UX-02: ManageScreenEntryHybridPackagingUseCase computes authoritative publicPlaybackReady rejecting PRIVATE-only and DRAFT PUBLIC audio while preserving public readiness during optional private dub jobs")
+    void shouldComputeTruthfulAuthoritativePublicPlaybackReadinessAcrossAllAudioStates() {
+        ScreenTitleRepositoryPort titleRepo = mock(ScreenTitleRepositoryPort.class);
+        ScreenEntryRepositoryPort entryRepo = mock(ScreenEntryRepositoryPort.class);
+        ScreenEntryAudioTrackRepositoryPort audioRepo = mock(ScreenEntryAudioTrackRepositoryPort.class);
+        ScreenHybridPackagingPort hybridPort = mock(ScreenHybridPackagingPort.class);
+
+        ManageScreenEntryHybridPackagingUseCase useCase = new ManageScreenEntryHybridPackagingUseCase(
+                titleRepo, entryRepo, audioRepo, hybridPort
+        );
+
+        UUID titleId = UUID.randomUUID();
+        UUID entryId = UUID.randomUUID();
+        UUID videoId = UUID.randomUUID();
+        UUID videoPkgId = UUID.randomUUID();
+        UUID pubAudioId = UUID.randomUUID();
+        UUID privAudioId = UUID.randomUUID();
+
+        ScreenTitle title = ScreenTitle.createDraft(titleId, "kiem-lai", "Kiếm Lai", ScreenStructure.SERIES, ScreenPresentation.ANIMATION_3D, NOW);
+        ScreenEntry entry = ScreenEntry.createDraft(entryId, titleId, "tap-1", ScreenEntryType.EPISODE, 1, "Tập 1", null, videoId, null, 1200L, NOW);
+        when(titleRepo.findById(titleId)).thenReturn(Optional.of(title));
+        when(entryRepo.findById(entryId)).thenReturn(Optional.of(entry));
+
+        // 1. PRIVATE-only READY audio (exact reviewer repro: videoOnlyReady=true, hybridPlaybackArtifactsReady=true, only PRIVATE_HLS audio)
+        ScreenEntryAudioTrack privTrack = ScreenEntryAudioTrack.createDraft(
+                UUID.randomUUID(), entryId, privAudioId, ScreenTrackKind.DUBBED, "vi", "Tập 01 - Lồng tiếng",
+                ScreenTrackAccessMode.PRIVATE, false, 1, NOW
+        );
+        when(audioRepo.findByScreenEntryId(entryId)).thenReturn(List.of(privTrack));
+        when(hybridPort.getHybridPackagingStatus(eq(videoId), any())).thenReturn(new HybridPackagingStatusView(
+                videoId, 1, true, videoPkgId, UUID.randomUUID(), "SUCCEEDED", 1, 3, null, NOW,
+                List.of(new AudioTrackPackagingStatusView(privAudioId, "PRIVATE", "PRIVATE_HLS", 1, true, true, UUID.randomUUID())),
+                true
+        ));
+        HybridPackagingStatusView privOnlyStatus = useCase.getHybridPackagingStatus(titleId, entryId);
+        assertThat(privOnlyStatus.hybridPlaybackArtifactsReady()).isTrue();
+        assertThat(privOnlyStatus.publicPlaybackReady()).isFalse();
+        assertThat(privOnlyStatus.publicReadinessReason()).isEqualTo("NO_PUBLIC_AUDIO");
+
+        // 2. Unpublished (DRAFT) PUBLIC audio READY in PUBLIC_HLS -> still NOT publicly playable!
+        ScreenEntryAudioTrack draftPubTrack = ScreenEntryAudioTrack.createDraft(
+                UUID.randomUUID(), entryId, pubAudioId, ScreenTrackKind.ORIGINAL, "zh", "Tập 01 - Âm thanh gốc",
+                ScreenTrackAccessMode.PUBLIC, true, 0, NOW
+        );
+        when(audioRepo.findByScreenEntryId(entryId)).thenReturn(List.of(draftPubTrack));
+        when(hybridPort.getHybridPackagingStatus(eq(videoId), any())).thenReturn(new HybridPackagingStatusView(
+                videoId, 1, true, videoPkgId, UUID.randomUUID(), "SUCCEEDED", 1, 3, null, NOW,
+                List.of(new AudioTrackPackagingStatusView(pubAudioId, "PUBLIC", "PUBLIC_HLS", 1, true, true, UUID.randomUUID())),
+                true
+        ));
+        HybridPackagingStatusView draftPubStatus = useCase.getHybridPackagingStatus(titleId, entryId);
+        assertThat(draftPubStatus.publicPlaybackReady()).isFalse();
+        assertThat(draftPubStatus.publicReadinessReason()).isEqualTo("PUBLIC_AUDIO_UNPUBLISHED");
+        assertThat(draftPubStatus.hasUnpublishedPublicAudio()).isTrue();
+
+        // 3. Compatible READY PUBLISHED PUBLIC audio + PENDING/unready optional PRIVATE dub -> publicPlaybackReady=TRUE + dub pending flag TRUE!
+        draftPubTrack.publish(NOW);
+        when(audioRepo.findByScreenEntryId(entryId)).thenReturn(List.of(draftPubTrack, privTrack));
+        when(hybridPort.getHybridPackagingStatus(eq(videoId), any())).thenReturn(new HybridPackagingStatusView(
+                videoId, 1, true, videoPkgId, UUID.randomUUID(), "PENDING", 0, 3, null, NOW,
+                List.of(
+                        new AudioTrackPackagingStatusView(pubAudioId, "PUBLIC", "PUBLIC_HLS", 1, true, true, UUID.randomUUID()),
+                        new AudioTrackPackagingStatusView(privAudioId, "PRIVATE", "PRIVATE_HLS", 1, false, false, null)
+                ),
+                true
+        ));
+        HybridPackagingStatusView pubReadyWithPendingDub = useCase.getHybridPackagingStatus(titleId, entryId);
+        assertThat(pubReadyWithPendingDub.publicPlaybackReady()).isTrue();
+        assertThat(pubReadyWithPendingDub.publicReadinessReason()).isEqualTo("READY");
+        assertThat(pubReadyWithPendingDub.hasPendingOrUnreadyOptionalPrivateAudio()).isTrue();
+    }
+
+    @Test
+    @DisplayName("UX-03: Retries reconcile identical source hashes without duplicating video or dubs, never reuse modified files, and archive stale original audio on draft replacement")
+    void shouldReconcileIdenticalRetriesRejectChangedHashReuseAndArchiveStaleOriginalOnDraftReplace() {
+        ScreenTitleRepositoryPort titleRepo = mock(ScreenTitleRepositoryPort.class);
+        ScreenEntryRepositoryPort entryRepo = mock(ScreenEntryRepositoryPort.class);
+        ScreenEntryAudioTrackRepositoryPort audioRepo = mock(ScreenEntryAudioTrackRepositoryPort.class);
+        ScreenLocalFirstSourcePort localPort = mock(ScreenLocalFirstSourcePort.class);
+        AttachScreenEntryVideoUseCase attachVideo = mock(AttachScreenEntryVideoUseCase.class);
+        ReplaceScreenEntryVideoUseCase replaceVideo = mock(ReplaceScreenEntryVideoUseCase.class);
+        ManageScreenEntryTracksUseCase tracksUseCase = mock(ManageScreenEntryTracksUseCase.class);
+        ManageScreenEntryHybridPackagingUseCase hybridUseCase = mock(ManageScreenEntryHybridPackagingUseCase.class);
+
+        ManageScreenEntryLocalFirstIngestUseCase ingestUseCase = new ManageScreenEntryLocalFirstIngestUseCase(
+                titleRepo, entryRepo, audioRepo, localPort, attachVideo, replaceVideo, tracksUseCase, hybridUseCase
+        );
+
+        UUID titleId = UUID.randomUUID();
+        UUID entryId = UUID.randomUUID();
+        UUID existingVideoId = UUID.randomUUID();
+        UUID existingDubAssetId = UUID.randomUUID();
+        UUID existingDubTrackId = UUID.randomUUID();
+        String dubHashV1 = "1".repeat(64);
+        String dubHashV2 = "2".repeat(64);
+        String videoHashV1 = "a".repeat(64);
+
+        ScreenTitle title = ScreenTitle.createDraft(titleId, "kiem-lai", "Kiếm Lai", ScreenStructure.SERIES, ScreenPresentation.ANIMATION_3D, NOW);
+        ScreenEntry draftEntry = ScreenEntry.createDraft(entryId, titleId, "tap-1", ScreenEntryType.EPISODE, 1, "Tập 1", null, existingVideoId, null, 1200L, NOW);
+        ScreenEntryAudioTrack existingDubTrack = ScreenEntryAudioTrack.createDraft(
+                existingDubTrackId, entryId, existingDubAssetId, ScreenTrackKind.DUBBED, "vi", "Tập 01 - Lồng tiếng",
+                ScreenTrackAccessMode.PRIVATE, false, 1, NOW
+        );
+
+        when(localPort.isLocalFirstEnabled()).thenReturn(true);
+        when(titleRepo.findById(titleId)).thenReturn(Optional.of(title));
+        when(entryRepo.findById(entryId)).thenReturn(Optional.of(draftEntry));
+        when(audioRepo.findByScreenEntryId(entryId)).thenReturn(List.of(existingDubTrack));
+
+        // 1. Repeated addDubbedAudioTrack with identical (relativePath, sizeBytes, contentHash) reconciles -> ZERO duplicate!
+        when(localPort.probeLocalAudio("dubs/ep01.m4a")).thenReturn(new LocalAudioProbeView(
+                "dubs/ep01.m4a", "ep01.m4a", 15_000_000L, "aac", 2, 48000, 1200.0, "vi", false
+        ));
+        when(localPort.inspectLocalFirstAsset(existingDubAssetId)).thenReturn(Optional.of(new LocalFirstAssetSnapshot(
+                existingDubAssetId, "AUDIO", "ACTIVE", "PRIVATE", 1,
+                "screen.local-audio:" + entryId, "ep01.m4a", "dubs/ep01.m4a", 15_000_000L, "audio/mp4", dubHashV1
+        )));
+        when(localPort.computeLocalSourceContentHash("dubs/ep01.m4a")).thenReturn(dubHashV1);
+        when(hybridUseCase.requestHybridPackaging(titleId, entryId)).thenReturn(new HybridPackagingRequestOutcomeView(
+                "REUSED_ACTIVE_JOB", UUID.randomUUID(), "PENDING", existingVideoId, 1, null
+        ));
+
+        var reconciledDub = ingestUseCase.addDubbedAudioTrack(new ManageScreenEntryLocalFirstIngestUseCase.AddDubbedLocalAudioCommand(
+                titleId, entryId, "dubs/ep01.m4a", null, null
+        ));
+        assertThat(reconciledDub.reconciledExisting()).isTrue();
+        assertThat(reconciledDub.audioTrack().id()).isEqualTo(existingDubTrackId);
+        verify(localPort, never()).registerLocalAudio(eq("dubs/ep01.m4a"), any(), any());
+        verify(tracksUseCase, never()).attachAudioTrack(any(), any(), any(), any(), any(), any(), any(), any(Boolean.class), any(Integer.class));
+
+        // 2. Same path & size, DIFFERENT SHA-256 contentHash (file modified on disk) -> MUST NOT reuse old asset!
+        UUID newDubAssetId = UUID.randomUUID();
+        when(localPort.computeLocalSourceContentHash("dubs/ep01.m4a")).thenReturn(dubHashV2);
+        when(localPort.registerLocalAudio("dubs/ep01.m4a", ScreenTrackAccessMode.PRIVATE, entryId)).thenReturn(new RegisteredLocalMediaView(
+                newDubAssetId, 1, "AUDIO", "PRIVATE", "ep01.m4a", "dubs/ep01.m4a", 15_000_000L, dubHashV2, "audio/mp4"
+        ));
+        when(tracksUseCase.attachAudioTrack(
+                titleId, entryId, newDubAssetId, ScreenTrackKind.DUBBED, "vi", "Tập 01 - Lồng tiếng 2", ScreenTrackAccessMode.PRIVATE, false, 2
+        )).thenReturn(new ScreenEntryAudioTrackDTO(
+                UUID.randomUUID(), entryId, newDubAssetId, ScreenTrackKind.DUBBED, "vi", "Tập 01 - Lồng tiếng 2",
+                ScreenTrackAccessMode.PRIVATE, ScreenTrackPublicationStatus.DRAFT, false, 2, 1L, NOW, NOW
+        ));
+        var freshDub = ingestUseCase.addDubbedAudioTrack(new ManageScreenEntryLocalFirstIngestUseCase.AddDubbedLocalAudioCommand(
+                titleId, entryId, "dubs/ep01.m4a", null, null
+        ));
+        assertThat(freshDub.reconciledExisting()).isFalse();
+        verify(localPort).registerLocalAudio("dubs/ep01.m4a", ScreenTrackAccessMode.PRIVATE, entryId);
+
+        // 3. Lost-response retry of ingestLocalVideo with identical video (path+size+hash) reconciles video without AlreadyAttached error
+        when(localPort.probeLocalVideo("ep01.mp4")).thenReturn(new LocalVideoProbeView(
+                "ep01.mp4", "ep01.mp4", 2_000_000_000L,
+                1920, 1080, 1920, 1080, 1200.0, "h264",
+                false, 0, null, 0, 0, null,
+                List.of(new LocalVideoTierView("1080p", "1080p — 1920x1080", 1920, 1080, 22, 5000)),
+                true, null
+        ));
+        when(localPort.inspectLocalFirstAsset(existingVideoId)).thenReturn(Optional.of(new LocalFirstAssetSnapshot(
+                existingVideoId, "VIDEO", "ACTIVE", "PRIVATE", 1,
+                "screen.local-video:" + entryId, "ep01.mp4", "ep01.mp4", 2_000_000_000L, "video/mp4", videoHashV1
+        )));
+        when(localPort.computeLocalSourceContentHash("ep01.mp4")).thenReturn(videoHashV1);
+        var reconciledVid = ingestUseCase.ingestLocalVideo(new IngestLocalVideoCommand(
+                titleId, entryId, "ep01.mp4", false, null, false, null, null, true, true
+        ));
+        assertThat(reconciledVid.reconciledExistingVideo()).isTrue();
+        assertThat(reconciledVid.videoMediaAssetId()).isEqualTo(existingVideoId);
+        verify(localPort, never()).registerLocalVideo(eq("ep01.mp4"), any());
+
+        // 4. Draft video replacement archives old ORIGINAL audio so stale incompatible original audio is NOT kept as public default!
+        UUID oldOrigTrackId = UUID.randomUUID();
+        UUID oldOrigAssetId = UUID.randomUUID();
+        UUID newVideoId = UUID.randomUUID();
+        UUID newOrigAssetId = UUID.randomUUID();
+        UUID newOrigTrackId = UUID.randomUUID();
+        ScreenEntryAudioTrack oldOrigTrack = ScreenEntryAudioTrack.createDraft(
+                oldOrigTrackId, entryId, oldOrigAssetId, ScreenTrackKind.ORIGINAL, "zh", "Tập 01 - Âm thanh gốc",
+                ScreenTrackAccessMode.PUBLIC, true, 0, NOW
+        );
+        oldOrigTrack.publish(NOW);
+
+        // Before replacement: oldOrigTrack is active (embedded in superseded ep01.mp4); after archiveAudioTrack: list returns empty
+        when(localPort.inspectLocalFirstAsset(oldOrigAssetId)).thenReturn(Optional.of(new LocalFirstAssetSnapshot(
+                oldOrigAssetId, "AUDIO", "ACTIVE", "PUBLIC", 1,
+                "screen.local-audio:" + entryId, "ep01.mp4", "ep01.mp4", 2_000_000_000L, "audio/mp4", videoHashV1
+        )));
+        when(audioRepo.findByScreenEntryId(entryId)).thenReturn(List.of(oldOrigTrack), List.of());
+        when(localPort.probeLocalVideo("ep01-v2.mp4")).thenReturn(new LocalVideoProbeView(
+                "ep01-v2.mp4", "ep01-v2.mp4", 2_500_000_000L,
+                1920, 1080, 1920, 1080, 1210.0, "h264",
+                true, 1, "aac", 2, 48000, "zh",
+                List.of(new LocalVideoTierView("1080p", "1080p — 1920x1080", 1920, 1080, 22, 5000)),
+                true, null
+        ));
+        when(localPort.registerLocalVideo("ep01-v2.mp4", entryId)).thenReturn(new RegisteredLocalMediaView(
+                newVideoId, 1, "VIDEO", "PRIVATE", "ep01-v2.mp4", "ep01-v2.mp4", 2_500_000_000L, "b".repeat(64), "video/mp4"
+        ));
+        when(localPort.registerLocalAudio("ep01-v2.mp4", ScreenTrackAccessMode.PUBLIC, entryId)).thenReturn(new RegisteredLocalMediaView(
+                newOrigAssetId, 1, "AUDIO", "PUBLIC", "ep01-v2.mp4", "ep01-v2.mp4", 2_500_000_000L, "b".repeat(64), "audio/mp4"
+        ));
+        when(replaceVideo.execute(titleId, entryId, newVideoId, existingVideoId)).thenReturn(ScreenEntryDTO.from(draftEntry));
+        ScreenEntryAudioTrackDTO newOrigDto = new ScreenEntryAudioTrackDTO(
+                newOrigTrackId, entryId, newOrigAssetId, ScreenTrackKind.ORIGINAL, "zh", "Tập 01 - Âm thanh gốc",
+                ScreenTrackAccessMode.PUBLIC, ScreenTrackPublicationStatus.PUBLISHED, true, 0, 1L, NOW, NOW
+        );
+        when(tracksUseCase.attachAudioTrack(
+                titleId, entryId, newOrigAssetId, ScreenTrackKind.ORIGINAL, "zh", "Tập 01 - Âm thanh gốc", ScreenTrackAccessMode.PUBLIC, true, 0
+        )).thenReturn(newOrigDto);
+        when(tracksUseCase.publishAudioTrack(titleId, entryId, newOrigTrackId)).thenReturn(newOrigDto);
+
+        var replacedRes = ingestUseCase.ingestLocalVideo(new IngestLocalVideoCommand(
+                titleId, entryId, "ep01-v2.mp4", true, existingVideoId, true, null, null, true, true
+        ));
+        assertThat(replacedRes.reconciledExistingVideo()).isFalse();
+        verify(tracksUseCase).archiveAudioTrack(titleId, entryId, oldOrigTrackId);
+        verify(tracksUseCase).attachAudioTrack(
+                titleId, entryId, newOrigAssetId, ScreenTrackKind.ORIGINAL, "zh", "Tập 01 - Âm thanh gốc", ScreenTrackAccessMode.PUBLIC, true, 0
+        );
+    }
+
+    @Test
+    @DisplayName("Draft replacement recovery: retry after superseded ORIGINAL archival failure reconciles video, finishes stale cleanup, preserves manual tracks, and avoids duplicates")
+    void shouldResumeSupersededOriginalAudioArchivalOnRetryPreservingManualTracksAndAvoidingDuplicates() {
+        ScreenTitleRepositoryPort titleRepo = mock(ScreenTitleRepositoryPort.class);
+        ScreenEntryRepositoryPort entryRepo = mock(ScreenEntryRepositoryPort.class);
+        ScreenEntryAudioTrackRepositoryPort audioRepo = mock(ScreenEntryAudioTrackRepositoryPort.class);
+        ScreenLocalFirstSourcePort localPort = mock(ScreenLocalFirstSourcePort.class);
+        AttachScreenEntryVideoUseCase attachVideo = mock(AttachScreenEntryVideoUseCase.class);
+        ReplaceScreenEntryVideoUseCase replaceVideo = mock(ReplaceScreenEntryVideoUseCase.class);
+        ManageScreenEntryTracksUseCase tracksUseCase = mock(ManageScreenEntryTracksUseCase.class);
+        ManageScreenEntryHybridPackagingUseCase hybridUseCase = mock(ManageScreenEntryHybridPackagingUseCase.class);
+
+        ManageScreenEntryLocalFirstIngestUseCase ingestUseCase = new ManageScreenEntryLocalFirstIngestUseCase(
+                titleRepo, entryRepo, audioRepo, localPort, attachVideo, replaceVideo, tracksUseCase, hybridUseCase
+        );
+
+        UUID titleId = UUID.randomUUID();
+        UUID entryId = UUID.randomUUID();
+        UUID oldVideoId = UUID.randomUUID();
+        UUID newVideoId = UUID.randomUUID();
+        UUID oldOrigAssetId = UUID.randomUUID();
+        UUID oldOrigTrackId = UUID.randomUUID();
+        UUID manualStandaloneAssetId = UUID.randomUUID();
+        UUID manualStandaloneTrackId = UUID.randomUUID();
+        UUID manualCloudAssetId = UUID.randomUUID();
+        UUID manualCloudTrackId = UUID.randomUUID();
+        UUID newOrigAssetId = UUID.randomUUID();
+        UUID newOrigTrackId = UUID.randomUUID();
+        UUID jobId = UUID.randomUUID();
+
+        String oldVideoHash = "1".repeat(64);
+        String newVideoHash = "2".repeat(64);
+        String manualAudioHash = "3".repeat(64);
+
+        ScreenTitle title = ScreenTitle.createDraft(titleId, "kiem-lai", "Kiếm Lai", ScreenStructure.SERIES, ScreenPresentation.ANIMATION_3D, NOW);
+        ScreenEntry draftEntry = ScreenEntry.createDraft(entryId, titleId, "tap-1", ScreenEntryType.EPISODE, 1, "Tập 1", null, oldVideoId, null, 1200L, NOW);
+
+        // Stateful track collection representing live DB state across Attempt 1 -> Attempt 2 -> Attempt 3
+        ScreenEntryAudioTrack oldEmbeddedOrig = ScreenEntryAudioTrack.createDraft(
+                oldOrigTrackId, entryId, oldOrigAssetId, ScreenTrackKind.ORIGINAL, "zh", "Tập 01 - Âm thanh gốc",
+                ScreenTrackAccessMode.PUBLIC, true, 0, NOW
+        );
+        oldEmbeddedOrig.publish(NOW);
+
+        ScreenEntryAudioTrack manualStandaloneOrig = ScreenEntryAudioTrack.createDraft(
+                manualStandaloneTrackId, entryId, manualStandaloneAssetId, ScreenTrackKind.ORIGINAL, "vi", "Bản master riêng",
+                ScreenTrackAccessMode.PUBLIC, false, 1, NOW
+        );
+        manualStandaloneOrig.publish(NOW);
+
+        ScreenEntryAudioTrack manualCloudOrig = ScreenEntryAudioTrack.createDraft(
+                manualCloudTrackId, entryId, manualCloudAssetId, ScreenTrackKind.ORIGINAL, "en", "Cloud Original",
+                ScreenTrackAccessMode.PUBLIC, false, 2, NOW
+        );
+
+        java.util.List<ScreenEntryAudioTrack> liveTracks = new java.util.ArrayList<>(
+                List.of(oldEmbeddedOrig, manualStandaloneOrig, manualCloudOrig)
+        );
+
+        when(localPort.isLocalFirstEnabled()).thenReturn(true);
+        when(titleRepo.findById(titleId)).thenReturn(Optional.of(title));
+        when(entryRepo.findById(entryId)).thenAnswer(inv -> Optional.of(draftEntry));
+        when(audioRepo.findByScreenEntryId(entryId)).thenAnswer(inv -> List.copyOf(liveTracks));
+
+        when(localPort.probeLocalVideo("ep01-v2.mp4")).thenReturn(new LocalVideoProbeView(
+                "ep01-v2.mp4", "ep01-v2.mp4", 2_500_000_000L,
+                1920, 1080, 1920, 1080, 1210.0, "h264",
+                true, 1, "aac", 2, 48000, "zh",
+                List.of(new LocalVideoTierView("1080p", "1080p — 1920x1080", 1920, 1080, 22, 5000)),
+                true, null
+        ));
+        when(localPort.inspectLocalFirstAsset(oldVideoId)).thenReturn(Optional.of(new LocalFirstAssetSnapshot(
+                oldVideoId, "VIDEO", "ACTIVE", "PRIVATE", 1,
+                "screen.local-video:" + entryId, "ep01.mp4", "ep01.mp4", 2_000_000_000L, "video/mp4", oldVideoHash
+        )));
+        when(localPort.inspectLocalFirstAsset(newVideoId)).thenReturn(Optional.of(new LocalFirstAssetSnapshot(
+                newVideoId, "VIDEO", "ACTIVE", "PRIVATE", 1,
+                "screen.local-video:" + entryId, "ep01-v2.mp4", "ep01-v2.mp4", 2_500_000_000L, "video/mp4", newVideoHash
+        )));
+        when(localPort.inspectLocalFirstAsset(oldOrigAssetId)).thenReturn(Optional.of(new LocalFirstAssetSnapshot(
+                oldOrigAssetId, "AUDIO", "ACTIVE", "PUBLIC", 1,
+                "screen.local-audio:" + entryId, "ep01.mp4", "ep01.mp4", 2_000_000_000L, "audio/mp4", oldVideoHash
+        )));
+        when(localPort.inspectLocalFirstAsset(manualStandaloneAssetId)).thenReturn(Optional.of(new LocalFirstAssetSnapshot(
+                manualStandaloneAssetId, "AUDIO", "ACTIVE", "PUBLIC", 1,
+                "screen.local-audio:" + entryId, "manual-ost.m4a", "audio/manual-ost.m4a", 30_000_000L, "audio/mp4", manualAudioHash
+        )));
+        when(localPort.inspectLocalFirstAsset(manualCloudAssetId)).thenReturn(Optional.empty());
+        when(localPort.inspectLocalFirstAsset(newOrigAssetId)).thenReturn(Optional.of(new LocalFirstAssetSnapshot(
+                newOrigAssetId, "AUDIO", "ACTIVE", "PUBLIC", 1,
+                "screen.local-audio:" + entryId, "ep01-v2.mp4", "ep01-v2.mp4", 2_500_000_000L, "audio/mp4", newVideoHash
+        )));
+        when(localPort.computeLocalSourceContentHash("ep01-v2.mp4")).thenReturn(newVideoHash);
+
+        when(localPort.registerLocalVideo("ep01-v2.mp4", entryId)).thenReturn(new RegisteredLocalMediaView(
+                newVideoId, 1, "VIDEO", "PRIVATE", "ep01-v2.mp4", "ep01-v2.mp4", 2_500_000_000L, newVideoHash, "video/mp4"
+        ));
+        when(localPort.registerLocalAudio("ep01-v2.mp4", ScreenTrackAccessMode.PUBLIC, entryId)).thenReturn(new RegisteredLocalMediaView(
+                newOrigAssetId, 1, "AUDIO", "PUBLIC", "ep01-v2.mp4", "ep01-v2.mp4", 2_500_000_000L, newVideoHash, "audio/mp4"
+        ));
+
+        // Step 2: New video replacement commits to draftEntry
+        when(replaceVideo.execute(titleId, entryId, newVideoId, oldVideoId)).thenAnswer(inv -> {
+            draftEntry.replaceVideo(newVideoId, NOW);
+            return ScreenEntryDTO.from(draftEntry);
+        });
+
+        // Step 3: First archival attempt fails transiently; second attempt succeeds and archives oldEmbeddedOrig
+        java.util.concurrent.atomic.AtomicInteger archiveCalls = new java.util.concurrent.atomic.AtomicInteger(0);
+        when(tracksUseCase.archiveAudioTrack(titleId, entryId, oldOrigTrackId)).thenAnswer(inv -> {
+            if (archiveCalls.incrementAndGet() == 1) {
+                throw new RuntimeException("Transient lock timeout while archiving old ORIGINAL track");
+            }
+            oldEmbeddedOrig.archive(NOW);
+            return ScreenEntryAudioTrackDTO.fromDomain(oldEmbeddedOrig);
+        });
+
+        ScreenEntryAudioTrack newOrigDomainTrack = ScreenEntryAudioTrack.createDraft(
+                newOrigTrackId, entryId, newOrigAssetId, ScreenTrackKind.ORIGINAL, "zh", "Tập 01 - Âm thanh gốc",
+                ScreenTrackAccessMode.PUBLIC, true, 0, NOW
+        );
+        when(tracksUseCase.attachAudioTrack(
+                titleId, entryId, newOrigAssetId, ScreenTrackKind.ORIGINAL, "zh", "Tập 01 - Âm thanh gốc", ScreenTrackAccessMode.PUBLIC, true, 0
+        )).thenAnswer(inv -> {
+            liveTracks.add(newOrigDomainTrack);
+            return ScreenEntryAudioTrackDTO.fromDomain(newOrigDomainTrack);
+        });
+        when(tracksUseCase.publishAudioTrack(titleId, entryId, newOrigTrackId)).thenAnswer(inv -> {
+            newOrigDomainTrack.publish(NOW);
+            return ScreenEntryAudioTrackDTO.fromDomain(newOrigDomainTrack);
+        });
+        when(hybridUseCase.requestHybridPackaging(titleId, entryId)).thenReturn(new HybridPackagingRequestOutcomeView(
+                "ENQUEUED", jobId, "PENDING", newVideoId, 1, null
+        ));
+
+        // ATTEMPT 1: Video replaces cleanly, archival fails -> PARTIAL_INGEST_FAILURE returned truthfully
+        assertThatThrownBy(() -> ingestUseCase.ingestLocalVideo(new IngestLocalVideoCommand(
+                titleId, entryId, "ep01-v2.mp4", true, oldVideoId, true, null, null, true, true
+        )))
+                .isInstanceOf(ScreenLocalFirstPartialIngestException.class)
+                .satisfies(ex -> {
+                    ScreenLocalFirstPartialIngestException pe = (ScreenLocalFirstPartialIngestException) ex;
+                    assertThat(pe.getFailedStage()).isEqualTo("ARCHIVE_SUPERSEDED_ORIGINAL_AUDIO");
+                    assertThat(pe.isVideoAttached()).isTrue();
+                    assertThat(pe.getVideoMediaAssetId()).isEqualTo(newVideoId);
+                    assertThat(pe.isOriginalAudioAttached()).isFalse();
+                    assertThat(pe.isPackagingEnqueued()).isFalse();
+                    assertThat(pe.isRecoverableByRetry()).isTrue();
+                });
+        assertThat(draftEntry.getVideoMediaAssetId()).isEqualTo(newVideoId);
+        assertThat(oldEmbeddedOrig.getPublicationStatus()).isEqualTo(ScreenTrackPublicationStatus.PUBLISHED);
+
+        // Concurrent/stale expectedCurrentVideoMediaAssetId (oldVideoId) MUST still be rejected fail-closed!
+        assertThatThrownBy(() -> ingestUseCase.ingestLocalVideo(new IngestLocalVideoCommand(
+                titleId, entryId, "ep01-v2.mp4", true, oldVideoId, true, null, null, true, true
+        ))).isInstanceOf(com.universe.screen.application.exceptions.ScreenEntryVideoConflictException.class);
+
+        // ATTEMPT 2: Identical retry with refreshed expectedCurrentVideoMediaAssetId = newVideoId
+        // Reconciles already-attached video, resumes superseded ORIGINAL archival, attaches new default ORIGINAL audio, and enqueues Hybrid job!
+        var retryResult = ingestUseCase.ingestLocalVideo(new IngestLocalVideoCommand(
+                titleId, entryId, "ep01-v2.mp4", true, newVideoId, true, null, null, true, true
+        ));
+        assertThat(retryResult.reconciledExistingVideo()).isTrue();
+        assertThat(retryResult.videoMediaAssetId()).isEqualTo(newVideoId);
+        assertThat(retryResult.embeddedOriginalAudioTrack()).isNotNull();
+        assertThat(retryResult.embeddedOriginalAudioTrack().id()).isEqualTo(newOrigTrackId);
+        assertThat(retryResult.embeddedOriginalAudioTrack().isDefault()).isTrue();
+        assertThat(retryResult.embeddedOriginalAudioTrack().publicationStatus()).isEqualTo(ScreenTrackPublicationStatus.PUBLISHED);
+        assertThat(retryResult.packagingOutcome()).isNotNull();
+
+        // Superseded embedded ORIGINAL archived; manually managed standalone .m4a and cloud tracks NEVER archived!
+        assertThat(oldEmbeddedOrig.getPublicationStatus()).isEqualTo(ScreenTrackPublicationStatus.ARCHIVED);
+        assertThat(manualStandaloneOrig.getPublicationStatus()).isEqualTo(ScreenTrackPublicationStatus.PUBLISHED);
+        assertThat(manualCloudOrig.getPublicationStatus()).isEqualTo(ScreenTrackPublicationStatus.DRAFT);
+        verify(tracksUseCase, never()).archiveAudioTrack(titleId, entryId, manualStandaloneTrackId);
+        verify(tracksUseCase, never()).archiveAudioTrack(titleId, entryId, manualCloudTrackId);
+        // Video was registered and replaced ONCE total (never duplicated on retry!)
+        verify(localPort, org.mockito.Mockito.times(1)).registerLocalVideo("ep01-v2.mp4", entryId);
+        verify(replaceVideo, org.mockito.Mockito.times(1)).execute(titleId, entryId, newVideoId, oldVideoId);
+
+        // ATTEMPT 3: Repeated identical retry AFTER recovery completes -> preserves newOrigTrack, zero duplicates!
+        var repeatResult = ingestUseCase.ingestLocalVideo(new IngestLocalVideoCommand(
+                titleId, entryId, "ep01-v2.mp4", true, newVideoId, true, null, null, true, true
+        ));
+        assertThat(repeatResult.reconciledExistingVideo()).isTrue();
+        assertThat(repeatResult.embeddedOriginalAudioTrack().id()).isEqualTo(newOrigTrackId);
+        verify(tracksUseCase, never()).archiveAudioTrack(titleId, entryId, newOrigTrackId);
+        verify(tracksUseCase, org.mockito.Mockito.times(1)).attachAudioTrack(
+                titleId, entryId, newOrigAssetId, ScreenTrackKind.ORIGINAL, "zh", "Tập 01 - Âm thanh gốc", ScreenTrackAccessMode.PUBLIC, true, 0
+        );
     }
 }

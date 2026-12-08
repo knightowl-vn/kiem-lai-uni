@@ -33,6 +33,10 @@ public interface ScreenLocalFirstSourcePort {
 
     Optional<LocalFirstAssetSnapshot> inspectLocalFirstAsset(UUID mediaAssetId);
 
+    default String computeLocalSourceContentHash(String relativePath) {
+        return null;
+    }
+
     record LocalSourceCandidateView(
             String relativePath,
             String filename,
@@ -113,7 +117,23 @@ public interface ScreenLocalFirstSourcePort {
             String originalFilename,
             String relativePath,
             long sizeBytes,
-            String mimeType
+            String mimeType,
+            String contentHash
     ) {
+        public LocalFirstAssetSnapshot(
+                UUID assetId,
+                String mediaType,
+                String status,
+                String visibility,
+                int currentVersionNumber,
+                String clientTag,
+                String originalFilename,
+                String relativePath,
+                long sizeBytes,
+                String mimeType
+        ) {
+            this(assetId, mediaType, status, visibility, currentVersionNumber, clientTag,
+                    originalFilename, relativePath, sizeBytes, mimeType, null);
+        }
     }
 }

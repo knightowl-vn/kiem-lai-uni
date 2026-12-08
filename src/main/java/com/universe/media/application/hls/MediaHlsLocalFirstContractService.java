@@ -363,8 +363,20 @@ public class MediaHlsLocalFirstContractService implements MediaHlsLocalFirstCont
                 version.getOriginalFilename(),
                 relativePath,
                 version.getSizeBytes(),
-                version.getMimeType().value()
+                version.getMimeType().value(),
+                version.getContentHash() != null ? version.getContentHash().value() : null
         ));
+    }
+
+    @Override
+    public String computeLocalSourceContentHash(String relativePath) {
+        LocalFirstSourceStorageAdapter adapter = requireEnabledAdapter();
+        requireOutsideTransaction("computeLocalSourceContentHash");
+
+        String normalizedRelative = LocalFirstSourceStorageAdapter.normalizeAndValidateRelativePath(relativePath);
+        Path realFile = adapter.resolveConfinedRelativeFile(normalizedRelative);
+        long sizeBytes = readValidatedFileSize(realFile, adapter.properties().maxSourceBytes(), normalizedRelative);
+        return computeStreamingSha256(realFile, sizeBytes, normalizedRelative).value();
     }
 
     private RegisteredLocalSourceDTO persistRegisteredLocalSource(

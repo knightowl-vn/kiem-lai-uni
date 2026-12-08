@@ -206,9 +206,59 @@ public class PublishScreenEntryUseCase {
                 .map(t -> new AudioTrackPackagingExpectation(t.getAudioMediaAssetId(), t.getAccessMode()))
                 .toList();
         HybridPackagingStatusView status = hybridPackagingPort.getHybridPackagingStatus(videoMediaAssetId, expectations);
-        boolean hasReadyCompatiblePublishedPublicAudio = status != null
-                && status.audioTracks() != null
-                && status.audioTracks().stream().anyMatch(a ->
+        PublicHlsReadinessAssessment assessment = evaluatePublicHlsReadiness(tracks, status);
+        if (!assessment.publicPlaybackReady()) {
+            throw new IllegalStateException(
+                    "Không thể " + actionDescription
+                            + " trước khi gói Hybrid HLS (VIDEO_ONLY và ít nhất một luồng AUDIO_ONLY PUBLIC đã xuất bản tương thích trong PUBLIC_HLS) đạt trạng thái Sẵn sàng (READY)."
+            );
+        }
+    }
+
+    /**
+     * Single authoritative backend evaluator for Screen public Hybrid HLS readiness, shared by
+     * {@link PublishScreenEntryUseCase} (publication guard) and {@link ManageScreenEntryHybridPackagingUseCase}
+     * (Admin readiness status API) so UI readiness and publication gating can never diverge.
+     */
+    static PublicHlsReadinessAssessment evaluatePublicHlsReadiness(
+            List<ScreenEntryAudioTrack> allTracks,
+            HybridPackagingStatusView status
+    ) {
+        if (status == null || status.videoMediaAssetId() == null) {
+            return new PublicHlsReadinessAssessment(false, false, "NO_VIDEO", false, false);
+        }
+
+        List<ScreenEntryAudioTrack> safeTracks = allTracks != null ? allTracks : List.of();
+        List<ScreenEntryAudioTrack> nonArchived = safeTracks.stream()
+                .filter(t -> t != null && t.getPublicationStatus() != ScreenTrackPublicationStatus.ARCHIVED)
+                .toList();
+
+        List<ScreenEntryAudioTrack> publicTracks = nonArchived.stream()
+                .filter(t -> t.getAccessMode() == ScreenTrackAccessMode.PUBLIC)
+                .toList();
+        Set<UUID> publishedPublicAudioAssetIds = publicTracks.stream()
+                .filter(t -> t.getPublicationStatus() == ScreenTrackPublicationStatus.PUBLISHED)
+                .map(ScreenEntryAudioTrack::getAudioMediaAssetId)
+                .collect(Collectors.toSet());
+        boolean hasUnpublishedPublicAudio = publicTracks.stream()
+                .anyMatch(t -> t.getPublicationStatus() == ScreenTrackPublicationStatus.DRAFT);
+
+        Set<UUID> privateAudioAssetIds = nonArchived.stream()
+                .filter(t -> t.getAccessMode() == ScreenTrackAccessMode.PRIVATE)
+                .map(ScreenEntryAudioTrack::getAudioMediaAssetId)
+                .collect(Collectors.toSet());
+
+        List<AudioTrackPackagingStatusView> pkgStatuses = status.audioTracks() != null
+                ? status.audioTracks()
+                : List.of();
+
+        boolean videoReady = status.videoOnlyReady()
+                && status.readyVideoPackageId() != null
+                && status.currentVideoVersionNumber() != null
+                && status.currentVideoVersionNumber() >= 1;
+
+        boolean hasReadyCompatiblePublishedPublicAudio = !publishedPublicAudioAssetIds.isEmpty()
+                && pkgStatuses.stream().anyMatch(a ->
                         a != null
                                 && a.ready()
                                 && a.compatibleWithReadyVideo()
@@ -219,17 +269,51 @@ public class PublishScreenEntryUseCase {
                                 && "PUBLIC_HLS".equalsIgnoreCase(a.expectedDestination())
                                 && publishedPublicAudioAssetIds.contains(a.audioMediaAssetId())
                 );
-        boolean videoReady = status != null
-                && status.videoOnlyReady()
-                && status.readyVideoPackageId() != null
-                && status.currentVideoVersionNumber() != null
-                && status.currentVideoVersionNumber() >= 1;
-        if (!videoReady || !hasReadyCompatiblePublishedPublicAudio) {
-            throw new IllegalStateException(
-                    "Không thể " + actionDescription
-                            + " trước khi gói Hybrid HLS (VIDEO_ONLY và ít nhất một luồng AUDIO_ONLY PUBLIC đã xuất bản tương thích trong PUBLIC_HLS) đạt trạng thái Sẵn sàng (READY)."
+
+        boolean hasPendingOrUnreadyPrivateAudio = !privateAudioAssetIds.isEmpty()
+                && privateAudioAssetIds.stream().anyMatch(privAssetId ->
+                        pkgStatuses.stream().noneMatch(a ->
+                                a != null
+                                        && privAssetId.equals(a.audioMediaAssetId())
+                                        && "PRIVATE".equalsIgnoreCase(a.accessMode())
+                                        && "PRIVATE_HLS".equalsIgnoreCase(a.expectedDestination())
+                                        && a.ready()
+                                        && a.compatibleWithReadyVideo()
+                        )
+                );
+
+        if (!videoReady) {
+            return new PublicHlsReadinessAssessment(
+                    false, false, "VIDEO_NOT_READY", hasPendingOrUnreadyPrivateAudio, hasUnpublishedPublicAudio
             );
         }
+        if (publicTracks.isEmpty()) {
+            return new PublicHlsReadinessAssessment(
+                    true, false, "NO_PUBLIC_AUDIO", hasPendingOrUnreadyPrivateAudio, false
+            );
+        }
+        if (publishedPublicAudioAssetIds.isEmpty()) {
+            return new PublicHlsReadinessAssessment(
+                    true, false, "PUBLIC_AUDIO_UNPUBLISHED", hasPendingOrUnreadyPrivateAudio, true
+            );
+        }
+        if (!hasReadyCompatiblePublishedPublicAudio) {
+            return new PublicHlsReadinessAssessment(
+                    true, false, "PUBLIC_AUDIO_NOT_READY", hasPendingOrUnreadyPrivateAudio, hasUnpublishedPublicAudio
+            );
+        }
+        return new PublicHlsReadinessAssessment(
+                true, true, "READY", hasPendingOrUnreadyPrivateAudio, hasUnpublishedPublicAudio
+        );
+    }
+
+    record PublicHlsReadinessAssessment(
+            boolean videoReady,
+            boolean publicPlaybackReady,
+            String reason,
+            boolean hasPendingOrUnreadyOptionalPrivateAudio,
+            boolean hasUnpublishedPublicAudio
+    ) {
     }
 
     private static ScreenEntryDTO toDTO(ScreenEntry entry) {

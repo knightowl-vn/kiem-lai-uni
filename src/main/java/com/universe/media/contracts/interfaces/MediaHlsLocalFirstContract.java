@@ -43,6 +43,15 @@ public interface MediaHlsLocalFirstContract {
 
     Optional<LocalFirstAssetInfoDTO> inspectLocalFirstAsset(UUID mediaAssetId);
 
+    /**
+     * Streams SHA-256 content hash for an authorized local-first source file strictly outside
+     * any database transaction so Screen can verify exact source identity during retry reconciliation
+     * without creating duplicate MediaAsset rows or reusing a modified file.
+     */
+    default String computeLocalSourceContentHash(String relativePath) {
+        return null;
+    }
+
     enum LocalSourceMediaFilter {
         VIDEO,
         AUDIO,
@@ -129,7 +138,23 @@ public interface MediaHlsLocalFirstContract {
             String originalFilename,
             String relativePath,
             long sizeBytes,
-            String mimeType
+            String mimeType,
+            String contentHash
     ) {
+        public LocalFirstAssetInfoDTO(
+                UUID assetId,
+                MediaTypeDTO mediaType,
+                MediaAssetStatusDTO status,
+                MediaVisibilityDTO visibility,
+                int currentVersionNumber,
+                String clientTag,
+                String originalFilename,
+                String relativePath,
+                long sizeBytes,
+                String mimeType
+        ) {
+            this(assetId, mediaType, status, visibility, currentVersionNumber, clientTag,
+                    originalFilename, relativePath, sizeBytes, mimeType, null);
+        }
     }
 }

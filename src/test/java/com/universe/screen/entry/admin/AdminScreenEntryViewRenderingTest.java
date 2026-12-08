@@ -593,4 +593,32 @@ class AdminScreenEntryViewRenderingTest {
                 .andExpect(content().string(containsString("Mốc Outro")))
                 .andExpect(content().string(containsString("Không có Outro")));
     }
+
+    @Test
+    @WithMockUser(username = ADMIN_EMAIL, roles = {"ADMIN"})
+    @DisplayName("Rendering: GET entry-detail shows simplified Video phát sóng primary workflow and keeps WebVTT and Advanced sections collapsed by default")
+    void shouldRenderSimplifiedPrimaryMediaWorkflowWithCollapsedSecondarySections() throws Exception {
+        ScreenEntryDTO noVideoDraft = new ScreenEntryDTO(
+                ENTRY_ID, TITLE_ID, "tap-1", ScreenEntryType.EPISODE, 1, "Tập 1: Xuất Thế",
+                "Tóm tắt tập 1...", null, null, 1200L, ScreenPublicationStatus.DRAFT,
+                null, Instant.now(), Instant.now()
+        );
+        when(getScreenTitleDetailUseCase.execute(TITLE_ID)).thenReturn(sampleTitle);
+        when(getScreenEntryDetailUseCase.execute(TITLE_ID, ENTRY_ID)).thenReturn(noVideoDraft);
+
+        mockMvc.perform(get("/admin/screen/titles/{titleId}/entries/{entryId}", TITLE_ID, ENTRY_ID))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("Video phát sóng")))
+                .andExpect(content().string(containsString("Tập 01 - Video")))
+                .andExpect(content().string(containsString("id=\"simpleProcessingBadge\"")))
+                .andExpect(content().string(containsString("Chưa có video")))
+                .andExpect(content().string(containsString("id=\"openSimpleVideoPickerBtn\"")))
+                .andExpect(content().string(containsString("Chọn video mới")))
+                .andExpect(content().string(containsString("<details id=\"webVttSubtitlesSection\" class=\"hybrid-hls-panel\">")))
+                .andExpect(content().string(containsString("Phụ đề WebVTT (.vtt)")))
+                .andExpect(content().string(containsString("id=\"hybridSubtitleUploadForm\"")))
+                .andExpect(content().string(containsString("<details id=\"advancedMediaToolsSection\" class=\"hybrid-hls-panel\">")))
+                .andExpect(content().string(containsString("Cài đặt nâng cao &amp; Chi tiết kỹ thuật")))
+                .andExpect(content().string(containsString("id=\"openLegacyUploadFromSimpleBtn\"")));
+    }
 }

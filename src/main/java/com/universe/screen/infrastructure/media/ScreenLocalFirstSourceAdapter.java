@@ -164,6 +164,15 @@ public class ScreenLocalFirstSourceAdapter implements ScreenLocalFirstSourcePort
                 .map(ScreenLocalFirstSourceAdapter::toAssetSnapshot);
     }
 
+    @Override
+    public String computeLocalSourceContentHash(String relativePath) {
+        try {
+            return localFirstContract.computeLocalSourceContentHash(relativePath);
+        } catch (MediaHlsLocalFirstDisabledException ex) {
+            throw new ScreenLocalFirstDisabledException(ex.getMessage(), ex);
+        }
+    }
+
     private static RegisteredLocalMediaView toRegisteredView(RegisteredLocalSourceDTO dto) {
         return new RegisteredLocalMediaView(
                 dto.assetId(),
@@ -189,7 +198,8 @@ public class ScreenLocalFirstSourceAdapter implements ScreenLocalFirstSourcePort
                 dto.originalFilename(),
                 dto.relativePath(),
                 dto.sizeBytes(),
-                dto.mimeType()
+                dto.mimeType(),
+                dto.contentHash()
         );
     }
 
