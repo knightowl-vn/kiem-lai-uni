@@ -8,6 +8,7 @@ import com.universe.screen.application.exceptions.ScreenPublicationReadinessExce
 import com.universe.screen.application.exceptions.ScreenTitleNotFoundException;
 import com.universe.screen.application.ports.ScreenEntryAudioTrackRepositoryPort;
 import com.universe.screen.application.ports.ScreenEntryRepositoryPort;
+import com.universe.screen.application.ports.ScreenEntrySubtitleRepositoryPort;
 import com.universe.screen.application.ports.ScreenHybridPackagingPort;
 import com.universe.screen.application.ports.ScreenHybridPackagingPort.AudioTrackPackagingExpectation;
 import com.universe.screen.application.ports.ScreenHybridPackagingPort.AudioTrackPackagingStatusView;
@@ -16,6 +17,7 @@ import com.universe.screen.application.ports.ScreenMediaVisibilityPort;
 import com.universe.screen.application.ports.ScreenTitleRepositoryPort;
 import com.universe.screen.domain.ScreenEntry;
 import com.universe.screen.domain.ScreenEntryAudioTrack;
+import com.universe.screen.domain.ScreenEntrySubtitle;
 import com.universe.screen.domain.ScreenEntryType;
 import com.universe.screen.domain.ScreenPublicationStatus;
 import com.universe.screen.domain.ScreenStructure;
@@ -46,6 +48,7 @@ public class PublishScreenEntryUseCase {
     private final ClockPort clockPort;
     private final ScreenEntryAudioTrackRepositoryPort audioTrackRepository;
     private final ScreenHybridPackagingPort hybridPackagingPort;
+    private final ScreenEntrySubtitleRepositoryPort subtitleRepository;
 
     public PublishScreenEntryUseCase(
             ScreenTitleRepositoryPort titleRepository,
@@ -54,7 +57,7 @@ public class PublishScreenEntryUseCase {
             ClockPort clockPort
     ) {
         this(titleRepository, entryRepository, mediaVisibilityPort, clockPort,
-                (ScreenEntryAudioTrackRepositoryPort) null, (ScreenHybridPackagingPort) null);
+                (ScreenEntryAudioTrackRepositoryPort) null, (ScreenHybridPackagingPort) null, null);
     }
 
     @Autowired
@@ -64,7 +67,8 @@ public class PublishScreenEntryUseCase {
             ScreenMediaVisibilityPort mediaVisibilityPort,
             ClockPort clockPort,
             ObjectProvider<ScreenEntryAudioTrackRepositoryPort> audioTrackRepositoryProvider,
-            ObjectProvider<ScreenHybridPackagingPort> hybridPackagingPortProvider
+            ObjectProvider<ScreenHybridPackagingPort> hybridPackagingPortProvider,
+            ObjectProvider<ScreenEntrySubtitleRepositoryPort> subtitleRepositoryProvider
     ) {
         this(
                 titleRepository,
@@ -72,7 +76,8 @@ public class PublishScreenEntryUseCase {
                 mediaVisibilityPort,
                 clockPort,
                 audioTrackRepositoryProvider != null ? audioTrackRepositoryProvider.getIfAvailable() : null,
-                hybridPackagingPortProvider != null ? hybridPackagingPortProvider.getIfAvailable() : null
+                hybridPackagingPortProvider != null ? hybridPackagingPortProvider.getIfAvailable() : null,
+                subtitleRepositoryProvider != null ? subtitleRepositoryProvider.getIfAvailable() : null
         );
     }
 
@@ -84,12 +89,25 @@ public class PublishScreenEntryUseCase {
             ScreenEntryAudioTrackRepositoryPort audioTrackRepository,
             ScreenHybridPackagingPort hybridPackagingPort
     ) {
+        this(titleRepository, entryRepository, mediaVisibilityPort, clockPort, audioTrackRepository, hybridPackagingPort, null);
+    }
+
+    public PublishScreenEntryUseCase(
+            ScreenTitleRepositoryPort titleRepository,
+            ScreenEntryRepositoryPort entryRepository,
+            ScreenMediaVisibilityPort mediaVisibilityPort,
+            ClockPort clockPort,
+            ScreenEntryAudioTrackRepositoryPort audioTrackRepository,
+            ScreenHybridPackagingPort hybridPackagingPort,
+            ScreenEntrySubtitleRepositoryPort subtitleRepository
+    ) {
         this.titleRepository = Objects.requireNonNull(titleRepository, "ScreenTitleRepositoryPort cannot be null.");
         this.entryRepository = Objects.requireNonNull(entryRepository, "ScreenEntryRepositoryPort cannot be null.");
         this.mediaVisibilityPort = Objects.requireNonNull(mediaVisibilityPort, "ScreenMediaVisibilityPort cannot be null.");
         this.clockPort = Objects.requireNonNull(clockPort, "ClockPort cannot be null.");
         this.audioTrackRepository = audioTrackRepository;
         this.hybridPackagingPort = hybridPackagingPort;
+        this.subtitleRepository = subtitleRepository;
     }
 
     public ScreenEntryDTO execute(UUID titleId, UUID entryId) {
@@ -173,6 +191,18 @@ public class PublishScreenEntryUseCase {
             }
         }
 
+        // STEP 6 (AUD-26 Layer A): Promote eligible PUBLISHED PUBLIC subtitles when both title and entry are PUBLISHED
+        if (subtitleRepository != null && title.getStatus() == ScreenPublicationStatus.PUBLISHED) {
+            for (ScreenEntrySubtitle sub : subtitleRepository.findByScreenEntryId(entryId)) {
+                if (sub != null
+                        && sub.getPublicationStatus() == ScreenTrackPublicationStatus.PUBLISHED
+                        && sub.getAccessMode() == ScreenTrackAccessMode.PUBLIC
+                        && sub.getSubtitleMediaAssetId() != null) {
+                    mediaVisibilityPort.changeSubtitleMediaVisibility(sub.getSubtitleMediaAssetId(), true);
+                }
+            }
+        }
+
         return toDTO(saved);
     }
 
@@ -194,7 +224,7 @@ public class PublishScreenEntryUseCase {
                     "Không thể xác minh trạng thái Hybrid HLS để " + actionDescription + " [" + entryId + "]."
             );
         }
-        List<ScreenEntryAudioTrack> tracks = audioTrackRepository.findByScreenEntryId(entryId);
+        List<ScreenEntryAudioTrack> tracks = audioTrackRepository.findByScreenEntryIdOrderByIdAscForShare(entryId);
         List<ScreenEntryAudioTrack> nonArchived = tracks.stream()
                 .filter(t -> t.getPublicationStatus() != ScreenTrackPublicationStatus.ARCHIVED)
                 .toList();
@@ -212,7 +242,7 @@ public class PublishScreenEntryUseCase {
         List<AudioTrackPackagingExpectation> expectations = nonArchived.stream()
                 .map(t -> new AudioTrackPackagingExpectation(t.getAudioMediaAssetId(), t.getAccessMode()))
                 .toList();
-        HybridPackagingStatusView status = hybridPackagingPort.getHybridPackagingStatus(videoMediaAssetId, expectations);
+        HybridPackagingStatusView status = hybridPackagingPort.getHybridPackagingStatusForShare(videoMediaAssetId, expectations);
         PublicHlsReadinessAssessment assessment = evaluatePublicHlsReadiness(tracks, status);
         if (!assessment.publicPlaybackReady()) {
             throw new ScreenPublicationReadinessException(

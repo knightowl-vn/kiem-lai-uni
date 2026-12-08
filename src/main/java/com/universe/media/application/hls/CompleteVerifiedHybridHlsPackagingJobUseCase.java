@@ -207,6 +207,31 @@ public class CompleteVerifiedHybridHlsPackagingJobUseCase {
             int expectedVideoVersionNumber,
             TrackPackageRecord candidateRecord
     ) {
+        return publishVerifiedVideoOnlyReadyPackage(
+                videoAssetId,
+                jobId,
+                attemptPackageId,
+                workerId,
+                expectedLeaseGeneration,
+                expectedSourceVersionId,
+                expectedVideoVersionNumber,
+                candidateRecord,
+                List.of()
+        );
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public TrackPackageRecord publishVerifiedVideoOnlyReadyPackage(
+            UUID videoAssetId,
+            UUID jobId,
+            UUID attemptPackageId,
+            String workerId,
+            long expectedLeaseGeneration,
+            UUID expectedSourceVersionId,
+            int expectedVideoVersionNumber,
+            TrackPackageRecord candidateRecord,
+            List<MediaHlsAudioTrackTargetProvider> audioTrackTargetProviders
+    ) {
         Objects.requireNonNull(videoAssetId, "videoAssetId cannot be null.");
         Objects.requireNonNull(jobId, "jobId cannot be null.");
         Objects.requireNonNull(attemptPackageId, "attemptPackageId cannot be null.");
@@ -222,11 +247,11 @@ public class CompleteVerifiedHybridHlsPackagingJobUseCase {
             throw new IllegalArgumentException("VIDEO_ONLY candidate record identity mismatch.");
         }
 
-        // STEP 1: MediaAsset(video) lock FIRST
+        // STEP 1: MediaAsset(video) lock FIRST (T1)
         MediaAsset videoAsset = mediaAssetRepositoryPort.findByIdForUpdate(videoAssetId)
                 .orElseThrow(() -> new MediaAssetNotFoundException(videoAssetId));
 
-        // STEP 2: Job lock SECOND
+        // STEP 2: Job lock SECOND (T2)
         MediaVideoPackagingJob job = packagingJobRepositoryPort.findByIdForUpdate(jobId)
                 .orElseThrow(() -> new IllegalStateException("Packaging job not found: " + jobId));
 
@@ -248,7 +273,10 @@ public class CompleteVerifiedHybridHlsPackagingJobUseCase {
         }
         verifyCurrentVersionUuidMatchesIfAvailable(videoAssetId, expectedVideoVersionNumber, expectedSourceVersionId);
 
-        // STEP 3: Track package lock THIRD
+        // STEP 2.5 (T5): Candidate replacement fencing strictly AFTER T1 & T2 and BEFORE T7
+        enforceCandidatePackagingFence(videoAsset, job, audioTrackTargetProviders);
+
+        // STEP 3: Track package lock THIRD (T7)
         Optional<TrackPackageRecord> existingReadyOpt = trackPackagePort.findReadyPackageForUpdate(
                 videoAssetId,
                 expectedVideoVersionNumber,
@@ -362,10 +390,11 @@ public class CompleteVerifiedHybridHlsPackagingJobUseCase {
             );
         }
 
-        // STEP 3: Consumer track eligibility & active reference assessment (MediaAsset -> Screen track rows)
+        // STEP 3: Candidate fencing (T5) & consumer track reference assessment (T6) strictly AFTER T1 & T2
         List<MediaHlsAudioTrackTargetProvider> providers = audioTrackTargetProviders != null
                 ? audioTrackTargetProviders
                 : List.of();
+        enforceCandidatePackagingFence(videoAsset, job, providers);
         String logicalAccessMode = destination == HlsStorageDestination.PRIVATE_HLS ? "PRIVATE" : "PUBLIC";
         boolean anyTargetVideoEligible = false;
         boolean anyOtherActiveVideoRef = false;
@@ -376,6 +405,8 @@ public class CompleteVerifiedHybridHlsPackagingJobUseCase {
             }
             AudioTrackReferenceAssessment assessment = provider.assessAudioTrackReferencesForPublication(
                     videoAssetId,
+                    jobId,
+                    videoAsset.getClientTag(),
                     audioAssetId,
                     logicalAccessMode
             );
@@ -456,17 +487,38 @@ public class CompleteVerifiedHybridHlsPackagingJobUseCase {
             long expectedLeaseGeneration,
             UUID verifiedVideoTrackPackageId
     ) {
+        return completeVerifiedHybridJob(
+                assetId,
+                jobId,
+                attemptPackageId,
+                workerId,
+                expectedLeaseGeneration,
+                verifiedVideoTrackPackageId,
+                List.of()
+        );
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public MediaVideoPackagingJob completeVerifiedHybridJob(
+            UUID assetId,
+            UUID jobId,
+            UUID attemptPackageId,
+            String workerId,
+            long expectedLeaseGeneration,
+            UUID verifiedVideoTrackPackageId,
+            List<MediaHlsAudioTrackTargetProvider> audioTrackTargetProviders
+    ) {
         Objects.requireNonNull(assetId, "Asset ID cannot be null.");
         Objects.requireNonNull(jobId, "Job ID cannot be null.");
         Objects.requireNonNull(attemptPackageId, "attemptPackageId cannot be null.");
         Objects.requireNonNull(workerId, "workerId cannot be null.");
         Objects.requireNonNull(verifiedVideoTrackPackageId, "verifiedVideoTrackPackageId cannot be null.");
 
-        // STEP 1: MediaAsset lock FIRST
+        // STEP 1: MediaAsset lock FIRST (T1)
         MediaAsset asset = mediaAssetRepositoryPort.findByIdForUpdate(assetId)
                 .orElseThrow(() -> new MediaAssetNotFoundException(assetId));
 
-        // STEP 2: Job lock SECOND
+        // STEP 2: Job lock SECOND (T2)
         MediaVideoPackagingJob job = packagingJobRepositoryPort.findByIdForUpdate(jobId)
                 .orElseThrow(() -> new IllegalStateException("Packaging job not found: " + jobId));
 
@@ -483,7 +535,20 @@ public class CompleteVerifiedHybridHlsPackagingJobUseCase {
                 now
         );
 
-        // Verify authoritative READY VIDEO_ONLY package actually exists in media_hls_track_packages
+        // STEP 2.5 (T5): Enforce candidate replacement fencing before T7 package locks
+        enforceCandidatePackagingFence(asset, job, audioTrackTargetProviders);
+
+        // STEP 3A (T7-1): Lock legacy media_video_hls_packages FIRST (matches CancelOrSupersedeMediaVideoPackagingUseCase)
+        MediaVideoHlsPackage attemptPkg = hlsPackageRepositoryPort.findByIdForUpdate(attemptPackageId)
+                .orElseThrow(() -> new IllegalStateException("Tracking attempt package not found: " + attemptPackageId));
+        if (attemptPkg.getStatus() != MediaVideoHlsPackageStatus.PROCESSING) {
+            throw new StalePackagingLeaseException(
+                    "Tracking attempt package [" + attemptPackageId + "] is not PROCESSING (status="
+                            + attemptPkg.getStatus() + ")."
+            );
+        }
+
+        // STEP 3B (T7-2): Lock Hybrid media_hls_track_packages SECOND (strict intra-tier T7 order!)
         Optional<TrackPackageRecord> readyVideoOpt = trackPackagePort.findReadyPackageForUpdate(
                 assetId,
                 job.getSourceVersionNumber(),
@@ -497,15 +562,6 @@ public class CompleteVerifiedHybridHlsPackagingJobUseCase {
             );
         }
 
-        // STEP 3: Package lock THIRD — mark legacy tracking placeholder ABANDONED (never READY, never left PROCESSING)
-        MediaVideoHlsPackage attemptPkg = hlsPackageRepositoryPort.findByIdForUpdate(attemptPackageId)
-                .orElseThrow(() -> new IllegalStateException("Tracking attempt package not found: " + attemptPackageId));
-        if (attemptPkg.getStatus() != MediaVideoHlsPackageStatus.PROCESSING) {
-            throw new StalePackagingLeaseException(
-                    "Tracking attempt package [" + attemptPackageId + "] is not PROCESSING (status="
-                            + attemptPkg.getStatus() + ")."
-            );
-        }
         attemptPkg.markAbandoned(
                 HYBRID_TRACKING_ATTEMPT_NOTE,
                 MediaVideoHlsPackage.computeAbandonedOnReclaimPurgeAfter(now),
@@ -515,6 +571,31 @@ public class CompleteVerifiedHybridHlsPackagingJobUseCase {
 
         job.markSucceeded(trimmedWorker, expectedLeaseGeneration, attemptPackageId, now);
         return packagingJobRepositoryPort.save(job);
+    }
+
+    private static void enforceCandidatePackagingFence(
+            MediaAsset videoAsset,
+            MediaVideoPackagingJob job,
+            List<MediaHlsAudioTrackTargetProvider> providers
+    ) {
+        if (providers == null || providers.isEmpty()) {
+            return;
+        }
+        for (MediaHlsAudioTrackTargetProvider provider : providers) {
+            if (provider == null) {
+                continue;
+            }
+            MediaHlsAudioTrackTargetProvider.CandidatePackagingFenceAssessment fence =
+                    provider.assessPackagingJobFence(videoAsset.getId(), job.getId(), videoAsset.getClientTag());
+            if (fence != null && fence.candidateOwned() && !fence.allowExecution()) {
+                throw new StalePackagingLeaseException(
+                        fence.reason() != null && !fence.reason().isBlank()
+                                ? fence.reason()
+                                : "Candidate replacement for video [" + videoAsset.getId()
+                                        + "] job [" + job.getId() + "] is no longer eligible for packaging."
+                );
+            }
+        }
     }
 
     private void validateAuthoritativeHybridLeaseAndVideoAsset(

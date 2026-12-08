@@ -4,35 +4,34 @@ import com.universe.media.contracts.dto.MediaTypeDTO;
 import com.universe.media.contracts.exceptions.MediaAssetReferencedException;
 import com.universe.media.contracts.interfaces.MediaAssetReferenceCheckPort;
 import com.universe.screen.application.ports.ScreenEntryRepositoryPort;
+import com.universe.screen.application.ports.ScreenEntryVideoReplacementRepositoryPort;
+import com.universe.screen.domain.ScreenEntryVideoReplacement;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 
-/**
- * Screen bounded-context adapter implementing {@link MediaAssetReferenceCheckPort}.
- *
- * <p>Protects Screen video assets from generic Media archive, delete, or physical purge
- * when an existing {@link com.universe.screen.domain.ScreenEntry} references the asset.
- *
- * <p><strong>Concurrency &amp; Locking:</strong>
- * When called inside an active ambient transaction, uses {@link ScreenEntryRepositoryPort#findEntryIdsByVideoMediaAssetIdForUpdate(UUID)}
- * to acquire exclusive row locks across all referencing ScreenEntry rows. This enforces a consistent lock acquisition hierarchy
- * (MediaAsset row lock held first by caller, ScreenEntry row/index locks acquired second), reducing deadlock risk against
- * concurrent attachment workflows and preventing concurrent attachment races.
- *
- * <p>When called outside an active transaction (e.g. non-transactional physical purge pre-checks),
- * falls back to the non-locking {@link ScreenEntryRepositoryPort#findEntryIdsByVideoMediaAssetId(UUID)} query.
- */
 @Component
 public class ScreenMediaAssetReferenceCheckAdapter implements MediaAssetReferenceCheckPort {
 
     private final ScreenEntryRepositoryPort entryRepository;
+    private final ScreenEntryVideoReplacementRepositoryPort replacementRepository;
 
     public ScreenMediaAssetReferenceCheckAdapter(ScreenEntryRepositoryPort entryRepository) {
+        this(entryRepository, null);
+    }
+
+    @Autowired
+    public ScreenMediaAssetReferenceCheckAdapter(
+            ScreenEntryRepositoryPort entryRepository,
+            @Autowired(required = false) ScreenEntryVideoReplacementRepositoryPort replacementRepository
+    ) {
         this.entryRepository = Objects.requireNonNull(entryRepository, "ScreenEntryRepositoryPort cannot be null.");
+        this.replacementRepository = replacementRepository;
     }
 
     @Override
@@ -46,12 +45,11 @@ public class ScreenMediaAssetReferenceCheckAdapter implements MediaAssetReferenc
             return;
         }
 
-        List<UUID> referencingEntryIds;
-        if (TransactionSynchronizationManager.isActualTransactionActive()) {
-            referencingEntryIds = entryRepository.findEntryIdsByVideoMediaAssetIdForUpdate(mediaAssetId);
-        } else {
-            referencingEntryIds = entryRepository.findEntryIdsByVideoMediaAssetId(mediaAssetId);
-        }
+        boolean inTx = TransactionSynchronizationManager.isActualTransactionActive();
+        // T4: ScreenEntry references FIRST
+        List<UUID> referencingEntryIds = inTx
+                ? entryRepository.findEntryIdsByVideoMediaAssetIdForUpdate(mediaAssetId)
+                : entryRepository.findEntryIdsByVideoMediaAssetId(mediaAssetId);
 
         if (!referencingEntryIds.isEmpty()) {
             throw new MediaAssetReferencedException(
@@ -59,6 +57,20 @@ public class ScreenMediaAssetReferenceCheckAdapter implements MediaAssetReferenc
                     "Media asset [" + mediaAssetId + "] cannot be archived, deleted, or purged because it is currently referenced by ScreenEntry "
                             + referencingEntryIds + "."
             );
+        }
+
+        // T5: Active staged video replacement candidate reference SECOND (Global Lock Order: T1 -> T2 -> T4 -> T5)
+        if (replacementRepository != null) {
+            Optional<ScreenEntryVideoReplacement> candidateOpt = inTx
+                    ? replacementRepository.findByCandidateVideoMediaAssetIdForUpdate(mediaAssetId)
+                    : replacementRepository.findByCandidateVideoMediaAssetId(mediaAssetId);
+            if (candidateOpt.isPresent() && candidateOpt.get().getStatus().isActive()) {
+                throw new MediaAssetReferencedException(
+                        mediaAssetId,
+                        "Media asset [" + mediaAssetId + "] cannot be archived, deleted, or purged because it is referenced by active staged video replacement ["
+                                + candidateOpt.get().getId() + "] (status=" + candidateOpt.get().getStatus() + ")."
+                );
+            }
         }
     }
 }

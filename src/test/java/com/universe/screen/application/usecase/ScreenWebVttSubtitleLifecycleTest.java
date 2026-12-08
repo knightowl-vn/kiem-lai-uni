@@ -176,7 +176,8 @@ class ScreenWebVttSubtitleLifecycleTest {
         verify(mediaContract).uploadAsset(captor.capture());
         assertThat(captor.getValue().mediaType()).isEqualTo(MediaTypeDTO.DOCUMENT);
         assertThat(captor.getValue().mimeType()).isEqualTo("text/vtt");
-        assertThat(captor.getValue().visibility()).isEqualTo(MediaVisibilityDTO.PUBLIC);
+        // AUD-26 Layer A: New draft subtitle uploads MUST always start PRIVATE regardless of accessMode
+        assertThat(captor.getValue().visibility()).isEqualTo(MediaVisibilityDTO.PRIVATE);
         assertThat(captor.getValue().clientTag()).isEqualTo("screen.subtitle:" + entryId);
     }
 

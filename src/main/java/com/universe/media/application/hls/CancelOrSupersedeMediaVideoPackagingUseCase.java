@@ -108,6 +108,18 @@ public class CancelOrSupersedeMediaVideoPackagingUseCase {
     }
 
     /**
+     * Pre-locks T2 {@code media_video_packaging_jobs} for {@code assetId} in {@code id ASC} order
+     * strictly AFTER T1 {@code media_assets} lock and BEFORE consumer reference checks (T4/T5/T6),
+     * enforcing monotonic Global Lock Order ({@code T1 -> T2 -> T4/T5/T6 -> T7}) without mutating
+     * any rows if reference checks subsequently reject the archive or delete operation.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void preLockPackagingJobsForAssetInCurrentTransaction(UUID assetId) {
+        Objects.requireNonNull(assetId, "Asset ID cannot be null.");
+        packagingJobRepositoryPort.findByAssetIdForUpdateOrderByIdAsc(assetId);
+    }
+
+    /**
      * Joins an already-active Media archival transaction (holding parent {@code MediaAsset FOR UPDATE})
      * to cancel active PENDING/LEASED jobs and abandon in-flight PROCESSING packages while preserving
      * READY and terminal packages intact.

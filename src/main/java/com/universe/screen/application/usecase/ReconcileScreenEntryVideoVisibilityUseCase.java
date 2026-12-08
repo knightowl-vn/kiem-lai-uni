@@ -10,10 +10,14 @@ import com.universe.screen.application.ports.ScreenTitleRepositoryPort;
 import com.universe.screen.domain.ScreenEntry;
 import com.universe.screen.domain.ScreenPublicationStatus;
 import com.universe.screen.domain.ScreenTitle;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -29,41 +33,70 @@ import java.util.UUID;
  * </ul>
  */
 @Service
-@Transactional
 public class ReconcileScreenEntryVideoVisibilityUseCase {
 
     private final ScreenTitleRepositoryPort titleRepository;
     private final ScreenEntryRepositoryPort entryRepository;
     private final ScreenMediaVisibilityPort mediaVisibilityPort;
+    private final TransactionTemplate requiresNewTx;
 
     public ReconcileScreenEntryVideoVisibilityUseCase(
             ScreenTitleRepositoryPort titleRepository,
             ScreenEntryRepositoryPort entryRepository,
             ScreenMediaVisibilityPort mediaVisibilityPort
     ) {
+        this(titleRepository, entryRepository, mediaVisibilityPort, null);
+    }
+
+    @Autowired
+    public ReconcileScreenEntryVideoVisibilityUseCase(
+            ScreenTitleRepositoryPort titleRepository,
+            ScreenEntryRepositoryPort entryRepository,
+            ScreenMediaVisibilityPort mediaVisibilityPort,
+            @Autowired(required = false) PlatformTransactionManager transactionManager
+    ) {
         this.titleRepository = Objects.requireNonNull(titleRepository, "ScreenTitleRepositoryPort cannot be null.");
         this.entryRepository = Objects.requireNonNull(entryRepository, "ScreenEntryRepositoryPort cannot be null.");
         this.mediaVisibilityPort = Objects.requireNonNull(mediaVisibilityPort, "ScreenMediaVisibilityPort cannot be null.");
+        if (transactionManager != null) {
+            TransactionTemplate rn = new TransactionTemplate(transactionManager);
+            rn.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+            this.requiresNewTx = rn;
+        } else {
+            this.requiresNewTx = null;
+        }
     }
 
     public ReconcileScreenVideoVisibilityResult execute(UUID titleId, UUID entryId) {
         Objects.requireNonNull(titleId, "Title ID cannot be null.");
         Objects.requireNonNull(entryId, "Entry ID cannot be null.");
 
-        // STEP 0: Validate Title and Entry existence and mutual binding before assessing video
+        // STEP 0 (CP04-B B7 Defect 2 Fix): Scalar pre-lock discovery strictly OUTSIDE the
+        // REQUIRES_NEW write transaction (never loading ScreenEntryJpaEntity into Hibernate L1
+        // before findByIdForUpdate!).
         if (!titleRepository.existsById(titleId)) {
             throw new ScreenTitleNotFoundException(titleId);
         }
+        Optional<UUID> preliminaryVideoOpt = entryRepository.findVideoMediaAssetIdById(entryId);
+        UUID videoMediaAssetId = preliminaryVideoOpt.orElse(null);
 
-        ScreenEntry preliminaryEntry = entryRepository.findById(entryId)
-                .orElseThrow(() -> new ScreenEntryNotFoundException(entryId));
-
-        if (!preliminaryEntry.getTitleId().equals(titleId)) {
-            throw new ScreenEntryNotFoundException(entryId);
+        if (requiresNewTx != null) {
+            return requiresNewTx.execute(status -> executeInTransaction(titleId, entryId, videoMediaAssetId));
         }
+        return executeInTransaction(titleId, entryId, videoMediaAssetId);
+    }
 
-        UUID videoMediaAssetId = preliminaryEntry.getVideoMediaAssetId();
+    private ReconcileScreenVideoVisibilityResult executeInTransaction(UUID titleId, UUID entryId, UUID videoMediaAssetId) {
         if (videoMediaAssetId == null) {
+            // Confirm entry exists, belongs to titleId, and truly has no attached video under lock
+            ScreenEntry lockedEntry = entryRepository.findByIdForUpdate(entryId)
+                    .orElseThrow(() -> new ScreenEntryNotFoundException(entryId));
+            if (!lockedEntry.getTitleId().equals(titleId)) {
+                throw new ScreenEntryNotFoundException(entryId);
+            }
+            if (lockedEntry.getVideoMediaAssetId() != null) {
+                throw new ScreenEntryVideoConflictException(entryId, null, lockedEntry.getVideoMediaAssetId());
+            }
             return new ReconcileScreenVideoVisibilityResult(
                     titleId,
                     entryId,

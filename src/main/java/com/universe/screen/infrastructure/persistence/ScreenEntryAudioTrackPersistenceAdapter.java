@@ -127,6 +127,28 @@ public class ScreenEntryAudioTrackPersistenceAdapter implements ScreenEntryAudio
     }
 
     @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public List<ScreenEntryAudioTrack> findByScreenEntryIdOrderByIdAscForUpdate(UUID screenEntryId) {
+        if (screenEntryId == null) {
+            return List.of();
+        }
+        return repository.findByScreenEntryIdOrderByIdAscForUpdate(screenEntryId.toString()).stream()
+                .map(ScreenEntryAudioTrackPersistenceMapper::toDomain)
+                .toList();
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public List<ScreenEntryAudioTrack> findByScreenEntryIdOrderByIdAscForShare(UUID screenEntryId) {
+        if (screenEntryId == null) {
+            return List.of();
+        }
+        return repository.findByScreenEntryIdOrderByIdAscForShare(screenEntryId.toString()).stream()
+                .map(ScreenEntryAudioTrackPersistenceMapper::toDomain)
+                .toList();
+    }
+
+    @Override
     public List<ScreenEntryAudioTrack> findByScreenEntryIdIn(java.util.Collection<UUID> screenEntryIds) {
         if (screenEntryIds == null || screenEntryIds.isEmpty()) {
             return List.of();

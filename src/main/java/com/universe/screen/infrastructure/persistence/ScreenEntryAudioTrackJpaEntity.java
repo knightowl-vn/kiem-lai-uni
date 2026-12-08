@@ -23,6 +23,14 @@ import java.time.Instant;
                 @Index(
                         name = "idx_screen_audio_track_entry_pub_order",
                         columnList = "screen_entry_id, publication_status, display_order, created_at"
+                ),
+                @Index(
+                        name = "idx_screen_audio_track_media_asset",
+                        columnList = "audio_media_asset_id"
+                ),
+                @Index(
+                        name = "idx_screen_audio_track_derived_video",
+                        columnList = "derived_from_video_media_asset_id"
                 )
         }
 )
@@ -40,6 +48,15 @@ public class ScreenEntryAudioTrackJpaEntity {
 
     @Column(name = "track_kind", nullable = false, length = 20)
     private String trackKind;
+
+    @Column(name = "source_origin", length = 30)
+    private String sourceOrigin;
+
+    @Column(name = "derived_from_video_media_asset_id", length = 36, columnDefinition = "CHAR(36)")
+    private String derivedFromVideoMediaAssetId;
+
+    @Column(name = "derived_from_video_version_number")
+    private Integer derivedFromVideoVersionNumber;
 
     @Column(name = "language_code", nullable = false, length = 16)
     private String languageCode;
@@ -80,6 +97,9 @@ public class ScreenEntryAudioTrackJpaEntity {
             String screenEntryId,
             String audioMediaAssetId,
             String trackKind,
+            String sourceOrigin,
+            String derivedFromVideoMediaAssetId,
+            Integer derivedFromVideoVersionNumber,
             String languageCode,
             String displayLabel,
             String accessMode,
@@ -94,6 +114,9 @@ public class ScreenEntryAudioTrackJpaEntity {
         this.screenEntryId = screenEntryId;
         this.audioMediaAssetId = audioMediaAssetId;
         this.trackKind = trackKind;
+        this.sourceOrigin = sourceOrigin;
+        this.derivedFromVideoMediaAssetId = derivedFromVideoMediaAssetId;
+        this.derivedFromVideoVersionNumber = derivedFromVideoVersionNumber;
         this.languageCode = languageCode;
         this.displayLabel = displayLabel;
         this.accessMode = accessMode;
@@ -103,6 +126,41 @@ public class ScreenEntryAudioTrackJpaEntity {
         this.revocationEpoch = revocationEpoch;
         this.createdAt = createdAt;
         this.updatedAt = updatedAt;
+    }
+
+    public ScreenEntryAudioTrackJpaEntity(
+            String id,
+            String screenEntryId,
+            String audioMediaAssetId,
+            String trackKind,
+            String languageCode,
+            String displayLabel,
+            String accessMode,
+            String publicationStatus,
+            boolean isDefault,
+            int displayOrder,
+            long revocationEpoch,
+            Instant createdAt,
+            Instant updatedAt
+    ) {
+        this(
+                id,
+                screenEntryId,
+                audioMediaAssetId,
+                trackKind,
+                null,
+                null,
+                null,
+                languageCode,
+                displayLabel,
+                accessMode,
+                publicationStatus,
+                isDefault,
+                displayOrder,
+                revocationEpoch,
+                createdAt,
+                updatedAt
+        );
     }
 
     public String getId() {
@@ -119,6 +177,18 @@ public class ScreenEntryAudioTrackJpaEntity {
 
     public String getTrackKind() {
         return trackKind;
+    }
+
+    public String getSourceOrigin() {
+        return sourceOrigin;
+    }
+
+    public String getDerivedFromVideoMediaAssetId() {
+        return derivedFromVideoMediaAssetId;
+    }
+
+    public Integer getDerivedFromVideoVersionNumber() {
+        return derivedFromVideoVersionNumber;
     }
 
     public String getLanguageCode() {

@@ -23,6 +23,37 @@ public interface ScreenMediaVisibilityPort {
     void lockAndValidateActiveVideoAsset(UUID videoMediaAssetId);
 
     /**
+     * Atomically locks an active VIDEO asset (T1 FOR UPDATE) and returns its authoritative
+     * current version number.
+     */
+    default int lockAndValidateActiveVideoAssetReturningVersion(UUID videoMediaAssetId) {
+        lockAndValidateActiveVideoAsset(videoMediaAssetId);
+        return 1;
+    }
+
+    /**
+     * Atomically locks an active AUDIO asset (T1 FOR UPDATE) and returns its authoritative
+     * current version number.
+     */
+    default int lockAndValidateActiveAudioAssetReturningVersion(UUID audioMediaAssetId) {
+        return 1;
+    }
+
+    /**
+     * Atomically locks a DOCUMENT subtitle asset (T1 FOR UPDATE) for AUD-26 visibility sync.
+     */
+    default void lockSubtitleMediaAsset(UUID subtitleMediaAssetId) {
+        // default no-op for legacy stubs
+    }
+
+    /**
+     * Reconciles a Screen WebVTT subtitle MediaAsset visibility directly (AUD-26).
+     */
+    default void changeSubtitleMediaVisibility(UUID subtitleMediaAssetId, boolean publicVisible) {
+        // default no-op for legacy stubs
+    }
+
+    /**
      * Atomically locks and inspects a video media asset for update.
      *
      * <p>Acquires an exclusive row lock (FOR UPDATE) within the active ambient transaction.

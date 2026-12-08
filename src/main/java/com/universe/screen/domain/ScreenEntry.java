@@ -519,6 +519,34 @@ public final class ScreenEntry {
     }
 
     /**
+     * Atomically activates a verified staged replacement video on a {@code PUBLISHED} entry,
+     * preserving identity, slug, episode number, publication status, {@code publishedAt},
+     * and intro/outro timeline markers.
+     */
+    public void commitStagedVideoCutover(
+            UUID newVideoMediaAssetId,
+            Long optionalNewDurationSeconds,
+            Instant authoritativeUpdatedAt
+    ) {
+        Objects.requireNonNull(newVideoMediaAssetId, "newVideoMediaAssetId cannot be null.");
+        Objects.requireNonNull(authoritativeUpdatedAt, "authoritativeUpdatedAt cannot be null.");
+        if (this.status != ScreenPublicationStatus.PUBLISHED) {
+            throw new IllegalStateException(
+                    "Staged video cutover requires ScreenEntry in PUBLISHED state, found: " + this.status
+            );
+        }
+        if (authoritativeUpdatedAt.isBefore(this.createdAt)) {
+            throw new IllegalArgumentException("UpdatedAt timestamp cannot precede createdAt.");
+        }
+        Long validatedDuration = optionalNewDurationSeconds != null
+                ? validateDuration(optionalNewDurationSeconds)
+                : this.durationSeconds;
+        this.videoMediaAssetId = newVideoMediaAssetId;
+        this.durationSeconds = validatedDuration;
+        this.updatedAt = authoritativeUpdatedAt.isAfter(this.updatedAt) ? authoritativeUpdatedAt : this.updatedAt;
+    }
+
+    /**
      * Updates all editable entry details atomically while preserving existing timeline configuration.
      *
      * <p>Validates and normalizes all candidate values prior to modifying aggregate state.

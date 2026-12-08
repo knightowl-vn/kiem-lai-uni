@@ -17,6 +17,10 @@ public interface SpringDataScreenEntryJpaRepository extends JpaRepository<Screen
     @Query("SELECT e FROM ScreenEntryJpaEntity e WHERE e.id = :id")
     Optional<ScreenEntryJpaEntity> findByIdForUpdate(@Param("id") String id);
 
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    @Query("SELECT e FROM ScreenEntryJpaEntity e WHERE e.id = :id")
+    Optional<ScreenEntryJpaEntity> findByIdForShare(@Param("id") String id);
+
     Optional<ScreenEntryJpaEntity> findByIdAndStatus(String id, String status);
 
     Optional<ScreenEntryJpaEntity> findByTitleIdAndSlug(String titleId, String slug);
@@ -84,11 +88,48 @@ public interface SpringDataScreenEntryJpaRepository extends JpaRepository<Screen
 
     boolean existsByTitleIdAndSlug(String titleId, String slug);
 
-    @Query(value = "SELECT id FROM screen_entries WHERE video_media_asset_id = :videoMediaAssetId FOR UPDATE", nativeQuery = true)
+    @Query(value = "SELECT id FROM screen_entries WHERE video_media_asset_id = :videoMediaAssetId ORDER BY id ASC FOR UPDATE", nativeQuery = true)
     List<String> findEntryIdsByVideoMediaAssetIdForUpdate(@Param("videoMediaAssetId") String videoMediaAssetId);
 
-    @Query(value = "SELECT id FROM screen_entries WHERE video_media_asset_id = :videoMediaAssetId", nativeQuery = true)
+    @Query(value = "SELECT id FROM screen_entries WHERE video_media_asset_id = :videoMediaAssetId ORDER BY id ASC", nativeQuery = true)
     List<String> findEntryIdsByVideoMediaAssetId(@Param("videoMediaAssetId") String videoMediaAssetId);
+
+    @Query(value = """
+            SELECT id, title_id FROM screen_entries
+             WHERE video_media_asset_id = :videoMediaAssetId
+               AND status = 'PUBLISHED'
+               AND id <> :excludingEntryId
+             ORDER BY id ASC
+             LOCK IN SHARE MODE
+            """, nativeQuery = true)
+    List<Object[]> findPublishedEntryTitleBindingsByVideoMediaAssetIdExcludingForShare(
+            @Param("videoMediaAssetId") String videoMediaAssetId,
+            @Param("excludingEntryId") String excludingEntryId
+    );
+
+    @Query(value = """
+            SELECT id, title_id FROM screen_entries
+             WHERE video_media_asset_id = :videoMediaAssetId
+               AND status = 'PUBLISHED'
+               AND id <> :excludingEntryId
+             ORDER BY id ASC
+            """, nativeQuery = true)
+    List<Object[]> findPublishedEntryTitleBindingsByVideoMediaAssetIdExcluding(
+            @Param("videoMediaAssetId") String videoMediaAssetId,
+            @Param("excludingEntryId") String excludingEntryId
+    );
+
+    @Query(value = """
+            SELECT DISTINCT title_id FROM screen_entries
+             WHERE video_media_asset_id = :videoMediaAssetId
+               AND status = 'PUBLISHED'
+               AND id <> :excludingEntryId
+             ORDER BY title_id ASC
+            """, nativeQuery = true)
+    List<String> findPublishedOtherTitleIdsByVideoMediaAssetIdExcluding(
+            @Param("videoMediaAssetId") String videoMediaAssetId,
+            @Param("excludingEntryId") String excludingEntryId
+    );
 
     @Query("SELECT e.videoMediaAssetId FROM ScreenEntryJpaEntity e WHERE e.id = :id")
     Optional<String> findVideoMediaAssetIdById(@Param("id") String id);

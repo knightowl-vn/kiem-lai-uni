@@ -1,6 +1,7 @@
 package com.universe.screen.infrastructure.media;
 
 import com.universe.media.contracts.exceptions.HybridHlsPackagingDisabledException;
+import com.universe.media.contracts.exceptions.MediaCandidatePackagingFencedException;
 import com.universe.media.contracts.exceptions.MediaPackagingModeConflictException;
 import com.universe.media.contracts.interfaces.MediaHlsHybridPackagingContract;
 import com.universe.media.contracts.interfaces.MediaHlsHybridPackagingContract.ExpectedAudioTrackDTO;
@@ -39,6 +40,8 @@ public class ScreenHybridPackagingAdapter implements ScreenHybridPackagingPort {
             );
         } catch (HybridHlsPackagingDisabledException ex) {
             throw new ScreenHybridPackagingDisabledException(ex.getMessage(), ex);
+        } catch (MediaCandidatePackagingFencedException ex) {
+            throw new ScreenHybridPackagingConflictException(ex.getMessage(), ex, true);
         } catch (MediaPackagingModeConflictException ex) {
             throw new ScreenHybridPackagingConflictException(ex.getMessage(), ex);
         }
@@ -53,11 +56,76 @@ public class ScreenHybridPackagingAdapter implements ScreenHybridPackagingPort {
     }
 
     @Override
+    public HybridPackagingRequestOutcomeView requestHybridPackagingWithJobId(
+            UUID preallocatedJobId,
+            UUID videoMediaAssetId,
+            List<AudioTrackPackagingExpectation> expectedAudioTracks
+    ) {
+        HybridPackagingRequestResultDTO res;
+        try {
+            res = packagingContract.requestHybridPackagingWithJobId(
+                    preallocatedJobId,
+                    videoMediaAssetId,
+                    mapExpectations(expectedAudioTracks)
+            );
+        } catch (HybridHlsPackagingDisabledException ex) {
+            throw new ScreenHybridPackagingDisabledException(ex.getMessage(), ex);
+        } catch (MediaCandidatePackagingFencedException ex) {
+            throw new ScreenHybridPackagingConflictException(ex.getMessage(), ex, true);
+        } catch (MediaPackagingModeConflictException ex) {
+            throw new ScreenHybridPackagingConflictException(ex.getMessage(), ex);
+        }
+        return new HybridPackagingRequestOutcomeView(
+                res.outcome().name(),
+                res.jobId(),
+                res.jobStatus(),
+                res.videoMediaAssetId(),
+                res.videoSourceVersionNumber(),
+                mapStatus(res.status())
+        );
+    }
+
+    @Override
+    public java.util.Optional<PackagingJobView> findPackagingJobById(UUID jobId) {
+        return packagingContract.findPackagingJobById(jobId)
+                .map(j -> new PackagingJobView(
+                        j.jobId(),
+                        j.videoMediaAssetId(),
+                        j.sourceVersionNumber(),
+                        j.packagingMode(),
+                        j.status(),
+                        j.attemptCount(),
+                        j.maxAttempts(),
+                        j.lastError(),
+                        j.createdAt(),
+                        j.updatedAt(),
+                        j.completedAt()
+                ));
+    }
+
+    @Override
+    public void cancelPackagingForAsset(UUID videoMediaAssetId, String reason) {
+        packagingContract.cancelPackagingForAsset(videoMediaAssetId, reason);
+    }
+
+    @Override
     public HybridPackagingStatusView getHybridPackagingStatus(
             UUID videoMediaAssetId,
             List<AudioTrackPackagingExpectation> expectedAudioTracks
     ) {
         HybridPackagingStatusDTO dto = packagingContract.getHybridPackagingStatus(
+                videoMediaAssetId,
+                mapExpectations(expectedAudioTracks)
+        );
+        return mapStatus(dto);
+    }
+
+    @Override
+    public HybridPackagingStatusView getHybridPackagingStatusForShare(
+            UUID videoMediaAssetId,
+            List<AudioTrackPackagingExpectation> expectedAudioTracks
+    ) {
+        HybridPackagingStatusDTO dto = packagingContract.getHybridPackagingStatusForShare(
                 videoMediaAssetId,
                 mapExpectations(expectedAudioTracks)
         );

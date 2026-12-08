@@ -135,12 +135,15 @@ public class DeleteMediaAssetUseCase {
             );
         }
 
-        for (MediaAssetReferenceCheckPort port : applicablePorts) {
-            port.ensureNotReferenced(assetId);
+        if (requiresHlsLifecycleCancellation(domainType)) {
+            CancelOrSupersedeMediaVideoPackagingUseCase cancelUseCase = requireHlsCancelUseCase(assetId, domainType);
+            // Global Lock Order (CP04-B B7): pre-lock T2 media_video_packaging_jobs BEFORE
+            // T4/T5/T6 consumer reference checks; if referenced, TX rolls back with zero mutations.
+            cancelUseCase.preLockPackagingJobsForAssetInCurrentTransaction(assetId);
         }
 
-        if (requiresHlsLifecycleCancellation(domainType)) {
-            requireHlsCancelUseCase(assetId, domainType);
+        for (MediaAssetReferenceCheckPort port : applicablePorts) {
+            port.ensureNotReferenced(assetId);
         }
 
         Instant now = clockPort.now();

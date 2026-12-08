@@ -7,10 +7,12 @@ import com.universe.media.contracts.dto.MediaAssetStatusDTO;
 import com.universe.media.contracts.dto.MediaTypeDTO;
 import com.universe.media.contracts.dto.MediaVisibilityDTO;
 import com.universe.media.contracts.exceptions.MediaHlsLocalFirstDisabledException;
+import com.universe.media.contracts.exceptions.MediaLocalFirstRegistrationMetadataConflictException;
 import com.universe.media.contracts.interfaces.MediaHlsLocalFirstContract;
 import com.universe.media.domain.ContentHash;
 import com.universe.media.domain.ContentHashStatus;
 import com.universe.media.domain.MediaAsset;
+import com.universe.media.domain.MediaAssetStatus;
 import com.universe.media.domain.MediaAssetVersion;
 import com.universe.media.domain.MediaType;
 import com.universe.media.domain.MediaVisibility;
@@ -26,6 +28,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.convert.DurationStyle;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -74,11 +77,35 @@ import java.util.concurrent.TimeoutException;
 public class MediaHlsLocalFirstContractService implements MediaHlsLocalFirstContract {
 
     private static final int HASH_BUFFER_BYTES = 8192;
+    private static final long HASH_HEARTBEAT_INTERVAL_BYTES = 4L * 1024L * 1024L;
     private static final int DEFAULT_SEGMENT_DURATION_SECONDS = 6;
+
+    private static final LocalSourceFileHasher DEFAULT_STREAMING_HASHER = new LocalSourceFileHasher() {
+        @Override
+        public ContentHash computeSha256(Path realFile, long expectedSize, String normalizedRelative) {
+            return computeStreamingSha256(realFile, expectedSize, normalizedRelative, null);
+        }
+
+        @Override
+        public ContentHash computeSha256(Path realFile, long expectedSize, String normalizedRelative, Runnable progressHeartbeat) {
+            return computeStreamingSha256(realFile, expectedSize, normalizedRelative, progressHeartbeat);
+        }
+    };
 
     @FunctionalInterface
     public interface LocalSourceFileHasher {
         ContentHash computeSha256(Path realFile, long expectedSize, String normalizedRelative);
+
+        default ContentHash computeSha256(Path realFile, long expectedSize, String normalizedRelative, Runnable progressHeartbeat) {
+            if (progressHeartbeat != null) {
+                progressHeartbeat.run();
+            }
+            ContentHash hash = computeSha256(realFile, expectedSize, normalizedRelative);
+            if (progressHeartbeat != null) {
+                progressHeartbeat.run();
+            }
+            return hash;
+        }
     }
 
     @FunctionalInterface
@@ -110,6 +137,8 @@ public class MediaHlsLocalFirstContractService implements MediaHlsLocalFirstCont
     private final FfprobeMediaSourceProbe ffprobeSourceProbe;
     private final HlsLadderPlanner ladderPlanner;
     private final TransactionTemplate writeTransactionTemplate;
+    private final TransactionTemplate requiresNewTransactionTemplate;
+    private final TransactionTemplate readOnlyTransactionTemplate;
     private final LocalSourceFileHasher sourceFileHasher;
     private final LocalSourceFileIdentityReader fileIdentityReader;
 
@@ -136,7 +165,7 @@ public class MediaHlsLocalFirstContractService implements MediaHlsLocalFirstCont
                         probeTimeoutRaw
                 ),
                 transactionManagerProvider != null ? transactionManagerProvider.getIfAvailable() : null,
-                MediaHlsLocalFirstContractService::computeStreamingSha256
+                DEFAULT_STREAMING_HASHER
         );
     }
 
@@ -155,7 +184,7 @@ public class MediaHlsLocalFirstContractService implements MediaHlsLocalFirstCont
                 localStorageAdapter,
                 ffprobeSourceProbe,
                 transactionManager,
-                MediaHlsLocalFirstContractService::computeStreamingSha256
+                DEFAULT_STREAMING_HASHER
         );
     }
 
@@ -206,8 +235,17 @@ public class MediaHlsLocalFirstContractService implements MediaHlsLocalFirstCont
             TransactionTemplate tt = new TransactionTemplate(transactionManager);
             tt.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
             this.writeTransactionTemplate = tt;
+            TransactionTemplate rn = new TransactionTemplate(transactionManager);
+            rn.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+            this.requiresNewTransactionTemplate = rn;
+            TransactionTemplate ro = new TransactionTemplate(transactionManager);
+            ro.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+            ro.setReadOnly(true);
+            this.readOnlyTransactionTemplate = ro;
         } else {
             this.writeTransactionTemplate = null;
+            this.requiresNewTransactionTemplate = null;
+            this.readOnlyTransactionTemplate = null;
         }
     }
 
@@ -333,20 +371,22 @@ public class MediaHlsLocalFirstContractService implements MediaHlsLocalFirstCont
             );
         }
 
-        long sizeBytes = readValidatedFileSize(realFile, adapter.properties().maxSourceBytes(), normalizedRelative);
-        FfprobeMediaSourceProbe.ProbedAudioSource probed = invokeAudioProbe(realFile, normalizedRelative);
+        VerifiedFileSnapshot beforeSnapshot = captureVerifiedFileSnapshot(adapter, normalizedRelative);
+        FfprobeMediaSourceProbe.ProbedAudioSource probed = invokeAudioProbe(beforeSnapshot.realPath(), normalizedRelative);
         validateAudioCompatibilityWithPlanner(probed, targetVideoDurationSeconds, normalizedRelative);
+        verifyFileSnapshotUnchanged(adapter, beforeSnapshot, "kiểm tra tệp âm thanh");
 
         return new LocalAudioSourceProbeDTO(
                 normalizedRelative,
                 filename,
-                sizeBytes,
+                beforeSnapshot.sizeBytes(),
                 probed.audioCodec(),
                 probed.channels(),
                 probed.sampleRateHz(),
                 probed.durationSeconds(),
                 probed.language(),
-                probed.hasVideoStream()
+                probed.hasVideoStream(),
+                beforeSnapshot.toFingerprintDto()
         );
     }
 
@@ -466,6 +506,427 @@ public class MediaHlsLocalFirstContractService implements MediaHlsLocalFirstCont
                 probe,
                 beforeSnapshot.sizeBytes(),
                 contentHash
+        );
+    }
+
+    @Override
+    public RegisteredLocalVideoAndEmbeddedAudioDTO registerLocalVideoWithOptionalEmbeddedAudioIdempotent(
+            UUID preallocatedVideoAssetId,
+            String relativePath,
+            String videoClientTag,
+            boolean includeEmbeddedAudio,
+            UUID preallocatedEmbeddedAudioAssetId,
+            MediaVisibilityDTO embeddedAudioVisibility,
+            String embeddedAudioClientTag,
+            LocalSourceFileFingerprintDTO expectedSourceFingerprint
+    ) {
+        return registerLocalVideoWithOptionalEmbeddedAudioIdempotent(
+                preallocatedVideoAssetId,
+                relativePath,
+                videoClientTag,
+                includeEmbeddedAudio,
+                preallocatedEmbeddedAudioAssetId,
+                embeddedAudioVisibility,
+                embeddedAudioClientTag,
+                expectedSourceFingerprint,
+                null
+        );
+    }
+
+    @Override
+    public RegisteredLocalVideoAndEmbeddedAudioDTO registerLocalVideoWithOptionalEmbeddedAudioIdempotent(
+            UUID preallocatedVideoAssetId,
+            String relativePath,
+            String videoClientTag,
+            boolean includeEmbeddedAudio,
+            UUID preallocatedEmbeddedAudioAssetId,
+            MediaVisibilityDTO embeddedAudioVisibility,
+            String embeddedAudioClientTag,
+            LocalSourceFileFingerprintDTO expectedSourceFingerprint,
+            Runnable progressHeartbeat
+    ) {
+        Objects.requireNonNull(preallocatedVideoAssetId, "preallocatedVideoAssetId cannot be null.");
+        if (includeEmbeddedAudio) {
+            Objects.requireNonNull(
+                    preallocatedEmbeddedAudioAssetId,
+                    "preallocatedEmbeddedAudioAssetId cannot be null when includeEmbeddedAudio is true."
+            );
+            if (preallocatedVideoAssetId.equals(preallocatedEmbeddedAudioAssetId)) {
+                throw new IllegalArgumentException("preallocatedVideoAssetId and preallocatedEmbeddedAudioAssetId must be distinct.");
+            }
+        }
+        LocalFirstSourceStorageAdapter adapter = requireEnabledAdapter();
+        requireOutsideTransaction("registerLocalVideoWithOptionalEmbeddedAudioIdempotent");
+
+        MediaVisibility domainAudioVisibility = null;
+        if (includeEmbeddedAudio) {
+            Objects.requireNonNull(embeddedAudioVisibility, "embeddedAudioVisibility cannot be null when includeEmbeddedAudio is true.");
+            domainAudioVisibility = toDomainVisibility(embeddedAudioVisibility);
+        }
+
+        String normalizedRelative = LocalFirstSourceStorageAdapter.normalizeAndValidateRelativePath(relativePath);
+        String filename = extractFilename(normalizedRelative);
+        if (!LocalFirstSourceStorageAdapter.isSupportedVideoFilename(filename)) {
+            throw new IllegalArgumentException("Chỉ chấp nhận tệp video định dạng .mp4: " + filename);
+        }
+
+        VerifiedFileSnapshot beforeSnapshot = captureVerifiedFileSnapshot(adapter, normalizedRelative);
+        if (expectedSourceFingerprint != null) {
+            verifyExpectedFingerprintMatches(beforeSnapshot, expectedSourceFingerprint);
+        }
+
+        LocalVideoSourceProbeDTO probe = buildVideoProbeDtoForSnapshot(beforeSnapshot, filename);
+        if (!probe.eligibleForThreeRenditionPolicy()) {
+            throw new UnsupportedHlsSourceMediaException(
+                    "Nguồn video không đạt chính sách 3 mức chất lượng (4K / 1080p / 720p): "
+                            + (probe.policyRejectionReason() != null ? probe.policyRejectionReason() : "Độ phân giải dưới 720p hoặc không hỗ trợ.")
+            );
+        }
+        verifyFileSnapshotUnchanged(adapter, beforeSnapshot, "kiểm tra thông số video trước khi đăng ký");
+        invokeProgressHeartbeat(progressHeartbeat);
+
+        String audioMime = null;
+        if (includeEmbeddedAudio) {
+            if (!probe.hasEmbeddedAudio()) {
+                throw new UnsupportedHlsSourceMediaException(
+                        "Tệp video nguồn '" + probe.relativePath() + "' không có luồng âm thanh nhúng hợp lệ."
+                );
+            }
+            FfprobeMediaSourceProbe.ProbedAudioSource probedAudio = invokeAudioProbe(beforeSnapshot.realPath(), probe.relativePath());
+            Double targetVideoDuration = (Double.isFinite(probe.durationSeconds()) && probe.durationSeconds() > 0.0)
+                    ? probe.durationSeconds()
+                    : null;
+            validateAudioCompatibilityWithPlanner(probedAudio, targetVideoDuration, probe.relativePath());
+            verifyFileSnapshotUnchanged(adapter, beforeSnapshot, "kiểm tra âm thanh nhúng trước khi đăng ký");
+            invokeProgressHeartbeat(progressHeartbeat);
+            audioMime = LocalFirstSourceStorageAdapter.resolveAudioMimeTypeForFilename(probe.filename());
+        }
+
+        // Single streaming SHA-256 pass reused for both video and embedded original audio (CP-03 AUD-21)
+        ContentHash contentHash = sourceFileHasher.computeSha256(
+                beforeSnapshot.realPath(), beforeSnapshot.sizeBytes(), beforeSnapshot.normalizedRelativePath(), progressHeartbeat
+        );
+        verifyFileSnapshotUnchanged(adapter, beforeSnapshot, "kiểm tra mã băm SHA-256");
+        invokeProgressHeartbeat(progressHeartbeat);
+
+        RegisteredLocalSourceDTO video = persistRegisteredLocalSourceIdempotent(
+                preallocatedVideoAssetId,
+                MediaType.VIDEO,
+                MediaVisibility.PRIVATE,
+                videoClientTag,
+                probe.relativePath(),
+                probe.filename(),
+                MimeType.of("video/mp4"),
+                beforeSnapshot.sizeBytes(),
+                contentHash
+        );
+        RegisteredLocalSourceDTO embeddedAudio = null;
+        if (includeEmbeddedAudio) {
+            embeddedAudio = persistRegisteredLocalSourceIdempotent(
+                    preallocatedEmbeddedAudioAssetId,
+                    MediaType.AUDIO,
+                    domainAudioVisibility,
+                    embeddedAudioClientTag,
+                    probe.relativePath(),
+                    probe.filename(),
+                    MimeType.of(audioMime),
+                    beforeSnapshot.sizeBytes(),
+                    contentHash
+            );
+        }
+        return new RegisteredLocalVideoAndEmbeddedAudioDTO(video, embeddedAudio, probe);
+    }
+
+    @Override
+    public RegisteredLocalSourceDTO registerLocalAudioSourceIdempotent(
+            UUID preallocatedAudioAssetId,
+            String relativePath,
+            MediaVisibilityDTO visibility,
+            String clientTag,
+            LocalSourceFileFingerprintDTO expectedSourceFingerprint
+    ) {
+        return registerLocalAudioSourceIdempotent(
+                preallocatedAudioAssetId,
+                relativePath,
+                visibility,
+                clientTag,
+                expectedSourceFingerprint,
+                null
+        );
+    }
+
+    @Override
+    public RegisteredLocalSourceDTO registerLocalAudioSourceIdempotent(
+            UUID preallocatedAudioAssetId,
+            String relativePath,
+            MediaVisibilityDTO visibility,
+            String clientTag,
+            LocalSourceFileFingerprintDTO expectedSourceFingerprint,
+            Runnable progressHeartbeat
+    ) {
+        Objects.requireNonNull(preallocatedAudioAssetId, "preallocatedAudioAssetId cannot be null.");
+        LocalFirstSourceStorageAdapter adapter = requireEnabledAdapter();
+        requireOutsideTransaction("registerLocalAudioSourceIdempotent");
+
+        Objects.requireNonNull(visibility, "visibility cannot be null.");
+        MediaVisibility domainVisibility = toDomainVisibility(visibility);
+
+        String normalizedRelative = LocalFirstSourceStorageAdapter.normalizeAndValidateRelativePath(relativePath);
+        String filename = extractFilename(normalizedRelative);
+        if (!LocalFirstSourceStorageAdapter.isSupportedAudioFilename(filename)) {
+            throw new IllegalArgumentException(
+                    "Định dạng tệp âm thanh không được hỗ trợ (" + filename
+                            + "). Các định dạng Local-First được hỗ trợ: .m4a, .aac, .mp3, .wav, .flac, .ogg, .opus, .mp4."
+            );
+        }
+        VerifiedFileSnapshot beforeSnapshot = captureVerifiedFileSnapshot(adapter, normalizedRelative);
+        if (expectedSourceFingerprint != null) {
+            verifyExpectedFingerprintMatches(beforeSnapshot, expectedSourceFingerprint);
+        }
+        FfprobeMediaSourceProbe.ProbedAudioSource probed = invokeAudioProbe(beforeSnapshot.realPath(), normalizedRelative);
+        validateAudioCompatibilityWithPlanner(probed, null, normalizedRelative);
+        verifyFileSnapshotUnchanged(adapter, beforeSnapshot, "kiểm tra tệp âm thanh trước khi đăng ký");
+        invokeProgressHeartbeat(progressHeartbeat);
+
+        String audioMime = LocalFirstSourceStorageAdapter.resolveAudioMimeTypeForFilename(filename);
+        ContentHash contentHash = sourceFileHasher.computeSha256(
+                beforeSnapshot.realPath(), beforeSnapshot.sizeBytes(), normalizedRelative, progressHeartbeat
+        );
+        verifyFileSnapshotUnchanged(adapter, beforeSnapshot, "kiểm tra mã băm SHA-256 âm thanh");
+        invokeProgressHeartbeat(progressHeartbeat);
+
+        return persistRegisteredLocalSourceIdempotent(
+                preallocatedAudioAssetId,
+                MediaType.AUDIO,
+                domainVisibility,
+                clientTag,
+                normalizedRelative,
+                filename,
+                MimeType.of(audioMime),
+                beforeSnapshot.sizeBytes(),
+                contentHash
+        );
+    }
+
+    private RegisteredLocalSourceDTO persistRegisteredLocalSourceIdempotent(
+            UUID preallocatedAssetId,
+            MediaType mediaType,
+            MediaVisibility visibility,
+            String clientTag,
+            String normalizedRelativePath,
+            String originalFilename,
+            MimeType mimeType,
+            long sizeBytes,
+            ContentHash contentHash
+    ) {
+        try {
+            if (requiresNewTransactionTemplate != null) {
+                return requiresNewTransactionTemplate.execute(status ->
+                        doPersistOrVerifyPreallocatedLocalSource(
+                                preallocatedAssetId,
+                                mediaType,
+                                visibility,
+                                clientTag,
+                                normalizedRelativePath,
+                                originalFilename,
+                                mimeType,
+                                sizeBytes,
+                                contentHash
+                        )
+                );
+            }
+            return doPersistOrVerifyPreallocatedLocalSource(
+                    preallocatedAssetId,
+                    mediaType,
+                    visibility,
+                    clientTag,
+                    normalizedRelativePath,
+                    originalFilename,
+                    mimeType,
+                    sizeBytes,
+                    contentHash
+            );
+        } catch (DataIntegrityViolationException raceEx) {
+            // Reconcile strictly OUTSIDE the rolled-back REQUIRES_NEW transaction.
+            if (readOnlyTransactionTemplate != null) {
+                return readOnlyTransactionTemplate.execute(status ->
+                        verifyPreexistingRegisteredLocalSource(
+                                preallocatedAssetId,
+                                mediaType,
+                                visibility,
+                                clientTag,
+                                normalizedRelativePath,
+                                originalFilename,
+                                mimeType,
+                                sizeBytes,
+                                contentHash
+                        )
+                );
+            }
+            return verifyPreexistingRegisteredLocalSource(
+                    preallocatedAssetId,
+                    mediaType,
+                    visibility,
+                    clientTag,
+                    normalizedRelativePath,
+                    originalFilename,
+                    mimeType,
+                    sizeBytes,
+                    contentHash
+            );
+        }
+    }
+
+    private RegisteredLocalSourceDTO doPersistOrVerifyPreallocatedLocalSource(
+            UUID preallocatedAssetId,
+            MediaType mediaType,
+            MediaVisibility visibility,
+            String clientTag,
+            String normalizedRelativePath,
+            String originalFilename,
+            MimeType mimeType,
+            long sizeBytes,
+            ContentHash contentHash
+    ) {
+        Optional<MediaAsset> existingOpt = mediaAssetRepositoryPort.findByIdForUpdate(preallocatedAssetId);
+        if (existingOpt.isPresent()) {
+            return verifyExistingMediaAssetMatches(
+                    existingOpt.get(),
+                    preallocatedAssetId,
+                    mediaType,
+                    visibility,
+                    clientTag,
+                    normalizedRelativePath,
+                    originalFilename,
+                    mimeType,
+                    sizeBytes,
+                    contentHash
+            );
+        }
+
+        UUID versionId = UUID.randomUUID();
+        Instant now = clockPort.now();
+        StorageKey storageKey = LocalFirstSourceStorageAdapter.buildRegistrationStorageKey(
+                preallocatedAssetId, normalizedRelativePath
+        );
+        StorageLocation location = StorageLocation.of(LocalFirstSourceStorageAdapter.PROVIDER_ID, storageKey);
+
+        MediaAsset asset = MediaAsset.registerInitial(preallocatedAssetId, mediaType, visibility, clientTag, now);
+        MediaAssetVersion version = MediaAssetVersion.create(
+                versionId,
+                preallocatedAssetId,
+                1,
+                location,
+                null,
+                contentHash,
+                ContentHashStatus.SERVER_COMPUTED,
+                mimeType,
+                sizeBytes,
+                originalFilename,
+                now
+        );
+
+        mediaAssetRepositoryPort.save(asset);
+        mediaAssetVersionRepositoryPort.save(version);
+
+        return new RegisteredLocalSourceDTO(
+                preallocatedAssetId,
+                1,
+                toMediaTypeDto(mediaType),
+                toVisibilityDto(visibility),
+                originalFilename,
+                normalizedRelativePath,
+                sizeBytes,
+                contentHash.value(),
+                mimeType.value()
+        );
+    }
+
+    private RegisteredLocalSourceDTO verifyPreexistingRegisteredLocalSource(
+            UUID preallocatedAssetId,
+            MediaType mediaType,
+            MediaVisibility visibility,
+            String clientTag,
+            String normalizedRelativePath,
+            String originalFilename,
+            MimeType mimeType,
+            long sizeBytes,
+            ContentHash contentHash
+    ) {
+        MediaAsset existing = mediaAssetRepositoryPort.findById(preallocatedAssetId)
+                .orElseThrow(() -> new MediaLocalFirstRegistrationMetadataConflictException(
+                        preallocatedAssetId,
+                        "Xung đột đăng ký tài sản Media [" + preallocatedAssetId + "] nhưng không tìm thấy bản ghi tồn tại."
+                ));
+        return verifyExistingMediaAssetMatches(
+                existing,
+                preallocatedAssetId,
+                mediaType,
+                visibility,
+                clientTag,
+                normalizedRelativePath,
+                originalFilename,
+                mimeType,
+                sizeBytes,
+                contentHash
+        );
+    }
+
+    private RegisteredLocalSourceDTO verifyExistingMediaAssetMatches(
+            MediaAsset existing,
+            UUID preallocatedAssetId,
+            MediaType expectedMediaType,
+            MediaVisibility expectedVisibility,
+            String expectedClientTag,
+            String normalizedRelativePath,
+            String originalFilename,
+            MimeType expectedMimeType,
+            long expectedSizeBytes,
+            ContentHash expectedContentHash
+    ) {
+        if (existing.getStatus() != MediaAssetStatus.ACTIVE
+                || existing.getMediaType() != expectedMediaType
+                || existing.getVisibility() != expectedVisibility
+                || existing.getCurrentVersionNumber() != 1
+                || !Objects.equals(existing.getClientTag(), expectedClientTag)) {
+            throw new MediaLocalFirstRegistrationMetadataConflictException(
+                    preallocatedAssetId,
+                    "Tài sản Media [" + preallocatedAssetId + "] đã tồn tại với siêu dữ liệu không khớp (status="
+                            + existing.getStatus() + ", type=" + existing.getMediaType()
+                            + ", visibility=" + existing.getVisibility()
+                            + ", version=" + existing.getCurrentVersionNumber()
+                            + ", clientTag=" + existing.getClientTag() + ")."
+            );
+        }
+        MediaAssetVersion v1 = mediaAssetVersionRepositoryPort.findByAssetIdAndVersionNumber(preallocatedAssetId, 1)
+                .orElseThrow(() -> new MediaLocalFirstRegistrationMetadataConflictException(
+                        preallocatedAssetId,
+                        "Tài sản Media [" + preallocatedAssetId + "] tồn tại nhưng thiếu phiên bản v1."
+                ));
+        StorageKey expectedKey = LocalFirstSourceStorageAdapter.buildRegistrationStorageKey(
+                preallocatedAssetId, normalizedRelativePath
+        );
+        if (!LocalFirstSourceStorageAdapter.PROVIDER_ID.equals(v1.getStorageLocation().providerId())
+                || !expectedKey.equals(v1.getStorageLocation().key())
+                || v1.getSizeBytes() != expectedSizeBytes
+                || !expectedContentHash.equals(v1.getContentHash())
+                || !expectedMimeType.equals(v1.getMimeType())) {
+            throw new MediaLocalFirstRegistrationMetadataConflictException(
+                    preallocatedAssetId,
+                    "Phiên bản v1 của tài sản Media [" + preallocatedAssetId
+                            + "] không khớp tệp nguồn, kích thước hoặc mã băm SHA-256 đã xác minh."
+            );
+        }
+        return new RegisteredLocalSourceDTO(
+                preallocatedAssetId,
+                1,
+                toMediaTypeDto(expectedMediaType),
+                toVisibilityDto(expectedVisibility),
+                originalFilename,
+                normalizedRelativePath,
+                expectedSizeBytes,
+                expectedContentHash.value(),
+                expectedMimeType.value()
         );
     }
 
@@ -930,6 +1391,16 @@ public class MediaHlsLocalFirstContractService implements MediaHlsLocalFirstCont
     }
 
     static ContentHash computeStreamingSha256(Path realFile, long expectedSize, String normalizedRelative) {
+        return computeStreamingSha256(realFile, expectedSize, normalizedRelative, null);
+    }
+
+    static ContentHash computeStreamingSha256(
+            Path realFile,
+            long expectedSize,
+            String normalizedRelative,
+            Runnable progressHeartbeat
+    ) {
+        invokeProgressHeartbeat(progressHeartbeat);
         MessageDigest digest;
         try {
             digest = MessageDigest.getInstance("SHA-256");
@@ -938,6 +1409,7 @@ public class MediaHlsLocalFirstContractService implements MediaHlsLocalFirstCont
         }
         byte[] buffer = new byte[HASH_BUFFER_BYTES];
         long totalRead = 0L;
+        long bytesSinceHeartbeat = 0L;
         try (InputStream in = Files.newInputStream(realFile, StandardOpenOption.READ)) {
             int read;
             while ((read = in.read(buffer)) != -1) {
@@ -946,8 +1418,13 @@ public class MediaHlsLocalFirstContractService implements MediaHlsLocalFirstCont
                 }
                 digest.update(buffer, 0, read);
                 totalRead += read;
+                bytesSinceHeartbeat += read;
                 if (totalRead > expectedSize) {
                     throw new StorageException("Tệp nguồn nội bộ bị thay đổi kích thước trong khi đăng ký: " + normalizedRelative);
+                }
+                if (progressHeartbeat != null && bytesSinceHeartbeat >= HASH_HEARTBEAT_INTERVAL_BYTES) {
+                    bytesSinceHeartbeat = 0L;
+                    progressHeartbeat.run();
                 }
             }
         } catch (IOException e) {
@@ -956,7 +1433,14 @@ public class MediaHlsLocalFirstContractService implements MediaHlsLocalFirstCont
         if (totalRead != expectedSize) {
             throw new StorageException("Kích thước đọc thực tế không khớp với tệp nguồn nội bộ: " + normalizedRelative);
         }
+        invokeProgressHeartbeat(progressHeartbeat);
         return ContentHash.of(HexFormat.of().formatHex(digest.digest()).toLowerCase(Locale.ROOT));
+    }
+
+    private static void invokeProgressHeartbeat(Runnable progressHeartbeat) {
+        if (progressHeartbeat != null) {
+            progressHeartbeat.run();
+        }
     }
 
     private static String formatTierDisplayLabel(HlsLadderPlanner.VideoTierSpec tier) {

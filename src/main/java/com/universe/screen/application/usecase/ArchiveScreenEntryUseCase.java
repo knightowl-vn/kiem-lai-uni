@@ -5,10 +5,16 @@ import com.universe.screen.application.exceptions.ScreenEntryNotFoundException;
 import com.universe.screen.application.exceptions.ScreenEntryVideoConflictException;
 import com.universe.screen.application.exceptions.ScreenTitleNotFoundException;
 import com.universe.screen.application.ports.ScreenEntryRepositoryPort;
+import com.universe.screen.application.ports.ScreenEntrySubtitleRepositoryPort;
+import com.universe.screen.application.ports.ScreenEntryVideoReplacementRepositoryPort;
 import com.universe.screen.application.ports.ScreenMediaVisibilityPort;
 import com.universe.screen.application.ports.ScreenTitleRepositoryPort;
 import com.universe.screen.domain.ScreenEntry;
+import com.universe.screen.domain.ScreenEntrySubtitle;
+import com.universe.screen.domain.ScreenEntryVideoReplacement;
 import com.universe.shared.time.ClockPort;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -25,6 +31,8 @@ public class ArchiveScreenEntryUseCase {
     private final ScreenEntryRepositoryPort entryRepository;
     private final ScreenMediaVisibilityPort mediaVisibilityPort;
     private final ClockPort clockPort;
+    private final ScreenEntryVideoReplacementRepositoryPort replacementRepository;
+    private final ScreenEntrySubtitleRepositoryPort subtitleRepository;
 
     public ArchiveScreenEntryUseCase(
             ScreenTitleRepositoryPort titleRepository,
@@ -32,10 +40,43 @@ public class ArchiveScreenEntryUseCase {
             ScreenMediaVisibilityPort mediaVisibilityPort,
             ClockPort clockPort
     ) {
+        this(titleRepository, entryRepository, mediaVisibilityPort, clockPort,
+                (ScreenEntryVideoReplacementRepositoryPort) null, (ScreenEntrySubtitleRepositoryPort) null);
+    }
+
+    @Autowired
+    public ArchiveScreenEntryUseCase(
+            ScreenTitleRepositoryPort titleRepository,
+            ScreenEntryRepositoryPort entryRepository,
+            ScreenMediaVisibilityPort mediaVisibilityPort,
+            ClockPort clockPort,
+            ObjectProvider<ScreenEntryVideoReplacementRepositoryPort> replacementRepositoryProvider,
+            ObjectProvider<ScreenEntrySubtitleRepositoryPort> subtitleRepositoryProvider
+    ) {
+        this(
+                titleRepository,
+                entryRepository,
+                mediaVisibilityPort,
+                clockPort,
+                replacementRepositoryProvider != null ? replacementRepositoryProvider.getIfAvailable() : null,
+                subtitleRepositoryProvider != null ? subtitleRepositoryProvider.getIfAvailable() : null
+        );
+    }
+
+    public ArchiveScreenEntryUseCase(
+            ScreenTitleRepositoryPort titleRepository,
+            ScreenEntryRepositoryPort entryRepository,
+            ScreenMediaVisibilityPort mediaVisibilityPort,
+            ClockPort clockPort,
+            ScreenEntryVideoReplacementRepositoryPort replacementRepository,
+            ScreenEntrySubtitleRepositoryPort subtitleRepository
+    ) {
         this.titleRepository = Objects.requireNonNull(titleRepository, "ScreenTitleRepositoryPort cannot be null.");
         this.entryRepository = Objects.requireNonNull(entryRepository, "ScreenEntryRepositoryPort cannot be null.");
         this.mediaVisibilityPort = Objects.requireNonNull(mediaVisibilityPort, "ScreenMediaVisibilityPort cannot be null.");
         this.clockPort = Objects.requireNonNull(clockPort, "ClockPort cannot be null.");
+        this.replacementRepository = replacementRepository;
+        this.subtitleRepository = subtitleRepository;
     }
 
     public ScreenEntryDTO execute(UUID titleId, UUID entryId) {
@@ -50,12 +91,12 @@ public class ArchiveScreenEntryUseCase {
         Optional<UUID> attachedVideoOpt = entryRepository.findVideoMediaAssetIdById(entryId);
         UUID preliminaryVideoAssetId = attachedVideoOpt.orElse(null);
 
-        // STEP 1: Global Lock Protocol - MediaAsset lock FIRST (if video attached)
+        // STEP 1 (T1): Global Lock Protocol - MediaAsset lock FIRST (if video attached)
         if (preliminaryVideoAssetId != null) {
             mediaVisibilityPort.lockAndInspectVideoMediaAsset(preliminaryVideoAssetId);
         }
 
-        // STEP 2: Global Lock Protocol - ScreenEntry lock SECOND
+        // STEP 2 (T4): Global Lock Protocol - ScreenEntry lock SECOND
         ScreenEntry entry = entryRepository.findByIdForUpdate(entryId)
                 .orElseThrow(() -> new ScreenEntryNotFoundException(entryId));
 
@@ -78,11 +119,33 @@ public class ArchiveScreenEntryUseCase {
 
         ScreenEntry saved = entryRepository.save(entry);
 
-        // STEP 4: P0-A Demote attached video to PRIVATE ONLY IF no other legitimate published reference exists
+        // STEP 4 (T5, CP04-B B8): Atomically cancel any active staged video replacement for this entry
+        if (replacementRepository != null) {
+            Optional<ScreenEntryVideoReplacement> activeReplOpt =
+                    replacementRepository.findActiveByScreenEntryIdForUpdate(entryId);
+            if (activeReplOpt.isPresent()) {
+                ScreenEntryVideoReplacement activeRepl = activeReplOpt.get();
+                activeRepl.markCancelled(null, "PARENT_ARCHIVED", "Tập phim đã được lưu trữ (ARCHIVED).", archivedAt);
+                replacementRepository.save(activeRepl);
+            }
+        }
+
+        // STEP 5: P0-A Demote attached video to PRIVATE ONLY IF no other legitimate published reference exists
         if (authoritativeVideoAssetId != null) {
             boolean hasOther = entryRepository.hasOtherPublishedReference(authoritativeVideoAssetId, entryId);
             if (!hasOther) {
                 mediaVisibilityPort.makeVideoPrivate(authoritativeVideoAssetId, entryId);
+            }
+        }
+
+        // STEP 6 (T6, AUD-26 Layer A): Reference-aware subtitle visibility demotion to PRIVATE
+        if (subtitleRepository != null) {
+            for (ScreenEntrySubtitle sub : subtitleRepository.findByScreenEntryId(entryId)) {
+                if (sub != null && sub.getSubtitleMediaAssetId() != null) {
+                    if (!subtitleRepository.hasEligiblePublicReferenceForShare(sub.getSubtitleMediaAssetId())) {
+                        mediaVisibilityPort.changeSubtitleMediaVisibility(sub.getSubtitleMediaAssetId(), false);
+                    }
+                }
             }
         }
 

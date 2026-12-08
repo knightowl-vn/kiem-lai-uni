@@ -25,6 +25,14 @@ public interface ScreenEntryRepositoryPort {
      */
     Optional<ScreenEntry> findByIdForUpdate(UUID id);
 
+    /**
+     * Retrieves entry with pessimistic shared row-level lock (LOCK IN SHARE MODE / PESSIMISTIC_READ)
+     * for authoritative current-read verification inside transactions without taking an exclusive lock.
+     */
+    default Optional<ScreenEntry> findByIdForShare(UUID id) {
+        return findById(id);
+    }
+
     Optional<ScreenEntry> findByTitleIdAndSlug(UUID titleId, String slug);
 
     Optional<ScreenEntry> findPublishedById(UUID id);
@@ -84,6 +92,38 @@ public interface ScreenEntryRepositoryPort {
             Objects.requireNonNull(titleId, "titleId cannot be null.");
             Objects.requireNonNull(type, "type cannot be null.");
         }
+    }
+
+    record EntryTitleBinding(UUID entryId, UUID titleId) {
+        public EntryTitleBinding {
+            Objects.requireNonNull(entryId, "entryId cannot be null.");
+            Objects.requireNonNull(titleId, "titleId cannot be null.");
+        }
+    }
+
+    default List<EntryTitleBinding> findPublishedEntryTitleBindingsByVideoMediaAssetIdExcludingForShare(
+            UUID videoMediaAssetId,
+            UUID excludingEntryId
+    ) {
+        return List.of();
+    }
+
+    /**
+     * Non-locking discovery/drift-verification projection of other PUBLISHED {@code (entryId, titleId)}
+     * rows sharing {@code videoMediaAssetId}, ordered by {@code entryId ASC}.
+     */
+    default List<EntryTitleBinding> findPublishedEntryTitleBindingsByVideoMediaAssetIdExcluding(
+            UUID videoMediaAssetId,
+            UUID excludingEntryId
+    ) {
+        return List.of();
+    }
+
+    default List<UUID> findPublishedOtherTitleIdsByVideoMediaAssetIdExcluding(
+            UUID videoMediaAssetId,
+            UUID excludingEntryId
+    ) {
+        return List.of();
     }
 
     /**

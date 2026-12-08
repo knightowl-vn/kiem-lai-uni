@@ -17,10 +17,48 @@ public interface ScreenHybridPackagingPort {
             List<AudioTrackPackagingExpectation> expectedAudioTracks
     );
 
+    default HybridPackagingRequestOutcomeView requestHybridPackagingWithJobId(
+            UUID preallocatedJobId,
+            UUID videoMediaAssetId,
+            List<AudioTrackPackagingExpectation> expectedAudioTracks
+    ) {
+        return requestHybridPackaging(videoMediaAssetId, expectedAudioTracks);
+    }
+
+    default java.util.Optional<PackagingJobView> findPackagingJobById(UUID jobId) {
+        return java.util.Optional.empty();
+    }
+
+    default void cancelPackagingForAsset(UUID videoMediaAssetId, String reason) {
+        // default no-op for legacy stubs
+    }
+
     HybridPackagingStatusView getHybridPackagingStatus(
             UUID videoMediaAssetId,
             List<AudioTrackPackagingExpectation> expectedAudioTracks
     );
+
+    default HybridPackagingStatusView getHybridPackagingStatusForShare(
+            UUID videoMediaAssetId,
+            List<AudioTrackPackagingExpectation> expectedAudioTracks
+    ) {
+        return getHybridPackagingStatus(videoMediaAssetId, expectedAudioTracks);
+    }
+
+    record PackagingJobView(
+            UUID jobId,
+            UUID videoMediaAssetId,
+            int sourceVersionNumber,
+            String packagingMode,
+            String status,
+            int attemptCount,
+            int maxAttempts,
+            String lastError,
+            Instant createdAt,
+            Instant updatedAt,
+            Instant completedAt
+    ) {
+    }
 
     record AudioTrackPackagingExpectation(
             UUID audioMediaAssetId,

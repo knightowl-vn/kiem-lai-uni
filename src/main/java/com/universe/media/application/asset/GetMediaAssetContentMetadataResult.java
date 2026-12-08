@@ -14,8 +14,20 @@ public record GetMediaAssetContentMetadataResult(
         long sizeBytes,
         String mimeType,
         String contentHash,
-        String publicUrl
+        String publicUrl,
+        boolean privateNoStore
 ) {
+
+    public GetMediaAssetContentMetadataResult(
+            UUID assetId,
+            int versionNumber,
+            long sizeBytes,
+            String mimeType,
+            String contentHash,
+            String publicUrl
+    ) {
+        this(assetId, versionNumber, sizeBytes, mimeType, contentHash, publicUrl, false);
+    }
 
     public GetMediaAssetContentMetadataResult(
             UUID assetId,
@@ -24,7 +36,7 @@ public record GetMediaAssetContentMetadataResult(
             String mimeType,
             String contentHash
     ) {
-        this(assetId, versionNumber, sizeBytes, mimeType, contentHash, null);
+        this(assetId, versionNumber, sizeBytes, mimeType, contentHash, null, false);
     }
 
     public boolean isRedirect() {

@@ -183,7 +183,12 @@ jobs:
           echo "All required CI environment variables are set"
 
       - name: Build and run Maven tests (including mandatory real FFmpeg acceptance gate)
-        run: ./mvnw -B -Dscreen.ffmpeg.ci.required=true test
+        run: >-
+          ./mvnw -B
+          -Dscreen.ffmpeg.ci.required=true
+          -Dscreen.mysql.allowDestructiveSchemaReset=true
+          -Dscreen.mysql.destructiveResetDb=kiemlai_screen_schema_test
+          test
 
       - name: Run Node.js JavaScript test suites
         run: |

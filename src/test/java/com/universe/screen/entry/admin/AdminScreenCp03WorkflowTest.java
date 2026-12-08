@@ -31,6 +31,7 @@ import com.universe.screen.application.usecase.ReplaceScreenEntryVideoUseCase;
 import com.universe.screen.application.usecase.UpdateScreenFranchiseUseCase;
 import com.universe.screen.application.usecase.UpdateScreenTitleUseCase;
 import com.universe.screen.domain.ScreenAiringStatus;
+import com.universe.screen.domain.ScreenAudioTrackSourceOrigin;
 import com.universe.screen.domain.ScreenEntry;
 import com.universe.screen.domain.ScreenEntryType;
 import com.universe.screen.domain.ScreenPresentation;
@@ -221,7 +222,9 @@ class AdminScreenCp03WorkflowTest {
         );
         when(tracksUseCase.attachAudioTrack(
                 eq(titleId), eq(entryId), eq(audioAssetId),
-                eq(ScreenTrackKind.ORIGINAL), any(), any(),
+                eq(ScreenTrackKind.ORIGINAL),
+                eq(ScreenAudioTrackSourceOrigin.EMBEDDED_VIDEO_EXTRACTION), eq(videoAssetId), eq(1),
+                any(), any(),
                 eq(ScreenTrackAccessMode.PUBLIC), anyBoolean(), org.mockito.ArgumentMatchers.anyInt()
         )).thenReturn(draftOrigTrack);
         when(tracksUseCase.publishAudioTrack(titleId, entryId, origTrackId)).thenReturn(publishedOrigTrack);

@@ -157,7 +157,7 @@ class ScreenVideoVisibilityLifecycleTest {
             draftEntry.updateMedia(videoAssetId, null, t0);
 
             when(titleRepository.existsById(titleId)).thenReturn(true);
-            when(entryRepository.findById(entryId)).thenReturn(Optional.of(draftEntry));
+            when(entryRepository.findVideoMediaAssetIdById(entryId)).thenReturn(Optional.of(videoAssetId));
             when(titleRepository.findByIdForUpdate(titleId)).thenReturn(Optional.of(draftTitle));
             when(entryRepository.findByIdForUpdate(entryId)).thenReturn(Optional.of(draftEntry));
 
@@ -388,7 +388,7 @@ class ScreenVideoVisibilityLifecycleTest {
             preliminaryEntry.updateMedia(videoAssetId, null, t0);
 
             when(titleRepository.existsById(titleId)).thenReturn(true);
-            when(entryRepository.findById(entryId)).thenReturn(Optional.of(preliminaryEntry));
+            when(entryRepository.findVideoMediaAssetIdById(entryId)).thenReturn(Optional.of(videoAssetId));
 
             ScreenTitle title = ScreenTitle.createDraft(titleId, "series", "Series", ScreenStructure.SERIES, ScreenPresentation.ANIMATION_3D, t0);
             ScreenEntry lockedEntry = ScreenEntry.createDraft(entryId, titleId, "ep-1", ScreenEntryType.EPISODE, 1, "Ep 1", t0);
@@ -820,7 +820,8 @@ class ScreenVideoVisibilityLifecycleTest {
             ScreenEntry entryUnderOtherTitle = ScreenEntry.createDraft(entryId, otherTitleId, "ep-1", ScreenEntryType.EPISODE, 1, "Ep 1", t0);
 
             when(titleRepository.existsById(titleId)).thenReturn(true);
-            when(entryRepository.findById(entryId)).thenReturn(Optional.of(entryUnderOtherTitle));
+            when(entryRepository.findVideoMediaAssetIdById(entryId)).thenReturn(Optional.empty());
+            when(entryRepository.findByIdForUpdate(entryId)).thenReturn(Optional.of(entryUnderOtherTitle));
 
             ReconcileScreenEntryVideoVisibilityUseCase useCase = new ReconcileScreenEntryVideoVisibilityUseCase(
                     titleRepository, entryRepository, mediaVisibilityPort
@@ -836,7 +837,8 @@ class ScreenVideoVisibilityLifecycleTest {
             ScreenEntry entryNoVideo = ScreenEntry.createDraft(entryId, titleId, "ep-1", ScreenEntryType.EPISODE, 1, "Ep 1", t0);
 
             when(titleRepository.existsById(titleId)).thenReturn(true);
-            when(entryRepository.findById(entryId)).thenReturn(Optional.of(entryNoVideo));
+            when(entryRepository.findVideoMediaAssetIdById(entryId)).thenReturn(Optional.empty());
+            when(entryRepository.findByIdForUpdate(entryId)).thenReturn(Optional.of(entryNoVideo));
 
             ReconcileScreenEntryVideoVisibilityUseCase useCase = new ReconcileScreenEntryVideoVisibilityUseCase(
                     titleRepository, entryRepository, mediaVisibilityPort

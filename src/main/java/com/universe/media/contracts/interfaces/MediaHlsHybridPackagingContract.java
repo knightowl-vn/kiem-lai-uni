@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -18,10 +19,63 @@ public interface MediaHlsHybridPackagingContract {
             List<ExpectedAudioTrackDTO> expectedAudioTracks
     );
 
+    /**
+     * Durable preallocated-job-ID Hybrid packaging admission and terminal-job reconciliation (CP04-B B4).
+     * Reconciles cleanly by {@code preallocatedJobId} primary key even if the job already reached
+     * {@code SUCCEEDED}, {@code FAILED}, or {@code CANCELLED}.
+     */
+    default HybridPackagingRequestResultDTO requestHybridPackagingWithJobId(
+            UUID preallocatedJobId,
+            UUID videoMediaAssetId,
+            List<ExpectedAudioTrackDTO> expectedAudioTracks
+    ) {
+        return requestHybridPackaging(videoMediaAssetId, expectedAudioTracks);
+    }
+
+    /**
+     * Read-only lookup of a specific packaging job by durable primary key (including terminal states).
+     */
+    default Optional<PackagingJobSnapshotDTO> findPackagingJobById(UUID jobId) {
+        return Optional.empty();
+    }
+
+    /**
+     * Best-effort cancellation of active packaging jobs/attempts for a cancelled candidate video asset.
+     */
+    default void cancelPackagingForAsset(UUID videoMediaAssetId, String reason) {
+        // default no-op for legacy stubs
+    }
+
     HybridPackagingStatusDTO getHybridPackagingStatus(
             UUID videoMediaAssetId,
             List<ExpectedAudioTrackDTO> expectedAudioTracks
     );
+
+    /**
+     * Locking current-read ({@code LOCK IN SHARE MODE}) status snapshot for authoritative under-lock
+     * publication and cutover readiness checks inside an active transaction.
+     */
+    default HybridPackagingStatusDTO getHybridPackagingStatusForShare(
+            UUID videoMediaAssetId,
+            List<ExpectedAudioTrackDTO> expectedAudioTracks
+    ) {
+        return getHybridPackagingStatus(videoMediaAssetId, expectedAudioTracks);
+    }
+
+    record PackagingJobSnapshotDTO(
+            UUID jobId,
+            UUID videoMediaAssetId,
+            int sourceVersionNumber,
+            String packagingMode,
+            String status,
+            int attemptCount,
+            int maxAttempts,
+            String lastError,
+            Instant createdAt,
+            Instant updatedAt,
+            Instant completedAt
+    ) {
+    }
 
     record ExpectedAudioTrackDTO(
             UUID audioMediaAssetId,

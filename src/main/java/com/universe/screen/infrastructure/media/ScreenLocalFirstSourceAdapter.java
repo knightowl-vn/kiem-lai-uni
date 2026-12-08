@@ -2,6 +2,7 @@ package com.universe.screen.infrastructure.media;
 
 import com.universe.media.contracts.dto.MediaVisibilityDTO;
 import com.universe.media.contracts.exceptions.MediaHlsLocalFirstDisabledException;
+import com.universe.media.contracts.exceptions.MediaLocalFirstRegistrationMetadataConflictException;
 import com.universe.media.contracts.interfaces.MediaHlsLocalFirstContract;
 import com.universe.media.contracts.interfaces.MediaHlsLocalFirstContract.LocalAudioSourceProbeDTO;
 import com.universe.media.contracts.interfaces.MediaHlsLocalFirstContract.LocalFirstAssetInfoDTO;
@@ -12,6 +13,7 @@ import com.universe.media.contracts.interfaces.MediaHlsLocalFirstContract.LocalV
 import com.universe.media.contracts.interfaces.MediaHlsLocalFirstContract.RegisteredLocalSourceDTO;
 import com.universe.media.contracts.interfaces.MediaHlsLocalFirstContract.RegisteredLocalVideoAndEmbeddedAudioDTO;
 import com.universe.screen.application.exceptions.ScreenLocalFirstDisabledException;
+import com.universe.screen.application.exceptions.ScreenVideoReplacementConflictException;
 import com.universe.screen.application.ports.ScreenLocalFirstSourcePort;
 import com.universe.screen.domain.ScreenTrackAccessMode;
 import org.springframework.stereotype.Component;
@@ -31,6 +33,9 @@ public class ScreenLocalFirstSourceAdapter implements ScreenLocalFirstSourcePort
 
     public static final String LOCAL_VIDEO_CLIENT_TAG_PREFIX = "screen.local-video:";
     public static final String LOCAL_AUDIO_CLIENT_TAG_PREFIX = "screen.local-audio:";
+    public static final String REPL_VIDEO_CLIENT_TAG_PREFIX = "screen.repl-vid:";
+    public static final String REPL_AUDIO_CLIENT_TAG_PREFIX = "screen.repl-aud:";
+    public static final String REPL_DUB_CLIENT_TAG_PREFIX = "screen.repl-dub:";
 
     private final MediaHlsLocalFirstContract localFirstContract;
 
@@ -83,6 +88,14 @@ public class ScreenLocalFirstSourceAdapter implements ScreenLocalFirstSourcePort
     public LocalAudioProbeView probeLocalAudio(String relativePath, Double targetVideoDurationSeconds) {
         try {
             LocalAudioSourceProbeDTO dto = localFirstContract.probeLocalAudioSource(relativePath, targetVideoDurationSeconds);
+            LocalSourceFileFingerprint fp = dto.sourceFingerprint() != null
+                    ? new LocalSourceFileFingerprint(
+                            dto.sourceFingerprint().normalizedRelativePath(),
+                            dto.sourceFingerprint().sizeBytes(),
+                            dto.sourceFingerprint().lastModifiedAt(),
+                            dto.sourceFingerprint().fileKeySignature()
+                    )
+                    : null;
             return new LocalAudioProbeView(
                     dto.relativePath(),
                     dto.filename(),
@@ -92,7 +105,8 @@ public class ScreenLocalFirstSourceAdapter implements ScreenLocalFirstSourcePort
                     dto.sampleRateHz(),
                     dto.durationSeconds(),
                     dto.language(),
-                    dto.hasVideoStream()
+                    dto.hasVideoStream(),
+                    fp
             );
         } catch (MediaHlsLocalFirstDisabledException ex) {
             throw new ScreenLocalFirstDisabledException(ex.getMessage(), ex);
@@ -144,14 +158,7 @@ public class ScreenLocalFirstSourceAdapter implements ScreenLocalFirstSourcePort
                     : MediaVisibilityDTO.PRIVATE;
             audioClientTag = LOCAL_AUDIO_CLIENT_TAG_PREFIX + entryId;
         }
-        LocalSourceFileFingerprintDTO expectedDto = expectedSourceFingerprint != null
-                ? new LocalSourceFileFingerprintDTO(
-                        expectedSourceFingerprint.normalizedRelativePath(),
-                        expectedSourceFingerprint.sizeBytes(),
-                        expectedSourceFingerprint.lastModifiedAt(),
-                        expectedSourceFingerprint.fileKeySignature()
-                )
-                : null;
+        LocalSourceFileFingerprintDTO expectedDto = toFingerprintDto(expectedSourceFingerprint);
         try {
             RegisteredLocalVideoAndEmbeddedAudioDTO dto = expectedDto != null
                     ? localFirstContract.registerLocalVideoWithOptionalEmbeddedAudio(
@@ -176,6 +183,116 @@ public class ScreenLocalFirstSourceAdapter implements ScreenLocalFirstSourcePort
             );
         } catch (MediaHlsLocalFirstDisabledException ex) {
             throw new ScreenLocalFirstDisabledException(ex.getMessage(), ex);
+        }
+    }
+
+    @Override
+    public RegisteredLocalVideoAndEmbeddedAudioView registerReplacementVideoAndOriginalAudioIdempotent(
+            UUID replacementId,
+            UUID preallocatedVideoAssetId,
+            UUID preallocatedOriginalAudioAssetId,
+            String relativePath,
+            LocalSourceFileFingerprint expectedSourceFingerprint
+    ) {
+        return registerReplacementVideoAndOriginalAudioIdempotent(
+                replacementId,
+                preallocatedVideoAssetId,
+                preallocatedOriginalAudioAssetId,
+                relativePath,
+                expectedSourceFingerprint,
+                null
+        );
+    }
+
+    @Override
+    public RegisteredLocalVideoAndEmbeddedAudioView registerReplacementVideoAndOriginalAudioIdempotent(
+            UUID replacementId,
+            UUID preallocatedVideoAssetId,
+            UUID preallocatedOriginalAudioAssetId,
+            String relativePath,
+            LocalSourceFileFingerprint expectedSourceFingerprint,
+            Runnable progressHeartbeat
+    ) {
+        Objects.requireNonNull(replacementId, "replacementId cannot be null.");
+        Objects.requireNonNull(preallocatedVideoAssetId, "preallocatedVideoAssetId cannot be null.");
+        Objects.requireNonNull(preallocatedOriginalAudioAssetId, "preallocatedOriginalAudioAssetId cannot be null.");
+        String videoClientTag = REPL_VIDEO_CLIENT_TAG_PREFIX + replacementId;
+        String audioClientTag = REPL_AUDIO_CLIENT_TAG_PREFIX + replacementId;
+        LocalSourceFileFingerprintDTO expectedDto = toFingerprintDto(expectedSourceFingerprint);
+        try {
+            RegisteredLocalVideoAndEmbeddedAudioDTO dto = localFirstContract.registerLocalVideoWithOptionalEmbeddedAudioIdempotent(
+                    preallocatedVideoAssetId,
+                    relativePath,
+                    videoClientTag,
+                    true,
+                    preallocatedOriginalAudioAssetId,
+                    MediaVisibilityDTO.PUBLIC,
+                    audioClientTag,
+                    expectedDto,
+                    progressHeartbeat
+            );
+            return new RegisteredLocalVideoAndEmbeddedAudioView(
+                    dto.video() != null ? toRegisteredView(dto.video()) : null,
+                    dto.embeddedAudio() != null ? toRegisteredView(dto.embeddedAudio()) : null,
+                    dto.verifiedProbe() != null ? toVideoProbeView(dto.verifiedProbe()) : null
+            );
+        } catch (MediaHlsLocalFirstDisabledException ex) {
+            throw new ScreenLocalFirstDisabledException(ex.getMessage(), ex);
+        } catch (MediaLocalFirstRegistrationMetadataConflictException ex) {
+            throw new ScreenVideoReplacementConflictException(
+                    "CANDIDATE_ASSET_METADATA_CONFLICT",
+                    ex.getMessage(),
+                    ex
+            );
+        }
+    }
+
+    @Override
+    public RegisteredLocalMediaView registerReplacementDubAudioIdempotent(
+            UUID replacementId,
+            UUID preallocatedDubAudioAssetId,
+            String relativePath,
+            LocalSourceFileFingerprint expectedSourceFingerprint
+    ) {
+        return registerReplacementDubAudioIdempotent(
+                replacementId,
+                preallocatedDubAudioAssetId,
+                relativePath,
+                expectedSourceFingerprint,
+                null
+        );
+    }
+
+    @Override
+    public RegisteredLocalMediaView registerReplacementDubAudioIdempotent(
+            UUID replacementId,
+            UUID preallocatedDubAudioAssetId,
+            String relativePath,
+            LocalSourceFileFingerprint expectedSourceFingerprint,
+            Runnable progressHeartbeat
+    ) {
+        Objects.requireNonNull(replacementId, "replacementId cannot be null.");
+        Objects.requireNonNull(preallocatedDubAudioAssetId, "preallocatedDubAudioAssetId cannot be null.");
+        String dubClientTag = REPL_DUB_CLIENT_TAG_PREFIX + replacementId;
+        LocalSourceFileFingerprintDTO expectedDto = toFingerprintDto(expectedSourceFingerprint);
+        try {
+            RegisteredLocalSourceDTO dto = localFirstContract.registerLocalAudioSourceIdempotent(
+                    preallocatedDubAudioAssetId,
+                    relativePath,
+                    MediaVisibilityDTO.PRIVATE,
+                    dubClientTag,
+                    expectedDto,
+                    progressHeartbeat
+            );
+            return toRegisteredView(dto);
+        } catch (MediaHlsLocalFirstDisabledException ex) {
+            throw new ScreenLocalFirstDisabledException(ex.getMessage(), ex);
+        } catch (MediaLocalFirstRegistrationMetadataConflictException ex) {
+            throw new ScreenVideoReplacementConflictException(
+                    "CANDIDATE_ASSET_METADATA_CONFLICT",
+                    ex.getMessage(),
+                    ex
+            );
         }
     }
 
@@ -217,6 +334,18 @@ public class ScreenLocalFirstSourceAdapter implements ScreenLocalFirstSourcePort
         } catch (MediaHlsLocalFirstDisabledException ex) {
             throw new ScreenLocalFirstDisabledException(ex.getMessage(), ex);
         }
+    }
+
+    private static LocalSourceFileFingerprintDTO toFingerprintDto(LocalSourceFileFingerprint fp) {
+        if (fp == null) {
+            return null;
+        }
+        return new LocalSourceFileFingerprintDTO(
+                fp.normalizedRelativePath(),
+                fp.sizeBytes(),
+                fp.lastModifiedAt(),
+                fp.fileKeySignature()
+        );
     }
 
     private static LocalVideoProbeView toVideoProbeView(LocalVideoSourceProbeDTO dto) {

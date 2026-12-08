@@ -18,6 +18,9 @@ public final class ScreenEntryAudioTrack {
     private final UUID screenEntryId;
     private final UUID audioMediaAssetId;
     private final ScreenTrackKind trackKind;
+    private final ScreenAudioTrackSourceOrigin sourceOrigin;
+    private final UUID derivedFromVideoMediaAssetId;
+    private final Integer derivedFromVideoVersionNumber;
     private final String languageCode;
     private String displayLabel;
     private ScreenTrackAccessMode accessMode;
@@ -33,6 +36,9 @@ public final class ScreenEntryAudioTrack {
             UUID screenEntryId,
             UUID audioMediaAssetId,
             ScreenTrackKind trackKind,
+            ScreenAudioTrackSourceOrigin sourceOrigin,
+            UUID derivedFromVideoMediaAssetId,
+            Integer derivedFromVideoVersionNumber,
             String languageCode,
             String displayLabel,
             ScreenTrackAccessMode accessMode,
@@ -47,6 +53,10 @@ public final class ScreenEntryAudioTrack {
         this.screenEntryId = Objects.requireNonNull(screenEntryId, "screenEntryId cannot be null.");
         this.audioMediaAssetId = Objects.requireNonNull(audioMediaAssetId, "audioMediaAssetId cannot be null.");
         this.trackKind = Objects.requireNonNull(trackKind, "trackKind cannot be null.");
+        validateProvenance(sourceOrigin, derivedFromVideoMediaAssetId, derivedFromVideoVersionNumber);
+        this.sourceOrigin = sourceOrigin;
+        this.derivedFromVideoMediaAssetId = derivedFromVideoMediaAssetId;
+        this.derivedFromVideoVersionNumber = derivedFromVideoVersionNumber;
         this.languageCode = normalizeLanguageCode(languageCode);
         this.displayLabel = normalizeDisplayLabel(displayLabel);
         this.accessMode = Objects.requireNonNull(accessMode, "accessMode cannot be null.");
@@ -76,6 +86,38 @@ public final class ScreenEntryAudioTrack {
             int displayOrder,
             Instant now
     ) {
+        return createDraft(
+                id,
+                screenEntryId,
+                audioMediaAssetId,
+                trackKind,
+                null,
+                null,
+                null,
+                languageCode,
+                displayLabel,
+                accessMode,
+                isDefault,
+                displayOrder,
+                now
+        );
+    }
+
+    public static ScreenEntryAudioTrack createDraft(
+            UUID id,
+            UUID screenEntryId,
+            UUID audioMediaAssetId,
+            ScreenTrackKind trackKind,
+            ScreenAudioTrackSourceOrigin sourceOrigin,
+            UUID derivedFromVideoMediaAssetId,
+            Integer derivedFromVideoVersionNumber,
+            String languageCode,
+            String displayLabel,
+            ScreenTrackAccessMode accessMode,
+            boolean isDefault,
+            int displayOrder,
+            Instant now
+    ) {
         Objects.requireNonNull(now, "now cannot be null.");
         ScreenTrackAccessMode resolvedMode = accessMode != null
                 ? accessMode
@@ -85,6 +127,9 @@ public final class ScreenEntryAudioTrack {
                 screenEntryId,
                 audioMediaAssetId,
                 trackKind,
+                sourceOrigin,
+                derivedFromVideoMediaAssetId,
+                derivedFromVideoVersionNumber,
                 languageCode,
                 displayLabel,
                 resolvedMode,
@@ -112,11 +157,14 @@ public final class ScreenEntryAudioTrack {
             Instant createdAt,
             Instant updatedAt
     ) {
-        return new ScreenEntryAudioTrack(
+        return rehydrate(
                 id,
                 screenEntryId,
                 audioMediaAssetId,
                 trackKind,
+                null,
+                null,
+                null,
                 languageCode,
                 displayLabel,
                 accessMode,
@@ -127,6 +175,98 @@ public final class ScreenEntryAudioTrack {
                 createdAt,
                 updatedAt
         );
+    }
+
+    public static ScreenEntryAudioTrack rehydrate(
+            UUID id,
+            UUID screenEntryId,
+            UUID audioMediaAssetId,
+            ScreenTrackKind trackKind,
+            ScreenAudioTrackSourceOrigin sourceOrigin,
+            UUID derivedFromVideoMediaAssetId,
+            Integer derivedFromVideoVersionNumber,
+            String languageCode,
+            String displayLabel,
+            ScreenTrackAccessMode accessMode,
+            ScreenTrackPublicationStatus publicationStatus,
+            boolean isDefault,
+            int displayOrder,
+            long revocationEpoch,
+            Instant createdAt,
+            Instant updatedAt
+    ) {
+        return new ScreenEntryAudioTrack(
+                id,
+                screenEntryId,
+                audioMediaAssetId,
+                trackKind,
+                sourceOrigin,
+                derivedFromVideoMediaAssetId,
+                derivedFromVideoVersionNumber,
+                languageCode,
+                displayLabel,
+                accessMode,
+                publicationStatus,
+                isDefault,
+                displayOrder,
+                revocationEpoch,
+                createdAt,
+                updatedAt
+        );
+    }
+
+    private static void validateProvenance(
+            ScreenAudioTrackSourceOrigin sourceOrigin,
+            UUID derivedFromVideoMediaAssetId,
+            Integer derivedFromVideoVersionNumber
+    ) {
+        if (sourceOrigin == null) {
+            if (derivedFromVideoMediaAssetId != null || derivedFromVideoVersionNumber != null) {
+                throw new IllegalArgumentException(
+                        "derivedFromVideo fields must be null when sourceOrigin is unknown (null)."
+                );
+            }
+            return;
+        }
+        if (sourceOrigin == ScreenAudioTrackSourceOrigin.EMBEDDED_VIDEO_EXTRACTION) {
+            if (derivedFromVideoMediaAssetId == null
+                    || derivedFromVideoVersionNumber == null
+                    || derivedFromVideoVersionNumber < 1) {
+                throw new IllegalArgumentException(
+                        "EMBEDDED_VIDEO_EXTRACTION provenance requires non-null derivedFromVideoMediaAssetId and version >= 1."
+                );
+            }
+            return;
+        }
+        if (derivedFromVideoMediaAssetId != null || derivedFromVideoVersionNumber != null) {
+            throw new IllegalArgumentException(
+                    "Non-embedded provenance " + sourceOrigin + " must not set derivedFromVideo fields."
+            );
+        }
+    }
+
+    /**
+     * Returns true iff this track has explicit authoritative embedded extraction provenance matching
+     * the exact {@code (videoMediaAssetId, videoVersionNumber)} pair (CP04-B B6 invariant).
+     */
+    public boolean isEmbeddedExtractionOf(UUID videoMediaAssetId, int videoVersionNumber) {
+        return videoMediaAssetId != null
+                && videoVersionNumber >= 1
+                && this.sourceOrigin == ScreenAudioTrackSourceOrigin.EMBEDDED_VIDEO_EXTRACTION
+                && videoMediaAssetId.equals(this.derivedFromVideoMediaAssetId)
+                && Integer.valueOf(videoVersionNumber).equals(this.derivedFromVideoVersionNumber);
+    }
+
+    public ScreenAudioTrackSourceOrigin getSourceOrigin() {
+        return sourceOrigin;
+    }
+
+    public UUID getDerivedFromVideoMediaAssetId() {
+        return derivedFromVideoMediaAssetId;
+    }
+
+    public Integer getDerivedFromVideoVersionNumber() {
+        return derivedFromVideoVersionNumber;
     }
 
     public void publish(Instant now) {

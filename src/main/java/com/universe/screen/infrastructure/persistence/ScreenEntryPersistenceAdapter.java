@@ -100,6 +100,15 @@ public class ScreenEntryPersistenceAdapter implements ScreenEntryRepositoryPort 
     }
 
     @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Optional<ScreenEntry> findByIdForShare(UUID id) {
+        if (id == null) {
+            return Optional.empty();
+        }
+        return repository.findByIdForShare(id.toString()).map(ScreenEntryPersistenceMapper::toDomain);
+    }
+
+    @Override
     public Optional<ScreenEntry> findPublishedById(UUID id) {
         if (id == null) {
             return Optional.empty();
@@ -273,6 +282,64 @@ public class ScreenEntryPersistenceAdapter implements ScreenEntryRepositoryPort 
             return List.of();
         }
         return repository.findEntryIdsByVideoMediaAssetId(videoMediaAssetId.toString())
+                .stream()
+                .map(UUID::fromString)
+                .toList();
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public List<EntryTitleBinding> findPublishedEntryTitleBindingsByVideoMediaAssetIdExcludingForShare(
+            UUID videoMediaAssetId,
+            UUID excludingEntryId
+    ) {
+        if (videoMediaAssetId == null || excludingEntryId == null) {
+            return List.of();
+        }
+        return repository.findPublishedEntryTitleBindingsByVideoMediaAssetIdExcludingForShare(
+                        videoMediaAssetId.toString(),
+                        excludingEntryId.toString()
+                )
+                .stream()
+                .map(row -> new EntryTitleBinding(
+                        UUID.fromString(String.valueOf(row[0])),
+                        UUID.fromString(String.valueOf(row[1]))
+                ))
+                .toList();
+    }
+
+    @Override
+    public List<EntryTitleBinding> findPublishedEntryTitleBindingsByVideoMediaAssetIdExcluding(
+            UUID videoMediaAssetId,
+            UUID excludingEntryId
+    ) {
+        if (videoMediaAssetId == null || excludingEntryId == null) {
+            return List.of();
+        }
+        return repository.findPublishedEntryTitleBindingsByVideoMediaAssetIdExcluding(
+                        videoMediaAssetId.toString(),
+                        excludingEntryId.toString()
+                )
+                .stream()
+                .map(row -> new EntryTitleBinding(
+                        UUID.fromString(String.valueOf(row[0])),
+                        UUID.fromString(String.valueOf(row[1]))
+                ))
+                .toList();
+    }
+
+    @Override
+    public List<UUID> findPublishedOtherTitleIdsByVideoMediaAssetIdExcluding(
+            UUID videoMediaAssetId,
+            UUID excludingEntryId
+    ) {
+        if (videoMediaAssetId == null || excludingEntryId == null) {
+            return List.of();
+        }
+        return repository.findPublishedOtherTitleIdsByVideoMediaAssetIdExcluding(
+                        videoMediaAssetId.toString(),
+                        excludingEntryId.toString()
+                )
                 .stream()
                 .map(UUID::fromString)
                 .toList();

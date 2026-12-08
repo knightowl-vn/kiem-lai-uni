@@ -38,6 +38,7 @@ import com.universe.screen.application.ports.ScreenMediaVisibilityPort;
 import com.universe.screen.application.ports.ScreenTitleRepositoryPort;
 import com.universe.screen.application.ports.ScreenTrackMediaContractPort;
 import com.universe.screen.application.usecase.ManageScreenEntryLocalFirstIngestUseCase.IngestLocalVideoCommand;
+import com.universe.screen.domain.ScreenAudioTrackSourceOrigin;
 import com.universe.screen.domain.ScreenEntry;
 import com.universe.screen.domain.ScreenEntryAudioTrack;
 import com.universe.screen.domain.ScreenEntrySubtitle;
@@ -683,7 +684,11 @@ class ScreenReleaseSafetyCp01Test {
                     newAudioId, 1, "AUDIO", "PRIVATE", "ep01-v2.mp4", "ep01-v2.mp4", 50000L, "hash-v2", "video/mp4"
             ));
             when(attachUseCase.execute(titleId, entryId, newVideoId)).thenReturn(ScreenEntryDTO.from(detachedEntry));
-            when(tracksUseCase.attachAudioTrack(eq(titleId), eq(entryId), eq(newAudioId), any(), anyString(), anyString(), any(), anyBoolean(), anyInt()))
+            when(tracksUseCase.attachAudioTrack(
+                    eq(titleId), eq(entryId), eq(newAudioId), any(),
+                    eq(ScreenAudioTrackSourceOrigin.EMBEDDED_VIDEO_EXTRACTION), eq(newVideoId), eq(1),
+                    anyString(), anyString(), any(), anyBoolean(), anyInt()
+            ))
                     .thenReturn(new ScreenEntryAudioTrackDTO(
                             UUID.randomUUID(), entryId, newAudioId, ScreenTrackKind.ORIGINAL, "zh", "Âm thanh gốc",
                             ScreenTrackAccessMode.PUBLIC, ScreenTrackPublicationStatus.DRAFT, true, 0, 1L, NOW, NOW

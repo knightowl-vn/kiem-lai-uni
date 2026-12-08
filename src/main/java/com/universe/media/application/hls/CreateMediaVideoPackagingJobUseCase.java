@@ -104,6 +104,34 @@ public class CreateMediaVideoPackagingJobUseCase {
 
     @Transactional
     public MediaVideoPackagingJob execute(UUID assetId, MediaVideoPackagingMode packagingMode, int maxAttempts) {
+        return executeWithOptionalPreallocatedJobId(null, assetId, packagingMode, maxAttempts);
+    }
+
+    /**
+     * Durable preallocated-job-ID creation and terminal-job reconciliation (CP04-B B4).
+     *
+     * <p>Reconciles authoritatively by {@code preallocatedJobId} primary key across BOTH active
+     * ({@code PENDING}/{@code LEASED}) and terminal ({@code SUCCEEDED}/{@code FAILED}/{@code CANCELLED})
+     * job states, failing closed if the preexisting job row belongs to a different asset, source
+     * version, or packaging mode.
+     */
+    @Transactional
+    public MediaVideoPackagingJob executeWithPreallocatedJobId(
+            UUID preallocatedJobId,
+            UUID assetId,
+            MediaVideoPackagingMode packagingMode,
+            int maxAttempts
+    ) {
+        Objects.requireNonNull(preallocatedJobId, "preallocatedJobId cannot be null.");
+        return executeWithOptionalPreallocatedJobId(preallocatedJobId, assetId, packagingMode, maxAttempts);
+    }
+
+    private MediaVideoPackagingJob executeWithOptionalPreallocatedJobId(
+            UUID preallocatedJobId,
+            UUID assetId,
+            MediaVideoPackagingMode packagingMode,
+            int maxAttempts
+    ) {
         Objects.requireNonNull(assetId, "Asset ID cannot be null.");
         Objects.requireNonNull(packagingMode, "MediaVideoPackagingMode cannot be null.");
         if (maxAttempts < 1) {
@@ -126,7 +154,36 @@ public class CreateMediaVideoPackagingJobUseCase {
                 .findByAssetIdAndVersionNumber(assetId, currentVersionNumber)
                 .orElseThrow(() -> new MediaAssetVersionNotFoundException(assetId, currentVersionNumber));
 
-        // STEP 2: Re-use existing active job idempotently ONLY when its persisted packagingMode matches.
+        // STEP 2A (B4): If a durable preallocatedJobId was supplied, reconcile authoritatively by PK FIRST
+        // (covers active AND terminal SUCCEEDED/FAILED/CANCELLED jobs without relying on uq_hls_job_one_active).
+        if (preallocatedJobId != null) {
+            Optional<MediaVideoPackagingJob> existingById =
+                    packagingJobRepositoryPort.findByIdForUpdate(preallocatedJobId);
+            if (existingById.isPresent()) {
+                MediaVideoPackagingJob existing = existingById.get();
+                if (!assetId.equals(existing.getAssetId())
+                        || !currentVersion.getId().equals(existing.getSourceVersionId())) {
+                    throw new IllegalStateException(
+                            "Preallocated packaging job [" + preallocatedJobId + "] already exists for a different asset or source version "
+                                    + "(assetId=" + existing.getAssetId() + ", sourceVersionId=" + existing.getSourceVersionId() + ")."
+                    );
+                }
+                if (existing.getPackagingMode() != packagingMode) {
+                    throw new MediaPackagingModeConflictException(
+                            assetId,
+                            currentVersion.getId(),
+                            packagingMode.name(),
+                            existing.getPackagingMode().name(),
+                            existing.getId(),
+                            "Preallocated packaging job [" + preallocatedJobId + "] already exists with conflicting packaging mode "
+                                    + existing.getPackagingMode() + " (requested=" + packagingMode + ")."
+                    );
+                }
+                return existing;
+            }
+        }
+
+        // STEP 2B: Re-use existing active job idempotently ONLY when its persisted packagingMode matches.
         // Fail closed on opposite-mode active job conflicts (preserves V100 uq_hls_job_one_active).
         Optional<MediaVideoPackagingJob> existingActive =
                 packagingJobRepositoryPort.findActiveBySourceVersionIdForUpdate(currentVersion.getId());
@@ -148,8 +205,9 @@ public class CreateMediaVideoPackagingJobUseCase {
         }
 
         Instant now = clockPort.now();
+        UUID effectiveJobId = preallocatedJobId != null ? preallocatedJobId : UUID.randomUUID();
         MediaVideoPackagingJob job = MediaVideoPackagingJob.createPending(
-                UUID.randomUUID(),
+                effectiveJobId,
                 assetId,
                 currentVersion.getId(),
                 currentVersionNumber,

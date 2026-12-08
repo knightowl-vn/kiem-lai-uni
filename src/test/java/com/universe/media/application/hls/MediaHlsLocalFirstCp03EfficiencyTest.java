@@ -327,6 +327,84 @@ class MediaHlsLocalFirstCp03EfficiencyTest {
         org.mockito.Mockito.verifyNoInteractions(assetRepo, versionRepo);
     }
 
+    @Test
+    @DisplayName("CP04-B R4: Single-pass streaming SHA-256 invokes mid-stream progress heartbeat (>4 MiB) and lossless sub-ms mtime matches unchanged file while rejecting real changes")
+    void streamingHashHeartbeatAndSubMsMtimeRecoveryPreservesStrictDriftCheck() throws Exception {
+        Path videoFile = tempDir.resolve("ep04-r4-large.mp4");
+        byte[] fiveMbPayload = new byte[5 * 1024 * 1024];
+        fiveMbPayload[0] = 42;
+        fiveMbPayload[fiveMbPayload.length - 1] = 99;
+        Files.write(videoFile, fiveMbPayload);
+
+        Instant requestedSubMs = Instant.ofEpochSecond(1_700_000_000L, 456_789_100L);
+        Files.setLastModifiedTime(videoFile, FileTime.from(requestedSubMs));
+        BasicFileAttributes attrs = Files.readAttributes(videoFile, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        Instant fsMtime = attrs.lastModifiedTime().toInstant();
+        String fileKey = attrs.fileKey() != null ? attrs.fileKey().toString() : null;
+
+        // Round-trip through (epochMs, submsNanos) exactly as persisted in V106
+        long epochMs = fsMtime.toEpochMilli();
+        int submsNanos = (int) (fsMtime.getNano() % 1_000_000L);
+        Instant reconstructed = Instant.ofEpochMilli(epochMs).plusNanos(submsNanos);
+        assertThat(reconstructed).isEqualTo(fsMtime);
+
+        LocalFirstSourceStorageProperties props = new LocalFirstSourceStorageProperties(
+                true, tempDir.toString(), 200, 4, 1024L * 1024L * 100L
+        );
+        LocalFirstSourceStorageAdapter storageAdapter = new LocalFirstSourceStorageAdapter(props);
+        MediaAssetRepositoryPort assetRepo = mock(MediaAssetRepositoryPort.class);
+        MediaAssetVersionRepositoryPort versionRepo = mock(MediaAssetVersionRepositoryPort.class);
+        when(assetRepo.findByIdForUpdate(any(UUID.class))).thenReturn(java.util.Optional.empty());
+        when(assetRepo.save(any(MediaAsset.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(versionRepo.save(any(MediaAssetVersion.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        FfprobeMediaSourceProbe probe = mock(FfprobeMediaSourceProbe.class);
+        when(probe.probeSource(any(Path.class))).thenReturn(valid1080pVideoProbe(1200.0));
+        when(probe.probeAudioSource(any(Path.class), eq(0))).thenReturn(validAudioProbe(1200.0, 0.0));
+
+        MediaHlsLocalFirstContractService service = new MediaHlsLocalFirstContractService(
+                assetRepo, versionRepo, () -> NOW, storageAdapter, probe, null
+        );
+
+        LocalSourceFileFingerprintDTO losslessFp = new LocalSourceFileFingerprintDTO(
+                "ep04-r4-large.mp4", fiveMbPayload.length, reconstructed, fileKey
+        );
+        AtomicInteger heartbeats = new AtomicInteger();
+        UUID preVid = UUID.randomUUID();
+        UUID preAud = UUID.randomUUID();
+
+        RegisteredLocalVideoAndEmbeddedAudioDTO result = service.registerLocalVideoWithOptionalEmbeddedAudioIdempotent(
+                preVid,
+                "ep04-r4-large.mp4",
+                "screen.repl-vid:r4",
+                true,
+                preAud,
+                MediaVisibilityDTO.PRIVATE,
+                "screen.repl-aud:r4",
+                losslessFp,
+                heartbeats::incrementAndGet
+        );
+        assertThat(result.video().assetId()).isEqualTo(preVid);
+        assertThat(result.embeddedAudio().assetId()).isEqualTo(preAud);
+        // 5 MiB file -> before hash + mid-stream (>=4 MiB) + after hash + pre/post probes
+        assertThat(heartbeats.get()).isGreaterThanOrEqualTo(3);
+
+        // Mutate file -> strict CP03 check still fails closed!
+        Files.write(videoFile, "changed-payload".getBytes(StandardCharsets.UTF_8));
+        assertThatThrownBy(() -> service.registerLocalVideoWithOptionalEmbeddedAudioIdempotent(
+                UUID.randomUUID(),
+                "ep04-r4-large.mp4",
+                "screen.repl-vid:r4-changed",
+                true,
+                UUID.randomUUID(),
+                MediaVisibilityDTO.PRIVATE,
+                "screen.repl-aud:r4-changed",
+                losslessFp,
+                () -> {}
+        )).isInstanceOf(StorageException.class)
+                .hasMessageContaining("thay đổi");
+    }
+
     private static HlsLadderPlanner.ProbedVideoSource valid1080pVideoProbe(double durationSeconds) {
         return new HlsLadderPlanner.ProbedVideoSource(
                 1920, 1080, 0, "1:1", "16:9", 1920, 1080,

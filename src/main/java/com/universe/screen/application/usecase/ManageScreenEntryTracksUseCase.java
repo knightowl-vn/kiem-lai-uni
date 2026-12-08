@@ -15,6 +15,7 @@ import com.universe.screen.application.ports.ScreenHybridPackagingPort.HybridPac
 import com.universe.screen.application.ports.ScreenMediaVisibilityPort;
 import com.universe.screen.application.ports.ScreenTitleRepositoryPort;
 import com.universe.screen.application.ports.ScreenTrackMediaContractPort;
+import com.universe.screen.domain.ScreenAudioTrackSourceOrigin;
 import com.universe.screen.domain.ScreenEntry;
 import com.universe.screen.domain.ScreenEntryAudioTrack;
 import com.universe.screen.domain.ScreenEntrySubtitle;
@@ -260,6 +261,9 @@ public class ManageScreenEntryTracksUseCase {
                 entryId,
                 uploadedAudioAssetId,
                 trackKind,
+                ScreenAudioTrackSourceOrigin.CLOUD_UPLOAD,
+                null,
+                null,
                 languageCode,
                 displayLabel,
                 resolvedMode,
@@ -278,6 +282,37 @@ public class ManageScreenEntryTracksUseCase {
             UUID entryId,
             UUID audioMediaAssetId,
             ScreenTrackKind trackKind,
+            String languageCode,
+            String displayLabel,
+            ScreenTrackAccessMode accessMode,
+            boolean isDefault,
+            int displayOrder
+    ) {
+        return attachAudioTrack(
+                titleId,
+                entryId,
+                audioMediaAssetId,
+                trackKind,
+                null,
+                null,
+                null,
+                languageCode,
+                displayLabel,
+                accessMode,
+                isDefault,
+                displayOrder
+        );
+    }
+
+    @Transactional
+    public ScreenEntryAudioTrackDTO attachAudioTrack(
+            UUID titleId,
+            UUID entryId,
+            UUID audioMediaAssetId,
+            ScreenTrackKind trackKind,
+            ScreenAudioTrackSourceOrigin sourceOrigin,
+            UUID derivedFromVideoMediaAssetId,
+            Integer derivedFromVideoVersionNumber,
             String languageCode,
             String displayLabel,
             ScreenTrackAccessMode accessMode,
@@ -320,6 +355,9 @@ public class ManageScreenEntryTracksUseCase {
                 entryId,
                 audioMediaAssetId,
                 trackKind,
+                sourceOrigin,
+                derivedFromVideoMediaAssetId,
+                derivedFromVideoVersionNumber,
                 languageCode,
                 displayLabel,
                 resolvedMode,
@@ -631,6 +669,10 @@ public class ManageScreenEntryTracksUseCase {
         if (!entryId.equals(existingSnapshot.getScreenEntryId())) {
             throw new IllegalArgumentException("Subtitle track does not belong to ScreenEntry: " + entryId);
         }
+        if (existingSnapshot.getPublicationStatus() == ScreenTrackPublicationStatus.ARCHIVED) {
+            throw new IllegalStateException("Không thể thay thế tệp cho phụ đề đã lưu trữ (ARCHIVED).");
+        }
+        UUID preliminaryOldAssetId = existingSnapshot.getSubtitleMediaAssetId();
 
         UUID uploadedAssetId = trackMediaContractPort.uploadWebVttSubtitleAsset(
                 validated.stream(),
@@ -640,7 +682,9 @@ public class ManageScreenEntryTracksUseCase {
                 entryId
         );
 
-        Supplier<ScreenEntrySubtitleDTO> swapWork = () -> swapSubtitleAssetInTx(titleId, entryId, subtitleId, uploadedAssetId);
+        Supplier<ScreenEntrySubtitleDTO> swapWork = () -> swapSubtitleAssetInTx(
+                titleId, entryId, subtitleId, preliminaryOldAssetId, uploadedAssetId
+        );
         if (transactionTemplate != null && !TransactionSynchronizationManager.isActualTransactionActive()) {
             return transactionTemplate.execute(status -> swapWork.get());
         }
@@ -651,20 +695,50 @@ public class ManageScreenEntryTracksUseCase {
             UUID titleId,
             UUID entryId,
             UUID subtitleId,
+            UUID preliminaryOldAssetId,
             UUID newSubtitleMediaAssetId
     ) {
-        // Fast-fail missing title check, then strict Global Lock Protocol:
-        // MediaAsset FOR UPDATE (1) -> ScreenTitle LOCK IN SHARE MODE (2) -> ScreenEntry FOR UPDATE (3).
+        // Strict Global Lock Protocol:
+        // T1 MediaAssets ({old, new} in CHAR(36) UUID ASC) -> T3 ScreenTitle(S) -> T4 ScreenEntry(X) -> T6 Subtitle(X)
         titleRepository.findById(titleId)
                 .orElseThrow(() -> new ScreenTitleNotFoundException(titleId));
-        trackMediaContractPort.lockAndValidateWebVttSubtitleAsset(newSubtitleMediaAssetId);
+        if (preliminaryOldAssetId != null && !preliminaryOldAssetId.equals(newSubtitleMediaAssetId)) {
+            if (preliminaryOldAssetId.toString().compareTo(newSubtitleMediaAssetId.toString()) < 0) {
+                trackMediaContractPort.lockSubtitleAssetForVisibilityUpdate(preliminaryOldAssetId);
+                trackMediaContractPort.lockAndValidateWebVttSubtitleAsset(newSubtitleMediaAssetId);
+            } else {
+                trackMediaContractPort.lockAndValidateWebVttSubtitleAsset(newSubtitleMediaAssetId);
+                trackMediaContractPort.lockSubtitleAssetForVisibilityUpdate(preliminaryOldAssetId);
+            }
+        } else {
+            trackMediaContractPort.lockAndValidateWebVttSubtitleAsset(newSubtitleMediaAssetId);
+        }
+
         ScreenPublicationStatus currentTitleStatus = titleRepository.findStatusByIdForShare(titleId)
                 .orElseThrow(() -> new ScreenTitleNotFoundException(titleId));
         ScreenEntry entry = requireLockedEntryBelongsToTitle(titleId, entryId);
         requireNotArchivedForTrackMutation(currentTitleStatus, entry);
         ScreenEntrySubtitle subtitle = requireSubtitleForEntry(entryId, subtitleId);
+        if (subtitle.getPublicationStatus() == ScreenTrackPublicationStatus.ARCHIVED) {
+            throw new IllegalStateException("Không thể thay thế tệp cho phụ đề đã lưu trữ (ARCHIVED).");
+        }
+        UUID actualOldAssetId = subtitle.getSubtitleMediaAssetId();
         subtitle.replaceMediaAsset(newSubtitleMediaAssetId, Instant.now());
-        return ScreenEntrySubtitleDTO.fromDomain(subtitleRepository.save(subtitle));
+        ScreenEntrySubtitle saved = subtitleRepository.save(subtitle);
+
+        // AUD-26 Layer A: Promote new asset ONLY iff effectively publicly available; demote detached old asset
+        // ONLY iff zero other eligible published public subtitle references remain.
+        boolean newShouldBePublic = currentTitleStatus == ScreenPublicationStatus.PUBLISHED
+                && entry.getStatus() == ScreenPublicationStatus.PUBLISHED
+                && saved.getPublicationStatus() == ScreenTrackPublicationStatus.PUBLISHED
+                && saved.getAccessMode() == ScreenTrackAccessMode.PUBLIC;
+        trackMediaContractPort.changeSubtitleAssetVisibility(newSubtitleMediaAssetId, newShouldBePublic);
+        if (actualOldAssetId != null && !actualOldAssetId.equals(newSubtitleMediaAssetId)) {
+            if (!subtitleRepository.hasEligiblePublicReferenceForShare(actualOldAssetId)) {
+                trackMediaContractPort.changeSubtitleAssetVisibility(actualOldAssetId, false);
+            }
+        }
+        return ScreenEntrySubtitleDTO.fromDomain(saved);
     }
 
     @Transactional
@@ -722,21 +796,55 @@ public class ManageScreenEntryTracksUseCase {
 
     @Transactional
     public ScreenEntrySubtitleDTO publishSubtitle(UUID titleId, UUID entryId, UUID subtitleId) {
-        requireMutableEntryBelongsToTitle(titleId, entryId, true);
+        // Pre-discover subtitle asset ID for T1 MediaAsset lock FIRST (Global Lock Order: T1 -> T3 -> T4 -> T6)
+        UUID preliminarySubAssetId = subtitleRepository.findById(subtitleId)
+                .map(ScreenEntrySubtitle::getSubtitleMediaAssetId)
+                .orElse(null);
+        if (preliminarySubAssetId != null) {
+            trackMediaContractPort.lockSubtitleAssetForVisibilityUpdate(preliminarySubAssetId);
+        }
+        ScreenEntry entry = requireMutableEntryBelongsToTitle(titleId, entryId, true);
+        ScreenPublicationStatus titleStatus = titleRepository.findStatusByIdForShare(titleId)
+                .orElseThrow(() -> new ScreenTitleNotFoundException(titleId));
         ScreenEntrySubtitle subtitle = requireSubtitleForEntry(entryId, subtitleId);
         if (subtitle.isDefault() && subtitle.getAccessMode() == ScreenTrackAccessMode.PUBLIC) {
             subtitleRepository.clearDefaultForScreenEntry(entryId, subtitle.getId());
         }
         subtitle.publish(Instant.now());
-        return ScreenEntrySubtitleDTO.fromDomain(subtitleRepository.save(subtitle));
+        ScreenEntrySubtitle saved = subtitleRepository.save(subtitle);
+        // AUD-26 Layer A: Promote subtitle MediaAsset to PUBLIC strictly when title, entry, and subtitle
+        // are all PUBLISHED and accessMode == PUBLIC.
+        if (saved.getSubtitleMediaAssetId() != null) {
+            boolean shouldBePublic = titleStatus == ScreenPublicationStatus.PUBLISHED
+                    && entry.getStatus() == ScreenPublicationStatus.PUBLISHED
+                    && saved.getAccessMode() == ScreenTrackAccessMode.PUBLIC;
+            if (shouldBePublic) {
+                trackMediaContractPort.changeSubtitleAssetVisibility(saved.getSubtitleMediaAssetId(), true);
+            }
+        }
+        return ScreenEntrySubtitleDTO.fromDomain(saved);
     }
 
     @Transactional
     public ScreenEntrySubtitleDTO archiveSubtitle(UUID titleId, UUID entryId, UUID subtitleId) {
+        // Pre-discover subtitle asset ID for T1 MediaAsset lock FIRST (Global Lock Order: T1 -> T3 -> T4 -> T6)
+        UUID preliminarySubAssetId = subtitleRepository.findById(subtitleId)
+                .map(ScreenEntrySubtitle::getSubtitleMediaAssetId)
+                .orElse(null);
+        if (preliminarySubAssetId != null) {
+            trackMediaContractPort.lockSubtitleAssetForVisibilityUpdate(preliminarySubAssetId);
+        }
         requireEntryBelongsToTitle(titleId, entryId, true);
         ScreenEntrySubtitle subtitle = requireSubtitleForEntry(entryId, subtitleId);
         subtitle.archive(Instant.now());
-        return ScreenEntrySubtitleDTO.fromDomain(subtitleRepository.save(subtitle));
+        ScreenEntrySubtitle saved = subtitleRepository.save(subtitle);
+        // AUD-26 Layer A: Reference-aware visibility demotion — demote to PRIVATE strictly when zero
+        // other eligible PUBLISHED PUBLIC subtitle references remain!
+        if (saved.getSubtitleMediaAssetId() != null
+                && !subtitleRepository.hasEligiblePublicReferenceForShare(saved.getSubtitleMediaAssetId())) {
+            trackMediaContractPort.changeSubtitleAssetVisibility(saved.getSubtitleMediaAssetId(), false);
+        }
+        return ScreenEntrySubtitleDTO.fromDomain(saved);
     }
 
     /**

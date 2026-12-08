@@ -19,6 +19,14 @@ public interface ScreenTrackMediaContractPort {
 
     ScreenTrackAssetSnapshot lockAndValidateWebVttSubtitleAsset(UUID subtitleMediaAssetId);
 
+    default void lockSubtitleAssetForVisibilityUpdate(UUID subtitleMediaAssetId) {
+        // default no-op for legacy stubs
+    }
+
+    default void changeSubtitleAssetVisibility(UUID subtitleMediaAssetId, boolean publicVisible) {
+        // default no-op for legacy stubs
+    }
+
     default UUID uploadAudioAsset(
             InputStream content,
             long sizeBytes,

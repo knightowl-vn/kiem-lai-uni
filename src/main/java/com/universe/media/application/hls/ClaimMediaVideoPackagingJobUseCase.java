@@ -4,6 +4,8 @@ import com.universe.media.application.ports.MediaAssetRepositoryPort;
 import com.universe.media.application.ports.MediaVideoHlsPackageRepositoryPort;
 import com.universe.media.application.ports.MediaVideoPackagingJobCandidate;
 import com.universe.media.application.ports.MediaVideoPackagingJobRepositoryPort;
+import com.universe.media.contracts.interfaces.MediaHlsAudioTrackTargetProvider;
+import com.universe.media.contracts.interfaces.MediaHlsAudioTrackTargetProvider.CandidatePackagingFenceAssessment;
 import com.universe.media.domain.MediaAsset;
 import com.universe.media.domain.MediaAssetStatus;
 import com.universe.media.domain.MediaVideoHlsPackage;
@@ -13,6 +15,8 @@ import com.universe.media.domain.MediaVideoPackagingMode;
 import com.universe.media.domain.StorageKey;
 import com.universe.media.domain.StorageProviderId;
 import com.universe.shared.time.ClockPort;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -41,6 +45,26 @@ public class ClaimMediaVideoPackagingJobUseCase {
     private final MediaVideoHlsPackageRepositoryPort hlsPackageRepositoryPort;
     private final ClockPort clockPort;
     private final TransactionTemplate requiresNewTransactionTemplate;
+    private final List<MediaHlsAudioTrackTargetProvider> audioTrackTargetProviders;
+
+    @Autowired
+    public ClaimMediaVideoPackagingJobUseCase(
+            MediaAssetRepositoryPort mediaAssetRepositoryPort,
+            MediaVideoPackagingJobRepositoryPort packagingJobRepositoryPort,
+            MediaVideoHlsPackageRepositoryPort hlsPackageRepositoryPort,
+            ClockPort clockPort,
+            PlatformTransactionManager transactionManager,
+            ObjectProvider<MediaHlsAudioTrackTargetProvider> audioTrackTargetProviders
+    ) {
+        this(
+                mediaAssetRepositoryPort,
+                packagingJobRepositoryPort,
+                hlsPackageRepositoryPort,
+                clockPort,
+                transactionManager,
+                audioTrackTargetProviders != null ? audioTrackTargetProviders.orderedStream().toList() : List.of()
+        );
+    }
 
     public ClaimMediaVideoPackagingJobUseCase(
             MediaAssetRepositoryPort mediaAssetRepositoryPort,
@@ -49,6 +73,24 @@ public class ClaimMediaVideoPackagingJobUseCase {
             ClockPort clockPort,
             PlatformTransactionManager transactionManager
     ) {
+        this(
+                mediaAssetRepositoryPort,
+                packagingJobRepositoryPort,
+                hlsPackageRepositoryPort,
+                clockPort,
+                transactionManager,
+                List.of()
+        );
+    }
+
+    public ClaimMediaVideoPackagingJobUseCase(
+            MediaAssetRepositoryPort mediaAssetRepositoryPort,
+            MediaVideoPackagingJobRepositoryPort packagingJobRepositoryPort,
+            MediaVideoHlsPackageRepositoryPort hlsPackageRepositoryPort,
+            ClockPort clockPort,
+            PlatformTransactionManager transactionManager,
+            List<MediaHlsAudioTrackTargetProvider> audioTrackTargetProviders
+    ) {
         this.mediaAssetRepositoryPort = Objects.requireNonNull(mediaAssetRepositoryPort, "MediaAssetRepositoryPort cannot be null.");
         this.packagingJobRepositoryPort = Objects.requireNonNull(packagingJobRepositoryPort, "MediaVideoPackagingJobRepositoryPort cannot be null.");
         this.hlsPackageRepositoryPort = Objects.requireNonNull(hlsPackageRepositoryPort, "MediaVideoHlsPackageRepositoryPort cannot be null.");
@@ -56,6 +98,7 @@ public class ClaimMediaVideoPackagingJobUseCase {
         Objects.requireNonNull(transactionManager, "PlatformTransactionManager cannot be null.");
         this.requiresNewTransactionTemplate = new TransactionTemplate(transactionManager);
         this.requiresNewTransactionTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.audioTrackTargetProviders = audioTrackTargetProviders != null ? List.copyOf(audioTrackTargetProviders) : List.of();
     }
 
     public Optional<ClaimedVideoPackagingLease> claimNext(
@@ -195,6 +238,37 @@ public class ClaimMediaVideoPackagingJobUseCase {
             job.markExhaustedFailure("Lease expired after maximum attempts (" + job.getMaxAttempts() + ").", lockedNow);
             packagingJobRepositoryPort.save(job);
             return Optional.empty();
+        }
+
+        // STEP 2.5 (CP04-B B5): Authoritative T5 candidate replacement fencing strictly AFTER
+        // T1 MediaAsset and T2 Job locks and BEFORE T7 package locks. Never falls through to
+        // ordinary live-entry processing for terminal or disabled candidate jobs.
+        if (expectedPackagingMode == MediaVideoPackagingMode.HYBRID && !audioTrackTargetProviders.isEmpty()) {
+            for (MediaHlsAudioTrackTargetProvider provider : audioTrackTargetProviders) {
+                if (provider == null) {
+                    continue;
+                }
+                CandidatePackagingFenceAssessment fence = provider.assessPackagingJobFence(
+                        asset.getId(),
+                        job.getId(),
+                        asset.getClientTag()
+                );
+                if (fence == null || !fence.candidateOwned()) {
+                    continue;
+                }
+                if (fence.deferWithoutCancelling()) {
+                    return Optional.empty();
+                }
+                if (!fence.allowExecution()) {
+                    String reason = fence.reason() != null && !fence.reason().isBlank()
+                            ? fence.reason()
+                            : "Candidate replacement is no longer active.";
+                    abandonPreviousAttemptPackageIfProcessing(job, reason, lockedNow);
+                    job.cancel(reason, lockedNow);
+                    packagingJobRepositoryPort.save(job);
+                    return Optional.empty();
+                }
+            }
         }
 
         // STEP 3: Package lock THIRD — abandon old PROCESSING attempt on lease reclaim, then insert isolated new attempt

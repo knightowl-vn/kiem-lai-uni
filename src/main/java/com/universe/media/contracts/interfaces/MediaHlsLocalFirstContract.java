@@ -94,6 +94,101 @@ public interface MediaHlsLocalFirstContract {
         return new RegisteredLocalVideoAndEmbeddedAudioDTO(video, embeddedAudio, null);
     }
 
+    /**
+     * Idempotent caller-supplied-UUID registration of a local-first video source and its
+     * embedded audio stream using a single streaming SHA-256 pass outside any DB transaction.
+     * Relies on {@code media_assets.id} primary-key uniqueness and fails closed on metadata conflict.
+     */
+    default RegisteredLocalVideoAndEmbeddedAudioDTO registerLocalVideoWithOptionalEmbeddedAudioIdempotent(
+            UUID preallocatedVideoAssetId,
+            String relativePath,
+            String videoClientTag,
+            boolean includeEmbeddedAudio,
+            UUID preallocatedEmbeddedAudioAssetId,
+            MediaVisibilityDTO embeddedAudioVisibility,
+            String embeddedAudioClientTag,
+            LocalSourceFileFingerprintDTO expectedSourceFingerprint
+    ) {
+        return registerLocalVideoWithOptionalEmbeddedAudioIdempotent(
+                preallocatedVideoAssetId,
+                relativePath,
+                videoClientTag,
+                includeEmbeddedAudio,
+                preallocatedEmbeddedAudioAssetId,
+                embeddedAudioVisibility,
+                embeddedAudioClientTag,
+                expectedSourceFingerprint,
+                null
+        );
+    }
+
+    /**
+     * Scoped preparation-progress overload invoking {@code progressHeartbeat} periodically during
+     * probing and single-pass streaming SHA-256 computation strictly outside any DB transaction.
+     */
+    default RegisteredLocalVideoAndEmbeddedAudioDTO registerLocalVideoWithOptionalEmbeddedAudioIdempotent(
+            UUID preallocatedVideoAssetId,
+            String relativePath,
+            String videoClientTag,
+            boolean includeEmbeddedAudio,
+            UUID preallocatedEmbeddedAudioAssetId,
+            MediaVisibilityDTO embeddedAudioVisibility,
+            String embeddedAudioClientTag,
+            LocalSourceFileFingerprintDTO expectedSourceFingerprint,
+            Runnable progressHeartbeat
+    ) {
+        if (progressHeartbeat != null) {
+            progressHeartbeat.run();
+        }
+        return registerLocalVideoWithOptionalEmbeddedAudio(
+                relativePath,
+                videoClientTag,
+                includeEmbeddedAudio,
+                embeddedAudioVisibility,
+                embeddedAudioClientTag,
+                expectedSourceFingerprint
+        );
+    }
+
+    /**
+     * Idempotent caller-supplied-UUID registration of a standalone local-first audio source
+     * strictly outside any DB transaction, verifying an optional server-originated source fingerprint.
+     */
+    default RegisteredLocalSourceDTO registerLocalAudioSourceIdempotent(
+            UUID preallocatedAudioAssetId,
+            String relativePath,
+            MediaVisibilityDTO visibility,
+            String clientTag,
+            LocalSourceFileFingerprintDTO expectedSourceFingerprint
+    ) {
+        return registerLocalAudioSourceIdempotent(
+                preallocatedAudioAssetId,
+                relativePath,
+                visibility,
+                clientTag,
+                expectedSourceFingerprint,
+                null
+        );
+    }
+
+    /**
+     * Scoped preparation-progress overload invoking {@code progressHeartbeat} periodically during
+     * probing and single-pass streaming SHA-256 computation strictly outside any DB transaction.
+     */
+    default RegisteredLocalSourceDTO registerLocalAudioSourceIdempotent(
+            UUID preallocatedAudioAssetId,
+            String relativePath,
+            MediaVisibilityDTO visibility,
+            String clientTag,
+            LocalSourceFileFingerprintDTO expectedSourceFingerprint,
+            Runnable progressHeartbeat
+    ) {
+        if (progressHeartbeat != null) {
+            progressHeartbeat.run();
+        }
+        return registerLocalAudioSource(relativePath, visibility, clientTag);
+    }
+
     Optional<LocalFirstAssetInfoDTO> inspectLocalFirstAsset(UUID mediaAssetId);
 
     /**
@@ -206,8 +301,33 @@ public interface MediaHlsLocalFirstContract {
             int sampleRateHz,
             double durationSeconds,
             String language,
-            boolean hasVideoStream
+            boolean hasVideoStream,
+            LocalSourceFileFingerprintDTO sourceFingerprint
     ) {
+        public LocalAudioSourceProbeDTO(
+                String relativePath,
+                String filename,
+                long sizeBytes,
+                String audioCodec,
+                int channels,
+                int sampleRateHz,
+                double durationSeconds,
+                String language,
+                boolean hasVideoStream
+        ) {
+            this(
+                    relativePath,
+                    filename,
+                    sizeBytes,
+                    audioCodec,
+                    channels,
+                    sampleRateHz,
+                    durationSeconds,
+                    language,
+                    hasVideoStream,
+                    null
+            );
+        }
     }
 
     record RegisteredLocalSourceDTO(

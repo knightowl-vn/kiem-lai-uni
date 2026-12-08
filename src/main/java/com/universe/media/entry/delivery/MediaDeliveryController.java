@@ -47,6 +47,7 @@ public class MediaDeliveryController {
     public static final long MEDIA_STREAMING_ASYNC_TIMEOUT_MS = 1_800_000L; // 30 minutes scoped streaming timeout
     private static final int STREAM_BUFFER_SIZE = 32768; // 32 KiB standard streaming buffer
     private static final String CACHE_CONTROL = "public, no-cache";
+    private static final String PRIVATE_NO_STORE_CACHE_CONTROL = "private, no-store";
     private static final String BYTE_RANGE_UNIT = "bytes";
 
     private final GetMediaAssetContentUseCase getMediaAssetContentUseCase;
@@ -95,7 +96,9 @@ public class MediaDeliveryController {
 
         String eTag = quotedETag(metadata.contentHash());
 
-        if (webRequest.checkNotModified(eTag)) {
+        // AUD-26: For Screen-owned WebVTT documents (Cache-Control: private, no-store), do NOT emit
+        // HTTP 304 conditional cache reuse responses; always serve authorized fresh bytes with no-store.
+        if (!metadata.privateNoStore() && webRequest.checkNotModified(eTag)) {
             return ResponseEntity.status(HttpStatus.NOT_MODIFIED)
                     .header(HttpHeaders.CACHE_CONTROL, CACHE_CONTROL)
                     .header(HttpHeaders.ETAG, eTag)
@@ -316,6 +319,14 @@ public class MediaDeliveryController {
             GetMediaAssetContentMetadataResult metadata,
             String eTag
     ) {
+        if (metadata.privateNoStore()) {
+            return ResponseEntity.status(status)
+                    .header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE_CACHE_CONTROL)
+                    .header("X-Content-Type-Options", "nosniff")
+                    .header("Referrer-Policy", "no-referrer")
+                    .header(HttpHeaders.ACCEPT_RANGES, BYTE_RANGE_UNIT)
+                    .contentType(MediaType.parseMediaType(metadata.mimeType()));
+        }
         return ResponseEntity.status(status)
                 .header(HttpHeaders.CACHE_CONTROL, CACHE_CONTROL)
                 .header(HttpHeaders.ETAG, eTag)

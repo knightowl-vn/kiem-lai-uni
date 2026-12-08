@@ -21,13 +21,34 @@ public interface MediaHlsAudioTrackTargetProvider {
     List<AudioTrackPackagingTarget> findAudioTrackTargetsForVideoAsset(UUID videoMediaAssetId);
 
     /**
+     * Job-aware audio track target discovery supporting both live entries and candidate-owned
+     * staged replacements without ever falling through when a candidate is terminal.
+     */
+    default List<AudioTrackPackagingTarget> findAudioTrackTargetsForJob(
+            UUID videoMediaAssetId,
+            UUID jobId,
+            String videoClientTag
+    ) {
+        return findAudioTrackTargetsForVideoAsset(videoMediaAssetId);
+    }
+
+    /**
+     * Authoritative locking fence executed inside Media claim/publish/complete transactions
+     * strictly AFTER T1 {@code media_assets} and T2 {@code media_video_packaging_jobs} locks
+     * (Global Lock Order: {@code T1 -> T2 -> T5 -> T6 -> T7}).
+     */
+    default CandidatePackagingFenceAssessment assessPackagingJobFence(
+            UUID videoMediaAssetId,
+            UUID jobId,
+            String videoClientTag
+    ) {
+        return CandidatePackagingFenceAssessment.notCandidate();
+    }
+
+    /**
      * Authoritative locking reference assessment executed inside a Media publication transaction
      * after parent {@code MediaAsset FOR UPDATE} locks are held (Global Lock Order:
-     * {@code MediaAsset -> Consumer track rows}).
-     *
-     * <p>Determines whether {@code audioMediaAssetId} is still eligible for {@code videoMediaAssetId}
-     * at {@code accessMode}, and whether any other active video target (or ambiguous/unattached track)
-     * also depends on {@code (audioMediaAssetId, accessMode)}.
+     * {@code MediaAsset -> Job -> CandidateReplacement -> Consumer track rows}).
      */
     default AudioTrackReferenceAssessment assessAudioTrackReferencesForPublication(
             UUID videoMediaAssetId,
@@ -45,6 +66,37 @@ public interface MediaHlsAudioTrackTargetProvider {
         return new AudioTrackReferenceAssessment(eligible, false, false);
     }
 
+    /**
+     * Job-aware locking reference assessment supporting both candidate-owned and live-entry audio tracks.
+     */
+    default AudioTrackReferenceAssessment assessAudioTrackReferencesForPublication(
+            UUID videoMediaAssetId,
+            UUID jobId,
+            String videoClientTag,
+            UUID audioMediaAssetId,
+            String accessMode
+    ) {
+        return assessAudioTrackReferencesForPublication(videoMediaAssetId, audioMediaAssetId, accessMode);
+    }
+
+    /**
+     * Post-commit callback notifying consumer modules of a candidate-owned Hybrid job outcome
+     * (promotion to {@code READY_FOR_CUTOVER} with truthful optional dub status, or permanent failure).
+     */
+    default void onHybridJobPackagingOutcome(
+            UUID videoMediaAssetId,
+            UUID jobId,
+            boolean videoAndRequiredAudioReady,
+            boolean hasOptionalDub,
+            boolean optionalDubReady,
+            String optionalDubFailureReason,
+            boolean jobPermanentlyFailed,
+            String failureCode,
+            String failureReason
+    ) {
+        // default no-op for consumers without staged replacement workflows
+    }
+
     static String normalizeAccessMode(String accessMode) {
         if (accessMode == null || accessMode.isBlank()) {
             throw new IllegalArgumentException("accessMode cannot be blank.");
@@ -54,6 +106,29 @@ public interface MediaHlsAudioTrackTargetProvider {
             throw new IllegalArgumentException("Unsupported logical accessMode: " + accessMode);
         }
         return normalized;
+    }
+
+    record CandidatePackagingFenceAssessment(
+            boolean candidateOwned,
+            boolean allowExecution,
+            boolean deferWithoutCancelling,
+            String reason
+    ) {
+        public static CandidatePackagingFenceAssessment notCandidate() {
+            return new CandidatePackagingFenceAssessment(false, true, false, null);
+        }
+
+        public static CandidatePackagingFenceAssessment allowCandidate() {
+            return new CandidatePackagingFenceAssessment(true, true, false, null);
+        }
+
+        public static CandidatePackagingFenceAssessment deferCandidate(String reason) {
+            return new CandidatePackagingFenceAssessment(true, false, true, reason);
+        }
+
+        public static CandidatePackagingFenceAssessment rejectTerminalCandidate(String reason) {
+            return new CandidatePackagingFenceAssessment(true, false, false, reason);
+        }
     }
 
     record AudioTrackReferenceAssessment(
@@ -74,8 +149,13 @@ public interface MediaHlsAudioTrackTargetProvider {
 
     record AudioTrackPackagingTarget(
             UUID audioMediaAssetId,
-            String accessMode
+            String accessMode,
+            boolean optional
     ) {
+        public AudioTrackPackagingTarget(UUID audioMediaAssetId, String accessMode) {
+            this(audioMediaAssetId, accessMode, false);
+        }
+
         public AudioTrackPackagingTarget {
             Objects.requireNonNull(audioMediaAssetId, "audioMediaAssetId cannot be null.");
             accessMode = normalizeAccessMode(accessMode);

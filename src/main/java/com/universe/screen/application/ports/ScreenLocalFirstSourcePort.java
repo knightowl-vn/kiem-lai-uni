@@ -64,6 +64,63 @@ public interface ScreenLocalFirstSourcePort {
         return new RegisteredLocalVideoAndEmbeddedAudioView(video, embeddedAudio, null);
     }
 
+    default RegisteredLocalVideoAndEmbeddedAudioView registerReplacementVideoAndOriginalAudioIdempotent(
+            UUID replacementId,
+            UUID preallocatedVideoAssetId,
+            UUID preallocatedOriginalAudioAssetId,
+            String relativePath,
+            LocalSourceFileFingerprint expectedSourceFingerprint
+    ) {
+        throw new UnsupportedOperationException("Idempotent replacement registration is not configured.");
+    }
+
+    default RegisteredLocalVideoAndEmbeddedAudioView registerReplacementVideoAndOriginalAudioIdempotent(
+            UUID replacementId,
+            UUID preallocatedVideoAssetId,
+            UUID preallocatedOriginalAudioAssetId,
+            String relativePath,
+            LocalSourceFileFingerprint expectedSourceFingerprint,
+            Runnable progressHeartbeat
+    ) {
+        if (progressHeartbeat != null) {
+            progressHeartbeat.run();
+        }
+        return registerReplacementVideoAndOriginalAudioIdempotent(
+                replacementId,
+                preallocatedVideoAssetId,
+                preallocatedOriginalAudioAssetId,
+                relativePath,
+                expectedSourceFingerprint
+        );
+    }
+
+    default RegisteredLocalMediaView registerReplacementDubAudioIdempotent(
+            UUID replacementId,
+            UUID preallocatedDubAudioAssetId,
+            String relativePath,
+            LocalSourceFileFingerprint expectedSourceFingerprint
+    ) {
+        throw new UnsupportedOperationException("Idempotent replacement dub registration is not configured.");
+    }
+
+    default RegisteredLocalMediaView registerReplacementDubAudioIdempotent(
+            UUID replacementId,
+            UUID preallocatedDubAudioAssetId,
+            String relativePath,
+            LocalSourceFileFingerprint expectedSourceFingerprint,
+            Runnable progressHeartbeat
+    ) {
+        if (progressHeartbeat != null) {
+            progressHeartbeat.run();
+        }
+        return registerReplacementDubAudioIdempotent(
+                replacementId,
+                preallocatedDubAudioAssetId,
+                relativePath,
+                expectedSourceFingerprint
+        );
+    }
+
     Optional<LocalFirstAssetSnapshot> inspectLocalFirstAsset(UUID mediaAssetId);
 
     default String computeLocalSourceContentHash(String relativePath) {
@@ -161,8 +218,22 @@ public interface ScreenLocalFirstSourcePort {
             int sampleRateHz,
             double durationSeconds,
             String language,
-            boolean hasVideoStream
+            boolean hasVideoStream,
+            LocalSourceFileFingerprint sourceFingerprint
     ) {
+        public LocalAudioProbeView(
+                String relativePath,
+                String filename,
+                long sizeBytes,
+                String audioCodec,
+                int channels,
+                int sampleRateHz,
+                double durationSeconds,
+                String language,
+                boolean hasVideoStream
+        ) {
+            this(relativePath, filename, sizeBytes, audioCodec, channels, sampleRateHz, durationSeconds, language, hasVideoStream, null);
+        }
     }
 
     record RegisteredLocalMediaView(

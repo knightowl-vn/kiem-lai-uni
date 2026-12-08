@@ -29,6 +29,12 @@ public interface SpringDataScreenEntryAudioTrackJpaRepository extends JpaReposit
     @Query("SELECT t FROM ScreenEntryAudioTrackJpaEntity t WHERE t.screenEntryId = :entryId ORDER BY t.displayOrder ASC, t.createdAt ASC")
     List<ScreenEntryAudioTrackJpaEntity> findByScreenEntryId(@Param("entryId") String screenEntryId);
 
+    @Query(value = "SELECT * FROM screen_entry_audio_tracks WHERE screen_entry_id = :entryId ORDER BY id ASC FOR UPDATE", nativeQuery = true)
+    List<ScreenEntryAudioTrackJpaEntity> findByScreenEntryIdOrderByIdAscForUpdate(@Param("entryId") String screenEntryId);
+
+    @Query(value = "SELECT * FROM screen_entry_audio_tracks WHERE screen_entry_id = :entryId ORDER BY id ASC LOCK IN SHARE MODE", nativeQuery = true)
+    List<ScreenEntryAudioTrackJpaEntity> findByScreenEntryIdOrderByIdAscForShare(@Param("entryId") String screenEntryId);
+
     @Query("SELECT t FROM ScreenEntryAudioTrackJpaEntity t WHERE t.screenEntryId IN :entryIds ORDER BY t.screenEntryId ASC, t.displayOrder ASC, t.createdAt ASC")
     List<ScreenEntryAudioTrackJpaEntity> findByScreenEntryIdIn(@Param("entryIds") java.util.Collection<String> entryIds);
 

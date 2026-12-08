@@ -104,4 +104,39 @@ public class ScreenEntrySubtitlePersistenceAdapter implements ScreenEntrySubtitl
                 .map(UUID::fromString)
                 .toList();
     }
+
+    @Override
+    public List<ScreenEntrySubtitle> findByScreenEntryIdIn(java.util.Collection<UUID> screenEntryIds) {
+        if (screenEntryIds == null || screenEntryIds.isEmpty()) {
+            return List.of();
+        }
+        List<String> idStrings = screenEntryIds.stream()
+                .filter(Objects::nonNull)
+                .map(UUID::toString)
+                .distinct()
+                .toList();
+        if (idStrings.isEmpty()) {
+            return List.of();
+        }
+        return repository.findByScreenEntryIdIn(idStrings).stream()
+                .map(ScreenEntrySubtitlePersistenceMapper::toDomain)
+                .toList();
+    }
+
+    @Override
+    public boolean hasEligiblePublicReference(UUID subtitleMediaAssetId) {
+        if (subtitleMediaAssetId == null) {
+            return false;
+        }
+        return repository.countEligiblePublicReferences(subtitleMediaAssetId.toString()) > 0L;
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean hasEligiblePublicReferenceForShare(UUID subtitleMediaAssetId) {
+        if (subtitleMediaAssetId == null) {
+            return false;
+        }
+        return repository.countEligiblePublicReferencesForShare(subtitleMediaAssetId.toString()) > 0L;
+    }
 }

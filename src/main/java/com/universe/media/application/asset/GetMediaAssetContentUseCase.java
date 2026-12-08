@@ -7,18 +7,26 @@ import com.universe.media.application.ports.MediaAssetContentDeliveryQueryPort;
 import com.universe.media.application.ports.MediaAssetContentDeliveryQueryPort.MediaAssetContentDeliverySnapshot;
 import com.universe.media.application.ports.storage.BinaryStoragePort;
 import com.universe.media.application.ports.storage.StorageProviderResolverPort;
+import com.universe.media.contracts.dto.MediaTypeDTO;
 import com.universe.media.contracts.interfaces.MediaHlsLocalFirstContract;
+import com.universe.media.contracts.interfaces.MediaPublicDeliveryAuthorizationPort;
+import com.universe.media.contracts.interfaces.MediaPublicDeliveryAuthorizationPort.PublicDeliveryContext;
+import com.universe.media.contracts.interfaces.MediaPublicDeliveryAuthorizationPort.PublicDeliveryDecision;
 import com.universe.media.domain.ContentHash;
 import com.universe.media.domain.MediaAssetStatus;
+import com.universe.media.domain.MediaType;
 import com.universe.media.domain.MediaVisibility;
 import com.universe.media.domain.MimeType;
 import com.universe.media.domain.StorageKey;
 import com.universe.media.domain.StorageProviderId;
 
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.io.InputStream;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -33,10 +41,34 @@ public class GetMediaAssetContentUseCase {
 
     private final MediaAssetContentDeliveryQueryPort contentDeliveryQueryPort;
     private final StorageProviderResolverPort storageProviderResolverPort;
+    private final List<MediaPublicDeliveryAuthorizationPort> publicDeliveryAuthorizationPorts;
+
+    @Autowired
+    public GetMediaAssetContentUseCase(
+            MediaAssetContentDeliveryQueryPort contentDeliveryQueryPort,
+            StorageProviderResolverPort storageProviderResolverPort,
+            ObjectProvider<MediaPublicDeliveryAuthorizationPort> publicDeliveryAuthorizationPorts
+    ) {
+        this(
+                contentDeliveryQueryPort,
+                storageProviderResolverPort,
+                publicDeliveryAuthorizationPorts != null
+                        ? publicDeliveryAuthorizationPorts.orderedStream().toList()
+                        : List.of()
+        );
+    }
 
     public GetMediaAssetContentUseCase(
             MediaAssetContentDeliveryQueryPort contentDeliveryQueryPort,
             StorageProviderResolverPort storageProviderResolverPort
+    ) {
+        this(contentDeliveryQueryPort, storageProviderResolverPort, List.of());
+    }
+
+    public GetMediaAssetContentUseCase(
+            MediaAssetContentDeliveryQueryPort contentDeliveryQueryPort,
+            StorageProviderResolverPort storageProviderResolverPort,
+            List<MediaPublicDeliveryAuthorizationPort> publicDeliveryAuthorizationPorts
     ) {
         this.contentDeliveryQueryPort = Objects.requireNonNull(
                 contentDeliveryQueryPort,
@@ -46,6 +78,9 @@ public class GetMediaAssetContentUseCase {
                 storageProviderResolverPort,
                 "StorageProviderResolverPort cannot be null."
         );
+        this.publicDeliveryAuthorizationPorts = publicDeliveryAuthorizationPorts != null
+                ? List.copyOf(publicDeliveryAuthorizationPorts)
+                : List.of();
     }
 
     @Transactional(readOnly = true)
@@ -149,15 +184,47 @@ public class GetMediaAssetContentUseCase {
             throw new MediaAssetNotFoundException(assetId);
         }
 
+        // AUD-26 Layer B: Fail-closed public delivery authorization strictly for MediaType.DOCUMENT
+        // (zero additional DB queries for IMAGE / VIDEO / AUDIO assets). Runs BEFORE redirect,
+        // HEAD, 304, Range/206/416, and content streaming.
+        boolean privateNoStore = false;
+        boolean disallowPublicRedirect = false;
+        if (snapshot.mediaType() == MediaType.DOCUMENT) {
+            List<MediaPublicDeliveryAuthorizationPort> applicablePorts = publicDeliveryAuthorizationPorts.stream()
+                    .filter(p -> p != null && p.supports(MediaTypeDTO.DOCUMENT))
+                    .toList();
+            if (applicablePorts.isEmpty()) {
+                // Fail closed: missing authorization adapter must NEVER silently authorize protected DOCUMENTs.
+                throw new MediaAssetNotFoundException(assetId);
+            }
+            PublicDeliveryContext authContext = new PublicDeliveryContext(
+                    assetId,
+                    MediaTypeDTO.DOCUMENT,
+                    snapshot.clientTag(),
+                    technicalMetadata.storageKey().value(),
+                    technicalMetadata.mimeType().value(),
+                    snapshot.originalFilename()
+            );
+            for (MediaPublicDeliveryAuthorizationPort port : applicablePorts) {
+                PublicDeliveryDecision decision = port.authorizePublicDelivery(authContext);
+                if (decision == null || !decision.allowed()) {
+                    throw new MediaAssetNotFoundException(assetId);
+                }
+                privateNoStore |= decision.privateNoStore();
+                disallowPublicRedirect |= decision.disallowPublicRedirect();
+            }
+        }
+
         String publicUrl = snapshot.publicUrl();
-        if (publicUrl != null && !publicUrl.isBlank()) {
+        if (!disallowPublicRedirect && publicUrl != null && !publicUrl.isBlank()) {
             GetMediaAssetContentMetadataResult metadata = new GetMediaAssetContentMetadataResult(
                     assetId,
                     currentVersionNumber,
                     technicalMetadata.sizeBytes(),
                     technicalMetadata.mimeType().value(),
                     technicalMetadata.contentHash().value(),
-                    publicUrl.trim()
+                    publicUrl.trim(),
+                    privateNoStore
             );
             return new ResolvedContent(metadata, technicalMetadata.storageKey(), technicalMetadata.storageProviderId());
         }
@@ -171,7 +238,8 @@ public class GetMediaAssetContentUseCase {
                 technicalMetadata.sizeBytes(),
                 technicalMetadata.mimeType().value(),
                 technicalMetadata.contentHash().value(),
-                null
+                null,
+                privateNoStore
         );
 
         return new ResolvedContent(metadata, technicalMetadata.storageKey(), technicalMetadata.storageProviderId());

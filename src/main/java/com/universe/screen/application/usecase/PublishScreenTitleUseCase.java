@@ -5,11 +5,15 @@ import com.universe.screen.application.exceptions.ScreenTitleNotFoundException;
 import com.universe.screen.application.exceptions.ScreenTitleVideoConflictException;
 import com.universe.screen.application.ports.ScreenEntryAudioTrackRepositoryPort;
 import com.universe.screen.application.ports.ScreenEntryRepositoryPort;
+import com.universe.screen.application.ports.ScreenEntrySubtitleRepositoryPort;
 import com.universe.screen.application.ports.ScreenHybridPackagingPort;
 import com.universe.screen.application.ports.ScreenMediaVisibilityPort;
 import com.universe.screen.application.ports.ScreenTitleRepositoryPort;
 import com.universe.screen.domain.ScreenEntry;
+import com.universe.screen.domain.ScreenEntrySubtitle;
 import com.universe.screen.domain.ScreenTitle;
+import com.universe.screen.domain.ScreenTrackAccessMode;
+import com.universe.screen.domain.ScreenTrackPublicationStatus;
 import com.universe.shared.time.ClockPort;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -38,6 +42,7 @@ public class PublishScreenTitleUseCase {
     private final TransactionTemplate transactionTemplate;
     private final ScreenEntryAudioTrackRepositoryPort audioTrackRepository;
     private final ScreenHybridPackagingPort hybridPackagingPort;
+    private final ScreenEntrySubtitleRepositoryPort subtitleRepository;
 
     public PublishScreenTitleUseCase(
             ScreenTitleRepositoryPort titleRepository,
@@ -46,7 +51,7 @@ public class PublishScreenTitleUseCase {
             ClockPort clockPort
     ) {
         this(titleRepository, entryRepository, mediaVisibilityPort, clockPort,
-                (TransactionTemplate) null, null, null);
+                (TransactionTemplate) null, null, null, null);
     }
 
     @Autowired
@@ -57,12 +62,14 @@ public class PublishScreenTitleUseCase {
             ClockPort clockPort,
             @Autowired(required = false) PlatformTransactionManager transactionManager,
             ObjectProvider<ScreenEntryAudioTrackRepositoryPort> audioTrackRepositoryProvider,
-            ObjectProvider<ScreenHybridPackagingPort> hybridPackagingPortProvider
+            ObjectProvider<ScreenHybridPackagingPort> hybridPackagingPortProvider,
+            ObjectProvider<ScreenEntrySubtitleRepositoryPort> subtitleRepositoryProvider
     ) {
         this(titleRepository, entryRepository, mediaVisibilityPort, clockPort,
                 transactionManager != null ? new TransactionTemplate(transactionManager) : null,
                 audioTrackRepositoryProvider != null ? audioTrackRepositoryProvider.getIfAvailable() : null,
-                hybridPackagingPortProvider != null ? hybridPackagingPortProvider.getIfAvailable() : null);
+                hybridPackagingPortProvider != null ? hybridPackagingPortProvider.getIfAvailable() : null,
+                subtitleRepositoryProvider != null ? subtitleRepositoryProvider.getIfAvailable() : null);
     }
 
     public PublishScreenTitleUseCase(
@@ -72,7 +79,7 @@ public class PublishScreenTitleUseCase {
             ClockPort clockPort,
             TransactionTemplate transactionTemplate
     ) {
-        this(titleRepository, entryRepository, mediaVisibilityPort, clockPort, transactionTemplate, null, null);
+        this(titleRepository, entryRepository, mediaVisibilityPort, clockPort, transactionTemplate, null, null, null);
     }
 
     public PublishScreenTitleUseCase(
@@ -84,6 +91,20 @@ public class PublishScreenTitleUseCase {
             ScreenEntryAudioTrackRepositoryPort audioTrackRepository,
             ScreenHybridPackagingPort hybridPackagingPort
     ) {
+        this(titleRepository, entryRepository, mediaVisibilityPort, clockPort, transactionTemplate,
+                audioTrackRepository, hybridPackagingPort, null);
+    }
+
+    public PublishScreenTitleUseCase(
+            ScreenTitleRepositoryPort titleRepository,
+            ScreenEntryRepositoryPort entryRepository,
+            ScreenMediaVisibilityPort mediaVisibilityPort,
+            ClockPort clockPort,
+            TransactionTemplate transactionTemplate,
+            ScreenEntryAudioTrackRepositoryPort audioTrackRepository,
+            ScreenHybridPackagingPort hybridPackagingPort,
+            ScreenEntrySubtitleRepositoryPort subtitleRepository
+    ) {
         this.titleRepository = Objects.requireNonNull(titleRepository, "ScreenTitleRepositoryPort cannot be null.");
         this.entryRepository = Objects.requireNonNull(entryRepository, "ScreenEntryRepositoryPort cannot be null.");
         this.mediaVisibilityPort = Objects.requireNonNull(mediaVisibilityPort, "ScreenMediaVisibilityPort cannot be null.");
@@ -91,6 +112,7 @@ public class PublishScreenTitleUseCase {
         this.transactionTemplate = transactionTemplate;
         this.audioTrackRepository = audioTrackRepository;
         this.hybridPackagingPort = hybridPackagingPort;
+        this.subtitleRepository = subtitleRepository;
         if (this.transactionTemplate != null) {
             this.transactionTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         }
@@ -100,12 +122,17 @@ public class PublishScreenTitleUseCase {
         Objects.requireNonNull(titleId, "Title ID cannot be null.");
 
         if (transactionTemplate == null) {
-            return executeInTransaction(titleId);
+            List<ScreenEntryRepositoryPort.EntryVideoBinding> preliminaryBindings = discoverPreliminaryBindings(titleId);
+            return executeInTransaction(titleId, preliminaryBindings);
         }
 
         for (int attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+            // CP04-B B7 Defect 3 Fix: Run pre-lock discovery strictly OUTSIDE REQUIRES_NEW so the
+            // write transaction's first read is a locking T1/T3/T4/T6/T7 current read with zero
+            // stale pre-lock InnoDB REPEATABLE READ snapshot!
+            List<ScreenEntryRepositoryPort.EntryVideoBinding> preliminaryBindings = discoverPreliminaryBindings(titleId);
             try {
-                return transactionTemplate.execute(status -> executeInTransaction(titleId));
+                return transactionTemplate.execute(status -> executeInTransaction(titleId, preliminaryBindings));
             } catch (ScreenTitleVideoConflictException ex) {
                 if (attempt == MAX_RETRIES) {
                     throw ex;
@@ -117,13 +144,18 @@ public class PublishScreenTitleUseCase {
         throw new IllegalStateException("Max retries exceeded for title publication: " + titleId);
     }
 
-    private ScreenTitleDTO executeInTransaction(UUID titleId) {
-        // Preliminary collect candidate video bindings across published child entries
+    private List<ScreenEntryRepositoryPort.EntryVideoBinding> discoverPreliminaryBindings(UUID titleId) {
         List<ScreenEntry> preliminaryPublished = entryRepository.findPublishedByTitleId(titleId);
-        List<ScreenEntryRepositoryPort.EntryVideoBinding> preliminaryBindings = preliminaryPublished.stream()
+        return preliminaryPublished.stream()
                 .sorted(java.util.Comparator.comparing(entry -> entry.getId().toString()))
                 .map(entry -> new ScreenEntryRepositoryPort.EntryVideoBinding(entry.getId(), entry.getVideoMediaAssetId()))
                 .toList();
+    }
+
+    private ScreenTitleDTO executeInTransaction(
+            UUID titleId,
+            List<ScreenEntryRepositoryPort.EntryVideoBinding> preliminaryBindings
+    ) {
         List<UUID> preliminaryVideoAssetIds = preliminaryBindings.stream()
                 .map(ScreenEntryRepositoryPort.EntryVideoBinding::videoMediaAssetId)
                 .filter(Objects::nonNull)
@@ -177,6 +209,21 @@ public class PublishScreenTitleUseCase {
         for (ScreenEntryRepositoryPort.EntryVideoBinding binding : authoritativeBindings) {
             if (binding.videoMediaAssetId() != null) {
                 mediaVisibilityPort.makeVideoPublic(binding.videoMediaAssetId(), binding.entryId());
+            }
+        }
+
+        // STEP 5 (AUD-26 Layer A): Promote eligible PUBLISHED PUBLIC subtitles on PUBLISHED child entries
+        if (subtitleRepository != null && !authoritativeBindings.isEmpty()) {
+            List<UUID> publishedEntryIds = authoritativeBindings.stream()
+                    .map(ScreenEntryRepositoryPort.EntryVideoBinding::entryId)
+                    .toList();
+            for (ScreenEntrySubtitle sub : subtitleRepository.findByScreenEntryIdIn(publishedEntryIds)) {
+                if (sub != null
+                        && sub.getPublicationStatus() == ScreenTrackPublicationStatus.PUBLISHED
+                        && sub.getAccessMode() == ScreenTrackAccessMode.PUBLIC
+                        && sub.getSubtitleMediaAssetId() != null) {
+                    mediaVisibilityPort.changeSubtitleMediaVisibility(sub.getSubtitleMediaAssetId(), true);
+                }
             }
         }
 

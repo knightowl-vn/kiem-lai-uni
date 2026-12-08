@@ -60,6 +60,7 @@ import com.universe.screen.application.ports.ScreenTitleRepositoryPort;
 import com.universe.screen.application.ports.ScreenVideoDeliveryPort;
 import com.universe.screen.application.usecase.GetScreenHybridPlaybackUseCase.HybridPlaybackConfigView;
 import com.universe.screen.application.usecase.ManageScreenEntryLocalFirstIngestUseCase.IngestLocalVideoCommand;
+import com.universe.screen.domain.ScreenAudioTrackSourceOrigin;
 import com.universe.screen.domain.ScreenEntry;
 import com.universe.screen.domain.ScreenEntryAudioTrack;
 import com.universe.screen.domain.ScreenEntryType;
@@ -170,10 +171,10 @@ class ScreenLocalFirstAndHlsOnlyPlaybackTest {
                 ScreenTrackAccessMode.PUBLIC, true, 0, NOW
         );
         publishedAudio.publish(NOW);
-        when(audioRepo.findByScreenEntryId(entryId)).thenReturn(List.of(publishedAudio));
+        when(audioRepo.findByScreenEntryIdOrderByIdAscForShare(entryId)).thenReturn(List.of(publishedAudio));
 
         // 1. Not ready yet -> publication blocked fail-closed
-        when(hybridPort.getHybridPackagingStatus(eq(videoId), any())).thenReturn(new HybridPackagingStatusView(
+        when(hybridPort.getHybridPackagingStatusForShare(eq(videoId), any())).thenReturn(new HybridPackagingStatusView(
                 videoId, 1, false, null, UUID.randomUUID(), "PENDING", 0, 3, null, NOW, List.of(), false
         ));
         assertThatThrownBy(() -> useCase.execute(titleId, entryId))
@@ -181,7 +182,7 @@ class ScreenLocalFirstAndHlsOnlyPlaybackTest {
                 .hasMessageContaining("Local-First (HLS-only)");
 
         // 2. Compatible VIDEO_ONLY + published AUDIO_ONLY READY -> publication succeeds
-        when(hybridPort.getHybridPackagingStatus(eq(videoId), any())).thenReturn(new HybridPackagingStatusView(
+        when(hybridPort.getHybridPackagingStatusForShare(eq(videoId), any())).thenReturn(new HybridPackagingStatusView(
                 videoId, 1, true, UUID.randomUUID(), UUID.randomUUID(), "SUCCEEDED", 1, 3, null, NOW,
                 List.of(new AudioTrackPackagingStatusView(audioId, "PUBLIC", "PUBLIC_HLS", 1, true, true, UUID.randomUUID())),
                 true
@@ -212,7 +213,7 @@ class ScreenLocalFirstAndHlsOnlyPlaybackTest {
         entry.publish(NOW);
 
         when(titleRepo.existsById(titleId)).thenReturn(true);
-        when(entryRepo.findById(entryId)).thenReturn(Optional.of(entry));
+        when(entryRepo.findVideoMediaAssetIdById(entryId)).thenReturn(Optional.of(videoId));
         when(titleRepo.findByIdForUpdate(titleId)).thenReturn(Optional.of(title));
         when(entryRepo.findByIdForUpdate(entryId)).thenReturn(Optional.of(entry));
         when(visibilityPort.isLocalFirstHlsOnlyVideo(videoId)).thenReturn(true);
@@ -354,8 +355,11 @@ class ScreenLocalFirstAndHlsOnlyPlaybackTest {
                 trackId, entryId, regAudioId, ScreenTrackKind.ORIGINAL, "zh", "Âm thanh gốc",
                 ScreenTrackAccessMode.PUBLIC, ScreenTrackPublicationStatus.PUBLISHED, true, 0, 1L, NOW, NOW
         );
-        when(tracksUseCase.attachAudioTrack(titleId, entryId, regAudioId, ScreenTrackKind.ORIGINAL, "zh", "Âm thanh gốc", ScreenTrackAccessMode.PUBLIC, true, 0))
-                .thenReturn(draftTrack);
+        when(tracksUseCase.attachAudioTrack(
+                titleId, entryId, regAudioId, ScreenTrackKind.ORIGINAL,
+                ScreenAudioTrackSourceOrigin.EMBEDDED_VIDEO_EXTRACTION, regVideoId, 1,
+                "zh", "Âm thanh gốc", ScreenTrackAccessMode.PUBLIC, true, 0
+        )).thenReturn(draftTrack);
         when(tracksUseCase.publishAudioTrack(titleId, entryId, trackId)).thenReturn(pubTrack);
         when(hybridUseCase.requestHybridPackaging(titleId, entryId)).thenReturn(new HybridPackagingRequestOutcomeView(
                 "ENQUEUED", jobId, "PENDING", regVideoId, 1, null
@@ -407,8 +411,8 @@ class ScreenLocalFirstAndHlsOnlyPlaybackTest {
         publishedPrivAudio.publish(NOW);
 
         // 1. PRIVATE-only READY audio -> MUST fail closed (cannot publish a PUBLIC local-first entry with PRIVATE audio only)
-        when(audioRepo.findByScreenEntryId(entryId)).thenReturn(List.of(publishedPrivAudio));
-        when(hybridPort.getHybridPackagingStatus(eq(videoId), any())).thenReturn(new HybridPackagingStatusView(
+        when(audioRepo.findByScreenEntryIdOrderByIdAscForShare(entryId)).thenReturn(List.of(publishedPrivAudio));
+        when(hybridPort.getHybridPackagingStatusForShare(eq(videoId), any())).thenReturn(new HybridPackagingStatusView(
                 videoId, 1, true, UUID.randomUUID(), UUID.randomUUID(), "SUCCEEDED", 1, 3, null, NOW,
                 List.of(new AudioTrackPackagingStatusView(privAudioId, "PRIVATE", "PRIVATE_HLS", 1, true, true, UUID.randomUUID())),
                 true
@@ -423,8 +427,8 @@ class ScreenLocalFirstAndHlsOnlyPlaybackTest {
                 ScreenTrackAccessMode.PUBLIC, true, 0, NOW
         );
         publishedPubAudio.publish(NOW);
-        when(audioRepo.findByScreenEntryId(entryId)).thenReturn(List.of(publishedPubAudio, publishedPrivAudio));
-        when(hybridPort.getHybridPackagingStatus(eq(videoId), any())).thenReturn(new HybridPackagingStatusView(
+        when(audioRepo.findByScreenEntryIdOrderByIdAscForShare(entryId)).thenReturn(List.of(publishedPubAudio, publishedPrivAudio));
+        when(hybridPort.getHybridPackagingStatusForShare(eq(videoId), any())).thenReturn(new HybridPackagingStatusView(
                 videoId, 1, true, UUID.randomUUID(), UUID.randomUUID(), "SUCCEEDED", 1, 3, null, NOW,
                 List.of(
                         new AudioTrackPackagingStatusView(pubAudioId, "PUBLIC", "PUBLIC_HLS", 1, true, true, UUID.randomUUID()),
@@ -542,6 +546,11 @@ class ScreenLocalFirstAndHlsOnlyPlaybackTest {
         });
         when(jobRepo.findByAssetIdForUpdateOrderByIdAsc(any(UUID.class))).thenReturn(List.of());
         when(trackPkgPort.findReadyPackage(any(UUID.class), any(Integer.class), any(HlsPackageMode.class), any(HlsStorageDestination.class)))
+                .thenAnswer(inv -> {
+                    String k = inv.getArgument(0) + ":" + inv.getArgument(1) + ":" + inv.getArgument(2) + ":" + inv.getArgument(3);
+                    return Optional.ofNullable(readyPackages.get(k));
+                });
+        when(trackPkgPort.findReadyPackageForUpdate(any(UUID.class), any(Integer.class), any(HlsPackageMode.class), any(HlsStorageDestination.class)))
                 .thenAnswer(inv -> {
                     String k = inv.getArgument(0) + ":" + inv.getArgument(1) + ":" + inv.getArgument(2) + ":" + inv.getArgument(3);
                     return Optional.ofNullable(readyPackages.get(k));
@@ -688,6 +697,7 @@ class ScreenLocalFirstAndHlsOnlyPlaybackTest {
 
         // 1. With PRIVATE-only READY audio -> real Media contract + Screen publish rejects fail-closed!
         when(audioRepo.findByScreenEntryId(hlsEntryId)).thenReturn(List.of(privTrack));
+        when(audioRepo.findByScreenEntryIdOrderByIdAscForShare(hlsEntryId)).thenReturn(List.of(privTrack));
         assertThatThrownBy(() -> publishEntryUseCase.execute(titleId, hlsEntryId))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("PUBLIC");
@@ -701,6 +711,7 @@ class ScreenLocalFirstAndHlsOnlyPlaybackTest {
                 12_000_000L, 200, MediaVideoHlsPackageStatus.READY.name(), NOW, NOW, NOW
         ));
         when(audioRepo.findByScreenEntryId(hlsEntryId)).thenReturn(List.of(pubTrack, privTrack));
+        when(audioRepo.findByScreenEntryIdOrderByIdAscForShare(hlsEntryId)).thenReturn(List.of(pubTrack, privTrack));
 
         ScreenEntryDTO publishedDto = publishEntryUseCase.execute(titleId, hlsEntryId);
         assertThat(publishedDto.status()).isEqualTo(ScreenPublicationStatus.PUBLISHED);
@@ -846,11 +857,15 @@ class ScreenLocalFirstAndHlsOnlyPlaybackTest {
                 ScreenTrackAccessMode.PRIVATE, ScreenTrackPublicationStatus.DRAFT, false, 1, 1L, NOW, NOW
         );
         when(tracksUseCase.attachAudioTrack(
-                titleId, entryId, origAudioId, ScreenTrackKind.ORIGINAL, "zh", "Tập 01 - Âm thanh gốc", ScreenTrackAccessMode.PUBLIC, true, 0
+                titleId, entryId, origAudioId, ScreenTrackKind.ORIGINAL,
+                ScreenAudioTrackSourceOrigin.EMBEDDED_VIDEO_EXTRACTION, videoId, 1,
+                "zh", "Tập 01 - Âm thanh gốc", ScreenTrackAccessMode.PUBLIC, true, 0
         )).thenReturn(origDraft);
         when(tracksUseCase.publishAudioTrack(titleId, entryId, origTrackId)).thenReturn(origPub);
         when(tracksUseCase.attachAudioTrack(
-                titleId, entryId, dubAudioId, ScreenTrackKind.DUBBED, "vi", "Tập 01 - Lồng tiếng", ScreenTrackAccessMode.PRIVATE, false, 1
+                titleId, entryId, dubAudioId, ScreenTrackKind.DUBBED,
+                ScreenAudioTrackSourceOrigin.STANDALONE_LOCAL, null, null,
+                "vi", "Tập 01 - Lồng tiếng", ScreenTrackAccessMode.PRIVATE, false, 1
         )).thenReturn(dubDraft);
         when(hybridUseCase.requestHybridPackaging(titleId, entryId)).thenReturn(new HybridPackagingRequestOutcomeView(
                 "ENQUEUED", jobId, "PENDING", videoId, 1, null
@@ -953,7 +968,9 @@ class ScreenLocalFirstAndHlsOnlyPlaybackTest {
                 ScreenTrackAccessMode.PRIVATE, ScreenTrackPublicationStatus.DRAFT, false, 2, 1L, NOW, NOW
         );
         when(tracksUseCase.attachAudioTrack(
-                titleId, entryId, newDubAudioId, ScreenTrackKind.DUBBED, "vi", "Tập 01 - Lồng tiếng 2", ScreenTrackAccessMode.PRIVATE, false, 2
+                titleId, entryId, newDubAudioId, ScreenTrackKind.DUBBED,
+                ScreenAudioTrackSourceOrigin.STANDALONE_LOCAL, null, null,
+                "vi", "Tập 01 - Lồng tiếng 2", ScreenTrackAccessMode.PRIVATE, false, 2
         )).thenReturn(attachedDub);
         when(hybridUseCase.requestHybridPackaging(titleId, entryId)).thenReturn(new HybridPackagingRequestOutcomeView(
                 "ENQUEUED", jobId, "PENDING", existingVideoId, 1, null
@@ -1092,8 +1109,11 @@ class ScreenLocalFirstAndHlsOnlyPlaybackTest {
         when(attachVideo.execute(titleId, entryId, videoId)).thenReturn(ScreenEntryDTO.from(ep1));
 
         // Scenario A: Original audio attach fails AFTER video attach committed
-        when(tracksUseCase.attachAudioTrack(any(), any(), eq(origAudioId), any(), any(), any(), any(), eq(true), eq(0)))
-                .thenThrow(new RuntimeException("DB lock timeout on audio track"));
+        when(tracksUseCase.attachAudioTrack(
+                any(), any(), eq(origAudioId), any(),
+                eq(ScreenAudioTrackSourceOrigin.EMBEDDED_VIDEO_EXTRACTION), eq(videoId), eq(1),
+                any(), any(), any(), eq(true), eq(0)
+        )).thenThrow(new RuntimeException("DB lock timeout on audio track"));
 
         assertThatThrownBy(() -> ingestUseCase.ingestLocalVideo(new IngestLocalVideoCommand(
                 titleId, entryId, "ep01.mp4", false, null, true, null, null, true, true
@@ -1119,8 +1139,11 @@ class ScreenLocalFirstAndHlsOnlyPlaybackTest {
                 origTrackId, entryId, origAudioId, ScreenTrackKind.ORIGINAL, "zh", "Tập 01 - Âm thanh gốc",
                 ScreenTrackAccessMode.PUBLIC, ScreenTrackPublicationStatus.PUBLISHED, true, 0, 1L, NOW, NOW
         );
-        when(tracksUseCase.attachAudioTrack(any(), any(), eq(origAudioId), any(), any(), any(), any(), eq(true), eq(0)))
-                .thenReturn(origDto);
+        when(tracksUseCase.attachAudioTrack(
+                any(), any(), eq(origAudioId), any(),
+                eq(ScreenAudioTrackSourceOrigin.EMBEDDED_VIDEO_EXTRACTION), eq(videoId), eq(1),
+                any(), any(), any(), eq(true), eq(0)
+        )).thenReturn(origDto);
         when(tracksUseCase.publishAudioTrack(titleId, entryId, origTrackId)).thenReturn(origDto);
         when(hybridUseCase.requestHybridPackaging(titleId, entryId))
                 .thenThrow(new RuntimeException("Transient packaging queue error"));
@@ -1276,7 +1299,9 @@ class ScreenLocalFirstAndHlsOnlyPlaybackTest {
                 newDubAssetId, 1, "AUDIO", "PRIVATE", "ep01.m4a", "dubs/ep01.m4a", 15_000_000L, dubHashV2, "audio/mp4"
         ));
         when(tracksUseCase.attachAudioTrack(
-                titleId, entryId, newDubAssetId, ScreenTrackKind.DUBBED, "vi", "Tập 01 - Lồng tiếng 2", ScreenTrackAccessMode.PRIVATE, false, 2
+                titleId, entryId, newDubAssetId, ScreenTrackKind.DUBBED,
+                ScreenAudioTrackSourceOrigin.STANDALONE_LOCAL, null, null,
+                "vi", "Tập 01 - Lồng tiếng 2", ScreenTrackAccessMode.PRIVATE, false, 2
         )).thenReturn(new ScreenEntryAudioTrackDTO(
                 UUID.randomUUID(), entryId, newDubAssetId, ScreenTrackKind.DUBBED, "vi", "Tập 01 - Lồng tiếng 2",
                 ScreenTrackAccessMode.PRIVATE, ScreenTrackPublicationStatus.DRAFT, false, 2, 1L, NOW, NOW
@@ -1344,7 +1369,9 @@ class ScreenLocalFirstAndHlsOnlyPlaybackTest {
                 ScreenTrackAccessMode.PUBLIC, ScreenTrackPublicationStatus.PUBLISHED, true, 0, 1L, NOW, NOW
         );
         when(tracksUseCase.attachAudioTrack(
-                titleId, entryId, newOrigAssetId, ScreenTrackKind.ORIGINAL, "zh", "Tập 01 - Âm thanh gốc", ScreenTrackAccessMode.PUBLIC, true, 0
+                titleId, entryId, newOrigAssetId, ScreenTrackKind.ORIGINAL,
+                ScreenAudioTrackSourceOrigin.EMBEDDED_VIDEO_EXTRACTION, newVideoId, 1,
+                "zh", "Tập 01 - Âm thanh gốc", ScreenTrackAccessMode.PUBLIC, true, 0
         )).thenReturn(newOrigDto);
         when(tracksUseCase.publishAudioTrack(titleId, entryId, newOrigTrackId)).thenReturn(newOrigDto);
 
@@ -1354,7 +1381,9 @@ class ScreenLocalFirstAndHlsOnlyPlaybackTest {
         assertThat(replacedRes.reconciledExistingVideo()).isFalse();
         verify(tracksUseCase).archiveAudioTrack(titleId, entryId, oldOrigTrackId);
         verify(tracksUseCase).attachAudioTrack(
-                titleId, entryId, newOrigAssetId, ScreenTrackKind.ORIGINAL, "zh", "Tập 01 - Âm thanh gốc", ScreenTrackAccessMode.PUBLIC, true, 0
+                titleId, entryId, newOrigAssetId, ScreenTrackKind.ORIGINAL,
+                ScreenAudioTrackSourceOrigin.EMBEDDED_VIDEO_EXTRACTION, newVideoId, 1,
+                "zh", "Tập 01 - Âm thanh gốc", ScreenTrackAccessMode.PUBLIC, true, 0
         );
     }
 
@@ -1480,7 +1509,9 @@ class ScreenLocalFirstAndHlsOnlyPlaybackTest {
                 ScreenTrackAccessMode.PUBLIC, true, 0, NOW
         );
         when(tracksUseCase.attachAudioTrack(
-                titleId, entryId, newOrigAssetId, ScreenTrackKind.ORIGINAL, "zh", "Tập 01 - Âm thanh gốc", ScreenTrackAccessMode.PUBLIC, true, 0
+                titleId, entryId, newOrigAssetId, ScreenTrackKind.ORIGINAL,
+                ScreenAudioTrackSourceOrigin.EMBEDDED_VIDEO_EXTRACTION, newVideoId, 1,
+                "zh", "Tập 01 - Âm thanh gốc", ScreenTrackAccessMode.PUBLIC, true, 0
         )).thenAnswer(inv -> {
             liveTracks.add(newOrigDomainTrack);
             return ScreenEntryAudioTrackDTO.fromDomain(newOrigDomainTrack);
@@ -1546,7 +1577,9 @@ class ScreenLocalFirstAndHlsOnlyPlaybackTest {
         assertThat(repeatResult.embeddedOriginalAudioTrack().id()).isEqualTo(newOrigTrackId);
         verify(tracksUseCase, never()).archiveAudioTrack(titleId, entryId, newOrigTrackId);
         verify(tracksUseCase, org.mockito.Mockito.times(1)).attachAudioTrack(
-                titleId, entryId, newOrigAssetId, ScreenTrackKind.ORIGINAL, "zh", "Tập 01 - Âm thanh gốc", ScreenTrackAccessMode.PUBLIC, true, 0
+                titleId, entryId, newOrigAssetId, ScreenTrackKind.ORIGINAL,
+                ScreenAudioTrackSourceOrigin.EMBEDDED_VIDEO_EXTRACTION, newVideoId, 1,
+                "zh", "Tập 01 - Âm thanh gốc", ScreenTrackAccessMode.PUBLIC, true, 0
         );
     }
 }

@@ -2,6 +2,7 @@ package com.universe.media.infrastructure.persistence;
 
 import com.universe.media.application.ports.MediaAssetContentDeliveryQueryPort;
 import com.universe.media.domain.MediaAssetStatus;
+import com.universe.media.domain.MediaType;
 import com.universe.media.domain.MediaVisibility;
 import org.springframework.stereotype.Component;
 
@@ -43,7 +44,10 @@ public class MediaAssetContentDeliveryQueryPersistenceAdapter
                 projection.getPublicUrl(),
                 projection.getContentHash(),
                 projection.getMimeType(),
-                projection.getSizeBytes()
+                projection.getSizeBytes(),
+                projection.getMediaType() != null ? MediaType.valueOf(projection.getMediaType()) : null,
+                projection.getClientTag(),
+                projection.getOriginalFilename()
         );
     }
 

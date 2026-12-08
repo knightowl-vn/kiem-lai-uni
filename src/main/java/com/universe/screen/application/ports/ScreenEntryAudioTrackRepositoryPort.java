@@ -51,6 +51,14 @@ public interface ScreenEntryAudioTrackRepositoryPort {
 
     List<ScreenEntryAudioTrack> findByScreenEntryId(UUID screenEntryId);
 
+    default List<ScreenEntryAudioTrack> findByScreenEntryIdOrderByIdAscForUpdate(UUID screenEntryId) {
+        return findByScreenEntryId(screenEntryId);
+    }
+
+    default List<ScreenEntryAudioTrack> findByScreenEntryIdOrderByIdAscForShare(UUID screenEntryId) {
+        return findByScreenEntryId(screenEntryId);
+    }
+
     default List<ScreenEntryAudioTrack> findByScreenEntryIdIn(java.util.Collection<UUID> screenEntryIds) {
         if (screenEntryIds == null || screenEntryIds.isEmpty()) {
             return List.of();

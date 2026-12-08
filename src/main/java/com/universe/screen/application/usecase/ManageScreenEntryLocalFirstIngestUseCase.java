@@ -20,6 +20,7 @@ import com.universe.screen.application.ports.ScreenLocalFirstSourcePort.LocalSou
 import com.universe.screen.application.ports.ScreenLocalFirstSourcePort.LocalVideoProbeView;
 import com.universe.screen.application.ports.ScreenLocalFirstSourcePort.RegisteredLocalMediaView;
 import com.universe.screen.application.ports.ScreenTitleRepositoryPort;
+import com.universe.screen.domain.ScreenAudioTrackSourceOrigin;
 import com.universe.screen.domain.ScreenEntry;
 import com.universe.screen.domain.ScreenEntryAudioTrack;
 import com.universe.screen.domain.ScreenPublicationStatus;
@@ -482,11 +483,19 @@ public class ManageScreenEntryLocalFirstIngestUseCase {
                     String label = (command.originalAudioLabel() != null && !command.originalAudioLabel().isBlank())
                             ? command.originalAudioLabel().trim()
                             : ScreenEntryMediaDisplayNamePolicy.originalAudioDisplayName(existingEntry);
+                    int effectiveVideoVersion = registeredVideo != null && registeredVideo.versionNumber() >= 1
+                            ? registeredVideo.versionNumber()
+                            : (priorAttachedVideoSnapshot != null && priorAttachedVideoSnapshot.currentVersionNumber() >= 1
+                                    ? priorAttachedVideoSnapshot.currentVersionNumber()
+                                    : 1);
                     embeddedOriginalAudioTrack = manageTracksUseCase.attachAudioTrack(
                             command.titleId(),
                             command.entryId(),
                             registeredOriginalAudio.assetId(),
                             ScreenTrackKind.ORIGINAL,
+                            ScreenAudioTrackSourceOrigin.EMBEDDED_VIDEO_EXTRACTION,
+                            effectiveVideoAssetId,
+                            effectiveVideoVersion,
                             lang,
                             label,
                             ScreenTrackAccessMode.PUBLIC,
@@ -738,6 +747,9 @@ public class ManageScreenEntryLocalFirstIngestUseCase {
                 entry.getId(),
                 registeredAudioAssetId,
                 ScreenTrackKind.DUBBED,
+                ScreenAudioTrackSourceOrigin.STANDALONE_LOCAL,
+                null,
+                null,
                 lang,
                 label,
                 ScreenTrackAccessMode.PRIVATE,
@@ -957,12 +969,15 @@ public class ManageScreenEntryLocalFirstIngestUseCase {
                 command.entryId()
         );
 
-        // STEP 2: Attach ScreenEntryAudioTrack under Screen's lock order
+        // STEP 2: Attach ScreenEntryAudioTrack under Screen's lock order with STANDALONE_LOCAL provenance (B9)
         ScreenEntryAudioTrackDTO attachedTrack = manageTracksUseCase.attachAudioTrack(
                 command.titleId(),
                 command.entryId(),
                 registeredAudio.assetId(),
                 command.trackKind(),
+                ScreenAudioTrackSourceOrigin.STANDALONE_LOCAL,
+                null,
+                null,
                 normalizeLanguageCode(command.languageCode(), probe.language()),
                 command.displayLabel(),
                 effectiveAccessMode,

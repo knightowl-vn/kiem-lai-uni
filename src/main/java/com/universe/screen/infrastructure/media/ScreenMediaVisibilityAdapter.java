@@ -17,11 +17,14 @@ import com.universe.screen.application.exceptions.InvalidScreenMediaAssetTypeExc
 import com.universe.screen.application.exceptions.ScreenMediaAssetNotFoundException;
 import com.universe.screen.application.exceptions.ScreenVideoProvenanceException;
 import com.universe.screen.application.ports.ScreenEntryRepositoryPort;
+import com.universe.screen.application.ports.ScreenEntryVideoReplacementRepositoryPort;
 import com.universe.screen.application.ports.ScreenFranchiseMembershipRepositoryPort;
 import com.universe.screen.application.ports.ScreenMediaVisibilityPort;
 import com.universe.screen.application.ports.ScreenTitleRepositoryPort;
 import com.universe.screen.domain.ScreenEntry;
+import com.universe.screen.domain.ScreenEntryVideoReplacement;
 import com.universe.screen.domain.ScreenFranchiseMembership;
+import com.universe.screen.domain.ScreenVideoReplacementStatus;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -46,9 +49,10 @@ public class ScreenMediaVisibilityAdapter implements ScreenMediaVisibilityPort {
     private final ScreenTitleRepositoryPort titleRepository;
     private final ScreenFranchiseMembershipRepositoryPort franchiseMembershipRepository;
     private final MediaHlsLocalFirstContract localFirstContract;
+    private final ScreenEntryVideoReplacementRepositoryPort replacementRepository;
 
     public ScreenMediaVisibilityAdapter(MediaContract mediaContract) {
-        this(mediaContract, null, null, null, null);
+        this(mediaContract, null, null, null, null, null);
     }
 
     public ScreenMediaVisibilityAdapter(
@@ -56,7 +60,7 @@ public class ScreenMediaVisibilityAdapter implements ScreenMediaVisibilityPort {
             ScreenEntryRepositoryPort entryRepository,
             ScreenTitleRepositoryPort titleRepository
     ) {
-        this(mediaContract, entryRepository, titleRepository, null, null);
+        this(mediaContract, entryRepository, titleRepository, null, null, null);
     }
 
     public ScreenMediaVisibilityAdapter(
@@ -65,7 +69,17 @@ public class ScreenMediaVisibilityAdapter implements ScreenMediaVisibilityPort {
             ScreenTitleRepositoryPort titleRepository,
             ScreenFranchiseMembershipRepositoryPort franchiseMembershipRepository
     ) {
-        this(mediaContract, entryRepository, titleRepository, franchiseMembershipRepository, null);
+        this(mediaContract, entryRepository, titleRepository, franchiseMembershipRepository, null, null);
+    }
+
+    public ScreenMediaVisibilityAdapter(
+            MediaContract mediaContract,
+            ScreenEntryRepositoryPort entryRepository,
+            ScreenTitleRepositoryPort titleRepository,
+            ScreenFranchiseMembershipRepositoryPort franchiseMembershipRepository,
+            MediaHlsLocalFirstContract localFirstContract
+    ) {
+        this(mediaContract, entryRepository, titleRepository, franchiseMembershipRepository, localFirstContract, null);
     }
 
     @Autowired
@@ -74,19 +88,26 @@ public class ScreenMediaVisibilityAdapter implements ScreenMediaVisibilityPort {
             @Autowired(required = false) ScreenEntryRepositoryPort entryRepository,
             @Autowired(required = false) ScreenTitleRepositoryPort titleRepository,
             @Autowired(required = false) ScreenFranchiseMembershipRepositoryPort franchiseMembershipRepository,
-            @Autowired(required = false) MediaHlsLocalFirstContract localFirstContract
+            @Autowired(required = false) MediaHlsLocalFirstContract localFirstContract,
+            @Autowired(required = false) ScreenEntryVideoReplacementRepositoryPort replacementRepository
     ) {
         this.mediaContract = Objects.requireNonNull(mediaContract, "MediaContract cannot be null.");
         this.entryRepository = entryRepository;
         this.titleRepository = titleRepository;
         this.franchiseMembershipRepository = franchiseMembershipRepository;
         this.localFirstContract = localFirstContract;
+        this.replacementRepository = replacementRepository;
     }
 
     @Override
     public void lockAndValidateActiveVideoAsset(UUID videoMediaAssetId) {
+        lockAndValidateActiveVideoAssetReturningVersion(videoMediaAssetId);
+    }
+
+    @Override
+    public int lockAndValidateActiveVideoAssetReturningVersion(UUID videoMediaAssetId) {
         if (videoMediaAssetId == null) {
-            return;
+            return 0;
         }
 
         MediaAssetDetailDTO detail;
@@ -128,6 +149,52 @@ public class ScreenMediaVisibilityAdapter implements ScreenMediaVisibilityPort {
                     "Video media asset [" + videoMediaAssetId + "] has invalid declared size bytes."
             );
         }
+        return currentVersion.versionNumber();
+    }
+
+    @Override
+    public int lockAndValidateActiveAudioAssetReturningVersion(UUID audioMediaAssetId) {
+        Objects.requireNonNull(audioMediaAssetId, "Audio media asset ID cannot be null.");
+        MediaAssetDetailDTO detail;
+        try {
+            detail = mediaContract.lockAndValidateActiveAsset(audioMediaAssetId, MediaTypeDTO.AUDIO);
+        } catch (MediaAssetNotFoundException e) {
+            throw new ScreenMediaAssetNotFoundException(audioMediaAssetId);
+        }
+        if (detail == null || detail.status() != MediaAssetStatusDTO.ACTIVE) {
+            throw new ScreenMediaAssetNotFoundException(audioMediaAssetId);
+        }
+        if (detail.mediaType() != MediaTypeDTO.AUDIO) {
+            throw new InvalidScreenMediaAssetTypeException(audioMediaAssetId, "AUDIO", String.valueOf(detail.mediaType()));
+        }
+        MediaVersionDTO currentVersion = detail.currentVersion();
+        if (currentVersion == null || currentVersion.versionNumber() < 1) {
+            throw new IllegalStateException("Audio media asset [" + audioMediaAssetId + "] has no active version.");
+        }
+        return currentVersion.versionNumber();
+    }
+
+    @Override
+    public void lockSubtitleMediaAsset(UUID subtitleMediaAssetId) {
+        if (subtitleMediaAssetId == null) {
+            return;
+        }
+        try {
+            mediaContract.lockAndInspectAsset(subtitleMediaAssetId, MediaTypeDTO.DOCUMENT);
+        } catch (MediaAssetNotFoundException ignored) {
+            // Asset already deleted or absent; caller handles fail-closed
+        }
+    }
+
+    @Override
+    public void changeSubtitleMediaVisibility(UUID subtitleMediaAssetId, boolean publicVisible) {
+        if (subtitleMediaAssetId == null) {
+            return;
+        }
+        mediaContract.changeVisibility(new ChangeMediaVisibilityRequestDTO(
+                subtitleMediaAssetId,
+                publicVisible ? MediaVisibilityDTO.PUBLIC : MediaVisibilityDTO.PRIVATE
+        ));
     }
 
     @Override
@@ -301,18 +368,45 @@ public class ScreenMediaVisibilityAdapter implements ScreenMediaVisibilityPort {
         }
         String clientTag = localInfo.clientTag();
         String prefix = ScreenLocalFirstSourceAdapter.LOCAL_VIDEO_CLIENT_TAG_PREFIX;
-        if (clientTag == null || !clientTag.startsWith(prefix)) {
+        String replPrefix = ScreenLocalFirstSourceAdapter.REPL_VIDEO_CLIENT_TAG_PREFIX;
+        UUID originalTargetEntryId;
+        if (clientTag != null && clientTag.startsWith(prefix)) {
+            try {
+                originalTargetEntryId = UUID.fromString(clientTag.substring(prefix.length()).trim());
+            } catch (IllegalArgumentException ex) {
+                throw new ScreenVideoProvenanceException(
+                        "Vi phạm nguồn gốc video Local-First: clientTag chứa UUID đích không hợp lệ cho MediaAsset ID ["
+                                + videoMediaAssetId + "]."
+                );
+            }
+        } else if (clientTag != null && clientTag.startsWith(replPrefix)) {
+            // B8: Candidate replacement videos may NEVER be attached through alternative APIs while
+            // STAGED/PACKAGING/READY_FOR_CUTOVER/CANCELLED/FAILED/SUPERSEDED; only a CUTOVER_COMMITTED
+            // replacement video is valid live provenance for its owning entry.
+            UUID replacementId;
+            try {
+                replacementId = UUID.fromString(clientTag.substring(replPrefix.length()).trim());
+            } catch (IllegalArgumentException ex) {
+                throw new ScreenVideoProvenanceException(
+                        "Vi phạm nguồn gốc video thay thế: clientTag chứa replacementId không hợp lệ cho MediaAsset ID ["
+                                + videoMediaAssetId + "]."
+                );
+            }
+            ScreenEntryVideoReplacement replacement = replacementRepository != null
+                    ? replacementRepository.findById(replacementId).orElse(null)
+                    : null;
+            if (replacement == null
+                    || replacement.getStatus() != ScreenVideoReplacementStatus.CUTOVER_COMMITTED
+                    || !videoMediaAssetId.equals(replacement.getCandidateVideoMediaAssetId())) {
+                throw new ScreenVideoProvenanceException(
+                        "Vi phạm nguồn gốc video thay thế: MediaAsset ID [" + videoMediaAssetId
+                                + "] thuộc bản thay thế chưa hoàn tất chuyển đổi hoặc đã hủy/thất bại."
+                );
+            }
+            originalTargetEntryId = replacement.getScreenEntryId();
+        } else {
             throw new ScreenVideoProvenanceException(
                     "Vi phạm nguồn gốc video Local-First: clientTag không thuộc ngữ cảnh Screen Entry cho MediaAsset ID ["
-                            + videoMediaAssetId + "]."
-            );
-        }
-        UUID originalTargetEntryId;
-        try {
-            originalTargetEntryId = UUID.fromString(clientTag.substring(prefix.length()).trim());
-        } catch (IllegalArgumentException ex) {
-            throw new ScreenVideoProvenanceException(
-                    "Vi phạm nguồn gốc video Local-First: clientTag chứa UUID đích không hợp lệ cho MediaAsset ID ["
                             + videoMediaAssetId + "]."
             );
         }

@@ -1,5 +1,6 @@
 package com.universe.screen.infrastructure.media;
 
+import com.universe.media.contracts.dto.ChangeMediaVisibilityRequestDTO;
 import com.universe.media.contracts.dto.MediaAssetCurrentMetadataDTO;
 import com.universe.media.contracts.dto.MediaAssetDetailDTO;
 import com.universe.media.contracts.dto.MediaAssetStatusDTO;
@@ -14,9 +15,13 @@ import com.universe.media.contracts.dto.UploadMediaAssetResponseDTO;
 import com.universe.media.contracts.interfaces.MediaContract;
 import com.universe.screen.application.exceptions.InvalidScreenMediaAssetTypeException;
 import com.universe.screen.application.exceptions.ScreenMediaAssetNotFoundException;
+import com.universe.screen.application.ports.ScreenEntryVideoReplacementRepositoryPort;
 import com.universe.screen.application.ports.ScreenTrackMediaContractPort;
+import com.universe.screen.domain.ScreenEntryVideoReplacement;
 import com.universe.screen.domain.ScreenTrackAccessMode;
+import com.universe.screen.domain.ScreenVideoReplacementStatus;
 import com.universe.shared.exceptions.BaseApplicationException;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.io.ByteArrayOutputStream;
@@ -40,9 +45,19 @@ import java.util.UUID;
 public class ScreenTrackMediaContractAdapter implements ScreenTrackMediaContractPort {
 
     private final MediaContract mediaContract;
+    private final ScreenEntryVideoReplacementRepositoryPort replacementRepository;
 
     public ScreenTrackMediaContractAdapter(MediaContract mediaContract) {
+        this(mediaContract, null);
+    }
+
+    @Autowired
+    public ScreenTrackMediaContractAdapter(
+            MediaContract mediaContract,
+            @Autowired(required = false) ScreenEntryVideoReplacementRepositoryPort replacementRepository
+    ) {
         this.mediaContract = Objects.requireNonNull(mediaContract, "mediaContract cannot be null.");
+        this.replacementRepository = replacementRepository;
     }
 
     @Override
@@ -55,6 +70,17 @@ public class ScreenTrackMediaContractAdapter implements ScreenTrackMediaContract
                     "AUDIO",
                     String.valueOf(detail.mediaType())
             );
+        }
+        // B8: Block cancelled/failed/in-flight candidate replacement audio from being attached via alternative APIs
+        if (replacementRepository != null) {
+            Optional<ScreenEntryVideoReplacement> replOpt =
+                    replacementRepository.findByCandidateAudioMediaAssetId(audioMediaAssetId);
+            if (replOpt.isPresent() && replOpt.get().getStatus() != ScreenVideoReplacementStatus.CUTOVER_COMMITTED) {
+                throw new IllegalStateException(
+                        "Tài sản âm thanh [" + audioMediaAssetId
+                                + "] thuộc bản thay thế video chưa hoàn tất hoặc đã hủy/thất bại và không thể gắn trực tiếp."
+                );
+            }
         }
         MediaVersionDTO version = detail.currentVersion();
         if (version == null) {
@@ -109,9 +135,10 @@ public class ScreenTrackMediaContractAdapter implements ScreenTrackMediaContract
     ) {
         Objects.requireNonNull(content, "WebVTT content InputStream cannot be null.");
         Objects.requireNonNull(entryId, "entryId cannot be null.");
-        MediaVisibilityDTO visibility = accessMode == ScreenTrackAccessMode.PUBLIC
-                ? MediaVisibilityDTO.PUBLIC
-                : MediaVisibilityDTO.PRIVATE;
+        // AUD-26 Layer A: Newly uploaded / replacement Screen WebVTT subtitles ALWAYS start as PRIVATE
+        // and are promoted to PUBLIC strictly when an eligible PUBLISHED PUBLIC reference exists on a
+        // PUBLISHED entry of a PUBLISHED title.
+        MediaVisibilityDTO visibility = MediaVisibilityDTO.PRIVATE;
         String clientTag = "screen.subtitle:" + entryId;
         UploadMediaAssetResponseDTO created = mediaContract.uploadAsset(new UploadMediaAssetRequestDTO(
                 content,
@@ -126,6 +153,29 @@ public class ScreenTrackMediaContractAdapter implements ScreenTrackMediaContract
             throw new IllegalStateException("Media upload returned an empty subtitle asset result.");
         }
         return created.assetId();
+    }
+
+    @Override
+    public void lockSubtitleAssetForVisibilityUpdate(UUID subtitleMediaAssetId) {
+        if (subtitleMediaAssetId == null) {
+            return;
+        }
+        try {
+            mediaContract.lockAndInspectAsset(subtitleMediaAssetId, MediaTypeDTO.DOCUMENT);
+        } catch (RuntimeException ignored) {
+            // Asset absent or not inspectable; caller handles fail-closed
+        }
+    }
+
+    @Override
+    public void changeSubtitleAssetVisibility(UUID subtitleMediaAssetId, boolean publicVisible) {
+        if (subtitleMediaAssetId == null) {
+            return;
+        }
+        mediaContract.changeVisibility(new ChangeMediaVisibilityRequestDTO(
+                subtitleMediaAssetId,
+                publicVisible ? MediaVisibilityDTO.PUBLIC : MediaVisibilityDTO.PRIVATE
+        ));
     }
 
     @Override

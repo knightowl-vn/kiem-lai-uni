@@ -6,11 +6,22 @@ package com.universe.screen.application.exceptions;
  */
 public class ScreenHybridPackagingConflictException extends RuntimeException {
 
+    private final boolean candidateFenced;
+
     public ScreenHybridPackagingConflictException(String message, Throwable cause) {
-        super(message, cause);
+        this(message, cause, false);
     }
 
     public ScreenHybridPackagingConflictException(String message) {
-        super(message);
+        this(message, null, false);
+    }
+
+    public ScreenHybridPackagingConflictException(String message, Throwable cause, boolean candidateFenced) {
+        super(message, cause);
+        this.candidateFenced = candidateFenced;
+    }
+
+    public boolean isCandidateFenced() {
+        return candidateFenced;
     }
 }
