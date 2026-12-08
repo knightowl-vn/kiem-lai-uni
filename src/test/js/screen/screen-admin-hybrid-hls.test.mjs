@@ -1384,3 +1384,57 @@ test('AUD-28: Entry publish button reflects authoritative publicReady (unblocked
         harness.win.dispatch('pagehide');
     });
 });
+
+test('CP04-C2: subtitle publication statuses use truthful Vietnamese labels and cutover event refreshes Hybrid HLS state', async () => {
+    assert.equal(adminHls.formatSubtitlePublicationStatus('DRAFT'), 'Nháp (chỉ Admin xem thử)');
+    assert.equal(adminHls.formatSubtitlePublicationStatus('PUBLISHED'), 'Đã xuất bản công khai');
+    assert.equal(adminHls.formatSubtitlePublicationStatus('ARCHIVED'), 'Đã lưu trữ (đã ẩn)');
+
+    // Preserved incompatible audio track badge uses consistent "Cần đóng gói lại"
+    const badge = adminHls.resolveAudioReadinessBadge(
+        { publicationStatus: 'PUBLISHED' },
+        { ready: true, compatibleWithReadyVideo: false }
+    );
+    assert.equal(badge.label, 'Cần đóng gói lại');
+
+    // Cutover committed event triggers active video/tracks refresh without page reload
+    const harness = createFakeDomHarness();
+    let statusCalls = 0;
+    const NEW_VIDEO_ID = '99999999-9999-9999-9999-999999999999';
+    const fetchImpl = (url) => {
+        if (url.endsWith('/hybrid-packaging/status')) {
+            statusCalls++;
+            return Promise.resolve(makeJsonResponse(200, backendStatusPayload({
+                videoMediaAssetId: statusCalls === 1 ? VIDEO_ID : NEW_VIDEO_ID,
+                latestJobStatus: 'SUCCEEDED',
+                videoOnlyReady: true,
+                hybridPlaybackArtifactsReady: true
+            })));
+        }
+        return Promise.resolve(makeJsonResponse(200, {
+            audioTracks: [],
+            subtitles: [{
+                id: 'sub-1',
+                displayLabel: 'Tiếng Việt',
+                languageCode: 'vi',
+                displayOrder: 0,
+                accessMode: 'PUBLIC',
+                publicationStatus: 'DRAFT',
+                isDefault: true
+            }]
+        }));
+    };
+
+    await withDomEnvironment(harness, fetchImpl, async () => {
+        adminHls.initHybridHlsAdmin();
+        await harness.flushMicrotasks();
+        assert.equal(statusCalls, 1);
+
+        harness.doc.dispatch('screen:replacement-cutover-committed', {
+            detail: { activeVideoMediaAssetId: NEW_VIDEO_ID }
+        });
+        await harness.flushMicrotasks();
+        assert.equal(statusCalls, 2);
+        assert.equal(harness.section.getAttribute('data-current-video-asset-id'), NEW_VIDEO_ID);
+    });
+});

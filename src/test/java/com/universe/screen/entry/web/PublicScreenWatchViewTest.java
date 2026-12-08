@@ -66,7 +66,6 @@ class PublicScreenWatchViewTest {
         assertThat(view.previousWatchUrl()).isEqualTo("/screen/kiem-lai-1/watch/tap-1");
         assertThat(view.nextWatchUrl()).isEqualTo("/screen/kiem-lai-1/watch/tap-3");
         assertThat(view.backToTitleUrl()).isEqualTo("/screen/kiem-lai-1");
-        assertThat(view.entryDetailUrl()).isEqualTo("/screen/kiem-lai-1/entries/tap-2");
         assertThat(view.isCurrent(entryId)).isTrue();
         assertThat(view.isCurrent(UUID.randomUUID())).isFalse();
         assertThat(view.episodes()).hasSize(3);

@@ -8,7 +8,6 @@ import com.universe.identity.infrastructure.security.CustomAuthenticationFailure
 import com.universe.identity.infrastructure.security.GoogleOAuthSuccessHandler;
 import com.universe.screen.application.dto.PublicScreenCatalogPageDTO;
 import com.universe.screen.application.usecase.GetPublicScreenCatalogUseCase;
-import com.universe.screen.application.usecase.GetPublicScreenEntryDetailUseCase;
 import com.universe.screen.application.usecase.GetPublicScreenTitleDetailUseCase;
 import com.universe.screen.application.usecase.GetPublicScreenWatchUseCase;
 import jakarta.servlet.FilterChain;
@@ -55,9 +54,6 @@ class PublicScreenNavbarRenderingTest {
 
     @MockBean
     private GetPublicScreenTitleDetailUseCase getPublicScreenTitleDetailUseCase;
-
-    @MockBean
-    private GetPublicScreenEntryDetailUseCase getPublicScreenEntryDetailUseCase;
 
     @MockBean
     private GetPublicScreenWatchUseCase getPublicScreenWatchUseCase;

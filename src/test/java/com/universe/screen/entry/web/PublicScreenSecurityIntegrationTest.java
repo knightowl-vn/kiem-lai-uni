@@ -6,11 +6,9 @@ import com.universe.identity.infrastructure.security.AccountStatusFilter;
 import com.universe.identity.infrastructure.security.CustomAuthenticationFailureHandler;
 import com.universe.identity.infrastructure.security.GoogleOAuthSuccessHandler;
 import com.universe.screen.application.dto.PublicScreenCatalogPageDTO;
-import com.universe.screen.application.dto.PublicScreenEntryDetailDTO;
 import com.universe.screen.application.dto.PublicScreenTitleDetailDTO;
 import com.universe.screen.application.dto.PublicScreenWatchDTO;
 import com.universe.screen.application.usecase.GetPublicScreenCatalogUseCase;
-import com.universe.screen.application.usecase.GetPublicScreenEntryDetailUseCase;
 import com.universe.screen.application.usecase.GetPublicScreenTitleDetailUseCase;
 import com.universe.screen.application.usecase.GetPublicScreenWatchUseCase;
 import com.universe.screen.domain.ScreenEntryType;
@@ -66,9 +64,6 @@ class PublicScreenSecurityIntegrationTest {
     private GetPublicScreenTitleDetailUseCase getPublicScreenTitleDetailUseCase;
 
     @MockBean
-    private GetPublicScreenEntryDetailUseCase getPublicScreenEntryDetailUseCase;
-
-    @MockBean
     private GetPublicScreenWatchUseCase getPublicScreenWatchUseCase;
 
     @MockBean
@@ -110,13 +105,6 @@ class PublicScreenSecurityIntegrationTest {
                         UUID.randomUUID(), "test-slug", "Test Title", null,
                         null, ScreenStructure.SERIES, ScreenPresentation.ANIMATION_3D,
                         null, null, java.time.Instant.now(), null, null, List.of(), null
-                ));
-
-        when(getPublicScreenEntryDetailUseCase.execute(any(), any()))
-                .thenReturn(new PublicScreenEntryDetailDTO(
-                        UUID.randomUUID(), "test-slug", "Test Title", ScreenStructure.SERIES,
-                        UUID.randomUUID(), "entry-slug", ScreenEntryType.EPISODE, 1,
-                        "Entry Title", null, 1200L, null, false
                 ));
     }
 

@@ -252,6 +252,29 @@ class AdminScreenTemplateContractTest {
         assertThat(template).doesNotContain("V1 Smoke Slice");
     }
 
+    @Test
+    @DisplayName("Entry detail contract: entry-detail.html contains CP04-C staged replacement foundation, accessible dialog, and dedicated JS module")
+    void entryDetailPageDefinesStagedReplacementFoundationContract() throws Exception {
+        String template = read("src/main/resources/templates/admin/screen/entry-detail.html");
+
+        assertThat(template).contains("id=\"activeVideoEyebrow\"");
+        assertThat(template).contains("Video đang phát");
+        assertThat(template).contains("id=\"openStagedReplacementBtn\"");
+        assertThat(template).contains("id=\"stagedReplacementSection\"");
+        assertThat(template).contains("Bản video thay thế");
+        assertThat(template).contains("id=\"stagedReplacementDrawer\"");
+        assertThat(template).contains("id=\"stagedReplVideoSelect\"");
+        assertThat(template).contains("id=\"stagedReplDubSelect\"");
+        assertThat(template).contains("id=\"stagedReplStatusCard\"");
+        assertThat(template).contains("id=\"stagedReplCutoverDialog\"");
+        assertThat(template).contains("role=\"dialog\"");
+        assertThat(template).contains("aria-modal=\"true\"");
+        assertThat(template).contains("id=\"stagedReplUpdateDurationCheckbox\"");
+        assertThat(template).contains("<details id=\"stagedReplTechnicalDetails\"");
+        assertThat(template).contains("/js/screen/screen-admin-staged-replacement.js");
+        assertThat(template).doesNotContain("V106");
+    }
+
     private String read(String relativePath) throws Exception {
         return Files.readString(Path.of(relativePath), StandardCharsets.UTF_8);
     }

@@ -229,15 +229,15 @@
                             <div>
                                 <span style="display: block; color: #5f6368; margin-bottom: 4px;">Video Media Asset ID:</span>
                                 <code th:if="${form.videoMediaAssetId != null}" th:text="${form.videoMediaAssetId}">uuid</code>
-                                <span th:unless="${form.videoMediaAssetId != null}" style="color: #80868b;">Chưa thiết lập (E2)</span>
+                                <span th:unless="${form.videoMediaAssetId != null}" style="color: #80868b;">Chưa thiết lập</span>
                             </div>
                             <div>
                                 <span style="display: block; color: #5f6368; margin-bottom: 4px;">Thumbnail Media Asset ID:</span>
                                 <code th:if="${form.thumbnailMediaAssetId != null}" th:text="${form.thumbnailMediaAssetId}">uuid</code>
-                                <span th:unless="${form.thumbnailMediaAssetId != null}" style="color: #80868b;">Chưa thiết lập (E2)</span>
+                                <span th:unless="${form.thumbnailMediaAssetId != null}" style="color: #80868b;">Chưa thiết lập</span>
                             </div>
                         </div>
-                        <small style="display: block; margin-top: 8px; color: #5f6368;">Đính kèm và tải lên media sẽ được quản lý ở phần Video Upload & Attachment (E2).</small>
+                        <small style="display: block; margin-top: 8px; color: #5f6368;">Đính kèm và tải lên media được quản lý tại trang Chi tiết Screen Entry.</small>
                     </div>
 
                     <div style="margin-bottom: 24px;">

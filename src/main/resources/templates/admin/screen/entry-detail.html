@@ -82,6 +82,31 @@
         .entry-meta-table td { overflow-wrap: anywhere; word-break: break-word; }
         .entry-meta-table td:first-child { width: 38%; max-width: 180px; padding-right: 12px; }
         .entry-meta-table code { overflow-wrap: anywhere; word-break: break-word; }
+        .simple-active-video-eyebrow { display: inline-block; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px; color: #137333; background: #e6f4ea; border: 1px solid #ceead6; border-radius: 4px; padding: 2px 7px; width: fit-content; }
+        .staged-repl-panel { margin-top: 18px; padding: 16px; background: #f8faff; border: 1px solid #c6dafc; border-radius: 8px; }
+        .staged-repl-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
+        .staged-repl-title-group { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 220px; }
+        .staged-repl-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+        .staged-repl-title { margin: 0; font-size: 15px; font-weight: 700; color: #202124; }
+        .staged-repl-card { margin-top: 12px; padding: 14px; background: #fff; border: 1px solid #dadce0; border-radius: 8px; }
+        .staged-repl-candidate-file { font-size: 14px; font-weight: 600; color: #202124; overflow-wrap: anywhere; word-break: break-word; }
+        .staged-repl-warnings { margin-top: 10px; padding: 10px 12px; background: #fef7e0; border: 1px solid #feefc3; border-radius: 6px; font-size: 12px; color: #8d4d00; }
+        .staged-repl-warnings ul { margin: 6px 0 0; padding-left: 18px; }
+        .staged-repl-warnings li { margin-bottom: 4px; }
+        .staged-repl-tech-details { margin-top: 12px; padding-top: 10px; border-top: 1px solid #e8eaed; font-size: 12px; color: #5f6368; }
+        .staged-repl-tech-details summary { cursor: pointer; font-weight: 600; color: #3c4043; }
+        .staged-repl-tech-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 8px; margin-top: 8px; }
+        .staged-repl-tech-item { background: #f8f9fa; border: 1px solid #e8eaed; border-radius: 4px; padding: 6px 8px; overflow-wrap: anywhere; word-break: break-word; }
+        .staged-modal-backdrop { position: fixed; inset: 0; background: rgba(32, 33, 36, 0.56); z-index: 1200; display: flex; align-items: center; justify-content: center; padding: 16px; box-sizing: border-box; }
+        .staged-modal-backdrop[hidden] { display: none; }
+        .staged-modal-dialog { background: #fff; border-radius: 10px; max-width: 540px; width: 100%; max-height: 90vh; overflow-y: auto; padding: 20px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.24); box-sizing: border-box; }
+        .staged-modal-title { margin: 0 0 10px; font-size: 18px; font-weight: 700; color: #202124; }
+        .staged-modal-summary { background: #f8f9fa; border: 1px solid #e8eaed; border-radius: 6px; padding: 10px 12px; font-size: 13px; color: #3c4043; margin: 10px 0; overflow-wrap: anywhere; }
+        .staged-modal-optin { display: flex; align-items: flex-start; gap: 8px; margin-top: 12px; padding: 10px 12px; background: #f8f9fa; border: 1px solid #dadce0; border-radius: 6px; font-size: 13px; color: #202124; cursor: pointer; }
+        .staged-modal-optin input[type="checkbox"] { margin-top: 2px; flex: 0 0 auto; }
+        .staged-modal-actions { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; margin-top: 16px; }
+        .staged-repl-panel button:focus-visible, .staged-repl-panel select:focus-visible, .staged-repl-panel summary:focus-visible,
+        .staged-modal-dialog button:focus-visible, .staged-modal-dialog input:focus-visible { outline: 2px solid #1a73e8; outline-offset: 2px; }
         @media (max-width: 640px) {
             .hls-card { padding: 12px; }
             .hls-form-grid { grid-template-columns: 1fr; }
@@ -91,6 +116,11 @@
             .simple-action-row button, .simple-action-row a { flex: 1 1 auto; text-align: center; justify-content: center; }
             .simple-drawer { padding: 14px; }
             .entry-meta-table td:first-child { width: 42%; }
+            .staged-repl-panel { padding: 12px; }
+            .staged-repl-card { padding: 12px; }
+            .staged-modal-dialog { padding: 16px; }
+            .staged-modal-actions { width: 100%; }
+            .staged-modal-actions button { flex: 1 1 auto; }
         }
     </style>
 </head>
@@ -272,14 +302,14 @@
                             <td style="padding: 10px 0; color: #5f6368; font-weight: 500;">Video Media Asset ID</td>
                             <td style="padding: 10px 0;">
                                 <code th:if="${entry.videoMediaAssetId != null}" th:text="${entry.videoMediaAssetId}">uuid</code>
-                                <span th:unless="${entry.videoMediaAssetId != null}" style="color: #80868b;">Chưa gán video (E2)</span>
+                                <span th:unless="${entry.videoMediaAssetId != null}" style="color: #80868b;">Chưa gán video</span>
                             </td>
                         </tr>
                         <tr style="border-bottom: 1px solid #f1f3f4;">
                             <td style="padding: 10px 0; color: #5f6368; font-weight: 500;">Thumbnail Media Asset ID</td>
                             <td style="padding: 10px 0;">
                                 <code th:if="${entry.thumbnailMediaAssetId != null}" th:text="${entry.thumbnailMediaAssetId}">uuid</code>
-                                <span th:unless="${entry.thumbnailMediaAssetId != null}" style="color: #80868b;">Chưa gán thumbnail (E2)</span>
+                                <span th:unless="${entry.thumbnailMediaAssetId != null}" style="color: #80868b;">Chưa gán thumbnail</span>
                             </td>
                         </tr>
                         <tr>
@@ -347,6 +377,9 @@
                 <!-- Primary Simplified Media Header -->
                 <div class="simple-media-header">
                     <div class="simple-media-title-group">
+                        <span id="activeVideoEyebrow"
+                              th:if="${entry.videoMediaAssetId != null}"
+                              class="simple-active-video-eyebrow">Video đang phát</span>
                         <div class="simple-media-title-row">
                             <span id="simpleVideoDisplayName" class="simple-media-name" th:text="${videoDisplayName}">Tập 01 - Video</span>
                             <span id="simpleProcessingBadge"
@@ -439,12 +472,20 @@
                 <!-- Primary Action Buttons -->
                 <div id="simplePrimaryActions" class="simple-action-row">
                     <button type="button" id="openSimpleVideoPickerBtn" class="admin-primary-button"
-                            th:if="${entry.status.name() != 'ARCHIVED' and title.status.name() != 'ARCHIVED'}"
+                            th:if="${entry.status.name() != 'ARCHIVED' and title.status.name() != 'ARCHIVED' and stagedReplacementEligible != true}"
                             aria-expanded="false"
                             aria-controls="simpleVideoWorkflowPanel"
                             style="padding: 9px 18px; font-size: 13px; cursor: pointer;"
                             th:text="${entry.videoMediaAssetId != null} ? 'Thay thế video' : 'Chọn video mới'">
                         Chọn video mới
+                    </button>
+
+                    <button type="button" id="openStagedReplacementBtn" class="admin-primary-button"
+                            th:if="${stagedReplacementEligible == true}"
+                            aria-expanded="false"
+                            aria-controls="stagedReplacementDrawer"
+                            style="padding: 9px 18px; font-size: 13px; cursor: pointer;">
+                        Thay video
                     </button>
 
                     <button type="button" id="openSimpleDubPickerBtn"
@@ -465,7 +506,7 @@
 
                 <!-- Inline Collapsible Simple Video Picker Workflow -->
                 <div id="simpleVideoWorkflowPanel"
-                     th:if="${entry.status.name() != 'ARCHIVED' and title.status.name() != 'ARCHIVED'}"
+                     th:if="${entry.status.name() != 'ARCHIVED' and title.status.name() != 'ARCHIVED' and stagedReplacementEligible != true}"
                      class="simple-drawer" style="display: none;">
                     <div class="simple-drawer-header">
                         <h4 class="simple-drawer-title"
@@ -479,9 +520,9 @@
                         </button>
                     </div>
 
-                    <!-- Honest LF-03 protection notice when entry is PUBLISHED (with or without attached video) -->
+                    <!-- Honest LF-03 protection notice when entry is PUBLISHED (when staged replacement is not eligible/enabled) -->
                     <div id="simplePublishedReplacementNotice"
-                         th:if="${localFirstEnabled == true and entry.status.name() == 'PUBLISHED' and title.status.name() != 'ARCHIVED'}">
+                         th:if="${localFirstEnabled == true and entry.status.name() == 'PUBLISHED' and title.status.name() != 'ARCHIVED' and stagedReplacementEligible != true}">
                         <div class="hls-alert hls-alert-warning" style="margin-top: 0;">
                             Tập phim đang ở trạng thái <strong>Đã xuất bản (PUBLISHED)</strong>. Hiện chưa hỗ trợ thay thế trực tiếp video Local-First hoặc gắn nguồn Local-First mới trên tập đã xuất bản để tránh gián đoạn phát sóng; video hiện tại (nếu có) vẫn được giữ nguyên cho người xem.
                             Bạn vẫn có thể nhấn <strong>Thêm file lồng tiếng</strong> ngay bây giờ mà không làm gián đoạn bản phát công khai.
@@ -589,6 +630,186 @@
                         </div>
                     </form>
                 </div>
+
+                <!-- Staged Published-Video Replacement Section (Only when feature-enabled + PUBLISHED Title & Entry + attached video) -->
+                <section id="stagedReplacementSection"
+                         th:if="${stagedReplacementEligible == true}"
+                         class="staged-repl-panel"
+                         th:data-replacement-api="@{/admin/screen/titles/{titleId}/entries/{entryId}/video-replacements(titleId=${title.id}, entryId=${entry.id})}"
+                         th:data-local-first-api="@{/admin/screen/titles/{titleId}/entries/{entryId}/local-first(titleId=${title.id}, entryId=${entry.id})}"
+                         th:data-staged-replacement-enabled="${stagedReplacementEnabled}"
+                         th:data-local-first-enabled="${localFirstEnabled}"
+                         th:data-entry-status="${entry.status.name()}"
+                         th:data-title-status="${title.status.name()}"
+                         th:data-active-video-asset-id="${entry.videoMediaAssetId}"
+                         th:data-active-duration-seconds="${entry.durationSeconds}"
+                         th:data-default-original-audio-name="${defaultOriginalAudioDisplayName}"
+                         th:data-default-dubbed-audio-name="${defaultDubbedAudioDisplayName}">
+                    <div class="staged-repl-header">
+                        <div class="staged-repl-title-group">
+                            <div class="staged-repl-title-row">
+                                <h4 class="staged-repl-title">Bản video thay thế</h4>
+                                <span id="stagedReplStatusBadge" class="hls-badge hls-badge-muted">Không có bản thay thế</span>
+                            </div>
+                            <div id="stagedReplLiveSafetyHint" class="hls-subtext" style="margin-top: 0;">
+                                Người xem vẫn xem bản hiện tại cho đến khi bạn xác nhận chuyển sang video mới.
+                            </div>
+                        </div>
+                        <div class="hls-actions">
+                            <button type="button" id="stagedReplManualRefreshBtn"
+                                    class="admin-secondary-button hls-btn-sm"
+                                    style="display: none;">
+                                Kiểm tra lại trạng thái
+                            </button>
+                        </div>
+                    </div>
+
+                    <div id="stagedReplAlert" style="display: none;" role="status" aria-live="polite"></div>
+                    <div id="stagedReplErrorBanner" class="hls-alert hls-alert-error" style="display: none;" role="alert"></div>
+
+                    <!-- Inline Collapsible Replacement Picker Drawer -->
+                    <div id="stagedReplacementDrawer" class="simple-drawer" style="display: none; margin-top: 12px;">
+                        <div class="simple-drawer-header">
+                            <h5 class="simple-drawer-title">Chọn video thay thế mới</h5>
+                            <button type="button" id="stagedReplRefreshSourcesBtn" class="admin-secondary-button hls-btn-sm">
+                                Làm mới danh sách tệp
+                            </button>
+                        </div>
+
+                        <form id="stagedReplacementForm" class="simple-field-stack">
+                            <div id="stagedReplSourcesStatusText" class="hls-subtext" style="margin-top: 0;"></div>
+
+                            <div class="hls-field">
+                                <label for="stagedReplVideoSelect">1. Chọn video thay thế (.mp4)</label>
+                                <select id="stagedReplVideoSelect" required>
+                                    <option value="">-- Đang tải danh sách video trong thư mục nguồn... --</option>
+                                </select>
+                                <div id="stagedReplSelectedVideoMeta" class="simple-file-meta" style="display: none;"></div>
+                            </div>
+
+                            <div class="hls-field">
+                                <label for="stagedReplDubSelect">2. Lồng tiếng (không bắt buộc)</label>
+                                <select id="stagedReplDubSelect">
+                                    <option value="">Không thêm file lồng tiếng lúc này</option>
+                                </select>
+                                <div id="stagedReplSelectedDubMeta" class="simple-file-meta" style="display: none;"></div>
+                            </div>
+
+                            <div class="hls-note-box" style="margin-top: 0;">
+                                Video mới sẽ được chuẩn bị và đóng gói độc lập ở chế độ chờ. <strong>Người xem vẫn xem bản hiện tại</strong> và chỉ chuyển sang video mới sau khi bạn xác nhận thủ công.
+                            </div>
+
+                            <div class="simple-action-row" style="margin-top: 4px;">
+                                <button type="submit" id="stagedReplStartBtn" class="admin-primary-button"
+                                        style="padding: 9px 20px; font-size: 13px; cursor: pointer;">
+                                    Bắt đầu xử lý bản thay thế
+                                </button>
+                                <button type="button" id="stagedReplCancelDrawerBtn" class="admin-secondary-button"
+                                        style="padding: 9px 16px; font-size: 13px; cursor: pointer;">
+                                    Đóng
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+
+                    <!-- Candidate Status Card (shown for active or recent replacement states) -->
+                    <div id="stagedReplStatusCard" class="staged-repl-card" style="display: none;">
+                        <div id="stagedReplCandidateFile" class="staged-repl-candidate-file"></div>
+                        <div id="stagedReplStateDescription" class="hls-subtext" style="margin-top: 6px; color: #3c4043;"></div>
+                        <div id="stagedReplCandidateMeta" class="hls-subtext" style="margin-top: 4px;"></div>
+
+                        <!-- Indeterminate Progress Indicator (STAGED / PACKAGING) -->
+                        <div id="stagedReplProgressWrap" class="simple-progress-wrap" style="display: none;" role="status" aria-live="polite">
+                            <div class="simple-progress-track" aria-hidden="true">
+                                <div class="simple-progress-bar"></div>
+                            </div>
+                            <div id="stagedReplProgressMessage" style="font-size: 13px; font-weight: 600; color: #1967d2;">
+                                Đang xử lý bản video thay thế...
+                            </div>
+                            <div class="hls-subtext" style="color: #137333; font-weight: 500;">
+                                Người xem vẫn xem bản hiện tại.
+                            </div>
+                            <div id="stagedReplPollingNote" class="hls-subtext"></div>
+                        </div>
+
+                        <!-- Optional Dub Status Notice (PENDING / READY / FAILED) -->
+                        <div id="stagedReplDubNotice" style="display: none;" role="status" aria-live="polite"></div>
+
+                        <!-- Backend Review Warnings (READY_FOR_CUTOVER) -->
+                        <div id="stagedReplWarningsBox" class="staged-repl-warnings" style="display: none;">
+                            <strong>Lưu ý trước khi chuyển sang video mới:</strong>
+                            <ul id="stagedReplWarningsList"></ul>
+                        </div>
+
+                        <!-- Candidate Action Buttons -->
+                        <div id="stagedReplActionsRow" class="simple-action-row" style="margin-top: 12px;">
+                            <button type="button" id="stagedReplCutoverBtn"
+                                    class="admin-primary-button"
+                                    style="display: none; padding: 9px 18px; font-size: 13px; background: #137333; border-color: #137333; cursor: pointer;">
+                                Chuyển sang video mới
+                            </button>
+                            <button type="button" id="stagedReplRecoverBtn"
+                                    class="admin-secondary-button hls-btn-warn"
+                                    style="display: none; padding: 8px 14px; font-size: 13px; cursor: pointer;">
+                                Khôi phục xử lý
+                            </button>
+                            <button type="button" id="stagedReplRetryBtn"
+                                    class="admin-primary-button"
+                                    style="display: none; padding: 8px 16px; font-size: 13px; cursor: pointer;">
+                                Thử lại với bản mới
+                            </button>
+                            <button type="button" id="stagedReplCancelBtn"
+                                    class="admin-secondary-button hls-btn-warn"
+                                    style="display: none; padding: 8px 14px; font-size: 13px; cursor: pointer;">
+                                Hủy bản thay thế
+                            </button>
+                        </div>
+
+                        <!-- Technical Details (Collapsed by default; no raw UUIDs/job internals in primary view) -->
+                        <details id="stagedReplTechnicalDetails" class="staged-repl-tech-details">
+                            <summary>Chi tiết kỹ thuật bản thay thế</summary>
+                            <div id="stagedReplTechGrid" class="staged-repl-tech-grid"></div>
+                        </details>
+                    </div>
+
+                    <!-- Accessible Manual Cutover Confirmation Dialog -->
+                    <div id="stagedReplCutoverDialog"
+                         class="staged-modal-backdrop"
+                         role="dialog"
+                         aria-modal="true"
+                         aria-labelledby="stagedReplCutoverDialogTitle"
+                         hidden>
+                        <div class="staged-modal-dialog">
+                            <h4 id="stagedReplCutoverDialogTitle" class="staged-modal-title">Xác nhận chuyển sang video mới?</h4>
+                            <p style="margin: 0 0 8px; font-size: 13px; color: #3c4043; line-height: 1.5;">
+                                Hệ thống sẽ chuyển tập phim sang phát bản video mới ngay sau khi bạn xác nhận.
+                                <strong>Tập phim, đường dẫn (slug), bình luận, tương tác và phụ đề WebVTT hiện có sẽ được giữ nguyên.</strong>
+                            </p>
+                            <div id="stagedReplCutoverSummary" class="staged-modal-summary"></div>
+                            <div id="stagedReplCutoverWarningsWrap" class="staged-repl-warnings" style="display: none;">
+                                <strong>Lưu ý cần kiểm tra trước khi chuyển:</strong>
+                                <ul id="stagedReplCutoverWarnings"></ul>
+                            </div>
+                            <label class="staged-modal-optin" for="stagedReplUpdateDurationCheckbox">
+                                <input type="checkbox" id="stagedReplUpdateDurationCheckbox">
+                                <span>
+                                    <strong>Cập nhật thời lượng tập phim theo video mới</strong>
+                                    <span id="stagedReplDurationComparison" class="hls-subtext" style="display: block; margin-top: 2px;"></span>
+                                </span>
+                            </label>
+                            <div class="staged-modal-actions">
+                                <button type="button" id="stagedReplCancelCutoverBtn" class="admin-secondary-button"
+                                        style="padding: 8px 16px; font-size: 13px; cursor: pointer;">
+                                    Hủy
+                                </button>
+                                <button type="button" id="stagedReplConfirmCutoverBtn" class="admin-primary-button"
+                                        style="padding: 8px 18px; font-size: 13px; background: #137333; border-color: #137333; cursor: pointer;">
+                                    Xác nhận chuyển sang video mới
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </section>
 
                 <!-- Secondary Collapsible Section 1: WebVTT Subtitles (Collapsed by default) -->
                 <details id="webVttSubtitlesSection" class="hybrid-hls-panel">
@@ -1177,6 +1398,7 @@
 <script th:src="@{/js/screen/screen-video-uploader.js}"></script>
 <script th:src="@{/js/screen/screen-video-recovery.js}"></script>
 <script th:src="@{/js/screen/screen-admin-hybrid-hls.js}"></script>
+<script th:src="@{/js/screen/screen-admin-staged-replacement.js}"></script>
 <script>
 document.addEventListener('DOMContentLoaded', function () {
     const uploadView = document.getElementById('uploadVideoView');

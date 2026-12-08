@@ -43,6 +43,17 @@
         ARCHIVED: 'Đã lưu trữ'
     };
 
+    var SUBTITLE_PUB_STATUS_LABELS = {
+        DRAFT: 'Nháp (chỉ Admin xem thử)',
+        PUBLISHED: 'Đã xuất bản công khai',
+        ARCHIVED: 'Đã lưu trữ (đã ẩn)'
+    };
+
+    function formatSubtitlePublicationStatus(status) {
+        if (!status) return '';
+        return SUBTITLE_PUB_STATUS_LABELS[status] || String(status);
+    }
+
     var TRACK_KIND_LABELS = {
         ORIGINAL: 'Âm thanh gốc',
         VOICE_OVER: 'Thuyết minh',
@@ -1115,7 +1126,7 @@
                     readyPill.textContent = 'Đang xử lý';
                 } else if (pkg && pkg.ready && !pkg.compatibleWithReadyVideo) {
                     readyPill.className = 'hls-badge hls-badge-warning';
-                    readyPill.textContent = 'Cần xử lý lại';
+                    readyPill.textContent = 'Cần đóng gói lại';
                 } else {
                     readyPill.className = 'hls-badge hls-badge-neutral';
                     readyPill.textContent = 'Chưa xử lý';
@@ -1293,7 +1304,7 @@
                     ? 'hls-badge-success'
                     : (sub.publicationStatus === 'ARCHIVED' ? 'hls-badge-muted' : 'hls-badge-neutral');
                 pubBadge.className = 'hls-badge ' + pubCls;
-                pubBadge.textContent = PUB_STATUS_LABELS[sub.publicationStatus] || sub.publicationStatus;
+                pubBadge.textContent = formatSubtitlePublicationStatus(sub.publicationStatus);
                 tdPub.appendChild(pubBadge);
                 tr.appendChild(tdPub);
 
@@ -2673,14 +2684,6 @@
             requestBtn.addEventListener('click', requestHybridPackaging);
         }
 
-        section.addEventListener('toggle', function () {
-            if (section.open && !state.statusLoadedOnce) {
-                refreshAll();
-            } else if (!section.open && !isPrimaryVisible) {
-                stopPolling('', false);
-            }
-        });
-
         if (webVttSubtitlesSection) {
             webVttSubtitlesSection.addEventListener('toggle', function () {
                 if (webVttSubtitlesSection.open && !state.loadedOnce) {
@@ -2703,6 +2706,20 @@
                 state.consecutivePollErrors = 0;
                 refreshAll({ isPoll: true, statusOnly: true });
             }
+        });
+
+        document.addEventListener('screen:replacement-cutover-committed', function (ev) {
+            var detail = ev && ev.detail ? ev.detail : null;
+            if (detail && detail.activeVideoMediaAssetId) {
+                hasVideo = true;
+                currentVideoAssetId = detail.activeVideoMediaAssetId;
+                section.setAttribute('data-has-video', 'true');
+                section.setAttribute('data-current-video-asset-id', currentVideoAssetId);
+            }
+            state.pollAttempts = 0;
+            state.consecutivePollErrors = 0;
+            stopPolling('', false);
+            refreshAll();
         });
 
         window.addEventListener('pagehide', function () {
@@ -2730,6 +2747,7 @@
         resolveOverallPackagingDisplay: resolveOverallPackagingDisplay,
         resolveSimpleProcessingState: resolveSimpleProcessingState,
         resolveAudioReadinessBadge: resolveAudioReadinessBadge,
+        formatSubtitlePublicationStatus: formatSubtitlePublicationStatus,
         formatPackagingActionError: formatPackagingActionError,
         formatFileSizeBytes: formatFileSizeBytes,
         formatProbeSummaryLines: formatProbeSummaryLines,

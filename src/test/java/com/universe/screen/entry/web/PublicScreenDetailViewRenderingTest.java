@@ -6,7 +6,6 @@ import com.universe.identity.infrastructure.security.AccountStatusFilter;
 import com.universe.identity.infrastructure.security.CustomAuthenticationFailureHandler;
 import com.universe.identity.infrastructure.security.GoogleOAuthSuccessHandler;
 import com.universe.screen.application.dto.PublicScreenEntryDTO;
-import com.universe.screen.application.dto.PublicScreenEntryDetailDTO;
 import com.universe.screen.application.dto.PublicScreenFranchiseDTO;
 import com.universe.screen.application.dto.PublicScreenFranchiseInstallmentDTO;
 import com.universe.screen.application.dto.PublicScreenTitleDetailDTO;
@@ -14,7 +13,6 @@ import com.universe.screen.application.dto.PublicScreenWatchDTO;
 import com.universe.screen.application.exceptions.PublishedScreenEntryNotFoundException;
 import com.universe.screen.application.exceptions.PublishedScreenTitleNotFoundException;
 import com.universe.screen.application.usecase.GetPublicScreenCatalogUseCase;
-import com.universe.screen.application.usecase.GetPublicScreenEntryDetailUseCase;
 import com.universe.screen.application.usecase.GetPublicScreenTitleDetailUseCase;
 import com.universe.screen.application.usecase.GetPublicScreenWatchUseCase;
 import com.universe.screen.domain.ScreenAiringStatus;
@@ -70,9 +68,6 @@ class PublicScreenDetailViewRenderingTest {
 
     @MockBean
     private GetPublicScreenTitleDetailUseCase getPublicScreenTitleDetailUseCase;
-
-    @MockBean
-    private GetPublicScreenEntryDetailUseCase getPublicScreenEntryDetailUseCase;
 
     @MockBean
     private GetPublicScreenWatchUseCase getPublicScreenWatchUseCase;

@@ -8,7 +8,6 @@ import com.universe.identity.infrastructure.security.GoogleOAuthSuccessHandler;
 import com.universe.screen.application.dto.PublicScreenEntryDTO;
 import com.universe.screen.application.dto.PublicScreenWatchDTO;
 import com.universe.screen.application.usecase.GetPublicScreenCatalogUseCase;
-import com.universe.screen.application.usecase.GetPublicScreenEntryDetailUseCase;
 import com.universe.screen.application.usecase.GetPublicScreenTitleDetailUseCase;
 import com.universe.screen.application.usecase.GetPublicScreenWatchUseCase;
 import com.universe.screen.domain.ScreenEntryType;
@@ -60,9 +59,6 @@ class PublicScreenWatchViewRenderingTest {
 
     @MockBean
     private GetPublicScreenTitleDetailUseCase getPublicScreenTitleDetailUseCase;
-
-    @MockBean
-    private GetPublicScreenEntryDetailUseCase getPublicScreenEntryDetailUseCase;
 
     @MockBean
     private GetPublicScreenWatchUseCase getPublicScreenWatchUseCase;

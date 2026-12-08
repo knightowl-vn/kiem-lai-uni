@@ -265,14 +265,7 @@ public class MediaStorageRoutingService {
                     return "objects/novel";
                 }
             }
-            if (mediaType == MediaType.DOCUMENT) {
-            if (clientTag != null && clientTag.startsWith(SCREEN_SUBTITLE_TAG_PREFIX)) {
-                return "objects/screen/subtitles";
-            }
             return "objects";
-        }
-
-        return "objects";
         }
 
         if (mediaType == MediaType.DOCUMENT) {

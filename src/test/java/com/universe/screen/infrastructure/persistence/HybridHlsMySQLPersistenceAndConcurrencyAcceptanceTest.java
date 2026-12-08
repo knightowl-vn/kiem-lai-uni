@@ -581,9 +581,10 @@ class HybridHlsMySQLPersistenceAndConcurrencyAcceptanceTest {
         assertThatThrownBy(() -> trackPackagePort.saveNewReadyPackage(badZeroBytes))
                 .isInstanceOf(DataAccessException.class);
 
-        // Empirical SQL-01 proof: MySQL 8 CHECK evaluates (total_size_bytes > 0) with NULL as UNKNOWN -> ACCEPTS direct SQL NULL!
+        // V106 SQL-01 hardening proof: chk_hls_track_pkg_ready_evidence_v106 rejects direct SQL INSERT of status='READY' with NULL total_size_bytes/object_count
         UUID nullEvidencePkgId = UUID.randomUUID();
-        int insertedNullEvidence = jdbcTemplate.update(
+        trackedPackageIds.add(nullEvidencePkgId);
+        assertThatThrownBy(() -> jdbcTemplate.update(
                 """
                 INSERT INTO media_hls_track_packages (
                     id, asset_id, source_version_id, source_version_number, package_uuid, package_mode,
@@ -595,10 +596,25 @@ class HybridHlsMySQLPersistenceAndConcurrencyAcceptanceTest {
                 nullEvidencePkgId.toString(), audio.assetId().toString(), audio.versionId().toString(), UUID.randomUUID().toString(),
                 "objects/hls/audio/nullcheck/" + nullEvidencePkgId + "/", "objects/hls/audio/nullcheck/" + nullEvidencePkgId + "/playlist.m3u8",
                 DEFAULT_HASH, ts, ts, ts, ts
-        );
-        trackedPackageIds.add(nullEvidencePkgId);
-        assertThat(insertedNullEvidence).isEqualTo(1);
-        System.out.println("OBSERVED_EMPIRICAL[SQL-01]: Direct SQL INSERT status='READY' with total_size_bytes=NULL, object_count=NULL was ACCEPTED by MySQL 8.0.43 CHECK constraint (3VL UNKNOWN).");
+        ))
+                .isInstanceOf(DataAccessException.class)
+                .hasMessageContaining("chk_hls_track_pkg_ready_evidence_v106")
+                .satisfies(ex -> {
+                    Throwable cur = ex;
+                    SQLException sqlEx = null;
+                    while (cur != null) {
+                        if (cur instanceof SQLException found) {
+                            sqlEx = found;
+                            break;
+                        }
+                        cur = cur.getCause();
+                    }
+                    assertThat((Object) sqlEx)
+                            .as("Underlying SQLException for MySQL 8 CHECK violation (error 3819)")
+                            .isNotNull();
+                    assertThat(sqlEx.getErrorCode()).isEqualTo(3819);
+                    assertThat(sqlEx.getSQLState()).isEqualTo("HY000");
+                });
     }
 
     // =========================================================================

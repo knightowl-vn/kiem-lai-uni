@@ -648,10 +648,6 @@ public record PublicScreenWatchView(
         return "/screen/" + titleSlug;
     }
 
-    public String entryDetailUrl() {
-        return "/screen/" + titleSlug + "/entries/" + entrySlug;
-    }
-
     public boolean hasPrevious() {
         return previousEntry != null;
     }

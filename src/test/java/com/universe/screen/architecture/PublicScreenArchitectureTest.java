@@ -77,7 +77,6 @@ public class PublicScreenArchitectureTest {
             noClasses()
                     .that().haveSimpleNameStartingWith("PublicScreenTitleDetailDTO")
                     .or().haveSimpleNameStartingWith("PublicScreenEntryDTO")
-                    .or().haveSimpleNameStartingWith("PublicScreenEntryDetailDTO")
                     .or().haveSimpleNameStartingWith("PublicScreenWatchDTO")
                     .or().haveSimpleNameStartingWith("ScreenPlaybackDeliveryInfo")
                     .or().haveSimpleNameStartingWith("PublicScreenFranchise")
@@ -87,19 +86,6 @@ public class PublicScreenArchitectureTest {
                             "org.springframework.data.."
                     )
                     .because("Public Screen detail DTOs in application layer must remain pure and free of foreign module dependencies");
-
-    @ArchTest
-    public static final ArchRule publicEntryDetailUseCaseMustNotDependOnJpaOrPersistence =
-            noClasses()
-                    .that().haveSimpleName("GetPublicScreenEntryDetailUseCase")
-                    .should().dependOnClassesThat().resideInAnyPackage(
-                            "com.universe.screen.infrastructure..",
-                            "jakarta.persistence..",
-                            "org.springframework.data..",
-                            "org.hibernate..",
-                            "com.universe.media.."
-                    )
-                    .because("GetPublicScreenEntryDetailUseCase must remain decoupled from infrastructure, persistence, and foreign modules");
 
     @ArchTest
     public static final ArchRule publicWatchUseCaseMustNotDependOnJpaOrPersistence =

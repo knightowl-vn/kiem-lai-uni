@@ -388,4 +388,47 @@ class AdminScreenEntryPageControllerTest {
         assertThat(form.getOutroStart()).isNull();
         assertThat(model.getAttribute("timelineModes")).isEqualTo(com.universe.screen.domain.ScreenTimelineMode.values());
     }
+
+    @Test
+    @DisplayName("CP04-C1 Page: detailPage computes stagedReplacementEligible only when feature+Local-First enabled, Title & Entry PUBLISHED, and video attached")
+    void shouldComputeStagedReplacementEligibilityStrictly() {
+        com.universe.media.contracts.interfaces.MediaHlsLocalFirstContract localFirst =
+                org.mockito.Mockito.mock(com.universe.media.contracts.interfaces.MediaHlsLocalFirstContract.class);
+        when(localFirst.isLocalFirstEnabled()).thenReturn(true);
+
+        AdminScreenEntryPageController enabledController = new AdminScreenEntryPageController(
+                getScreenTitleDetailUseCase,
+                getScreenEntryListUseCase,
+                getScreenEntryDetailUseCase,
+                mediaContract,
+                localFirst,
+                true
+        );
+
+        UUID videoAssetId = UUID.randomUUID();
+        ScreenTitleDTO publishedTitle = new ScreenTitleDTO(
+                titleId, "kiem-lai", "Kiếm Lai", null, "Synopsis",
+                ScreenStructure.SERIES, ScreenPresentation.ANIMATION_3D,
+                null, null, ScreenPublicationStatus.PUBLISHED, now, now, now
+        );
+        ScreenEntryDTO publishedEntry = new ScreenEntryDTO(
+                entryId, titleId, "ep-1", ScreenEntryType.EPISODE, 1, "Tập 1",
+                "Synopsis", videoAssetId, null, 1200L, ScreenPublicationStatus.PUBLISHED,
+                now, now, now
+        );
+        when(getScreenTitleDetailUseCase.execute(titleId)).thenReturn(publishedTitle);
+        when(getScreenEntryDetailUseCase.execute(titleId, entryId)).thenReturn(publishedEntry);
+
+        Model model = new ConcurrentModel();
+        enabledController.detailPage(titleId, entryId, model, null, new RedirectAttributesModelMap());
+
+        assertThat(model.getAttribute("stagedReplacementEnabled")).isEqualTo(true);
+        assertThat(model.getAttribute("stagedReplacementEligible")).isEqualTo(true);
+
+        // Disabled controller keeps stagedReplacementEligible false
+        Model disabledModel = new ConcurrentModel();
+        controller.detailPage(titleId, entryId, disabledModel, null, new RedirectAttributesModelMap());
+        assertThat(disabledModel.getAttribute("stagedReplacementEnabled")).isEqualTo(false);
+        assertThat(disabledModel.getAttribute("stagedReplacementEligible")).isEqualTo(false);
+    }
 }

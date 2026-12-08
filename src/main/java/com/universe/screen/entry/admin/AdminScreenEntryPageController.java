@@ -13,6 +13,7 @@ import com.universe.screen.application.usecase.GetScreenEntryListUseCase;
 import com.universe.screen.application.usecase.GetScreenTitleDetailUseCase;
 import com.universe.screen.application.usecase.ScreenEntryMediaDisplayNamePolicy;
 import com.universe.screen.domain.ScreenEntryType;
+import com.universe.screen.domain.ScreenPublicationStatus;
 import com.universe.screen.domain.ScreenTimelineMode;
 import com.universe.screen.entry.admin.form.CreateScreenEntryForm;
 import com.universe.screen.entry.admin.form.EditScreenEntryForm;
@@ -20,6 +21,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -48,13 +50,14 @@ public class AdminScreenEntryPageController {
     private final GetScreenEntryDetailUseCase getScreenEntryDetailUseCase;
     private final MediaContract mediaContract;
     private final MediaHlsLocalFirstContract mediaHlsLocalFirstContract;
+    private final boolean stagedReplacementEnabled;
 
     public AdminScreenEntryPageController(
             GetScreenTitleDetailUseCase getScreenTitleDetailUseCase,
             GetScreenEntryListUseCase getScreenEntryListUseCase,
             GetScreenEntryDetailUseCase getScreenEntryDetailUseCase
     ) {
-        this(getScreenTitleDetailUseCase, getScreenEntryListUseCase, getScreenEntryDetailUseCase, null, null);
+        this(getScreenTitleDetailUseCase, getScreenEntryListUseCase, getScreenEntryDetailUseCase, null, null, false);
     }
 
     public AdminScreenEntryPageController(
@@ -63,7 +66,17 @@ public class AdminScreenEntryPageController {
             GetScreenEntryDetailUseCase getScreenEntryDetailUseCase,
             MediaContract mediaContract
     ) {
-        this(getScreenTitleDetailUseCase, getScreenEntryListUseCase, getScreenEntryDetailUseCase, mediaContract, null);
+        this(getScreenTitleDetailUseCase, getScreenEntryListUseCase, getScreenEntryDetailUseCase, mediaContract, null, false);
+    }
+
+    public AdminScreenEntryPageController(
+            GetScreenTitleDetailUseCase getScreenTitleDetailUseCase,
+            GetScreenEntryListUseCase getScreenEntryListUseCase,
+            GetScreenEntryDetailUseCase getScreenEntryDetailUseCase,
+            MediaContract mediaContract,
+            MediaHlsLocalFirstContract mediaHlsLocalFirstContract
+    ) {
+        this(getScreenTitleDetailUseCase, getScreenEntryListUseCase, getScreenEntryDetailUseCase, mediaContract, mediaHlsLocalFirstContract, false);
     }
 
     @Autowired
@@ -72,13 +85,15 @@ public class AdminScreenEntryPageController {
             GetScreenEntryListUseCase getScreenEntryListUseCase,
             GetScreenEntryDetailUseCase getScreenEntryDetailUseCase,
             @Autowired(required = false) MediaContract mediaContract,
-            @Autowired(required = false) MediaHlsLocalFirstContract mediaHlsLocalFirstContract
+            @Autowired(required = false) MediaHlsLocalFirstContract mediaHlsLocalFirstContract,
+            @Value("${media.hls.local-first.staged-replacement.enabled:false}") boolean stagedReplacementEnabled
     ) {
         this.getScreenTitleDetailUseCase = Objects.requireNonNull(getScreenTitleDetailUseCase, "GetScreenTitleDetailUseCase cannot be null.");
         this.getScreenEntryListUseCase = Objects.requireNonNull(getScreenEntryListUseCase, "GetScreenEntryListUseCase cannot be null.");
         this.getScreenEntryDetailUseCase = Objects.requireNonNull(getScreenEntryDetailUseCase, "GetScreenEntryDetailUseCase cannot be null.");
         this.mediaContract = mediaContract;
         this.mediaHlsLocalFirstContract = mediaHlsLocalFirstContract;
+        this.stagedReplacementEnabled = stagedReplacementEnabled;
     }
 
     @GetMapping({"", "/"})
@@ -165,8 +180,6 @@ public class AdminScreenEntryPageController {
             boolean localFirstEnabled = mediaHlsLocalFirstContract != null && mediaHlsLocalFirstContract.isLocalFirstEnabled();
             boolean videoIsLocalFirst = false;
             String videoLocalRelativePath = null;
-            String videoLocalFilename = null;
-            Long videoLocalSizeBytes = null;
             if (entry.videoMediaAssetId() != null) {
                 if (mediaContract != null) {
                     try {
@@ -194,8 +207,6 @@ public class AdminScreenEntryPageController {
                             LocalFirstAssetInfoDTO localInfo = localOpt.get();
                             videoIsLocalFirst = true;
                             videoLocalRelativePath = localInfo.relativePath();
-                            videoLocalFilename = localInfo.originalFilename();
-                            videoLocalSizeBytes = localInfo.sizeBytes();
                         }
                     } catch (Exception e) {
                         log.warn("Failed to inspect local-first metadata for asset {}: {}",
@@ -214,6 +225,12 @@ public class AdminScreenEntryPageController {
                     entry.type(), entry.number(), entry.title(), 0
             );
 
+            boolean stagedReplacementEligible = stagedReplacementEnabled
+                    && localFirstEnabled
+                    && title.status() == ScreenPublicationStatus.PUBLISHED
+                    && entry.status() == ScreenPublicationStatus.PUBLISHED
+                    && entry.videoMediaAssetId() != null;
+
             model.addAttribute("title", title);
             model.addAttribute("entry", entry);
             model.addAttribute("videoDisplayName", videoDisplayName);
@@ -222,10 +239,10 @@ public class AdminScreenEntryPageController {
             model.addAttribute("videoVisibility", videoVisibility);
             model.addAttribute("videoAssetStatus", videoAssetStatus);
             model.addAttribute("localFirstEnabled", localFirstEnabled);
+            model.addAttribute("stagedReplacementEnabled", stagedReplacementEnabled);
+            model.addAttribute("stagedReplacementEligible", stagedReplacementEligible);
             model.addAttribute("videoIsLocalFirst", videoIsLocalFirst);
             model.addAttribute("videoLocalRelativePath", videoLocalRelativePath);
-            model.addAttribute("videoLocalFilename", videoLocalFilename);
-            model.addAttribute("videoLocalSizeBytes", videoLocalSizeBytes);
             model.addAttribute("pageTitle", "Chi tiết Screen Entry - " + entry.title());
             model.addAttribute("activeMenu", ACTIVE_MENU);
             model.addAttribute("activeSubMenu", ACTIVE_SUB_MENU);

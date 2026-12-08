@@ -118,18 +118,18 @@ class HybridHlsV105MigrationMySQLAcceptanceTest {
                 ) VALUES (?, ?, ?, 1, 'SUCCEEDED', 1, NULL, 1, 3, NULL, NULL, ?, ?, NULL, ?, ?, ?, 1)
                 """, succeededJobV104.toString(), videoAsset2.toString(), videoVer2.toString(), ts, ts, ts, ts, ts);
 
-        // 2. Apply V105 migration & verify idempotency
-        Flyway latest = flywayFor(ds, null);
-        MigrateResult upgradeResult = latest.migrate();
+        // 2. Apply V105 migration & verify idempotency (pinned strictly to target V105 so newer migrations like V106 do not alter this count)
+        Flyway toV105 = flywayFor(ds, "105");
+        MigrateResult upgradeResult = toV105.migrate();
         assertThat(upgradeResult.migrationsExecuted).isEqualTo(1);
-        latest.validate();
+        toV105.validate();
 
-        MigrationInfo[] all = latest.info().all();
+        MigrationInfo[] all = toV105.info().all();
         assertThat(all).anySatisfy(mi -> {
             assertThat(mi.getVersion().getVersion()).isEqualTo("105");
             assertThat(mi.getState()).isEqualTo(MigrationState.SUCCESS);
         });
-        assertThat(latest.migrate().migrationsExecuted).isZero();
+        assertThat(toV105.migrate().migrationsExecuted).isZero();
 
         // 3. Verify pre-V105 rows defaulted strictly to 'LEGACY'
         assertThat(jdbc.queryForObject(

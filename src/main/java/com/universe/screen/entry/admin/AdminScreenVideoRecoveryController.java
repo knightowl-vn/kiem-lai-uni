@@ -183,22 +183,6 @@ public class AdminScreenVideoRecoveryController {
             ));
         }
 
-        if (ex instanceof ScreenVideoAlreadyReferencedException) {
-            log.warn("Conflict in Screen Video Recovery Controller: {} - {}", ex.getErrorCode(), ex.getMessage());
-            return ResponseEntity.status(HttpStatus.CONFLICT).body(new ScreenVideoErrorResponse(
-                    ex.getErrorCode(),
-                    ex.getMessage()
-            ));
-        }
-
-        if (ex instanceof ScreenVideoDiscardAccessDeniedException) {
-            log.warn("Access denied in Screen Video Recovery Controller: {} - {}", ex.getErrorCode(), ex.getMessage());
-            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(new ScreenVideoErrorResponse(
-                    ex.getErrorCode(),
-                    ex.getMessage()
-            ));
-        }
-
         if (ex instanceof ScreenVideoDiscardValidationException
                 || ex instanceof InvalidScreenMediaAssetTypeException) {
             log.warn("Business validation error in Screen Video Recovery Controller: {} - {}", ex.getErrorCode(), ex.getMessage());

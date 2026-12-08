@@ -1,11 +1,9 @@
 package com.universe.screen.entry.web;
 
 import com.universe.screen.application.dto.PublicScreenCatalogPageDTO;
-import com.universe.screen.application.dto.PublicScreenEntryDetailDTO;
 import com.universe.screen.application.dto.PublicScreenTitleDetailDTO;
 import com.universe.screen.application.dto.PublicScreenWatchDTO;
 import com.universe.screen.application.usecase.GetPublicScreenCatalogUseCase;
-import com.universe.screen.application.usecase.GetPublicScreenEntryDetailUseCase;
 import com.universe.screen.application.usecase.GetPublicScreenTitleDetailUseCase;
 import com.universe.screen.application.usecase.GetPublicScreenWatchUseCase;
 import jakarta.servlet.http.HttpServletRequest;
@@ -39,13 +37,11 @@ public class PublicScreenController {
 
     private final GetPublicScreenCatalogUseCase getPublicScreenCatalogUseCase;
     private final GetPublicScreenTitleDetailUseCase getPublicScreenTitleDetailUseCase;
-    private final GetPublicScreenEntryDetailUseCase getPublicScreenEntryDetailUseCase;
     private final GetPublicScreenWatchUseCase getPublicScreenWatchUseCase;
 
     public PublicScreenController(
             GetPublicScreenCatalogUseCase getPublicScreenCatalogUseCase,
             GetPublicScreenTitleDetailUseCase getPublicScreenTitleDetailUseCase,
-            GetPublicScreenEntryDetailUseCase getPublicScreenEntryDetailUseCase,
             GetPublicScreenWatchUseCase getPublicScreenWatchUseCase
     ) {
         this.getPublicScreenCatalogUseCase = Objects.requireNonNull(
@@ -55,10 +51,6 @@ public class PublicScreenController {
         this.getPublicScreenTitleDetailUseCase = Objects.requireNonNull(
                 getPublicScreenTitleDetailUseCase,
                 "GetPublicScreenTitleDetailUseCase cannot be null."
-        );
-        this.getPublicScreenEntryDetailUseCase = Objects.requireNonNull(
-                getPublicScreenEntryDetailUseCase,
-                "GetPublicScreenEntryDetailUseCase cannot be null."
         );
         this.getPublicScreenWatchUseCase = Objects.requireNonNull(
                 getPublicScreenWatchUseCase,
