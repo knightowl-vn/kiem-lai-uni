@@ -282,7 +282,6 @@ class ScreenWebVttSubtitleLifecycleTest {
         when(videoDeliveryPort.resolvePlaybackDelivery(videoAssetId))
                 .thenReturn(Optional.of(new ScreenPlaybackDeliveryInfo(videoAssetId, "/media/assets/" + videoAssetId + "/content", "video/mp4")));
         when(entryRepository.findPublishedByTitleId(titleId)).thenReturn(List.of(entry));
-        when(entryRepository.findPublishedEpisodesByTitleId(titleId)).thenReturn(List.of(entry));
         when(subtitleRepository.findByScreenEntryId(entryId)).thenReturn(List.of(pubSub, privSub, draftSub, archivedSub));
         when(trackMediaContractPort.findActiveAssetVersion(pubSubAsset, "DOCUMENT"))
                 .thenReturn(Optional.of(new ActiveAssetVersionInfo(pubSubAsset, 1, true)));
