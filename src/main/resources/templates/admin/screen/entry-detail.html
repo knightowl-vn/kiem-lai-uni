@@ -314,7 +314,6 @@
                          role="tabpanel"
                          aria-labelledby="tabBtnVideo"
                          th:with="isArchived=${entry.status.name() == 'ARCHIVED' or title.status.name() == 'ARCHIVED'},
-                                  canDirectMp4=${!isArchived and !(entry.status.name() == 'PUBLISHED' and videoIsLocalFirst == true)},
                                   canDraftLocalFirst=${localFirstEnabled == true and entry.status.name() == 'DRAFT' and !isArchived and stagedReplacementEligible != true}">
 
                     <!-- Main Active Video & Contextual Action Card -->
@@ -347,9 +346,9 @@
                              th:style="${entry.videoMediaAssetId != null} ? 'display: none;' : 'display: block;'">
                             <div class="screen-empty-video-title" id="simpleVideoEmptyTitle">Chưa có video phát sóng</div>
                             <p class="screen-empty-video-sub" id="simpleProcessingSubtextEmpty">
-                                <span th:if="${canDraftLocalFirst}">Chọn video từ máy tính để hệ thống kiểm tra và xử lý phát trực tuyến, hoặc tải lên tệp MP4 trực tiếp.</span>
-                                <span th:if="${!canDraftLocalFirst and canDirectMp4}">Chọn tệp MP4 để tải lên và gắn cho tập phim này.</span>
-                                <span th:if="${!canDraftLocalFirst and !canDirectMp4}">Tập phim hiện không cho phép gắn video mới.</span>
+                                <span th:if="${canDraftLocalFirst}">Chọn video gốc từ máy tính để hệ thống kiểm tra và đóng gói Hybrid HLS phát trực tuyến.</span>
+                                <span th:if="${!canDraftLocalFirst and !isArchived}">Đăng video mới yêu cầu quy trình Hybrid HLS (Local-First) được bật trên máy Admin cục bộ.</span>
+                                <span th:if="${isArchived}">Tập phim hiện ở trạng thái đã lưu trữ và không cho phép gắn video mới.</span>
                             </p>
                         </div>
 
@@ -435,17 +434,6 @@
                                 Chọn video
                             </button>
 
-                            <!-- Method B: Direct Multipart MP4 Upload / Replacement (Primary when Local-First unavailable; Secondary when Local-First is also available) -->
-                            <button type="button"
-                                    id="toggleReplaceBtn"
-                                    th:if="${canDirectMp4}"
-                                    th:class="${(stagedReplacementEligible == true or canDraftLocalFirst)} ? 'admin-secondary-button' : 'admin-primary-button'"
-                                    aria-expanded="false"
-                                    aria-controls="uploadVideoView"
-                                    th:text="${(stagedReplacementEligible == true or canDraftLocalFirst)} ? 'Tải lên MP4 trực tiếp' : (${entry.videoMediaAssetId != null} ? 'Thay video' : 'Chọn video')">
-                                Thay video
-                            </button>
-
                             <!-- Watch Live Page (Secondary, when publicly watchable) -->
                             <a id="simplePublicWatchLink"
                                th:if="${entry.videoMediaAssetId != null and (videoVisibility == 'PUBLIC' or videoIsLocalFirst == true) and title.status.name() == 'PUBLISHED' and entry.status.name() == 'PUBLISHED'}"
@@ -470,18 +458,12 @@
                             </button>
                         </div>
 
-                        <!-- Truthful Concise Notice when Local-First is Disabled -->
+                        <!-- Truthful Concise Notice when Local-First is Disabled (HLS-only workflow; no direct MP4 fallback) -->
                         <div id="simpleLocalFirstDisabledNotice"
                              th:if="${localFirstEnabled != true and !isArchived}"
                              class="hls-subtext screen-inline-note"
                              style="margin-top: 10px;">
-                            <span th:if="${canDirectMp4}">
-                                Chế độ xử lý HLS tự động từ máy tính (Local-First) đang tắt trên máy chủ này. Bạn vẫn có thể
-                                <span th:text="${entry.videoMediaAssetId != null} ? 'thay video bằng tệp MP4 tải lên trực tiếp ngay tại đây.' : 'tải lên tệp MP4 trực tiếp ngay tại đây.'">tải lên tệp MP4 trực tiếp ngay tại đây.</span>
-                            </span>
-                            <span th:unless="${canDirectMp4}">
-                                Chế độ xử lý HLS tự động từ máy tính (Local-First) hiện đang tắt; tập phim HLS-only đã xuất bản không hỗ trợ ghi đè trực tiếp.
-                            </span>
+                            Chức năng đăng hoặc thay thế video chỉ hỗ trợ quy trình <strong>Hybrid HLS (Local-First)</strong>. Hiện Local-First chưa được bật trên máy chủ này; video đang phát hiện tại (nếu có) vẫn được giữ nguyên.
                         </div>
 
                         <!-- Truthful Notice when PUBLISHED & Local-First Enabled, but Staged Replacement is Disabled/Ineligible -->
@@ -553,78 +535,6 @@
                                     </button>
                                 </div>
                             </form>
-                        </div>
-
-                        <!-- Method B Contextual Panel: Direct Multipart MP4 Upload / Replacement (Single instance, directly in Video tab!) -->
-                        <div id="uploadVideoView"
-                             th:if="${canDirectMp4}"
-                             class="screen-contextual-panel"
-                             style="display: none;"
-                             th:data-title-id="${title.id}"
-                             th:data-entry-id="${entry.id}"
-                             th:data-is-replacement="${entry.videoMediaAssetId != null}"
-                             th:data-expected-video-asset-id="${entry.videoMediaAssetId}">
-                            <div class="screen-contextual-panel-head">
-                                <h4 class="screen-contextual-panel-title"
-                                    th:text="${entry.videoMediaAssetId != null} ? 'Thay thế video — Tải lên MP4 trực tiếp' : 'Tải lên MP4 trực tiếp'">
-                                    Tải lên MP4 trực tiếp
-                                </h4>
-                                <button type="button" id="cancelReplaceBtn" class="admin-secondary-button hls-btn-sm">
-                                    Đóng
-                                </button>
-                            </div>
-
-                            <div th:if="${entry.videoMediaAssetId != null}" class="hls-alert hls-alert-warning" style="margin-bottom: 12px;">
-                                <strong>Chế độ thay thế MP4 trực tiếp:</strong> Video hiện tại vẫn tiếp tục phát cho tới khi tệp MP4 mới tải lên và gắn hoàn tất (áp dụng ngay sau khi hoàn tất, không dùng bước chờ chuyển riêng như bản HLS thay thế). Tệp video cũ vẫn được bảo toàn trên hệ thống Media.
-                            </div>
-
-                            <p id="videoUploadSizeLimitNotice" class="hls-note">
-                                Chọn tệp MP4 tải lên phân đoạn trực tiếp — giới hạn tối đa <strong>50 GiB</strong> (phân đoạn <strong>25 MiB</strong>, kiểm tra toàn vẹn SHA-256).
-                            </p>
-
-                            <div id="uploadAlertBox" style="display: none; padding: 10px 12px; border-radius: 8px; margin-bottom: 12px; font-size: 13px;" role="status" aria-live="polite"></div>
-
-                            <div id="uploadControls" style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px;">
-                                <input type="file" id="videoFileInput" accept="video/mp4"
-                                       style="max-width: 100%; font-size: 13px; border: 1px solid #d1d5db; padding: 6px 10px; border-radius: 8px; background: #fff;" />
-                                <button type="button" id="startUploadBtn" class="admin-primary-button hls-btn-sm" disabled>
-                                    Bắt đầu tải lên
-                                </button>
-                                <button type="button" id="retryInitBtn" class="admin-secondary-button hls-btn-sm" style="display: none;">
-                                    Thử lại khởi tạo
-                                </button>
-                                <button type="button" id="abortUploadBtn" class="admin-danger-button hls-btn-sm" style="display: none;">
-                                    Hủy tải lên
-                                </button>
-                            </div>
-
-                            <div id="fileInfoBox" style="display: none; background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; font-size: 13px;">
-                                <div><strong>Tên tệp:</strong> <span id="infoFileName"></span></div>
-                                <div style="margin-top: 4px;"><strong>Dung lượng:</strong> <span id="infoFileSize"></span> (<span id="infoPartCount"></span> phần x 25 MiB)</div>
-                            </div>
-
-                            <div id="progressContainer" style="display: none; margin-bottom: 12px;">
-                                <div class="upload-progress-track">
-                                    <div id="progressBar" class="upload-progress-bar"></div>
-                                </div>
-                                <div style="display: flex; justify-content: space-between; font-size: 12px; color: #5f6368;">
-                                    <span id="progressStatusText">Đang chuẩn bị...</span>
-                                    <span id="progressPercentText">0%</span>
-                                </div>
-                            </div>
-
-                            <div id="completedVideoContainer" style="display: none; margin-top: 14px; padding-top: 14px; border-top: 1px solid #e5e7eb;">
-                                <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px;">
-                                    <span class="hls-badge hls-badge-success">✓ Tải lên và gắn video thành công</span>
-                                    <span class="hls-subtext" style="margin: 0;">Asset ID: <code id="completedAssetId"></code></span>
-                                </div>
-                                <video id="completedVideoPlayer" controls preload="metadata" style="max-width: 100%; width: 560px; border-radius: 8px; background: #000;"></video>
-                                <div style="margin-top: 10px;">
-                                    <a id="completedDirectLink" href="#" target="_blank" class="admin-secondary-button hls-btn-sm">
-                                        Mở luồng video trực tiếp ↗
-                                    </a>
-                                </div>
-                            </div>
                         </div>
 
                         <!-- Compact Staged Published-Video Replacement Panel (Only when eligible) -->
@@ -783,9 +693,9 @@
                         </section>
                     </div>
 
-                    <!-- Progressive Disclosure 1 in Video Tab: Interrupted Multipart Upload Recovery (Lazy-loaded on open) -->
+                    <!-- Progressive Disclosure 1 in Video Tab: Legacy MP4 Upload Session Recovery (Inspect & Guarded Discard Only; Lazy-loaded on open) -->
                     <details class="screen-adv-group" id="advRecoveryGroup">
-                        <summary>Quản lý phiên tải lên & Khôi phục video</summary>
+                        <summary>Phiên tải lên MP4 cũ — Kiểm tra &amp; Hủy an toàn (Legacy)</summary>
                         <div class="screen-adv-group-body">
                             <div id="videoRecoveryPanel"
                                  th:data-title-id="${title.id}"
@@ -793,7 +703,7 @@
                                  th:data-expected-video-asset-id="${entry.videoMediaAssetId}">
                                 <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px;">
                                     <span class="hls-subtext" style="margin: 0;">
-                                        Kiểm tra các phiên tải lên MP4 đã hoàn tất nhưng chưa gắn hoặc cần hủy an toàn.
+                                        Công cụ kỹ thuật cũ: chỉ dùng để kiểm tra và hủy an toàn các phiên tải lên MP4 chưa gắn còn tồn đọng trước khi chuyển sang Hybrid HLS.
                                     </span>
                                     <button type="button" id="refreshRecoveryBtn" class="admin-secondary-button hls-btn-sm">
                                         Làm mới danh sách ⟳
@@ -1379,20 +1289,14 @@
 </div>
 
 <script th:src="@{/js/screen/screen-admin-entry-tabs.js}"></script>
-<script th:src="@{/js/screen/screen-video-uploader.js}"></script>
 <script th:src="@{/js/screen/screen-video-recovery.js}"></script>
 <script th:src="@{/js/screen/screen-admin-hybrid-hls.js}"></script>
 <script th:src="@{/js/screen/screen-admin-staged-replacement.js}"></script>
 <script>
 document.addEventListener('DOMContentLoaded', function () {
-    const uploadView = document.getElementById('uploadVideoView');
     const recoveryPanel = document.getElementById('videoRecoveryPanel');
-    const titleId = (uploadView && uploadView.getAttribute('data-title-id'))
-        || (recoveryPanel && recoveryPanel.getAttribute('data-title-id'))
-        || '';
-    const entryId = (uploadView && uploadView.getAttribute('data-entry-id'))
-        || (recoveryPanel && recoveryPanel.getAttribute('data-entry-id'))
-        || '';
+    const titleId = (recoveryPanel && recoveryPanel.getAttribute('data-title-id')) || '';
+    const entryId = (recoveryPanel && recoveryPanel.getAttribute('data-entry-id')) || '';
 
     function getCsrfHeaders(headers = {}) {
         const token = document.querySelector('meta[name="_csrf"]')?.getAttribute('content');
@@ -1505,127 +1409,8 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     }
 
-    const toggleReplaceBtn = document.getElementById('toggleReplaceBtn');
-    const cancelReplaceBtn = document.getElementById('cancelReplaceBtn');
-    const fileInput = document.getElementById('videoFileInput');
-
-    function setDirectMp4PanelOpen(open) {
-        if (!uploadView) return;
-        uploadView.style.display = open ? 'block' : 'none';
-        if (toggleReplaceBtn) {
-            toggleReplaceBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
-        }
-        if (open) {
-            const localDrawer = document.getElementById('simpleVideoWorkflowPanel');
-            if (localDrawer) localDrawer.style.display = 'none';
-            const stagedDrawer = document.getElementById('stagedReplacementDrawer');
-            if (stagedDrawer) stagedDrawer.style.display = 'none';
-            if (fileInput && typeof fileInput.focus === 'function') {
-                fileInput.focus();
-            }
-        }
-    }
-
-    if (toggleReplaceBtn && uploadView) {
-        toggleReplaceBtn.addEventListener('click', function () {
-            const isOpen = uploadView.style.display !== 'none';
-            setDirectMp4PanelOpen(!isOpen);
-        });
-    }
-    if (cancelReplaceBtn && uploadView) {
-        cancelReplaceBtn.addEventListener('click', function () {
-            setDirectMp4PanelOpen(false);
-            if (toggleReplaceBtn && typeof toggleReplaceBtn.focus === 'function') {
-                toggleReplaceBtn.focus();
-            }
-        });
-    }
-
-    const PART_SIZE = 26214400; // 25 MiB fixed part size
-    const MAX_VIDEO_SIZE_BYTES = 53687091200; // 50 GiB authoritative Media limit
-
-    const Uploader = window.ScreenVideoUploader || window.KiemLai?.ScreenVideoUploader;
-    const coordinator = Uploader ? new Uploader.UploadCoordinator() : null;
     const STORAGE_KEY = 'screen_video_attempt_' + entryId;
-
     const Recovery = window.ScreenVideoRecovery || window.KiemLai?.ScreenVideoRecovery;
-    let recoveryRenderer = null;
-    let recoveryCoordinator = null;
-
-    if (Recovery && titleId && entryId) {
-        const initialAttachedAssetId = (uploadView && uploadView.getAttribute('data-expected-video-asset-id'))
-            || (recoveryPanel && recoveryPanel.getAttribute('data-expected-video-asset-id'))
-            || null;
-
-        function checkCanAttach() {
-            const isUploaderActiveFn = Recovery.isUploaderActive || function (uCoord) {
-                const active = uCoord ? uCoord.getCurrentAttempt() : null;
-                return Boolean(active && !active.isSettled);
-            };
-            if (coordinator && isUploaderActiveFn(coordinator)) {
-                return {
-                    allowed: false,
-                    reason: 'Không thể gắn hoặc thay thế video từ phiên khôi phục trong khi một tiến trình tải lên video khác đang được thực hiện.'
-                };
-            }
-            return { allowed: true };
-        }
-
-        recoveryCoordinator = new Recovery.RecoveryCoordinator({
-            titleId: titleId,
-            entryId: entryId,
-            currentAttachedAssetId: initialAttachedAssetId,
-            getCsrfHeaders: getCsrfHeaders,
-            uploaderCoordinator: coordinator,
-            canAttach: checkCanAttach
-        });
-
-        recoveryRenderer = new Recovery.RecoveryViewRenderer({
-            sessionListContainer: document.getElementById('recoverySessionList'),
-            emptyMessage: document.getElementById('recoveryEmptyMessage'),
-            loadingSpinner: document.getElementById('recoveryLoadingSpinner'),
-            refreshBtn: document.getElementById('refreshRecoveryBtn'),
-            alertBox: document.getElementById('recoveryAlertBox')
-        }, recoveryCoordinator, {
-            canAttach: checkCanAttach,
-            onAttached: function (completeData, session) {
-                if (session && session.sessionId) {
-                    clearMatchingSavedAttempt(session.sessionId);
-                }
-                const currentAttempt = coordinator ? coordinator.getCurrentAttempt() : null;
-                if (currentAttempt && currentAttempt.sessionId === session?.sessionId) {
-                    coordinator.dismissSettledAttempt();
-                }
-                window.location.reload();
-            },
-            onDiscarded: function (discardData, session) {
-                if (session && session.sessionId) {
-                    clearMatchingSavedAttempt(session.sessionId);
-                }
-                const currentAttempt = coordinator ? coordinator.getCurrentAttempt() : null;
-                if (currentAttempt && currentAttempt.sessionId === session?.sessionId) {
-                    coordinator.dismissSettledAttempt();
-                }
-            }
-        });
-
-        // Lazy-load recoverable sessions ONLY when Admin expands the Recovery disclosure inside Video tab
-        const advRecoveryGroup = document.getElementById('advRecoveryGroup');
-        let recoveryLoadedOnce = false;
-        function loadRecoveryIfNeeded() {
-            if (!recoveryLoadedOnce) {
-                recoveryLoadedOnce = true;
-                recoveryRenderer.load();
-            }
-        }
-        if (advRecoveryGroup) {
-            advRecoveryGroup.addEventListener('toggle', function () {
-                if (advRecoveryGroup.open) {
-                    loadRecoveryIfNeeded();
-                }
-            });
-        }
-    }
 
     function clearMatchingSavedAttempt(targetSessionId) {
         if (Recovery && typeof Recovery.clearMatchingLocalAttempt === 'function') {
@@ -1643,282 +1428,55 @@ document.addEventListener('DOMContentLoaded', function () {
         return false;
     }
 
-    if (!uploadView || !coordinator || !fileInput) {
-        return;
-    }
+    if (Recovery && titleId && entryId) {
+        const initialAttachedAssetId = (recoveryPanel && recoveryPanel.getAttribute('data-expected-video-asset-id')) || null;
 
-    const startUploadBtn = document.getElementById('startUploadBtn');
-    const retryInitBtn = document.getElementById('retryInitBtn');
-    const abortUploadBtn = document.getElementById('abortUploadBtn');
-    const alertBox = document.getElementById('uploadAlertBox');
-    const fileInfoBox = document.getElementById('fileInfoBox');
-    const infoFileName = document.getElementById('infoFileName');
-    const infoFileSize = document.getElementById('infoFileSize');
-    const infoPartCount = document.getElementById('infoPartCount');
-    const progressContainer = document.getElementById('progressContainer');
-    const progressBar = document.getElementById('progressBar');
-    const progressStatusText = document.getElementById('progressStatusText');
-    const progressPercentText = document.getElementById('progressPercentText');
-    const completedContainer = document.getElementById('completedVideoContainer');
-    const completedAssetId = document.getElementById('completedAssetId');
-    const completedPlayer = document.getElementById('completedVideoPlayer');
-    const completedDirectLink = document.getElementById('completedDirectLink');
-
-    function saveAttempt(attempt) {
-        try {
-            if (attempt) {
-                sessionStorage.setItem(STORAGE_KEY, JSON.stringify({
-                    idempotencyKey: attempt.idempotencyKey,
-                    fileName: attempt.file?.name,
-                    fileSize: attempt.file?.size,
-                    sessionId: attempt.sessionId
-                }));
-            }
-        } catch (e) {}
-    }
-
-    function clearSavedAttempt() {
-        try {
-            sessionStorage.removeItem(STORAGE_KEY);
-        } catch (e) {}
-    }
-
-    function formatBytes(bytes) {
-        if (typeof bytes !== 'number' || isNaN(bytes) || bytes < 0) return '0 B';
-        if (bytes < 1024) return bytes + ' B';
-        if (bytes < 1048576) return (bytes / 1024).toFixed(2) + ' KiB';
-        if (bytes < 1073741824) return (bytes / 1048576).toFixed(2) + ' MiB';
-        return (bytes / 1073741824).toFixed(2) + ' GiB';
-    }
-
-    function showAlert(type, message) {
-        alertBox.style.display = 'block';
-        if (type === 'error') {
-            alertBox.style.background = '#fce8e6';
-            alertBox.style.color = '#c5221f';
-            alertBox.style.border = '1px solid #fad2cf';
-        } else if (type === 'success') {
-            alertBox.style.background = '#e6f4ea';
-            alertBox.style.color = '#137333';
-            alertBox.style.border = '1px solid #ceead6';
-        } else {
-            alertBox.style.background = '#feefe3';
-            alertBox.style.color = '#b06000';
-            alertBox.style.border = '1px solid #fddbba';
-        }
-        alertBox.textContent = message;
-    }
-
-    function hideAlert() {
-        alertBox.style.display = 'none';
-        alertBox.textContent = '';
-    }
-
-    function updateProgress(percent, status) {
-        const bounded = Math.max(0, Math.min(100, percent));
-        progressBar.style.width = bounded + '%';
-        progressPercentText.textContent = Math.round(bounded) + '%';
-        if (status) {
-            progressStatusText.textContent = status;
-        }
-    }
-
-    fileInput.addEventListener('change', function () {
-        hideAlert();
-        retryInitBtn.style.display = 'none';
-
-        if (recoveryCoordinator && recoveryCoordinator.isMutating) {
-            showAlert('warning', 'Một thao tác gắn hoặc hủy phiên video đang được thực hiện. Vui lòng chờ phản hồi từ máy chủ trước khi chọn file mới.');
-            fileInput.value = '';
-            startUploadBtn.disabled = true;
-            return;
-        }
-
-        const active = coordinator.getCurrentAttempt();
-        if (active && !active.isSettled) {
-            showAlert('error', 'Một phiên tải lên trước đó vẫn đang hoạt động. Vui lòng bấm "Hủy tải lên" hoặc giải quyết phiên hiện tại trước khi chọn file mới.');
-            fileInput.value = '';
-            startUploadBtn.disabled = true;
-            return;
-        }
-
-        const file = fileInput.files[0];
-        if (!file) {
-            fileInfoBox.style.display = 'none';
-            startUploadBtn.disabled = true;
-            return;
-        }
-
-        if (!file.name.toLowerCase().endsWith('.mp4')) {
-            showAlert('error', 'Chỉ chấp nhận file định dạng MP4 (*.mp4).');
-            fileInfoBox.style.display = 'none';
-            startUploadBtn.disabled = true;
-            return;
-        }
-
-        if (file.size <= 0) {
-            showAlert('error', 'File video không được để trống (0 byte).');
-            fileInfoBox.style.display = 'none';
-            startUploadBtn.disabled = true;
-            return;
-        }
-
-        if (file.size > MAX_VIDEO_SIZE_BYTES) {
-            showAlert('error', 'Dung lượng file (' + formatBytes(file.size) + ') vượt quá giới hạn tối đa cho phép (50 GiB).');
-            fileInfoBox.style.display = 'none';
-            startUploadBtn.disabled = true;
-            return;
-        }
-
-        const expectedParts = Math.max(1, Math.ceil(file.size / PART_SIZE));
-        infoFileName.textContent = file.name;
-        infoFileSize.textContent = formatBytes(file.size);
-        infoPartCount.textContent = expectedParts;
-        fileInfoBox.style.display = 'block';
-        startUploadBtn.disabled = false;
-    });
-
-    const uploadCallbacks = {
-        onAttemptCreated: function (attempt) { saveAttempt(attempt); },
-        onSessionInitiated: function (sessionData, attempt) { saveAttempt(attempt); },
-        onProgress: function (percent, status) { updateProgress(percent, status); },
-        onSuccess: function (completeData) {
-            clearSavedAttempt();
-            coordinator.dismissSettledAttempt();
-            abortUploadBtn.style.display = 'none';
-            retryInitBtn.style.display = 'none';
-            document.getElementById('uploadControls').style.display = 'none';
-            fileInfoBox.style.display = 'none';
-
-            completedAssetId.textContent = completeData.videoMediaAssetId;
-            completedPlayer.src = completeData.playbackUrl;
-            completedDirectLink.href = completeData.playbackUrl;
-            completedContainer.style.display = 'block';
-
-            uploadView.setAttribute('data-is-replacement', 'true');
-            uploadView.setAttribute('data-expected-video-asset-id', completeData.videoMediaAssetId);
-            if (recoveryCoordinator) {
-                recoveryCoordinator.currentAttachedAssetId = completeData.videoMediaAssetId;
-            }
-            if (recoveryRenderer) {
-                recoveryRenderer.load();
-            }
-
-            const successMsg = completeData.status === 'REPLACED'
-                ? 'Video đã được thay thế thành công.'
-                : 'Video đã được tải lên và gắn thành công.';
-            showAlert('success', successMsg);
-        },
-        onError: function (err, attempt) {
-            console.error('Upload failed:', err);
-            if (err && (err.errorCode === 'MEDIA_UPLOAD_INITIATION_UNCONFIRMED_CLAIM'
-                    || err.errorCode === 'MEDIA_STORAGE_INITIATION_AMBIGUOUS')) {
-                clearSavedAttempt();
-            }
-            if (Uploader && typeof Uploader.handleUploadError === 'function') {
-                Uploader.handleUploadError(err, attempt, {
-                    retryInitBtn: retryInitBtn,
-                    startUploadBtn: startUploadBtn,
-                    fileInput: fileInput,
-                    abortUploadBtn: abortUploadBtn,
-                    showAlert: showAlert
-                });
-            }
-        }
-    };
-
-    startUploadBtn.addEventListener('click', async function () {
-        const file = fileInput.files[0];
-        if (!file) return;
-
-        const active = coordinator.getCurrentAttempt();
-        if (active && !active.isSettled) {
-            showAlert('error', 'Một phiên tải lên trước đó vẫn đang hoạt động. Vui lòng hủy hoặc giải quyết phiên hiện tại trước.');
-            return;
-        }
-        if (recoveryCoordinator && recoveryCoordinator.isMutating) {
-            showAlert('warning', 'Một thao tác gắn hoặc hủy phiên video đang được thực hiện.');
-            return;
-        }
-
-        hideAlert();
-        retryInitBtn.style.display = 'none';
-        fileInput.disabled = true;
-        startUploadBtn.disabled = true;
-        abortUploadBtn.style.display = 'inline-flex';
-        abortUploadBtn.disabled = false;
-        progressContainer.style.display = 'block';
-        updateProgress(0, 'Đang chuẩn bị phiên tải lên...');
-        clearSavedAttempt();
-
-        const isReplacement = uploadView.getAttribute('data-is-replacement') === 'true';
-        const expectedCurrentVideoMediaAssetId = uploadView.getAttribute('data-expected-video-asset-id') || null;
-
-        await coordinator.startAttempt({
-            file: file,
+        const recoveryCoordinator = new Recovery.RecoveryCoordinator({
             titleId: titleId,
             entryId: entryId,
-            isReplacement: isReplacement,
-            expectedCurrentVideoMediaAssetId: expectedCurrentVideoMediaAssetId,
-            callbacks: uploadCallbacks,
-            getCsrfHeaders: getCsrfHeaders
-        });
-    });
-
-    retryInitBtn.addEventListener('click', async function () {
-        if (recoveryCoordinator && recoveryCoordinator.isMutating) {
-            showAlert('warning', 'Một thao tác gắn hoặc hủy phiên video đang được thực hiện.');
-            return;
-        }
-        hideAlert();
-        retryInitBtn.style.display = 'none';
-        fileInput.disabled = true;
-        startUploadBtn.disabled = true;
-        abortUploadBtn.style.display = 'inline-flex';
-        abortUploadBtn.disabled = false;
-        progressContainer.style.display = 'block';
-        updateProgress(0, 'Đang thử lại khởi tạo...');
-
-        await coordinator.retryInitiation({
-            titleId: titleId,
-            entryId: entryId,
-            callbacks: uploadCallbacks,
-            getCsrfHeaders: getCsrfHeaders
-        });
-    });
-
-    abortUploadBtn.addEventListener('click', async function () {
-        const attempt = coordinator.getCurrentAttempt();
-        if (!attempt) return;
-        if (!confirm('Bạn có chắc chắn muốn yêu cầu hủy phiên tải lên này?')) return;
-
-        abortUploadBtn.disabled = true;
-        retryInitBtn.style.display = 'none';
-
-        await coordinator.abortAttempt({
-            titleId: titleId,
-            entryId: entryId,
+            currentAttachedAssetId: initialAttachedAssetId,
             getCsrfHeaders: getCsrfHeaders,
-            callbacks: {
-                onAborted: function (data) {
-                    clearSavedAttempt();
-                    coordinator.dismissSettledAttempt();
-                    if (recoveryRenderer) {
-                        recoveryRenderer.load();
-                    }
-                    showAlert('warning', 'Phiên tải lên đã được đánh dấu hủy (' + (data.status || 'ABORTED') + ').');
-                    progressContainer.style.display = 'none';
-                    abortUploadBtn.style.display = 'none';
-                    startUploadBtn.disabled = false;
-                    fileInput.disabled = false;
-                },
-                onError: function (err) {
-                    showAlert('error', err.message + '. Trạng thái phiên trên hệ thống chưa được xác nhận hủy.');
-                    abortUploadBtn.disabled = false;
+            uploaderCoordinator: null,
+            canAttach: function () {
+                return {
+                    allowed: false,
+                    reason: 'Gắn hoặc thay thế video MP4 trực tiếp đã ngừng hỗ trợ. Chỉ hỗ trợ kiểm tra và hủy an toàn phiên tải lên cũ.'
+                };
+            }
+        });
+
+        const recoveryRenderer = new Recovery.RecoveryViewRenderer({
+            sessionListContainer: document.getElementById('recoverySessionList'),
+            emptyMessage: document.getElementById('recoveryEmptyMessage'),
+            loadingSpinner: document.getElementById('recoveryLoadingSpinner'),
+            refreshBtn: document.getElementById('refreshRecoveryBtn'),
+            alertBox: document.getElementById('recoveryAlertBox')
+        }, recoveryCoordinator, {
+            allowLegacyAttach: false,
+            onDiscarded: function (discardData, session) {
+                if (session && session.sessionId) {
+                    clearMatchingSavedAttempt(session.sessionId);
                 }
             }
         });
-    });
+
+        // Lazy-load legacy recoverable sessions ONLY when Admin expands the Legacy Recovery disclosure inside Video tab
+        const advRecoveryGroup = document.getElementById('advRecoveryGroup');
+        let recoveryLoadedOnce = false;
+        function loadRecoveryIfNeeded() {
+            if (!recoveryLoadedOnce) {
+                recoveryLoadedOnce = true;
+                recoveryRenderer.load();
+            }
+        }
+        if (advRecoveryGroup) {
+            advRecoveryGroup.addEventListener('toggle', function () {
+                if (advRecoveryGroup.open) {
+                    loadRecoveryIfNeeded();
+                }
+            });
+        }
+    }
 });
 </script>
 </body>

@@ -629,6 +629,7 @@
         this.elements = elements || {};
         this.coordinator = coordinator;
         this.callbacks = callbacks || {};
+        this.allowLegacyAttach = this.callbacks.allowLegacyAttach !== false;
         this.loadGeneration = 0;
 
         this.init();
@@ -728,7 +729,14 @@
         const currentAttached = this.coordinator.currentAttachedAssetId;
 
         sessions.forEach(function (session) {
-            const actions = determineAllowedActions(session, currentAttached);
+            let actions = determineAllowedActions(session, currentAttached);
+            if (!self.allowLegacyAttach && (actions.canAttach || actions.canReplace)) {
+                actions = Object.assign({}, actions, {
+                    canAttach: false,
+                    canReplace: false,
+                    reason: 'Gắn hoặc thay thế video MP4 trực tiếp đã ngừng hỗ trợ. Bạn có thể kiểm tra hoặc hủy an toàn phiên tải lên cũ này.'
+                });
+            }
             const card = self.createSessionCard(session, actions);
             container.appendChild(card);
         });

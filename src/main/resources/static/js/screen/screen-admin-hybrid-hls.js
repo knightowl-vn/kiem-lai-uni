@@ -824,7 +824,6 @@
         var simpleOptionalDubSelect = document.getElementById('simpleOptionalDubSelect');
         var simpleSaveAndProcessBtn = document.getElementById('simpleSaveAndProcessBtn');
         var cancelSimpleVideoBtn = document.getElementById('cancelSimpleVideoBtn');
-        var openLegacyUploadFromSimpleBtn = document.getElementById('openLegacyUploadFromSimpleBtn');
 
         var simpleDubbedAudioPanel = document.getElementById('simpleDubbedAudioPanel');
         var simpleDubbedAudioForm = document.getElementById('simpleDubbedAudioForm');
@@ -2360,12 +2359,6 @@
             if (openSimpleVideoPickerBtn) {
                 openSimpleVideoPickerBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
             }
-            if (open) {
-                var uploadViewEl = document.getElementById('uploadVideoView');
-                if (uploadViewEl) uploadViewEl.style.display = 'none';
-                var toggleBtn = document.getElementById('toggleReplaceBtn');
-                if (toggleBtn) toggleBtn.setAttribute('aria-expanded', 'false');
-            }
         }
 
         function setDubDrawerOpen(open) {
@@ -2547,18 +2540,6 @@
         if (cancelSimpleVideoBtn && simpleVideoWorkflowPanel) {
             cancelSimpleVideoBtn.addEventListener('click', function () {
                 setVideoDrawerOpen(false);
-            });
-        }
-        if (openLegacyUploadFromSimpleBtn) {
-            openLegacyUploadFromSimpleBtn.addEventListener('click', function () {
-                setVideoDrawerOpen(false);
-                var uploadView = document.getElementById('uploadVideoView');
-                if (uploadView) {
-                    uploadView.style.display = 'block';
-                    if (typeof uploadView.scrollIntoView === 'function') {
-                        uploadView.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                    }
-                }
             });
         }
         if (openManualAudioBtn && audioAdvancedOptionsGroup) {

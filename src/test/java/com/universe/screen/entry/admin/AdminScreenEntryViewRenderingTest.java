@@ -258,7 +258,7 @@ class AdminScreenEntryViewRenderingTest {
 
     @Test
     @WithMockUser(username = ADMIN_EMAIL, roles = {"ADMIN"})
-    @DisplayName("Rendering: GET entry-detail page renders MS-08E3-S3 video recovery panel and scripts")
+    @DisplayName("Rendering: GET entry-detail page renders legacy video recovery panel (inspect/discard-only) without retired uploader script")
     void shouldRenderEntryDetailPageWithVideoRecoveryPanel() throws Exception {
         when(getScreenTitleDetailUseCase.execute(TITLE_ID)).thenReturn(sampleTitle);
         when(getScreenEntryDetailUseCase.execute(TITLE_ID, ENTRY_ID)).thenReturn(sampleEntry);
@@ -266,19 +266,20 @@ class AdminScreenEntryViewRenderingTest {
         mockMvc.perform(get("/admin/screen/titles/{titleId}/entries/{entryId}", TITLE_ID, ENTRY_ID))
                 .andExpect(status().isOk())
                 .andExpect(content().string(containsString("id=\"videoRecoveryPanel\"")))
-                .andExpect(content().string(containsString("Quản lý phiên tải lên & Khôi phục video")))
+                .andExpect(content().string(containsString("Phiên tải lên MP4 cũ — Kiểm tra &amp; Hủy an toàn (Legacy)")))
                 .andExpect(content().string(containsString("id=\"refreshRecoveryBtn\"")))
                 .andExpect(content().string(containsString("id=\"recoveryAlertBox\"")))
                 .andExpect(content().string(containsString("id=\"recoveryLoadingSpinner\"")))
                 .andExpect(content().string(containsString("id=\"recoveryEmptyMessage\"")))
                 .andExpect(content().string(containsString("id=\"recoverySessionList\"")))
-                .andExpect(content().string(containsString("/js/screen/screen-video-uploader.js")))
+                .andExpect(content().string(containsString("allowLegacyAttach: false")))
+                .andExpect(content().string(not(containsString("/js/screen/screen-video-uploader.js"))))
                 .andExpect(content().string(containsString("/js/screen/screen-video-recovery.js")));
     }
 
     @Test
     @WithMockUser(username = ADMIN_EMAIL, roles = {"ADMIN"})
-    @DisplayName("Rendering: GET entry-detail page does not expose video detach form when entry is PUBLISHED (C5)")
+    @DisplayName("Rendering: GET entry-detail page does not expose video detach form or legacy MP4 upload when entry is PUBLISHED (C5)")
     void shouldNotRenderVideoDetachFormWhenEntryIsPublished() throws Exception {
         ScreenEntryDTO publishedEntry = new ScreenEntryDTO(
                 ENTRY_ID, TITLE_ID, "tap-1", ScreenEntryType.EPISODE, 1, "Tập 1: Xuất Thế",
@@ -291,7 +292,9 @@ class AdminScreenEntryViewRenderingTest {
         mockMvc.perform(get("/admin/screen/titles/{titleId}/entries/{entryId}", TITLE_ID, ENTRY_ID))
                 .andExpect(status().isOk())
                 .andExpect(content().string(containsString("Tập phim đang ở trạng thái PUBLISHED")))
-                .andExpect(content().string(containsString("Thay thế video")))
+                .andExpect(content().string(containsString("id=\"adminAttachedVideoPlayer\"")))
+                .andExpect(content().string(not(containsString("id=\"uploadVideoView\""))))
+                .andExpect(content().string(not(containsString("id=\"toggleReplaceBtn\""))))
                 .andExpect(content().string(not(containsString("/video/detach"))));
     }
 
@@ -625,20 +628,21 @@ class AdminScreenEntryViewRenderingTest {
                 .andExpect(content().string(containsString("Video phát sóng")))
                 .andExpect(content().string(containsString("id=\"simpleProcessingBadge\"")))
                 .andExpect(content().string(containsString("Chưa có video")))
-                .andExpect(content().string(containsString("id=\"toggleReplaceBtn\"")))
-                .andExpect(content().string(containsString("id=\"uploadVideoView\"")))
+                .andExpect(content().string(not(containsString("id=\"toggleReplaceBtn\""))))
+                .andExpect(content().string(not(containsString("id=\"uploadVideoView\""))))
                 .andExpect(content().string(containsString("id=\"openManualAudioBtn\"")))
                 .andExpect(content().string(containsString("id=\"openSubtitleUploadBtn\"")))
                 .andExpect(content().string(containsString("Thêm phụ đề")))
                 .andExpect(content().string(containsString("id=\"subtitleUploadDrawer\"")))
                 .andExpect(content().string(containsString("id=\"hybridSubtitleUploadForm\"")))
                 .andExpect(content().string(containsString("id=\"simpleLocalFirstDisabledNotice\"")))
+                .andExpect(content().string(containsString("Hybrid HLS (Local-First)")))
                 .andExpect(content().string(containsString("/js/screen/screen-admin-entry-tabs.js")))
                 .andExpect(content().string(containsString("/css/screen/screen-admin-entry.css")))
                 .andReturn().getResponse().getContentAsString();
 
         // Resource-oriented placement proof:
-        // Video tab owns uploadVideoView, videoRecoveryPanel, localFirstIngestCard, and hybridOverallBadge
+        // Video tab owns legacy videoRecoveryPanel, localFirstIngestCard, and hybridOverallBadge (zero direct MP4 upload UI)
         int videoStart = html.indexOf("id=\"tabPanelVideo\"");
         int tracksStart = html.indexOf("id=\"tabPanelTracks\"");
         int advStart = html.indexOf("id=\"tabPanelAdvanced\"");
@@ -647,8 +651,8 @@ class AdminScreenEntryViewRenderingTest {
         String advTabHtml = html.substring(advStart);
 
         org.assertj.core.api.Assertions.assertThat(videoTabHtml)
-                .contains("id=\"toggleReplaceBtn\"")
-                .contains("id=\"uploadVideoView\"")
+                .doesNotContain("id=\"toggleReplaceBtn\"")
+                .doesNotContain("id=\"uploadVideoView\"")
                 .contains("id=\"videoRecoveryPanel\"")
                 .contains("id=\"videoAdvancedOptionsGroup\"")
                 .contains("id=\"localFirstIngestCard\"")

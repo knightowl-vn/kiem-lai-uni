@@ -954,5 +954,68 @@ describe('MS-08E3-S3 Screen Video Recovery & Replacement Policy Tests', () => {
             assert.strictEqual(fetchDispatched, true);
             assert.strictEqual(result.status, 'ATTACHED');
         });
+
+        test('RecoveryViewRenderer with allowLegacyAttach=false suppresses attach/replace buttons while preserving inspect and guarded discard', () => {
+            function makeEl(tag) {
+                return {
+                    tagName: tag,
+                    style: {},
+                    children: [],
+                    textContent: '',
+                    disabled: false,
+                    type: '',
+                    listeners: {},
+                    get firstChild() { return this.children[0] || null; },
+                    get childNodes() { return this.children; },
+                    appendChild(c) { this.children.push(c); return c; },
+                    removeChild(c) {
+                        const i = this.children.indexOf(c);
+                        if (i >= 0) this.children.splice(i, 1);
+                    },
+                    addEventListener(type, fn) { this.listeners[type] = fn; }
+                };
+            }
+            const prevDoc = global.document;
+            global.document = { createElement: (tag) => makeEl(tag) };
+            try {
+                const container = makeEl('div');
+                const emptyMsg = makeEl('div');
+                const coordinator = new RecoveryCoordinator({
+                    titleId: TITLE_ID,
+                    entryId: ENTRY_ID,
+                    currentAttachedAssetId: null
+                });
+                const renderer = new RecoveryViewRenderer(
+                    { sessionListContainer: container, emptyMessage: emptyMsg },
+                    coordinator,
+                    { allowLegacyAttach: false }
+                );
+                renderer.renderList([
+                    {
+                        sessionId: SESSION_ID,
+                        videoMediaAssetId: ASSET_ID,
+                        originalFilename: 'legacy-orphan.mp4',
+                        declaredSizeBytes: 104857600,
+                        completedAt: '2026-10-13T10:00:00Z',
+                        classification: 'UNATTACHED',
+                        intent: 'INITIAL',
+                        canRetry: true,
+                        canDiscard: true
+                    }
+                ]);
+
+                assert.strictEqual(container.children.length, 1);
+                const buttonTexts = [];
+                function collectButtons(node) {
+                    if (node.tagName === 'button') buttonTexts.push(node.textContent);
+                    (node.children || []).forEach(collectButtons);
+                }
+                collectButtons(container.children[0]);
+                assert.strictEqual(buttonTexts.some((t) => /Gắn video|Thay thế video/.test(t)), false);
+                assert.strictEqual(buttonTexts.some((t) => /Hủy phiên tải lên/.test(t)), true);
+            } finally {
+                global.document = prevDoc;
+            }
+        });
     });
 });

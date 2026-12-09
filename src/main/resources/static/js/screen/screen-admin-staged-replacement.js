@@ -654,8 +654,7 @@
                 'stagedReplRetryBtn',
                 'stagedReplCancelBtn',
                 'stagedReplConfirmCutoverBtn',
-                'stagedReplCancelCutoverBtn',
-                'toggleReplaceBtn'
+                'stagedReplCancelCutoverBtn'
             ];
             ids.forEach(function (id) {
                 var el = document.getElementById(id);

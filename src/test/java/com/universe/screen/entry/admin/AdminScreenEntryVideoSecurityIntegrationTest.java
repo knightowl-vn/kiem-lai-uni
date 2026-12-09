@@ -266,84 +266,50 @@ class AdminScreenEntryVideoSecurityIntegrationTest {
     }
 
     @Test
-    @DisplayName("Security: ADMIN role with CSRF token can initiate upload session")
+    @DisplayName("Security: ADMIN role with CSRF token receives 410 Gone on retired upload-session endpoint with zero Media allocation")
     @WithMockUser(username = ADMIN_EMAIL, roles = {"ADMIN"})
-    void adminUser_withCsrf_canInitiateUploadSession() throws Exception {
-        MediaUploadSessionResponseDTO initiated = new MediaUploadSessionResponseDTO(
-                SESSION_ID, "INITIATED", ADMIN_EMAIL, "screen", "SCREEN_ENTRY", ENTRY_ID,
-                26214400L, 26214400L, 1, "video.mp4", "screen-video", null, now, now.plusSeconds(86400)
-        );
-        when(mediaContract.allocateUploadSession(any(AllocateUploadSessionRequestDTO.class))).thenReturn(initiated);
-
+    void adminUser_withCsrf_receivesGoneOnRetiredUploadSession() throws Exception {
         InitiateVideoUploadSessionRequest req = new InitiateVideoUploadSessionRequest(26214400L, "video.mp4", null);
 
         mockMvc.perform(post("/admin/screen/titles/{titleId}/entries/{entryId}/video/upload-session", TITLE_ID, ENTRY_ID)
                         .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(req)))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.sessionId").value(SESSION_ID.toString()))
-                .andExpect(jsonPath("$.status").value("INITIATED"));
+                .andExpect(status().isGone())
+                .andExpect(jsonPath("$.error").value(AdminScreenEntryVideoController.LEGACY_DIRECT_MP4_UPLOAD_RETIRED_CODE));
+
+        verify(mediaContract, never()).allocateUploadSession(any());
+        verify(mediaContract, never()).initiateUploadSession(any(), any());
     }
 
     @Test
-    @DisplayName("Security: ADMIN role can get presigned part upload URL")
+    @DisplayName("Security: ADMIN role receives 410 Gone on retired presigned part upload URL endpoint")
     @WithMockUser(username = ADMIN_EMAIL, roles = {"ADMIN"})
-    void adminUser_canGetPresignedPartUrl() throws Exception {
-        MediaUploadSessionResponseDTO initiated = new MediaUploadSessionResponseDTO(
-                SESSION_ID, "INITIATED", ADMIN_EMAIL, "screen", "SCREEN_ENTRY", ENTRY_ID,
-                26214400L, 26214400L, 1, "video.mp4", "screen-video", null, now, now.plusSeconds(86400)
-        );
-        when(mediaContract.getUploadSession(SESSION_ID)).thenReturn(Optional.of(initiated));
-
-        String testUrl = "https://s3.us-east-005.backblazeb2.com/test-bucket/video.mp4?partNumber=1";
-        when(mediaContract.generatePresignedPartUploadUrl(eq(SESSION_ID), eq(1), eq(ADMIN_EMAIL))).thenReturn(testUrl);
-
+    void adminUser_receivesGoneOnRetiredPresignedPartUrl() throws Exception {
         mockMvc.perform(get("/admin/screen/titles/{titleId}/entries/{entryId}/video/upload-session/{sessionId}/parts/{partNumber}/url",
                         TITLE_ID, ENTRY_ID, SESSION_ID, 1))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.partNumber").value(1))
-                .andExpect(jsonPath("$.uploadUrl").value(testUrl));
+                .andExpect(status().isGone())
+                .andExpect(jsonPath("$.error").value(AdminScreenEntryVideoController.LEGACY_DIRECT_MP4_UPLOAD_RETIRED_CODE));
+
+        verify(mediaContract, never()).generatePresignedPartUploadUrl(any(), any(Integer.class), any());
     }
 
     @Test
-    @DisplayName("Security: ADMIN role cannot access part URL for session belonging to a different Screen Entry")
+    @DisplayName("Security: ADMIN role receives 410 Gone on retired part URL even for cross-entry session without touching Media")
     @WithMockUser(username = ADMIN_EMAIL, roles = {"ADMIN"})
-    void adminUser_cannotGetPartUrl_forDifferentEntrySession() throws Exception {
-        UUID otherEntryId = UUID.randomUUID();
-        MediaUploadSessionResponseDTO crossEntrySession = new MediaUploadSessionResponseDTO(
-                SESSION_ID, "INITIATED", ADMIN_EMAIL, "screen", "SCREEN_ENTRY", otherEntryId,
-                26214400L, 26214400L, 1, "video.mp4", "screen-video", null, now, now.plusSeconds(86400)
-        );
-        when(mediaContract.getUploadSession(SESSION_ID)).thenReturn(Optional.of(crossEntrySession));
-
+    void adminUser_receivesGoneOnRetiredPartUrl_forDifferentEntrySession() throws Exception {
         mockMvc.perform(get("/admin/screen/titles/{titleId}/entries/{entryId}/video/upload-session/{sessionId}/parts/{partNumber}/url",
                         TITLE_ID, ENTRY_ID, SESSION_ID, 1))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.error").value("BAD_REQUEST"));
+                .andExpect(status().isGone())
+                .andExpect(jsonPath("$.error").value(AdminScreenEntryVideoController.LEGACY_DIRECT_MP4_UPLOAD_RETIRED_CODE));
+
+        verify(mediaContract, never()).getUploadSession(any());
     }
 
     @Test
-    @DisplayName("Security: ADMIN role can complete upload session and attach video")
+    @DisplayName("Security: ADMIN role with CSRF receives 410 Gone on retired upload completion endpoint without touching Media or Screen")
     @WithMockUser(username = ADMIN_EMAIL, roles = {"ADMIN"})
-    void adminUser_canCompleteUploadSession() throws Exception {
-        MediaUploadSessionResponseDTO initiated = new MediaUploadSessionResponseDTO(
-                SESSION_ID, "INITIATED", ADMIN_EMAIL, "screen", "SCREEN_ENTRY", ENTRY_ID,
-                26214400L, 26214400L, 1, "video.mp4", "screen-video", null, now, now.plusSeconds(86400)
-        );
-        MediaUploadSessionResponseDTO completing = new MediaUploadSessionResponseDTO(
-                SESSION_ID, "COMPLETING", ADMIN_EMAIL, "screen", "SCREEN_ENTRY", ENTRY_ID,
-                26214400L, 26214400L, 1, "video.mp4", "screen-video", null, now, now.plusSeconds(86400)
-        );
-        MediaUploadSessionResponseDTO completed = new MediaUploadSessionResponseDTO(
-                SESSION_ID, "COMPLETED", ADMIN_EMAIL, "screen", "SCREEN_ENTRY", ENTRY_ID,
-                26214400L, 26214400L, 1, "video.mp4", "screen-video", ASSET_ID, now, now.plusSeconds(86400)
-        );
-
-        when(mediaContract.getUploadSession(SESSION_ID)).thenReturn(Optional.of(initiated));
-        when(mediaContract.claimCompletionIntent(any(ClaimCompletionIntentRequestDTO.class))).thenReturn(completing);
-        when(mediaContract.completeMultipartUpload(any(CompleteMultipartUploadRequestDTO.class))).thenReturn(completed);
-
+    void adminUser_receivesGoneOnRetiredCompleteUploadSession() throws Exception {
         CompleteVideoUploadSessionRequest req = new CompleteVideoUploadSessionRequest(
                 "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                 List.of(new MultipartManifestPartDTO(1, 26214400L, "\"etag-1\""))
@@ -354,11 +320,13 @@ class AdminScreenEntryVideoSecurityIntegrationTest {
                         .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(req)))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.videoMediaAssetId").value(ASSET_ID.toString()))
-                .andExpect(jsonPath("$.playbackUrl").value("/admin/screen/titles/" + TITLE_ID + "/entries/" + ENTRY_ID + "/video/content"));
+                .andExpect(status().isGone())
+                .andExpect(jsonPath("$.error").value(AdminScreenEntryVideoController.LEGACY_DIRECT_MP4_UPLOAD_RETIRED_CODE));
 
-        verify(attachScreenEntryVideoUseCase).execute(TITLE_ID, ENTRY_ID, ASSET_ID);
+        verify(mediaContract, never()).claimCompletionIntent(any());
+        verify(mediaContract, never()).completeMultipartUpload(any());
+        verify(attachScreenEntryVideoUseCase, never()).execute(any(), any(), any());
+        verify(replaceScreenEntryVideoUseCase, never()).execute(any(), any(), any(), any());
     }
 
     @Test
@@ -386,15 +354,9 @@ class AdminScreenEntryVideoSecurityIntegrationTest {
     }
 
     @Test
-    @DisplayName("Security: ADMIN role can attach existing video when session is completed and provenance matches")
+    @DisplayName("Security: ADMIN role with CSRF receives 410 Gone on retired fallback attach endpoint without mutating Screen")
     @WithMockUser(username = ADMIN_EMAIL, roles = {"ADMIN"})
-    void adminUser_canAttachExistingVideo_withValidSession() throws Exception {
-        MediaUploadSessionResponseDTO completed = new MediaUploadSessionResponseDTO(
-                SESSION_ID, "COMPLETED", ADMIN_EMAIL, "screen", "SCREEN_ENTRY", ENTRY_ID,
-                26214400L, 26214400L, 1, "video.mp4", "screen-video", ASSET_ID, now, now.plusSeconds(86400)
-        );
-        when(mediaContract.getUploadSession(SESSION_ID)).thenReturn(Optional.of(completed));
-
+    void adminUser_receivesGoneOnRetiredAttachExistingVideo() throws Exception {
         mockMvc.perform(post("/admin/screen/titles/{titleId}/entries/{entryId}/video/attach", TITLE_ID, ENTRY_ID)
                         .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
@@ -402,11 +364,11 @@ class AdminScreenEntryVideoSecurityIntegrationTest {
                                 "sessionId", SESSION_ID.toString(),
                                 "videoMediaAssetId", ASSET_ID.toString()
                         ))))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.videoMediaAssetId").value(ASSET_ID.toString()))
-                .andExpect(jsonPath("$.status").value("ATTACHED"));
+                .andExpect(status().isGone())
+                .andExpect(jsonPath("$.error").value(AdminScreenEntryVideoController.LEGACY_DIRECT_MP4_UPLOAD_RETIRED_CODE));
 
-        verify(attachScreenEntryVideoUseCase).execute(TITLE_ID, ENTRY_ID, ASSET_ID);
+        verify(attachScreenEntryVideoUseCase, never()).execute(any(), any(), any());
+        verify(replaceScreenEntryVideoUseCase, never()).execute(any(), any(), any(), any());
     }
 
     @Test

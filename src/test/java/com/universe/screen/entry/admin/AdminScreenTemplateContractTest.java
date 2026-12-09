@@ -227,33 +227,32 @@ class AdminScreenTemplateContractTest {
     }
 
     @Test
-    @DisplayName("Entry detail contract: entry-detail.html contains detach action form and replacement controls")
+    @DisplayName("Entry detail contract: entry-detail.html preserves detach action form and retires direct MP4 upload/replacement UI")
     void entryDetailPageDefinesDetachAndReplacementStructure() throws Exception {
         String template = read("src/main/resources/templates/admin/screen/entry-detail.html");
 
         assertThat(template).contains("/entries/{entryId}/video/detach");
         assertThat(template).contains("Gỡ bỏ video");
-        assertThat(template).contains("id=\"toggleReplaceBtn\"");
-        assertThat(template).contains("id=\"cancelReplaceBtn\"");
-        assertThat(template).contains("data-is-replacement");
+        assertThat(template).contains("id=\"openStagedReplacementBtn\"");
+        assertThat(template).contains("id=\"openSimpleVideoPickerBtn\"");
+        assertThat(template).doesNotContain("id=\"toggleReplaceBtn\"");
+        assertThat(template).doesNotContain("id=\"cancelReplaceBtn\"");
+        assertThat(template).doesNotContain("id=\"uploadVideoView\"");
     }
 
     @Test
-    @DisplayName("Entry detail contract: entry-detail.html contains MS-08E3-S2 50 GiB video upload configuration and zero-byte validation")
-    void entryDetailPageDefinesLargeFileUploadContract() throws Exception {
+    @DisplayName("Entry detail contract: entry-detail.html retires browser direct MP4 upload script and keeps legacy recovery discard-only")
+    void entryDetailPageDefinesHlsOnlyRetirementContract() throws Exception {
         String template = read("src/main/resources/templates/admin/screen/entry-detail.html");
 
-        assertThat(template).contains("/js/screen/screen-video-uploader.js");
-        assertThat(template).contains("MAX_VIDEO_SIZE_BYTES = 53687091200");
-        assertThat(template).contains("File video không được để trống (0 byte)");
-        assertThat(template).contains("id=\"videoUploadSizeLimitNotice\"");
-        int limitNoticeIdx = template.indexOf("id=\"videoUploadSizeLimitNotice\"");
-        int limitNoticeEnd = template.indexOf("</p>", limitNoticeIdx);
-        String limitNoticeMarkup = template.substring(limitNoticeIdx, limitNoticeEnd);
-        assertThat(limitNoticeMarkup).contains("50 GiB").contains("25 MiB");
-        assertThat(template).doesNotContain("524288000");
-        assertThat(template).doesNotContain("500 MiB");
-        assertThat(template).doesNotContain("V1 Smoke Slice");
+        assertThat(template).doesNotContain("/js/screen/screen-video-uploader.js");
+        assertThat(template).doesNotContain("id=\"videoFileInput\"");
+        assertThat(template).doesNotContain("id=\"startUploadBtn\"");
+        assertThat(template).doesNotContain("Tải lên MP4 trực tiếp");
+        assertThat(template).contains("/js/screen/screen-video-recovery.js");
+        assertThat(template).contains("allowLegacyAttach: false");
+        assertThat(template).contains("id=\"simpleLocalFirstDisabledNotice\"");
+        assertThat(template).contains("Hybrid HLS (Local-First)");
     }
 
     @Test
