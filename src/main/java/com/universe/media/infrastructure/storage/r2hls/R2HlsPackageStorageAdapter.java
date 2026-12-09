@@ -158,6 +158,7 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
     private final ExecutorService uploadExecutor;
     private final boolean ownsExecutor;
     private final LongSupplier nanoTimeSupplier;
+    private final String defaultUploadCacheControl;
     private final ConcurrentMap<StorageKey, PackageOperationType> activePackageOperations = new ConcurrentHashMap<>();
     private final AtomicBoolean isClosed = new AtomicBoolean(false);
     private final AtomicBoolean s3ClientClosed = new AtomicBoolean(false);
@@ -171,7 +172,20 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
                 true,
                 createUploadExecutor(properties),
                 true,
-                System::nanoTime
+                System::nanoTime,
+                null
+        );
+    }
+
+    public R2HlsPackageStorageAdapter(R2HlsStorageProperties properties, String defaultUploadCacheControl) {
+        this(
+                Objects.requireNonNull(properties, "R2HlsStorageProperties cannot be null."),
+                createS3Client(properties),
+                true,
+                createUploadExecutor(properties),
+                true,
+                System::nanoTime,
+                defaultUploadCacheControl
         );
     }
 
@@ -182,7 +196,24 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
                 false,
                 createUploadExecutor(properties),
                 true,
-                System::nanoTime
+                System::nanoTime,
+                null
+        );
+    }
+
+    public R2HlsPackageStorageAdapter(
+            R2HlsStorageProperties properties,
+            S3Client s3Client,
+            String defaultUploadCacheControl
+    ) {
+        this(
+                Objects.requireNonNull(properties, "R2HlsStorageProperties cannot be null."),
+                Objects.requireNonNull(s3Client, "S3Client cannot be null."),
+                false,
+                createUploadExecutor(properties),
+                true,
+                System::nanoTime,
+                defaultUploadCacheControl
         );
     }
 
@@ -197,7 +228,8 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
                 false,
                 Objects.requireNonNull(uploadExecutor, "uploadExecutor cannot be null."),
                 false,
-                System::nanoTime
+                System::nanoTime,
+                null
         );
     }
 
@@ -208,7 +240,7 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
             ExecutorService uploadExecutor,
             boolean ownsExecutor
     ) {
-        this(properties, s3Client, ownsS3Client, uploadExecutor, ownsExecutor, System::nanoTime);
+        this(properties, s3Client, ownsS3Client, uploadExecutor, ownsExecutor, System::nanoTime, null);
     }
 
     R2HlsPackageStorageAdapter(
@@ -219,12 +251,36 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
             boolean ownsExecutor,
             LongSupplier nanoTimeSupplier
     ) {
+        this(properties, s3Client, ownsS3Client, uploadExecutor, ownsExecutor, nanoTimeSupplier, null);
+    }
+
+    R2HlsPackageStorageAdapter(
+            R2HlsStorageProperties properties,
+            S3Client s3Client,
+            boolean ownsS3Client,
+            ExecutorService uploadExecutor,
+            boolean ownsExecutor,
+            LongSupplier nanoTimeSupplier,
+            String defaultUploadCacheControl
+    ) {
         this.properties = properties;
         this.s3Client = s3Client;
         this.ownsS3Client = ownsS3Client;
         this.uploadExecutor = uploadExecutor;
         this.ownsExecutor = ownsExecutor;
         this.nanoTimeSupplier = Objects.requireNonNull(nanoTimeSupplier, "nanoTimeSupplier cannot be null.");
+        this.defaultUploadCacheControl = normalizeOptionalCacheControl(defaultUploadCacheControl);
+    }
+
+    private static String normalizeOptionalCacheControl(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String trimmed = raw.trim();
+        if (trimmed.indexOf('\r') >= 0 || trimmed.indexOf('\n') >= 0) {
+            throw new IllegalArgumentException("Cache-Control header must not contain CR/LF characters.");
+        }
+        return trimmed;
     }
 
     public StorageProviderId providerId() {
@@ -646,13 +702,16 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
         if (targetDescriptor.sizeBytes() <= 0 || targetDescriptor.sizeBytes() > properties.maxArtifactSizeBytes()) {
             throw new StorageException("Copy artifact size out of bounds: " + targetDescriptor.sizeBytes());
         }
-        PutObjectRequest putRequest = PutObjectRequest.builder()
+        PutObjectRequest.Builder putRequestBuilder = PutObjectRequest.builder()
                 .bucket(properties.bucket())
                 .key(targetDescriptor.objectKey().value())
                 .ifNoneMatch("*")
                 .contentType(targetDescriptor.contentType().value())
-                .contentLength(targetDescriptor.sizeBytes())
-                .build();
+                .contentLength(targetDescriptor.sizeBytes());
+        if (defaultUploadCacheControl != null) {
+            putRequestBuilder.cacheControl(defaultUploadCacheControl);
+        }
+        PutObjectRequest putRequest = putRequestBuilder.build();
 
         ContentStreamProvider streamProvider = () -> openVerifiedSourceCopyStream(
                 sourceAdapter,
@@ -1263,13 +1322,16 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
             );
         }
 
-        PutObjectRequest putRequest = PutObjectRequest.builder()
+        PutObjectRequest.Builder putRequestBuilder = PutObjectRequest.builder()
                 .bucket(trustedBucket)
                 .key(descriptor.objectKey().value())
                 .ifNoneMatch("*")
                 .contentType(descriptor.contentType().value())
-                .contentLength(descriptor.sizeBytes())
-                .build();
+                .contentLength(descriptor.sizeBytes());
+        if (defaultUploadCacheControl != null) {
+            putRequestBuilder.cacheControl(defaultUploadCacheControl);
+        }
+        PutObjectRequest putRequest = putRequestBuilder.build();
 
         ContentStreamProvider streamProvider = () -> {
             try {

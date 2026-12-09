@@ -18,6 +18,10 @@ import java.util.Optional;
 @ConditionalOnProperty(prefix = "media.hls.hybrid.storage", name = "enabled", havingValue = "true")
 public class HybridR2HlsStorageProperties {
 
+    public static final int DEFAULT_MAX_VERIFICATION_COUNT = R2HlsStorageProperties.DEFAULT_MAX_VERIFICATION_COUNT;
+    public static final int MIN_MAX_VERIFICATION_COUNT = 4;
+    public static final int MAX_VERIFICATION_COUNT_CEILING = 20_000;
+
     private final boolean enabled;
     private final R2HlsStorageProperties publicHls;
     private final R2HlsStorageProperties privateHls;
@@ -92,6 +96,43 @@ public class HybridR2HlsStorageProperties {
         );
     }
 
+    public HybridR2HlsStorageProperties(
+            boolean enabled,
+            String publicBucket,
+            String publicEndpoint,
+            String publicAccessKeyId,
+            String publicSecretKey,
+            String publicRegion,
+            String publicCdnBaseUrl,
+            String legacyStoragePublicCdnBaseUrl,
+            String privateBucket,
+            String privateEndpoint,
+            String privateAccessKeyId,
+            String privateSecretKey,
+            String privateRegion,
+            boolean sourceMp4PublicDeliveryEnabled,
+            int uploadStageTimeoutSeconds
+    ) {
+        this(
+                enabled,
+                publicBucket,
+                publicEndpoint,
+                publicAccessKeyId,
+                publicSecretKey,
+                publicRegion,
+                publicCdnBaseUrl,
+                legacyStoragePublicCdnBaseUrl,
+                privateBucket,
+                privateEndpoint,
+                privateAccessKeyId,
+                privateSecretKey,
+                privateRegion,
+                sourceMp4PublicDeliveryEnabled,
+                uploadStageTimeoutSeconds,
+                DEFAULT_MAX_VERIFICATION_COUNT
+        );
+    }
+
     @Autowired
     public HybridR2HlsStorageProperties(
             @Value("${media.hls.hybrid.storage.enabled:false}") boolean enabled,
@@ -110,17 +151,20 @@ public class HybridR2HlsStorageProperties {
             @Value("${media.hls.hybrid.public-source-delivery.enabled:false}") boolean sourceMp4PublicDeliveryEnabled,
             @Value("${media.hls.hybrid.storage.upload-stage-timeout-seconds:"
                     + R2HlsStorageProperties.DEFAULT_UPLOAD_STAGE_TIMEOUT_SECONDS + "}")
-            int uploadStageTimeoutSeconds
+            int uploadStageTimeoutSeconds,
+            @Value("${media.hls.hybrid.storage.max-verification-count:"
+                    + DEFAULT_MAX_VERIFICATION_COUNT + "}")
+            int maxVerificationCount
     ) {
         this(
                 enabled,
                 defaultProperties(
                         publicBucket, publicEndpoint, publicAccessKeyId, publicSecretKey, publicRegion,
-                        uploadStageTimeoutSeconds
+                        uploadStageTimeoutSeconds, validateMaxVerificationCount(maxVerificationCount)
                 ),
                 defaultProperties(
                         privateBucket, privateEndpoint, privateAccessKeyId, privateSecretKey, privateRegion,
-                        uploadStageTimeoutSeconds
+                        uploadStageTimeoutSeconds, validateMaxVerificationCount(maxVerificationCount)
                 ),
                 resolveEffectivePublicCdnBaseUrl(publicCdnBaseUrl, legacyStoragePublicCdnBaseUrl),
                 sourceMp4PublicDeliveryEnabled
@@ -151,13 +195,26 @@ public class HybridR2HlsStorageProperties {
         this.sourceMp4PublicDeliveryEnabled = sourceMp4PublicDeliveryEnabled;
     }
 
+    private static int validateMaxVerificationCount(int maxVerificationCount) {
+        if (maxVerificationCount < MIN_MAX_VERIFICATION_COUNT
+                || maxVerificationCount > MAX_VERIFICATION_COUNT_CEILING) {
+            throw new IllegalStateException(
+                    "media.hls.hybrid.storage.max-verification-count must be between "
+                            + MIN_MAX_VERIFICATION_COUNT + " and " + MAX_VERIFICATION_COUNT_CEILING
+                            + ", got: " + maxVerificationCount
+            );
+        }
+        return maxVerificationCount;
+    }
+
     private static R2HlsStorageProperties defaultProperties(
             String bucket,
             String endpoint,
             String accessKeyId,
             String secretKey,
             String region,
-            int uploadStageTimeoutSeconds
+            int uploadStageTimeoutSeconds,
+            int maxVerificationCount
     ) {
         return new R2HlsStorageProperties(
                 bucket,
@@ -171,7 +228,7 @@ public class HybridR2HlsStorageProperties {
                 uploadStageTimeoutSeconds,
                 R2HlsStorageProperties.DEFAULT_MAX_RETRIES,
                 R2HlsStorageProperties.DEFAULT_MAX_ARTIFACT_SIZE_BYTES,
-                R2HlsStorageProperties.DEFAULT_MAX_VERIFICATION_COUNT,
+                maxVerificationCount,
                 R2HlsStorageProperties.DEFAULT_PURGE_MAX_DURATION_SECONDS,
                 R2HlsStorageProperties.DEFAULT_PURGE_BATCH_SIZE,
                 R2HlsStorageProperties.DEFAULT_PURGE_MAX_KEYS,

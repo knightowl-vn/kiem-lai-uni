@@ -63,6 +63,19 @@ public class MediaAssetVersionPersistenceAdapter implements MediaAssetVersionRep
     }
 
     @Override
+    public Optional<MediaAssetVersion> findById(
+            UUID versionId
+    ) {
+        Objects.requireNonNull(
+                versionId,
+                "Media asset version ID cannot be null."
+        );
+
+        return repository.findById(versionId.toString())
+                .map(this::toDomain);
+    }
+
+    @Override
     public Optional<MediaAssetVersion> findByAssetIdAndVersionNumber(
             UUID assetId,
             int versionNumber

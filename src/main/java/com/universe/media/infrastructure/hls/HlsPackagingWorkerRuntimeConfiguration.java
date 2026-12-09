@@ -6,6 +6,7 @@ import com.universe.media.application.hls.HeartbeatMediaVideoPackagingJobUseCase
 import com.universe.media.application.hls.HlsWorkerAdmissionPort;
 import com.universe.media.application.hls.HlsWorkerIdentity;
 import com.universe.media.application.hls.HlsWorkerRuntimePolicy;
+import com.universe.media.application.hls.HlsWorkerSourceLocalityFilter;
 import com.universe.media.application.hls.RunOneHlsPackagingJobUseCase;
 import com.universe.media.application.ports.storage.HlsPackageKeyValidator;
 import com.universe.media.domain.MediaVideoPackagingMode;
@@ -58,7 +59,8 @@ public class HlsPackagingWorkerRuntimeConfiguration {
             HlsPackagingProperties packagingProperties,
             ObjectProvider<R2HlsStorageProperties> legacyR2StoragePropertiesProvider,
             ObjectProvider<HybridR2HlsStorageProperties> hybridStoragePropertiesProvider,
-            @Value("${media.hls.hybrid.worker.enabled:false}") boolean hybridWorkerEnabled
+            @Value("${media.hls.hybrid.worker.enabled:false}") boolean hybridWorkerEnabled,
+            @Value("${media.hls.local-first.enabled:false}") boolean localFirstEnabled
     ) {
         String outputBucket;
         if (hybridWorkerEnabled) {
@@ -78,6 +80,8 @@ public class HlsPackagingWorkerRuntimeConfiguration {
             }
             outputBucket = legacyProps.bucket();
         }
+        HlsWorkerSourceLocalityFilter sourceLocalityFilter =
+                workerProperties.sourceLocalityMode().resolveFilter(localFirstEnabled);
         return new HlsWorkerRuntimePolicy(
                 HlsWorkerIdentity.generateInstanceId(),
                 workerProperties.maxConcurrentJobs(),
@@ -92,7 +96,8 @@ public class HlsPackagingWorkerRuntimeConfiguration {
                 HlsPackageKeyValidator.REQUIRED_PROVIDER_ID,
                 outputBucket,
                 packagingProperties.defaultSegmentDurationSeconds(),
-                hybridWorkerEnabled ? MediaVideoPackagingMode.HYBRID : MediaVideoPackagingMode.LEGACY
+                hybridWorkerEnabled ? MediaVideoPackagingMode.HYBRID : MediaVideoPackagingMode.LEGACY,
+                sourceLocalityFilter
         );
     }
 

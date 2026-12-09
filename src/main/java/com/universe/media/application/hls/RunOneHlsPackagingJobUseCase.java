@@ -229,22 +229,34 @@ public class RunOneHlsPackagingJobUseCase {
 
             final Optional<ClaimedVideoPackagingLease> claimedOpt;
             try {
-                claimedOpt = policy.packagingMode() == MediaVideoPackagingMode.LEGACY
-                        ? claimJobUseCase.claimNext(
-                                policy.workerId(),
-                                policy.leaseDuration(),
-                                policy.outputProviderId(),
-                                policy.outputBucketName(),
-                                policy.segmentDurationSeconds()
-                        )
-                        : claimJobUseCase.claimNext(
-                                policy.workerId(),
-                                policy.leaseDuration(),
-                                policy.outputProviderId(),
-                                policy.outputBucketName(),
-                                policy.segmentDurationSeconds(),
-                                policy.packagingMode()
-                        );
+                if (policy.sourceLocalityFilter().isRestricted()) {
+                    claimedOpt = claimJobUseCase.claimNext(
+                            policy.workerId(),
+                            policy.leaseDuration(),
+                            policy.outputProviderId(),
+                            policy.outputBucketName(),
+                            policy.segmentDurationSeconds(),
+                            policy.packagingMode(),
+                            policy.sourceLocalityFilter()
+                    );
+                } else {
+                    claimedOpt = policy.packagingMode() == MediaVideoPackagingMode.LEGACY
+                            ? claimJobUseCase.claimNext(
+                                    policy.workerId(),
+                                    policy.leaseDuration(),
+                                    policy.outputProviderId(),
+                                    policy.outputBucketName(),
+                                    policy.segmentDurationSeconds()
+                            )
+                            : claimJobUseCase.claimNext(
+                                    policy.workerId(),
+                                    policy.leaseDuration(),
+                                    policy.outputProviderId(),
+                                    policy.outputBucketName(),
+                                    policy.segmentDurationSeconds(),
+                                    policy.packagingMode()
+                            );
+                }
             } catch (Throwable claimEx) {
                 log.warn("HLS worker [{}] failed claiming packaging job: {}", policy.workerId(), claimEx.getMessage());
                 return HlsWorkerRunOutcome.claimOrRuntimeError(

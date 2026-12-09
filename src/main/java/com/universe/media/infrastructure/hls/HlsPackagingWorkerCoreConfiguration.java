@@ -34,7 +34,7 @@ public class HlsPackagingWorkerCoreConfiguration {
             R2HlsStorageProperties r2HlsStorageProperties
     ) {
         LocalHlsPackageInventory.InventoryLimits limits =
-                LocalHlsPackageInventory.InventoryLimits.stricterOfDefaultsAndRemote(
+                LocalHlsPackageInventory.InventoryLimits.boundedByRemote(
                         r2HlsStorageProperties.maxVerificationCount(),
                         r2HlsStorageProperties.maxArtifactSizeBytes()
                 );

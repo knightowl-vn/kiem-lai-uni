@@ -43,7 +43,7 @@ public class HybridHlsPackagingWorkerConfiguration {
             HybridR2HlsStorageProperties hybridStorageProperties
     ) {
         LocalHlsPackageInventory.InventoryLimits limits =
-                LocalHlsPackageInventory.InventoryLimits.stricterOfDefaultsAndRemote(
+                LocalHlsPackageInventory.InventoryLimits.boundedByRemote(
                         Math.min(
                                 hybridStorageProperties.publicHls().maxVerificationCount(),
                                 hybridStorageProperties.privateHls().maxVerificationCount()

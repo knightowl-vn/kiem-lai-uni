@@ -83,6 +83,23 @@ public final class LocalHlsPackageInventory {
                     Math.min(DEFAULT_MAX_SINGLE_OBJECT_BYTES, remoteMaxSingleObjectBytes)
             );
         }
+
+        /**
+         * Honors an explicitly validated remote storage object-count and artifact-size ceiling up to
+         * the hard local safety caps ({@link #MAX_ALLOWED_OBJECT_COUNT} and
+         * {@link #MAX_ALLOWED_SINGLE_OBJECT_BYTES}) so configured long-form 4K overrides (e.g. 20,000
+         * objects) are enforced consistently across local inventory and remote R2 verification.
+         */
+        public static InventoryLimits boundedByRemote(
+                int remoteMaxObjectCount,
+                long remoteMaxSingleObjectBytes
+        ) {
+            validateLimits(remoteMaxObjectCount, remoteMaxSingleObjectBytes);
+            return new InventoryLimits(
+                    Math.min(MAX_ALLOWED_OBJECT_COUNT, remoteMaxObjectCount),
+                    Math.min(MAX_ALLOWED_SINGLE_OBJECT_BYTES, remoteMaxSingleObjectBytes)
+            );
+        }
     }
 
     private interface ResultLifecycleAccess {

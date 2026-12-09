@@ -23,7 +23,8 @@ public record HlsWorkerRuntimePolicy(
         StorageProviderId outputProviderId,
         String outputBucketName,
         int segmentDurationSeconds,
-        MediaVideoPackagingMode packagingMode
+        MediaVideoPackagingMode packagingMode,
+        HlsWorkerSourceLocalityFilter sourceLocalityFilter
 ) {
 
     public static final int MAX_CONCURRENT_JOBS = 4;
@@ -62,10 +63,12 @@ public record HlsWorkerRuntimePolicy(
             );
         }
         Objects.requireNonNull(packagingMode, "packagingMode cannot be null.");
+        Objects.requireNonNull(sourceLocalityFilter, "sourceLocalityFilter cannot be null.");
     }
 
     /**
-     * Backward-compatible constructor defaulting {@code packagingMode} to {@link MediaVideoPackagingMode#LEGACY}.
+     * Backward-compatible constructor defaulting {@code packagingMode} to {@link MediaVideoPackagingMode#LEGACY}
+     * and {@code sourceLocalityFilter} to {@link HlsWorkerSourceLocalityFilter#any()}.
      */
     public HlsWorkerRuntimePolicy(
             String workerId,
@@ -90,7 +93,41 @@ public record HlsWorkerRuntimePolicy(
                 outputProviderId,
                 outputBucketName,
                 segmentDurationSeconds,
-                MediaVideoPackagingMode.LEGACY
+                MediaVideoPackagingMode.LEGACY,
+                HlsWorkerSourceLocalityFilter.any()
+        );
+    }
+
+    /**
+     * Backward-compatible constructor defaulting {@code sourceLocalityFilter} to
+     * {@link HlsWorkerSourceLocalityFilter#any()}.
+     */
+    public HlsWorkerRuntimePolicy(
+            String workerId,
+            int maxConcurrentJobs,
+            Duration leaseDuration,
+            Duration heartbeatInterval,
+            Duration leaseSafetyMargin,
+            Duration maxAttemptDuration,
+            Duration shutdownGrace,
+            StorageProviderId outputProviderId,
+            String outputBucketName,
+            int segmentDurationSeconds,
+            MediaVideoPackagingMode packagingMode
+    ) {
+        this(
+                workerId,
+                maxConcurrentJobs,
+                leaseDuration,
+                heartbeatInterval,
+                leaseSafetyMargin,
+                maxAttemptDuration,
+                shutdownGrace,
+                outputProviderId,
+                outputBucketName,
+                segmentDurationSeconds,
+                packagingMode,
+                HlsWorkerSourceLocalityFilter.any()
         );
     }
 

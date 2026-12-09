@@ -39,6 +39,8 @@ public class HlsWorkerStartupPreflightValidator implements InitializingBean {
     private final String datasourceUrl;
     private final String flywayUrl;
     private final String webApplicationType;
+    private final boolean localFirstEnabled;
+    private final String rawSourceLocalityMode;
 
     private WorkerStartupPreflightReport lastReport;
 
@@ -61,7 +63,35 @@ public class HlsWorkerStartupPreflightValidator implements InitializingBean {
                 requireLocalDatabase,
                 datasourceUrl,
                 "",
-                webApplicationType
+                webApplicationType,
+                false,
+                HlsWorkerSourceLocalityMode.AUTO.name()
+        );
+    }
+
+    public HlsWorkerStartupPreflightValidator(
+            boolean hybridWorkerEnabled,
+            boolean hybridStorageEnabled,
+            boolean legacyR2StorageEnabled,
+            boolean packagingEnabled,
+            boolean scheduleEnabled,
+            boolean requireLocalDatabase,
+            String datasourceUrl,
+            String flywayUrl,
+            String webApplicationType
+    ) {
+        this(
+                hybridWorkerEnabled,
+                hybridStorageEnabled,
+                legacyR2StorageEnabled,
+                packagingEnabled,
+                scheduleEnabled,
+                requireLocalDatabase,
+                datasourceUrl,
+                flywayUrl,
+                webApplicationType,
+                false,
+                HlsWorkerSourceLocalityMode.AUTO.name()
         );
     }
 
@@ -75,7 +105,9 @@ public class HlsWorkerStartupPreflightValidator implements InitializingBean {
             @Value("${media.hls.worker.require-local-database:false}") boolean requireLocalDatabase,
             @Value("${spring.datasource.url:}") String datasourceUrl,
             @Value("${spring.flyway.url:}") String flywayUrl,
-            @Value("${spring.main.web-application-type:servlet}") String webApplicationType
+            @Value("${spring.main.web-application-type:servlet}") String webApplicationType,
+            @Value("${media.hls.local-first.enabled:false}") boolean localFirstEnabled,
+            @Value("${media.hls.worker.source-locality-mode:AUTO}") String sourceLocalityMode
     ) {
         this.hybridWorkerEnabled = hybridWorkerEnabled;
         this.hybridStorageEnabled = hybridStorageEnabled;
@@ -86,14 +118,17 @@ public class HlsWorkerStartupPreflightValidator implements InitializingBean {
         this.datasourceUrl = datasourceUrl != null ? datasourceUrl : "";
         this.flywayUrl = flywayUrl != null ? flywayUrl : "";
         this.webApplicationType = webApplicationType != null ? webApplicationType.trim().toLowerCase(Locale.ROOT) : "servlet";
+        this.localFirstEnabled = localFirstEnabled;
+        this.rawSourceLocalityMode = sourceLocalityMode != null ? sourceLocalityMode : "";
     }
 
     @Override
     public void afterPropertiesSet() {
         this.lastReport = validate();
         log.info(
-                "HLS worker startup preflight PASSED: mode={}, webAppType={}, dbTarget={}, scheduleEnabled={}, localDbGuard={}",
+                "HLS worker startup preflight PASSED: mode={}, sourceLocality={}, webAppType={}, dbTarget={}, scheduleEnabled={}, localDbGuard={}",
                 lastReport.mode(),
+                lastReport.effectiveSourceLocality(),
                 lastReport.webApplicationType(),
                 lastReport.sanitizedDbTarget(),
                 lastReport.scheduleEnabled(),
@@ -119,6 +154,9 @@ public class HlsWorkerStartupPreflightValidator implements InitializingBean {
             );
         }
 
+        HlsWorkerSourceLocalityMode localityMode = HlsWorkerSourceLocalityMode.parse(rawSourceLocalityMode);
+        localityMode.resolveFilter(localFirstEnabled);
+
         ParsedJdbcTarget jdbcTarget = parseSanitizedJdbcTarget(datasourceUrl);
         if (requireLocalDatabase) {
             validateLoopbackDatabaseTarget("spring.datasource.url", datasourceUrl);
@@ -133,7 +171,8 @@ public class HlsWorkerStartupPreflightValidator implements InitializingBean {
                 jdbcTarget.sanitizedDisplay(),
                 scheduleEnabled,
                 hybridStorageEnabled,
-                requireLocalDatabase
+                requireLocalDatabase,
+                localityMode.effectiveLabel(localFirstEnabled)
         );
     }
 
@@ -197,7 +236,26 @@ public class HlsWorkerStartupPreflightValidator implements InitializingBean {
             String sanitizedDbTarget,
             boolean scheduleEnabled,
             boolean hybridStorageEnabled,
-            boolean localDatabaseGuardEnabled
+            boolean localDatabaseGuardEnabled,
+            String effectiveSourceLocality
     ) {
+        public WorkerStartupPreflightReport(
+                String mode,
+                String webApplicationType,
+                String sanitizedDbTarget,
+                boolean scheduleEnabled,
+                boolean hybridStorageEnabled,
+                boolean localDatabaseGuardEnabled
+        ) {
+            this(
+                    mode,
+                    webApplicationType,
+                    sanitizedDbTarget,
+                    scheduleEnabled,
+                    hybridStorageEnabled,
+                    localDatabaseGuardEnabled,
+                    HlsWorkerSourceLocalityMode.AUTO.name()
+            );
+        }
     }
 }

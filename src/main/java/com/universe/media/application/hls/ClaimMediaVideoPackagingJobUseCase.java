@@ -1,6 +1,7 @@
 package com.universe.media.application.hls;
 
 import com.universe.media.application.ports.MediaAssetRepositoryPort;
+import com.universe.media.application.ports.MediaAssetVersionRepositoryPort;
 import com.universe.media.application.ports.MediaVideoHlsPackageRepositoryPort;
 import com.universe.media.application.ports.MediaVideoPackagingJobCandidate;
 import com.universe.media.application.ports.MediaVideoPackagingJobRepositoryPort;
@@ -8,6 +9,7 @@ import com.universe.media.contracts.interfaces.MediaHlsAudioTrackTargetProvider;
 import com.universe.media.contracts.interfaces.MediaHlsAudioTrackTargetProvider.CandidatePackagingFenceAssessment;
 import com.universe.media.domain.MediaAsset;
 import com.universe.media.domain.MediaAssetStatus;
+import com.universe.media.domain.MediaAssetVersion;
 import com.universe.media.domain.MediaVideoHlsPackage;
 import com.universe.media.domain.MediaVideoHlsPackageStatus;
 import com.universe.media.domain.MediaVideoPackagingJob;
@@ -41,6 +43,7 @@ public class ClaimMediaVideoPackagingJobUseCase {
     public static final int DEFAULT_SEGMENT_DURATION_SECONDS = 6;
 
     private final MediaAssetRepositoryPort mediaAssetRepositoryPort;
+    private final MediaAssetVersionRepositoryPort mediaAssetVersionRepositoryPort;
     private final MediaVideoPackagingJobRepositoryPort packagingJobRepositoryPort;
     private final MediaVideoHlsPackageRepositoryPort hlsPackageRepositoryPort;
     private final ClockPort clockPort;
@@ -50,6 +53,7 @@ public class ClaimMediaVideoPackagingJobUseCase {
     @Autowired
     public ClaimMediaVideoPackagingJobUseCase(
             MediaAssetRepositoryPort mediaAssetRepositoryPort,
+            ObjectProvider<MediaAssetVersionRepositoryPort> mediaAssetVersionRepositoryPortProvider,
             MediaVideoPackagingJobRepositoryPort packagingJobRepositoryPort,
             MediaVideoHlsPackageRepositoryPort hlsPackageRepositoryPort,
             ClockPort clockPort,
@@ -58,6 +62,7 @@ public class ClaimMediaVideoPackagingJobUseCase {
     ) {
         this(
                 mediaAssetRepositoryPort,
+                mediaAssetVersionRepositoryPortProvider != null ? mediaAssetVersionRepositoryPortProvider.getIfAvailable() : null,
                 packagingJobRepositoryPort,
                 hlsPackageRepositoryPort,
                 clockPort,
@@ -75,6 +80,7 @@ public class ClaimMediaVideoPackagingJobUseCase {
     ) {
         this(
                 mediaAssetRepositoryPort,
+                null,
                 packagingJobRepositoryPort,
                 hlsPackageRepositoryPort,
                 clockPort,
@@ -91,7 +97,28 @@ public class ClaimMediaVideoPackagingJobUseCase {
             PlatformTransactionManager transactionManager,
             List<MediaHlsAudioTrackTargetProvider> audioTrackTargetProviders
     ) {
+        this(
+                mediaAssetRepositoryPort,
+                null,
+                packagingJobRepositoryPort,
+                hlsPackageRepositoryPort,
+                clockPort,
+                transactionManager,
+                audioTrackTargetProviders
+        );
+    }
+
+    public ClaimMediaVideoPackagingJobUseCase(
+            MediaAssetRepositoryPort mediaAssetRepositoryPort,
+            MediaAssetVersionRepositoryPort mediaAssetVersionRepositoryPort,
+            MediaVideoPackagingJobRepositoryPort packagingJobRepositoryPort,
+            MediaVideoHlsPackageRepositoryPort hlsPackageRepositoryPort,
+            ClockPort clockPort,
+            PlatformTransactionManager transactionManager,
+            List<MediaHlsAudioTrackTargetProvider> audioTrackTargetProviders
+    ) {
         this.mediaAssetRepositoryPort = Objects.requireNonNull(mediaAssetRepositoryPort, "MediaAssetRepositoryPort cannot be null.");
+        this.mediaAssetVersionRepositoryPort = mediaAssetVersionRepositoryPort;
         this.packagingJobRepositoryPort = Objects.requireNonNull(packagingJobRepositoryPort, "MediaVideoPackagingJobRepositoryPort cannot be null.");
         this.hlsPackageRepositoryPort = Objects.requireNonNull(hlsPackageRepositoryPort, "MediaVideoHlsPackageRepositoryPort cannot be null.");
         this.clockPort = Objects.requireNonNull(clockPort, "ClockPort cannot be null.");
@@ -141,6 +168,26 @@ public class ClaimMediaVideoPackagingJobUseCase {
             int segmentDurationSeconds,
             MediaVideoPackagingMode expectedPackagingMode
     ) {
+        return claimNext(
+                workerId,
+                leaseDuration,
+                outputProviderId,
+                outputBucketName,
+                segmentDurationSeconds,
+                expectedPackagingMode,
+                HlsWorkerSourceLocalityFilter.any()
+        );
+    }
+
+    public Optional<ClaimedVideoPackagingLease> claimNext(
+            String workerId,
+            Duration leaseDuration,
+            StorageProviderId outputProviderId,
+            String outputBucketName,
+            int segmentDurationSeconds,
+            MediaVideoPackagingMode expectedPackagingMode,
+            HlsWorkerSourceLocalityFilter sourceLocalityFilter
+    ) {
         Objects.requireNonNull(workerId, "workerId cannot be null.");
         if (workerId.isBlank()) {
             throw new IllegalArgumentException("workerId cannot be blank.");
@@ -152,10 +199,16 @@ public class ClaimMediaVideoPackagingJobUseCase {
         }
         validateSegmentDurationSeconds(segmentDurationSeconds);
         Objects.requireNonNull(expectedPackagingMode, "expectedPackagingMode cannot be null.");
+        Objects.requireNonNull(sourceLocalityFilter, "sourceLocalityFilter cannot be null.");
 
         Instant scanNow = clockPort.now();
-        List<MediaVideoPackagingJobCandidate> candidates =
-                packagingJobRepositoryPort.findClaimableCandidates(expectedPackagingMode, scanNow, DEFAULT_CANDIDATE_BATCH_SIZE);
+        List<MediaVideoPackagingJobCandidate> candidates = sourceLocalityFilter.isRestricted()
+                ? packagingJobRepositoryPort.findClaimableCandidates(
+                        expectedPackagingMode, sourceLocalityFilter, scanNow, DEFAULT_CANDIDATE_BATCH_SIZE
+                )
+                : packagingJobRepositoryPort.findClaimableCandidates(
+                        expectedPackagingMode, scanNow, DEFAULT_CANDIDATE_BATCH_SIZE
+                );
 
         for (MediaVideoPackagingJobCandidate candidate : candidates) {
             Optional<ClaimedVideoPackagingLease> claimed = requiresNewTransactionTemplate.execute(status ->
@@ -166,7 +219,8 @@ public class ClaimMediaVideoPackagingJobUseCase {
                             outputProviderId,
                             outputBucketName.trim(),
                             segmentDurationSeconds,
-                            expectedPackagingMode
+                            expectedPackagingMode,
+                            sourceLocalityFilter
                     )
             );
             if (claimed != null && claimed.isPresent()) {
@@ -194,7 +248,8 @@ public class ClaimMediaVideoPackagingJobUseCase {
             StorageProviderId outputProviderId,
             String outputBucketName,
             int segmentDurationSeconds,
-            MediaVideoPackagingMode expectedPackagingMode
+            MediaVideoPackagingMode expectedPackagingMode,
+            HlsWorkerSourceLocalityFilter sourceLocalityFilter
     ) {
         // STEP 1: MediaAsset lock FIRST (eliminates implicit InnoDB FK S-lock cycle on Package INSERT)
         Optional<MediaAsset> assetOpt = mediaAssetRepositoryPort.findByIdForUpdate(candidate.assetId());
@@ -212,6 +267,12 @@ public class ClaimMediaVideoPackagingJobUseCase {
 
         // Mode isolation gate under row lock: never consume or mutate a job belonging to the opposite mode
         if (job.getPackagingMode() != expectedPackagingMode) {
+            return Optional.empty();
+        }
+
+        // Source-locality isolation gate under row lock (AUD-12): re-verify exact job.sourceVersionId
+        // storage_provider_id strictly BEFORE any lease, attempt-count, exhaustion, or cancellation mutation.
+        if (sourceLocalityFilter.isRestricted() && !matchesSourceLocalityUnderLock(job, sourceLocalityFilter)) {
             return Optional.empty();
         }
 
@@ -316,6 +377,25 @@ public class ClaimMediaVideoPackagingJobUseCase {
                 savedPackage.getSegmentDurationSeconds(),
                 savedJob.getPackagingMode()
         ));
+    }
+
+    private boolean matchesSourceLocalityUnderLock(
+            MediaVideoPackagingJob job,
+            HlsWorkerSourceLocalityFilter sourceLocalityFilter
+    ) {
+        if (mediaAssetVersionRepositoryPort == null) {
+            // Fail closed: cannot prove source-locality eligibility without version repository access.
+            return false;
+        }
+        Optional<MediaAssetVersion> versionOpt = mediaAssetVersionRepositoryPort.findById(job.getSourceVersionId());
+        if (versionOpt.isEmpty()) {
+            versionOpt = mediaAssetVersionRepositoryPort
+                    .findByAssetIdAndVersionNumber(job.getAssetId(), job.getSourceVersionNumber())
+                    .filter(v -> job.getSourceVersionId().equals(v.getId()));
+        }
+        return versionOpt
+                .map(v -> sourceLocalityFilter.matches(v.getStorageLocation().providerId()))
+                .orElse(false);
     }
 
     private void abandonPreviousAttemptPackageIfProcessing(MediaVideoPackagingJob job, String reason, Instant now) {

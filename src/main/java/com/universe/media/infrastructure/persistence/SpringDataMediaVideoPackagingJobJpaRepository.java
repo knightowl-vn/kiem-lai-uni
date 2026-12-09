@@ -11,6 +11,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -101,6 +102,42 @@ public interface SpringDataMediaVideoPackagingJobJpaRepository
             """)
     List<CandidateProjection> findClaimableCandidatesByMode(
             @Param("packagingMode") MediaVideoPackagingMode packagingMode,
+            @Param("now") Instant now,
+            Pageable pageable
+    );
+
+    @Query("""
+            SELECT j.id AS id, j.assetId AS assetId
+            FROM MediaVideoPackagingJobJpaEntity j
+            JOIN MediaAssetVersionJpaEntity v ON v.id = j.sourceVersionId
+            WHERE j.packagingMode = :packagingMode
+              AND v.storageProviderId IN :includedProviderIds
+              AND ((j.status = com.universe.media.domain.MediaVideoPackagingJobStatus.PENDING AND j.nextAttemptAt <= :now)
+                   OR (j.status = com.universe.media.domain.MediaVideoPackagingJobStatus.LEASED
+                       AND (j.leaseExpiresAt IS NULL OR j.leaseExpiresAt <= :now)))
+            ORDER BY j.nextAttemptAt ASC, j.createdAt ASC, j.id ASC
+            """)
+    List<CandidateProjection> findClaimableCandidatesByModeAndIncludedSourceProviders(
+            @Param("packagingMode") MediaVideoPackagingMode packagingMode,
+            @Param("includedProviderIds") Collection<String> includedProviderIds,
+            @Param("now") Instant now,
+            Pageable pageable
+    );
+
+    @Query("""
+            SELECT j.id AS id, j.assetId AS assetId
+            FROM MediaVideoPackagingJobJpaEntity j
+            JOIN MediaAssetVersionJpaEntity v ON v.id = j.sourceVersionId
+            WHERE j.packagingMode = :packagingMode
+              AND v.storageProviderId NOT IN :excludedProviderIds
+              AND ((j.status = com.universe.media.domain.MediaVideoPackagingJobStatus.PENDING AND j.nextAttemptAt <= :now)
+                   OR (j.status = com.universe.media.domain.MediaVideoPackagingJobStatus.LEASED
+                       AND (j.leaseExpiresAt IS NULL OR j.leaseExpiresAt <= :now)))
+            ORDER BY j.nextAttemptAt ASC, j.createdAt ASC, j.id ASC
+            """)
+    List<CandidateProjection> findClaimableCandidatesByModeAndExcludedSourceProviders(
+            @Param("packagingMode") MediaVideoPackagingMode packagingMode,
+            @Param("excludedProviderIds") Collection<String> excludedProviderIds,
             @Param("now") Instant now,
             Pageable pageable
     );

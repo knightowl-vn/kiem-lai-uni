@@ -41,6 +41,7 @@ public class HlsWorkerRuntimeProperties {
     private final Duration maxAttemptDuration;
     private final Duration shutdownGrace;
     private final long minAdmissionHeadroomBytes;
+    private final HlsWorkerSourceLocalityMode sourceLocalityMode;
 
     @Autowired
     public HlsWorkerRuntimeProperties(
@@ -50,7 +51,8 @@ public class HlsWorkerRuntimeProperties {
             @Value("${media.hls.worker.heartbeat-interval:30s}") String heartbeatInterval,
             @Value("${media.hls.worker.max-attempt-duration:120m}") String maxAttemptDuration,
             @Value("${media.hls.worker.shutdown-grace:30s}") String shutdownGrace,
-            @Value("${media.hls.worker.min-admission-headroom-bytes:536870912}") long minAdmissionHeadroomBytes
+            @Value("${media.hls.worker.min-admission-headroom-bytes:536870912}") long minAdmissionHeadroomBytes,
+            @Value("${media.hls.worker.source-locality-mode:AUTO}") String sourceLocalityMode
     ) {
         this(
                 enabled,
@@ -59,7 +61,8 @@ public class HlsWorkerRuntimeProperties {
                 parseDuration("media.hls.worker.heartbeat-interval", heartbeatInterval),
                 parseDuration("media.hls.worker.max-attempt-duration", maxAttemptDuration),
                 parseDuration("media.hls.worker.shutdown-grace", shutdownGrace),
-                minAdmissionHeadroomBytes
+                minAdmissionHeadroomBytes,
+                HlsWorkerSourceLocalityMode.parse(sourceLocalityMode)
         );
     }
 
@@ -71,6 +74,28 @@ public class HlsWorkerRuntimeProperties {
             Duration maxAttemptDuration,
             Duration shutdownGrace,
             long minAdmissionHeadroomBytes
+    ) {
+        this(
+                enabled,
+                maxConcurrentJobs,
+                leaseDuration,
+                heartbeatInterval,
+                maxAttemptDuration,
+                shutdownGrace,
+                minAdmissionHeadroomBytes,
+                HlsWorkerSourceLocalityMode.AUTO
+        );
+    }
+
+    public HlsWorkerRuntimeProperties(
+            boolean enabled,
+            int maxConcurrentJobs,
+            Duration leaseDuration,
+            Duration heartbeatInterval,
+            Duration maxAttemptDuration,
+            Duration shutdownGrace,
+            long minAdmissionHeadroomBytes,
+            HlsWorkerSourceLocalityMode sourceLocalityMode
     ) {
         if (!enabled) {
             throw new IllegalStateException(
@@ -132,6 +157,9 @@ public class HlsWorkerRuntimeProperties {
         this.maxAttemptDuration = maxAttemptDuration;
         this.shutdownGrace = shutdownGrace;
         this.minAdmissionHeadroomBytes = minAdmissionHeadroomBytes;
+        this.sourceLocalityMode = Objects.requireNonNull(
+                sourceLocalityMode, "media.hls.worker.source-locality-mode cannot be null."
+        );
     }
 
     private static Duration parseDuration(String propertyName, String raw) {
@@ -167,5 +195,9 @@ public class HlsWorkerRuntimeProperties {
 
     public long minAdmissionHeadroomBytes() {
         return minAdmissionHeadroomBytes;
+    }
+
+    public HlsWorkerSourceLocalityMode sourceLocalityMode() {
+        return sourceLocalityMode;
     }
 }

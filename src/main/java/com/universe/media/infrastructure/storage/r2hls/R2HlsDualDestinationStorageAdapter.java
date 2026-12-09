@@ -34,6 +34,18 @@ import java.util.function.BooleanSupplier;
 @ConditionalOnProperty(prefix = "media.hls.hybrid.storage", name = "enabled", havingValue = "true")
 public class R2HlsDualDestinationStorageAdapter implements HlsDualDestinationStoragePort, AutoCloseable {
 
+    /**
+     * Immutable edge/browser cache policy applied strictly to immutable attempt/version-scoped
+     * {@code PUBLIC_HLS} artifacts ({@code objects/hls/{assetId}/v{ver}/{packageUuid}/...}).
+     */
+    public static final String PUBLIC_IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable";
+
+    /**
+     * Fail-closed non-public cache policy applied to {@code PRIVATE_HLS} bucket uploads so private
+     * artifacts can never inherit public immutable caching.
+     */
+    public static final String PRIVATE_NO_STORE_CACHE_CONTROL = "private, no-store";
+
     private final HybridR2HlsStorageProperties properties;
     private final R2HlsPackageStorageAdapter publicAdapter;
     private final R2HlsPackageStorageAdapter privateAdapter;
@@ -41,9 +53,9 @@ public class R2HlsDualDestinationStorageAdapter implements HlsDualDestinationSto
     @Autowired
     public R2HlsDualDestinationStorageAdapter(HybridR2HlsStorageProperties properties) {
         this.properties = Objects.requireNonNull(properties, "HybridR2HlsStorageProperties cannot be null.");
-        this.publicAdapter = new R2HlsPackageStorageAdapter(properties.publicHls());
+        this.publicAdapter = new R2HlsPackageStorageAdapter(properties.publicHls(), PUBLIC_IMMUTABLE_CACHE_CONTROL);
         try {
-            this.privateAdapter = new R2HlsPackageStorageAdapter(properties.privateHls());
+            this.privateAdapter = new R2HlsPackageStorageAdapter(properties.privateHls(), PRIVATE_NO_STORE_CACHE_CONTROL);
         } catch (RuntimeException ex) {
             try {
                 this.publicAdapter.close();
@@ -62,9 +74,9 @@ public class R2HlsDualDestinationStorageAdapter implements HlsDualDestinationSto
         this.properties = Objects.requireNonNull(properties, "HybridR2HlsStorageProperties cannot be null.");
         Objects.requireNonNull(publicS3Client, "publicS3Client cannot be null.");
         Objects.requireNonNull(privateS3Client, "privateS3Client cannot be null.");
-        this.publicAdapter = new R2HlsPackageStorageAdapter(properties.publicHls(), publicS3Client);
+        this.publicAdapter = new R2HlsPackageStorageAdapter(properties.publicHls(), publicS3Client, PUBLIC_IMMUTABLE_CACHE_CONTROL);
         try {
-            this.privateAdapter = new R2HlsPackageStorageAdapter(properties.privateHls(), privateS3Client);
+            this.privateAdapter = new R2HlsPackageStorageAdapter(properties.privateHls(), privateS3Client, PRIVATE_NO_STORE_CACHE_CONTROL);
         } catch (RuntimeException ex) {
             try {
                 this.publicAdapter.close();

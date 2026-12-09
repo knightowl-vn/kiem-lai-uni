@@ -14,6 +14,12 @@ public interface MediaAssetVersionRepositoryPort {
             MediaAssetVersion version
     );
 
+    default Optional<MediaAssetVersion> findById(
+            UUID versionId
+    ) {
+        return Optional.empty();
+    }
+
     Optional<MediaAssetVersion> findByAssetIdAndVersionNumber(
             UUID assetId,
             int versionNumber

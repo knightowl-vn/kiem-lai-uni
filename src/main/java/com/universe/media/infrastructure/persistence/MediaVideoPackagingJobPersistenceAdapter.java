@@ -1,5 +1,6 @@
 package com.universe.media.infrastructure.persistence;
 
+import com.universe.media.application.hls.HlsWorkerSourceLocalityFilter;
 import com.universe.media.application.ports.MediaVideoPackagingJobCandidate;
 import com.universe.media.application.ports.MediaVideoPackagingJobRepositoryPort;
 import com.universe.media.domain.MediaVideoPackagingJob;
@@ -170,13 +171,33 @@ public class MediaVideoPackagingJobPersistenceAdapter implements MediaVideoPacka
             Instant now,
             int limit
     ) {
+        return findClaimableCandidates(packagingMode, HlsWorkerSourceLocalityFilter.any(), now, limit);
+    }
+
+    @Override
+    public List<MediaVideoPackagingJobCandidate> findClaimableCandidates(
+            MediaVideoPackagingMode packagingMode,
+            HlsWorkerSourceLocalityFilter sourceLocalityFilter,
+            Instant now,
+            int limit
+    ) {
         Objects.requireNonNull(packagingMode, "MediaVideoPackagingMode cannot be null.");
+        Objects.requireNonNull(sourceLocalityFilter, "HlsWorkerSourceLocalityFilter cannot be null.");
         Objects.requireNonNull(now, "Timestamp cannot be null.");
         if (limit <= 0 || limit > 100) {
             throw new IllegalArgumentException("Limit must be between 1 and 100: " + limit);
         }
-        return repository.findClaimableCandidatesByMode(packagingMode, now, PageRequest.of(0, limit))
-                .stream()
+        PageRequest page = PageRequest.of(0, limit);
+        List<SpringDataMediaVideoPackagingJobJpaRepository.CandidateProjection> rows = switch (sourceLocalityFilter.matchMode()) {
+            case ANY -> repository.findClaimableCandidatesByMode(packagingMode, now, page);
+            case INCLUDE_ONLY -> repository.findClaimableCandidatesByModeAndIncludedSourceProviders(
+                    packagingMode, sourceLocalityFilter.providerValues(), now, page
+            );
+            case EXCLUDE -> repository.findClaimableCandidatesByModeAndExcludedSourceProviders(
+                    packagingMode, sourceLocalityFilter.providerValues(), now, page
+            );
+        };
+        return rows.stream()
                 .map(p -> new MediaVideoPackagingJobCandidate(UUID.fromString(p.getId()), UUID.fromString(p.getAssetId())))
                 .toList();
     }

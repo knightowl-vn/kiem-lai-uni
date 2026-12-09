@@ -1,5 +1,6 @@
 package com.universe.media.application.ports;
 
+import com.universe.media.application.hls.HlsWorkerSourceLocalityFilter;
 import com.universe.media.domain.MediaVideoPackagingJob;
 import com.universe.media.domain.MediaVideoPackagingJobStatus;
 import com.universe.media.domain.MediaVideoPackagingMode;
@@ -74,6 +75,20 @@ public interface MediaVideoPackagingJobRepositoryPort {
             int limit
     ) {
         return findClaimableCandidates(now, limit);
+    }
+
+    /**
+     * Mode- and source-locality-scoped bounded non-locking candidate query selecting PENDING (due)
+     * or expired LEASED jobs whose authoritative {@code source_version_id} matches
+     * {@code sourceLocalityFilter} without starving eligible jobs behind ineligible ones.
+     */
+    default List<MediaVideoPackagingJobCandidate> findClaimableCandidates(
+            MediaVideoPackagingMode packagingMode,
+            HlsWorkerSourceLocalityFilter sourceLocalityFilter,
+            Instant now,
+            int limit
+    ) {
+        return findClaimableCandidates(packagingMode, now, limit);
     }
 
     int updateHeartbeatIfLeaseMatches(
