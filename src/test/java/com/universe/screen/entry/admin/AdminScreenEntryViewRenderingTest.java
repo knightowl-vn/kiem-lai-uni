@@ -599,7 +599,7 @@ class AdminScreenEntryViewRenderingTest {
 
     @Test
     @WithMockUser(username = ADMIN_EMAIL, roles = {"ADMIN"})
-    @DisplayName("Rendering: GET entry-detail shows simplified Video phát sóng primary workflow and keeps WebVTT and Advanced sections collapsed by default")
+    @DisplayName("Rendering: GET entry-detail organizes editor into 4 accessible tabs and hides Advanced tools and UUIDs from primary views")
     void shouldRenderSimplifiedPrimaryMediaWorkflowWithCollapsedSecondarySections() throws Exception {
         ScreenEntryDTO noVideoDraft = new ScreenEntryDTO(
                 ENTRY_ID, TITLE_ID, "tap-1", ScreenEntryType.EPISODE, 1, "Tập 1: Xuất Thế",
@@ -609,20 +609,47 @@ class AdminScreenEntryViewRenderingTest {
         when(getScreenTitleDetailUseCase.execute(TITLE_ID)).thenReturn(sampleTitle);
         when(getScreenEntryDetailUseCase.execute(TITLE_ID, ENTRY_ID)).thenReturn(noVideoDraft);
 
-        mockMvc.perform(get("/admin/screen/titles/{titleId}/entries/{entryId}", TITLE_ID, ENTRY_ID))
+        String html = mockMvc.perform(get("/admin/screen/titles/{titleId}/entries/{entryId}", TITLE_ID, ENTRY_ID))
                 .andExpect(status().isOk())
+                .andExpect(content().string(containsString("role=\"tablist\"")))
+                .andExpect(content().string(containsString("id=\"tabBtnInfo\"")))
+                .andExpect(content().string(containsString("id=\"tabBtnVideo\"")))
+                .andExpect(content().string(containsString("id=\"tabBtnTracks\"")))
+                .andExpect(content().string(containsString("id=\"tabBtnAdvanced\"")))
+                .andExpect(content().string(containsString("id=\"tabPanelInfo\"")))
+                .andExpect(content().string(containsString("id=\"tabPanelVideo\"")))
+                .andExpect(content().string(containsString("id=\"tabPanelTracks\"")))
+                .andExpect(content().string(containsString("id=\"tabPanelAdvanced\"")))
                 .andExpect(content().string(containsString("Video phát sóng")))
-                .andExpect(content().string(containsString("Tập 01 - Video")))
                 .andExpect(content().string(containsString("id=\"simpleProcessingBadge\"")))
                 .andExpect(content().string(containsString("Chưa có video")))
-                .andExpect(content().string(containsString("id=\"openSimpleVideoPickerBtn\"")))
-                .andExpect(content().string(containsString("Chọn video mới")))
-                .andExpect(content().string(containsString("<details id=\"webVttSubtitlesSection\" class=\"hybrid-hls-panel\">")))
-                .andExpect(content().string(containsString("Phụ đề WebVTT (.vtt)")))
+                .andExpect(content().string(containsString("id=\"openSubtitleUploadBtn\"")))
+                .andExpect(content().string(containsString("Thêm phụ đề")))
+                .andExpect(content().string(containsString("id=\"subtitleUploadDrawer\"")))
                 .andExpect(content().string(containsString("id=\"hybridSubtitleUploadForm\"")))
-                .andExpect(content().string(containsString("<details id=\"advancedMediaToolsSection\" class=\"hybrid-hls-panel\">")))
-                .andExpect(content().string(containsString("Cài đặt nâng cao &amp; Chi tiết kỹ thuật")))
-                .andExpect(content().string(containsString("id=\"openLegacyUploadFromSimpleBtn\"")));
+                .andExpect(content().string(containsString("id=\"simpleLocalFirstDisabledNotice\"")))
+                .andExpect(content().string(containsString("id=\"openLegacyUploadFromSimpleBtn\"")))
+                .andExpect(content().string(containsString("/js/screen/screen-admin-entry-tabs.js")))
+                .andExpect(content().string(containsString("/css/screen/screen-admin-entry.css")))
+                .andReturn().getResponse().getContentAsString();
+
+        // When Local-First is enabled on a DRAFT entry, primary Video action button is rendered
+        when(mediaHlsLocalFirstContract.isLocalFirstEnabled()).thenReturn(true);
+        mockMvc.perform(get("/admin/screen/titles/{titleId}/entries/{entryId}", TITLE_ID, ENTRY_ID))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("id=\"openSimpleVideoPickerBtn\"")))
+                .andExpect(content().string(containsString("Chọn video")))
+                .andExpect(content().string(containsString("id=\"openSimpleDubPickerBtn\"")))
+                .andExpect(content().string(containsString("Thêm lồng tiếng")));
+
+        // Raw UUIDs live in Nâng cao tab, NOT in Thông tin or Video tabs
+        int infoStart = html.indexOf("id=\"tabPanelInfo\"");
+        int videoEnd = html.indexOf("id=\"tabPanelTracks\"");
+        String primaryTabsHtml = html.substring(infoStart, videoEnd);
+        org.assertj.core.api.Assertions.assertThat(primaryTabsHtml)
+                .doesNotContain("Entry ID")
+                .doesNotContain("Video Media Asset ID")
+                .doesNotContain("Thumbnail Media Asset ID");
     }
 
     @Test
@@ -652,7 +679,7 @@ class AdminScreenEntryViewRenderingTest {
                 .getResponse()
                 .getContentAsString();
         int noticeStart = html.indexOf("id=\"simplePublishedReplacementNotice\"");
-        int noticeEnd = html.indexOf("cancelSimpleVideoBtn", noticeStart);
+        int noticeEnd = html.indexOf("</div>", noticeStart);
         String noticeHtml = html.substring(noticeStart, noticeEnd);
         org.assertj.core.api.Assertions.assertThat(noticeHtml)
                 .doesNotContain("Archive")

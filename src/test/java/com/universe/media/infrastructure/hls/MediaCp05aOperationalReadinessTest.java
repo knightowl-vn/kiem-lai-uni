@@ -46,6 +46,9 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.core.env.MapPropertySource;
+import org.springframework.core.env.MutablePropertySources;
+import org.springframework.core.env.StandardEnvironment;
+import org.springframework.core.env.SystemEnvironmentPropertySource;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.support.ResourcePropertySource;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -165,6 +168,33 @@ class MediaCp05aOperationalReadinessTest {
             assertThat(env.getProperty("media.hls.worker.source-locality-mode")).isEqualTo("LOCAL_FIRST_ONLY");
             assertThat(env.getProperty("media.hls.hybrid.storage.max-verification-count")).isEqualTo("20000");
         });
+
+        // Prove test-local isolation when a conflicting ambient CI-style systemEnvironment override is present
+        // (without mutating global JVM system properties or OS process environment).
+        Map<String, Object> conflictingAmbientEnv = Map.of(
+                "SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE", "3",
+                "SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE", "0"
+        );
+        new ApplicationContextRunner()
+                .withInitializer(ctx -> {
+                    MutablePropertySources sources = ctx.getEnvironment().getPropertySources();
+                    sources.replace(
+                            StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
+                            new SystemEnvironmentPropertySource(
+                                    StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
+                                    new LinkedHashMap<>(conflictingAmbientEnv)
+                            )
+                    );
+                    isolateApplicationPropertiesEnvironment(sources, Map.of());
+                })
+                .run(ctx -> {
+                    assertThat(ctx).hasNotFailed();
+                    var env = ctx.getEnvironment();
+                    assertThat(env.getRequiredProperty("spring.datasource.hikari.maximum-pool-size", Integer.class))
+                            .isEqualTo(10);
+                    assertThat(env.getRequiredProperty("spring.datasource.hikari.minimum-idle", Integer.class))
+                            .isEqualTo(2);
+                });
     }
 
     // =========================================================================
@@ -516,18 +546,31 @@ class MediaCp05aOperationalReadinessTest {
 
     private ApplicationContextRunner newApplicationPropertiesRunner(Map<String, Object> syntheticEnv) {
         return new ApplicationContextRunner()
-                .withInitializer(ctx -> {
-                    try {
-                        ctx.getEnvironment().getPropertySources().addLast(
-                                new ResourcePropertySource("application-properties", new ClassPathResource("application.properties"))
-                        );
-                    } catch (IOException ex) {
-                        throw new UncheckedIOException(ex);
-                    }
-                    ctx.getEnvironment().getPropertySources().addLast(
-                            new MapPropertySource("synthetic-env", new LinkedHashMap<>(syntheticEnv))
-                    );
-                });
+                .withInitializer(ctx -> isolateApplicationPropertiesEnvironment(
+                        ctx.getEnvironment().getPropertySources(),
+                        syntheticEnv
+                ));
+    }
+
+    private void isolateApplicationPropertiesEnvironment(
+            MutablePropertySources propertySources,
+            Map<String, Object> syntheticEnv
+    ) {
+        // Isolate declared application.properties defaults and explicit synthetic overrides from
+        // ambient JVM system properties and OS/CI environment variables (e.g. CI's
+        // SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE=3) without mutating global process state.
+        propertySources.remove(StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME);
+        propertySources.remove(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME);
+        try {
+            propertySources.addLast(
+                    new ResourcePropertySource("application-properties", new ClassPathResource("application.properties"))
+            );
+        } catch (IOException ex) {
+            throw new UncheckedIOException(ex);
+        }
+        propertySources.addLast(
+                new MapPropertySource("synthetic-env", new LinkedHashMap<>(syntheticEnv))
+        );
     }
 
     private Map<String, Object> validHybridStorageEnv() {

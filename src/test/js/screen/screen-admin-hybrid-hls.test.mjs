@@ -792,7 +792,7 @@ test('UX-01 & UX-03: lost network response and PARTIAL_INGEST_FAILURE reconcile 
         assert.equal(statusFetchCount, 1);
         assert.match(simpleAlert.textContent, /Mất kết nối.*tự động đồng bộ lại trạng thái mới nhất/);
         assert.equal(harness.section.getAttribute('data-current-video-asset-id'), VIDEO_ID);
-        assert.equal(openVideoBtn.textContent, 'Thay thế video');
+        assert.equal(openVideoBtn.textContent, 'Thay video');
 
         // 2. Structured PARTIAL_INGEST_FAILURE refreshes authoritative status & surfaces truthful warning
         videoForm.dispatch('submit', { preventDefault() {} });
@@ -1436,5 +1436,88 @@ test('CP04-C2: subtitle publication statuses use truthful Vietnamese labels and 
         await harness.flushMicrotasks();
         assert.equal(statusCalls, 2);
         assert.equal(harness.section.getAttribute('data-current-video-asset-id'), NEW_VIDEO_ID);
+    });
+});
+
+test('UX-FINAL01: unpublished DRAFT subtitles are never labeled publicly available and contextual subtitle drawer toggles cleanly', async () => {
+    assert.equal(
+        adminHls.formatSubtitleVisibilityLabel({ accessMode: 'PUBLIC', publicationStatus: 'DRAFT' }),
+        'Công khai khi xuất bản'
+    );
+    assert.equal(
+        adminHls.formatSubtitleVisibilityLabel({ accessMode: 'PRIVATE', publicationStatus: 'DRAFT' }),
+        'Riêng tư (chưa xuất bản)'
+    );
+    assert.equal(
+        adminHls.formatSubtitleVisibilityLabel({ accessMode: 'PUBLIC', publicationStatus: 'PUBLISHED' }),
+        'Công khai'
+    );
+    assert.equal(
+        adminHls.formatSubtitleVisibilityLabel({ accessMode: 'PRIVATE', publicationStatus: 'PUBLISHED' }),
+        'Riêng tư (cần đăng nhập)'
+    );
+    assert.equal(
+        adminHls.formatSubtitleVisibilityLabel({ accessMode: 'PUBLIC', publicationStatus: 'ARCHIVED' }),
+        'Đã ẩn'
+    );
+
+    const harness = createFakeDomHarness();
+    const extraElements = new Map();
+    const origGetById = harness.doc.getElementById.bind(harness.doc);
+    harness.doc.getElementById = (id) => extraElements.get(id) || origGetById(id);
+    const addEl = (id, tag = 'div', attrs = {}) => {
+        const el = harness.doc.createElement(tag);
+        el.id = id;
+        el.attributes = { ...attrs };
+        extraElements.set(id, el);
+        return el;
+    };
+
+    const openSubBtn = addEl('openSubtitleUploadBtn', 'button', { 'aria-expanded': 'false' });
+    const subDrawer = addEl('subtitleUploadDrawer', 'div');
+    subDrawer.style.display = 'none';
+    const cancelSubBtn = addEl('cancelSubtitleUploadBtn', 'button');
+
+    const fetchImpl = (url) => {
+        if (url.endsWith('/hybrid-packaging/status')) {
+            return Promise.resolve(makeJsonResponse(200, backendStatusPayload()));
+        }
+        return Promise.resolve(makeJsonResponse(200, {
+            audioTracks: [],
+            subtitles: [{
+                id: 'sub-draft-1',
+                displayLabel: 'Tiếng Việt (Nháp)',
+                languageCode: 'vi',
+                displayOrder: 0,
+                accessMode: 'PUBLIC',
+                publicationStatus: 'DRAFT',
+                isDefault: false
+            }]
+        }));
+    };
+
+    await withDomEnvironment(harness, fetchImpl, async () => {
+        adminHls.initHybridHlsAdmin();
+        await harness.flushMicrotasks();
+
+        // Contextual drawer opens on button click and closes on cancel/Escape
+        openSubBtn.dispatch('click');
+        assert.equal(subDrawer.style.display, 'block');
+        assert.equal(openSubBtn.getAttribute('aria-expanded'), 'true');
+
+        cancelSubBtn.dispatch('click');
+        assert.equal(subDrawer.style.display, 'none');
+        assert.equal(openSubBtn.getAttribute('aria-expanded'), 'false');
+
+        openSubBtn.dispatch('click');
+        assert.equal(subDrawer.style.display, 'block');
+        harness.doc.dispatch('keydown', { key: 'Escape' });
+        assert.equal(subDrawer.style.display, 'none');
+
+        // Rendered DRAFT subtitle row never labels it bare "PUBLIC" or "Công khai" as if live
+        const subtitleRows = harness.doc.getElementById('hybridSubtitlesBody').children;
+        assert.equal(subtitleRows.length, 1);
+        const visibilityBadge = subtitleRows[0].children[1].children[0];
+        assert.equal(visibilityBadge.textContent, 'Công khai khi xuất bản');
     });
 });

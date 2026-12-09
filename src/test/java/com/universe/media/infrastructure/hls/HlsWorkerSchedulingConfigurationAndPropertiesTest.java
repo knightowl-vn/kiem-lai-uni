@@ -8,6 +8,7 @@ import com.universe.media.application.hls.HlsAutoEnqueueProperties;
 import com.universe.media.application.hls.HlsLocalPackagingPort;
 import com.universe.media.application.hls.HlsPackagingWorkerScheduler;
 import com.universe.media.application.hls.HlsWorkerSchedulingPolicy;
+import com.universe.media.application.hls.HlsWorkerSourceLocalityFilter;
 import com.universe.media.application.hls.MediaVideoSourceDownloadPort;
 import com.universe.media.application.hls.OptInHlsPackagingEnqueueCoordinator;
 import com.universe.media.application.hls.ProcessClaimedHlsPackagingLeaseUseCase;
@@ -15,6 +16,9 @@ import com.universe.media.application.hls.ResolveMediaVideoSourceSnapshotUseCase
 import com.universe.media.application.hls.RunOneHlsPackagingJobUseCase;
 import com.universe.media.application.ports.MediaAssetRepositoryPort;
 import com.universe.media.application.ports.storage.HlsPackageArtifactStoragePort;
+import com.universe.media.domain.MediaVideoPackagingMode;
+import com.universe.media.domain.StorageProviderId;
+import com.universe.media.infrastructure.storage.localfirst.LocalFirstSourceStorageProperties;
 import com.universe.media.infrastructure.storage.r2hls.R2HlsStorageProperties;
 import com.universe.shared.time.ClockPort;
 import org.junit.jupiter.api.DisplayName;
@@ -36,11 +40,14 @@ import java.util.Optional;
 import java.util.Properties;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -172,8 +179,9 @@ class HlsWorkerSchedulingConfigurationAndPropertiesTest {
                     assertThat(ctx).doesNotHaveBean(RunOneHlsPackagingJobUseCase.class);
                 });
 
-        // Enabled all 4 flags -> dedicated scheduler starts and shuts down cleanly on close
+        // Enabled all 4 flags -> dedicated scheduler starts, enforces CP05-A locality filter on claim, and shuts down cleanly on close
         CountDownLatch firstClaimSeen = new CountDownLatch(1);
+        AtomicReference<HlsWorkerSourceLocalityFilter> seenLocalityFilter = new AtomicReference<>();
         new ApplicationContextRunner()
                 .withBean(ResolveMediaVideoSourceSnapshotUseCase.class, () -> mock(ResolveMediaVideoSourceSnapshotUseCase.class))
                 .withBean(MediaVideoSourceDownloadPort.class, () -> mock(MediaVideoSourceDownloadPort.class))
@@ -183,7 +191,16 @@ class HlsWorkerSchedulingConfigurationAndPropertiesTest {
                 .withBean(FailMediaVideoPackagingJobUseCase.class, () -> mock(FailMediaVideoPackagingJobUseCase.class))
                 .withBean(ClaimMediaVideoPackagingJobUseCase.class, () -> {
                     ClaimMediaVideoPackagingJobUseCase mockClaim = mock(ClaimMediaVideoPackagingJobUseCase.class);
-                    when(mockClaim.claimNext(any(), any(), any(), any(), anyInt())).thenAnswer(inv -> {
+                    when(mockClaim.claimNext(
+                            anyString(),
+                            any(Duration.class),
+                            any(StorageProviderId.class),
+                            anyString(),
+                            anyInt(),
+                            eq(MediaVideoPackagingMode.LEGACY),
+                            any(HlsWorkerSourceLocalityFilter.class)
+                    )).thenAnswer(inv -> {
+                        seenLocalityFilter.set(inv.getArgument(6));
                         firstClaimSeen.countDown();
                         return Optional.empty();
                     });
@@ -223,6 +240,9 @@ class HlsWorkerSchedulingConfigurationAndPropertiesTest {
                     assertThat(ctx).doesNotHaveBean(ScheduledAnnotationBeanPostProcessor.class);
                     HlsPackagingWorkerScheduler scheduler = ctx.getBean(HlsPackagingWorkerScheduler.class);
                     assertThat(firstClaimSeen.await(5, TimeUnit.SECONDS)).isTrue();
+                    assertThat(seenLocalityFilter.get()).isEqualTo(
+                            HlsWorkerSourceLocalityFilter.excludingProvider(LocalFirstSourceStorageProperties.PROVIDER_ID)
+                    );
                     assertThat(scheduler.isRunning()).isTrue();
                     ctx.close();
                     assertThat(scheduler.isRunning()).isFalse();
