@@ -242,12 +242,14 @@ class AdminScreenEntryViewRenderingTest {
 
         mockMvc.perform(get("/admin/screen/titles/{titleId}/entries/{entryId}", TITLE_ID, ENTRY_ID))
                 .andExpect(status().isOk())
-                .andExpect(content().string(containsString("SCREEN ENTRY DETAIL")))
+                .andExpect(content().string(containsString("CHI TIẾT TẬP PHIM")))
                 .andExpect(content().string(containsString("Tập 1: Xuất Thế")))
                 .andExpect(content().string(containsString("tap-1")))
-                .andExpect(content().string(containsString("EPISODE")))
+                .andExpect(content().string(containsString("data-entry-type=\"EPISODE\"")))
+                .andExpect(content().string(containsString("Tập phim")))
+                .andExpect(content().string(containsString("20 phút")))
                 .andExpect(content().string(containsString("Vòng đời xuất bản")))
-                .andExpect(content().string(containsString("DRAFT (Bản nháp)")))
+                .andExpect(content().string(containsString("Bản nháp")))
                 .andExpect(content().string(containsString("Xuất bản")))
                 .andExpect(content().string(containsString("Lưu trữ")))
                 .andExpect(content().string(containsString("Chỉnh sửa")))
@@ -623,17 +625,51 @@ class AdminScreenEntryViewRenderingTest {
                 .andExpect(content().string(containsString("Video phát sóng")))
                 .andExpect(content().string(containsString("id=\"simpleProcessingBadge\"")))
                 .andExpect(content().string(containsString("Chưa có video")))
+                .andExpect(content().string(containsString("id=\"toggleReplaceBtn\"")))
+                .andExpect(content().string(containsString("id=\"uploadVideoView\"")))
+                .andExpect(content().string(containsString("id=\"openManualAudioBtn\"")))
                 .andExpect(content().string(containsString("id=\"openSubtitleUploadBtn\"")))
                 .andExpect(content().string(containsString("Thêm phụ đề")))
                 .andExpect(content().string(containsString("id=\"subtitleUploadDrawer\"")))
                 .andExpect(content().string(containsString("id=\"hybridSubtitleUploadForm\"")))
                 .andExpect(content().string(containsString("id=\"simpleLocalFirstDisabledNotice\"")))
-                .andExpect(content().string(containsString("id=\"openLegacyUploadFromSimpleBtn\"")))
                 .andExpect(content().string(containsString("/js/screen/screen-admin-entry-tabs.js")))
                 .andExpect(content().string(containsString("/css/screen/screen-admin-entry.css")))
                 .andReturn().getResponse().getContentAsString();
 
-        // When Local-First is enabled on a DRAFT entry, primary Video action button is rendered
+        // Resource-oriented placement proof:
+        // Video tab owns uploadVideoView, videoRecoveryPanel, localFirstIngestCard, and hybridOverallBadge
+        int videoStart = html.indexOf("id=\"tabPanelVideo\"");
+        int tracksStart = html.indexOf("id=\"tabPanelTracks\"");
+        int advStart = html.indexOf("id=\"tabPanelAdvanced\"");
+        String videoTabHtml = html.substring(videoStart, tracksStart);
+        String tracksTabHtml = html.substring(tracksStart, advStart);
+        String advTabHtml = html.substring(advStart);
+
+        org.assertj.core.api.Assertions.assertThat(videoTabHtml)
+                .contains("id=\"toggleReplaceBtn\"")
+                .contains("id=\"uploadVideoView\"")
+                .contains("id=\"videoRecoveryPanel\"")
+                .contains("id=\"videoAdvancedOptionsGroup\"")
+                .contains("id=\"localFirstIngestCard\"")
+                .contains("id=\"hybridOverallBadge\"");
+
+        // Audio & Subtitles tab owns manual Multi-Audio form + consistent ORIGINAL placeholder + subtitles
+        org.assertj.core.api.Assertions.assertThat(tracksTabHtml)
+                .contains("id=\"audioAdvancedOptionsGroup\"")
+                .contains("id=\"hybridAudioAttachForm\"")
+                .contains("placeholder=\"Tập 01 - Âm thanh gốc\"")
+                .contains("id=\"hybridSubtitleUploadForm\"");
+
+        // Advanced tab contains ONLY shared diagnostics (never video upload, recovery, or manual audio forms)
+        org.assertj.core.api.Assertions.assertThat(advTabHtml)
+                .contains("Entry ID")
+                .doesNotContain("id=\"uploadVideoView\"")
+                .doesNotContain("id=\"videoRecoveryPanel\"")
+                .doesNotContain("id=\"hybridAudioAttachForm\"")
+                .doesNotContain("id=\"localFirstIngestCard\"");
+
+        // When Local-First is enabled on a DRAFT entry, primary Video action & Thêm lồng tiếng render
         when(mediaHlsLocalFirstContract.isLocalFirstEnabled()).thenReturn(true);
         mockMvc.perform(get("/admin/screen/titles/{titleId}/entries/{entryId}", TITLE_ID, ENTRY_ID))
                 .andExpect(status().isOk())
@@ -644,8 +680,7 @@ class AdminScreenEntryViewRenderingTest {
 
         // Raw UUIDs live in Nâng cao tab, NOT in Thông tin or Video tabs
         int infoStart = html.indexOf("id=\"tabPanelInfo\"");
-        int videoEnd = html.indexOf("id=\"tabPanelTracks\"");
-        String primaryTabsHtml = html.substring(infoStart, videoEnd);
+        String primaryTabsHtml = html.substring(infoStart, tracksStart);
         org.assertj.core.api.Assertions.assertThat(primaryTabsHtml)
                 .doesNotContain("Entry ID")
                 .doesNotContain("Video Media Asset ID")

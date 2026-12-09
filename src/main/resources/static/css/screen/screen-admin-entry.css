@@ -378,6 +378,15 @@
     overflow-wrap: anywhere;
 }
 
+.screen-inline-note {
+    padding: 8px 12px;
+    border-radius: 8px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    color: #475569;
+    line-height: 1.45;
+}
+
 .screen-inline-advanced {
     border: 1px solid #e5e7eb;
     border-radius: 10px;

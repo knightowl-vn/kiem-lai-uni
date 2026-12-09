@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="_csrf" th:content="${_csrf?.token}" />
     <meta name="_csrf_header" th:content="${_csrf?.headerName}" />
-    <title>Chi tiết Screen Entry | Kiếm Lai Universe</title>
+    <title>Chi tiết tập phim | Kiếm Lai Universe</title>
     <link rel="stylesheet" th:href="@{/css/admin/dashboard.css}">
     <link rel="stylesheet" th:href="@{/css/screen/screen-admin-entry.css}">
 </head>
@@ -17,7 +17,21 @@
         <div th:replace="~{admin/fragments/header :: header(${pageTitle})}"></div>
 
         <section class="dashboard-content">
-            <div class="screen-entry-page">
+            <!-- Shared Hybrid HLS & Track Controller Root enclosing all 4 tabs (single instance, zero duplicate IDs) -->
+            <div class="screen-entry-page"
+                 id="hybridTracksSection"
+                 th:data-has-video="${entry.videoMediaAssetId != null}"
+                 th:data-current-video-asset-id="${entry.videoMediaAssetId != null ? entry.videoMediaAssetId : ''}"
+                 th:data-video-is-local-first="${videoIsLocalFirst == true}"
+                 th:data-local-first-enabled="${localFirstEnabled == true}"
+                 th:data-entry-status="${entry.status.name()}"
+                 th:data-title-status="${title.status.name()}"
+                 th:data-video-display-name="${videoDisplayName}"
+                 th:data-default-original-audio-name="${defaultOriginalAudioDisplayName}"
+                 th:data-default-dubbed-audio-name="${defaultDubbedAudioDisplayName}"
+                 th:data-local-first-api="@{/admin/screen/titles/{titleId}/entries/{entryId}/local-first(titleId=${title.id}, entryId=${entry.id})}"
+                 th:data-tracks-api="@{/admin/screen/titles/{titleId}/entries/{entryId}/tracks(titleId=${title.id}, entryId=${entry.id})}">
+
                 <!-- Flash Messages -->
                 <div th:if="${successMessage != null}" class="hls-alert hls-alert-success" th:text="${successMessage}">
                     Thao tác thành công.
@@ -30,7 +44,7 @@
                 <header class="screen-entry-header">
                     <div class="screen-entry-header-main">
                         <div class="screen-entry-breadcrumb">
-                            <span class="screen-entry-eyebrow">SCREEN ENTRY DETAIL</span>
+                            <span class="screen-entry-eyebrow">CHI TIẾT TẬP PHIM</span>
                             <span>•</span>
                             <a th:href="@{/admin/screen/titles/{titleId}/entries(titleId=${title.id})}">← Danh sách tập</a>
                             <span>•</span>
@@ -42,17 +56,21 @@
                                 <small th:if="${entry.number != null}" th:text="'(#' + ${entry.number} + ')'"
                                        style="font-size: 14px; color: var(--text-secondary, #5f6368); font-weight: 500;"></small>
                             </h2>
-                            <span th:if="${entry.status.name() == 'DRAFT'}" class="status-pill status-draft">Bản nháp</span>
-                            <span th:if="${entry.status.name() == 'PUBLISHED'}" class="status-pill status-published">Đã xuất bản</span>
-                            <span th:if="${entry.status.name() == 'ARCHIVED'}" class="status-pill status-archived">Đã lưu trữ</span>
+                            <span th:if="${entry.status.name() == 'DRAFT'}" class="status-pill status-draft" data-entry-status="DRAFT">Bản nháp</span>
+                            <span th:if="${entry.status.name() == 'PUBLISHED'}" class="status-pill status-published" data-entry-status="PUBLISHED">Đã xuất bản</span>
+                            <span th:if="${entry.status.name() == 'ARCHIVED'}" class="status-pill status-archived" data-entry-status="ARCHIVED">Đã lưu trữ</span>
                         </div>
                         <div class="screen-entry-submeta">
-                            <span th:text="${entry.type.name()}">EPISODE</span>
+                            <span th:data-entry-type="${entry.type.name()}"
+                                  th:text="${entry.type.name() == 'EPISODE' ? 'Tập phim' : (entry.type.name() == 'FEATURE' ? 'Phim lẻ' : (entry.type.name() == 'SPECIAL' ? 'Tập đặc biệt' : (entry.type.name() == 'TRAILER' ? 'Trailer' : entry.type.name())))}">Tập phim</span>
                             <span>•</span>
                             <span>Slug: <code th:text="${entry.slug}">tap-1</code></span>
-                            <span th:if="${entry.durationSeconds != null}">•</span>
-                            <span th:if="${entry.durationSeconds != null}"
-                                  th:text="'Thời lượng: ' + ${entry.durationSeconds} + ' giây'">Thời lượng: 1200 giây</span>
+                            <th:block th:if="${entry.durationSeconds != null and entry.durationSeconds > 0}"
+                                      th:with="hrs=${entry.durationSeconds / 3600}, mins=${(entry.durationSeconds % 3600) / 60}, secs=${entry.durationSeconds % 60}">
+                                <span>•</span>
+                                <span id="headerDurationSummary"
+                                      th:text="'Thời lượng: ' + (${hrs > 0} ? (${hrs} + ' giờ' + (${mins > 0} ? (' ' + ${mins} + ' phút') : '') + (${secs > 0} ? (' ' + ${secs} + ' giây') : '')) : (${mins > 0} ? (${mins} + ' phút' + (${secs > 0} ? (' ' + ${secs} + ' giây') : '')) : (${secs} + ' giây')))">Thời lượng: 20 phút</span>
+                            </th:block>
                         </div>
                     </div>
 
@@ -142,7 +160,7 @@
                 </div>
 
                 <!-- =========================================================
-                     TAB 1: THÔNG TIN (Clean Metadata & Publication Lifecycle)
+                     TAB 1: THÔNG TIN (Metadata & Publication Lifecycle)
                      ========================================================= -->
                 <section id="tabPanelInfo"
                          class="screen-tab-panel"
@@ -177,16 +195,28 @@
                             <div class="screen-info-item">
                                 <div class="screen-info-label">Loại / Số tập</div>
                                 <div class="screen-info-value">
-                                    <span class="hls-badge hls-badge-info" th:text="${entry.type.name()}">EPISODE</span>
+                                    <span class="hls-badge hls-badge-info"
+                                          th:data-entry-type="${entry.type.name()}"
+                                          th:text="${entry.type.name() == 'EPISODE' ? 'Tập phim' : (entry.type.name() == 'FEATURE' ? 'Phim lẻ' : (entry.type.name() == 'SPECIAL' ? 'Tập đặc biệt' : (entry.type.name() == 'TRAILER' ? 'Trailer' : entry.type.name())))}">Tập phim</span>
                                     <span th:if="${entry.number != null}" th:text="' • Tập ' + ${entry.number}" style="margin-left: 6px; font-weight: 600;">• Tập 1</span>
                                     <span th:unless="${entry.number != null}" class="hls-subtext" style="margin-left: 6px;">Không đánh số</span>
                                 </div>
                             </div>
                             <div class="screen-info-item">
                                 <div class="screen-info-label">Thời lượng</div>
-                                <div class="screen-info-value" id="entryDurationValue">
-                                    <span th:if="${entry.durationSeconds != null}" th:text="${entry.durationSeconds} + ' giây'">1200 giây</span>
-                                    <span th:unless="${entry.durationSeconds != null}" style="color: #80868b;">Chưa thiết lập</span>
+                                <div class="screen-info-value"
+                                     id="entryDurationValue"
+                                     th:data-duration-seconds="${entry.durationSeconds}">
+                                    <th:block th:if="${entry.durationSeconds != null and entry.durationSeconds > 0}"
+                                              th:with="hrs=${entry.durationSeconds / 3600}, mins=${(entry.durationSeconds % 3600) / 60}, secs=${entry.durationSeconds % 60}">
+                                        <span th:if="${hrs > 0}"
+                                              th:text="${hrs} + ' giờ' + (${mins > 0} ? (' ' + ${mins} + ' phút') : '') + (${secs > 0} ? (' ' + ${secs} + ' giây') : '')">1 giờ</span>
+                                        <span th:if="${hrs == 0 and mins > 0}"
+                                              th:text="${mins} + ' phút' + (${secs > 0} ? (' ' + ${secs} + ' giây') : '')">20 phút</span>
+                                        <span th:if="${hrs == 0 and mins == 0}"
+                                              th:text="${secs} + ' giây'">45 giây</span>
+                                    </th:block>
+                                    <span th:unless="${entry.durationSeconds != null and entry.durationSeconds > 0}" style="color: #80868b;">Chưa thiết lập</span>
                                 </div>
                             </div>
                             <div class="screen-info-item">
@@ -247,9 +277,9 @@
                     <div class="screen-card">
                         <div class="screen-card-head">
                             <h3>Vòng đời xuất bản</h3>
-                            <span th:if="${entry.status.name() == 'DRAFT'}" class="status-pill status-draft">DRAFT (Bản nháp)</span>
-                            <span th:if="${entry.status.name() == 'PUBLISHED'}" class="status-pill status-published">PUBLISHED (Đã xuất bản)</span>
-                            <span th:if="${entry.status.name() == 'ARCHIVED'}" class="status-pill status-archived">ARCHIVED (Đã lưu trữ)</span>
+                            <span th:if="${entry.status.name() == 'DRAFT'}" class="status-pill status-draft" data-entry-status="DRAFT">Bản nháp</span>
+                            <span th:if="${entry.status.name() == 'PUBLISHED'}" class="status-pill status-published" data-entry-status="PUBLISHED">Đã xuất bản</span>
+                            <span th:if="${entry.status.name() == 'ARCHIVED'}" class="status-pill status-archived" data-entry-status="ARCHIVED">Đã lưu trữ</span>
                         </div>
 
                         <div class="screen-info-grid">
@@ -271,18 +301,23 @@
                         </div>
 
                         <div th:if="${entry.status.name() == 'ARCHIVED'}" class="hls-alert hls-alert-warning" style="margin-top: 12px;">
-                            Tập phim đã được lưu trữ (ARCHIVED). Tập phim không còn hiển thị công khai và chỉ ở chế độ xem.
+                            Tập phim đã được lưu trữ. Tập phim không còn hiển thị công khai và chỉ ở chế độ xem.
                         </div>
                     </div>
                 </section>
 
                 <!-- =========================================================
-                     TAB 2: VIDEO (Default Active Everyday Workflow)
+                     TAB 2: VIDEO (Complete Contextual Video Management)
                      ========================================================= -->
                 <section id="tabPanelVideo"
                          class="screen-tab-panel"
                          role="tabpanel"
-                         aria-labelledby="tabBtnVideo">
+                         aria-labelledby="tabBtnVideo"
+                         th:with="isArchived=${entry.status.name() == 'ARCHIVED' or title.status.name() == 'ARCHIVED'},
+                                  canDirectMp4=${!isArchived and !(entry.status.name() == 'PUBLISHED' and videoIsLocalFirst == true)},
+                                  canDraftLocalFirst=${localFirstEnabled == true and entry.status.name() == 'DRAFT' and !isArchived and stagedReplacementEligible != true}">
+
+                    <!-- Main Active Video & Contextual Action Card -->
                     <div class="screen-card" id="videoSection">
                         <div class="screen-card-head">
                             <div>
@@ -300,10 +335,10 @@
 
                         <!-- Read-only notice when ARCHIVED -->
                         <div id="simpleArchivedReadOnlyNotice"
-                             th:if="${entry.status.name() == 'ARCHIVED' or title.status.name() == 'ARCHIVED'}"
+                             th:if="${isArchived}"
                              class="hls-alert hls-alert-warning"
                              style="margin-bottom: 14px;">
-                            Tập phim hoặc tựa phim đang ở trạng thái <strong>Đã lưu trữ (ARCHIVED)</strong>. Không thể thay đổi video hoặc thêm âm thanh trên bản ghi đã lưu trữ.
+                            Tập phim hoặc tựa phim đang ở trạng thái <strong>Đã lưu trữ</strong>. Không thể gắn, thay thế video hoặc bổ sung âm thanh mới trên bản ghi đã lưu trữ.
                         </div>
 
                         <!-- Compact Empty Video State (No video attached yet) -->
@@ -312,7 +347,9 @@
                              th:style="${entry.videoMediaAssetId != null} ? 'display: none;' : 'display: block;'">
                             <div class="screen-empty-video-title" id="simpleVideoEmptyTitle">Chưa có video phát sóng</div>
                             <p class="screen-empty-video-sub" id="simpleProcessingSubtextEmpty">
-                                Chọn tệp video gốc để hệ thống kiểm tra và chuẩn bị bản phát trực tuyến.
+                                <span th:if="${canDraftLocalFirst}">Chọn video từ máy tính để hệ thống kiểm tra và xử lý phát trực tuyến, hoặc tải lên tệp MP4 trực tiếp.</span>
+                                <span th:if="${!canDraftLocalFirst and canDirectMp4}">Chọn tệp MP4 để tải lên và gắn cho tập phim này.</span>
+                                <span th:if="${!canDraftLocalFirst and !canDirectMp4}">Tập phim hiện không cho phép gắn video mới.</span>
                             </p>
                         </div>
 
@@ -338,7 +375,18 @@
                                     <div class="screen-video-facts">
                                         <span class="screen-video-fact">
                                             <span>Thời lượng:</span>
-                                            <strong th:text="${entry.durationSeconds != null} ? (${entry.durationSeconds} + ' giây') : 'Chưa có'">1200 giây</strong>
+                                            <strong id="videoCardDurationText">
+                                                <th:block th:if="${entry.durationSeconds != null and entry.durationSeconds > 0}"
+                                                          th:with="hrs=${entry.durationSeconds / 3600}, mins=${(entry.durationSeconds % 3600) / 60}, secs=${entry.durationSeconds % 60}">
+                                                    <span th:if="${hrs > 0}"
+                                                          th:text="${hrs} + ' giờ' + (${mins > 0} ? (' ' + ${mins} + ' phút') : '') + (${secs > 0} ? (' ' + ${secs} + ' giây') : '')">1 giờ</span>
+                                                    <span th:if="${hrs == 0 and mins > 0}"
+                                                          th:text="${mins} + ' phút' + (${secs > 0} ? (' ' + ${secs} + ' giây') : '')">20 phút</span>
+                                                    <span th:if="${hrs == 0 and mins == 0}"
+                                                          th:text="${secs} + ' giây'">45 giây</span>
+                                                </th:block>
+                                                <span th:unless="${entry.durationSeconds != null and entry.durationSeconds > 0}">Chưa thiết lập</span>
+                                            </strong>
                                         </span>
                                         <span class="screen-video-fact">
                                             <span>Định dạng:</span>
@@ -354,7 +402,7 @@
 
                                     <div id="simpleProcessingSubtext" class="hls-subtext" style="margin-top: 0;">
                                         <span th:if="${entry.videoMediaAssetId == null}">
-                                            Chọn video gốc để hệ thống tự động kiểm tra và xử lý phát trực tuyến.
+                                            Chọn video gốc để chuẩn bị phát sóng cho tập phim.
                                         </span>
                                         <span th:if="${entry.videoMediaAssetId != null}">
                                             Đang kiểm tra trạng thái phát sóng...
@@ -364,9 +412,9 @@
                             </div>
                         </div>
 
-                        <!-- Single Dominant Primary Action + Secondary Action -->
+                        <!-- Contextual Primary & Secondary Video Actions (All directly inside Video tab) -->
                         <div id="simplePrimaryActions" class="screen-video-actions" style="margin-top: 14px;">
-                            <!-- 1) PUBLISHED + Staged Replacement Eligible: Primary = Thay video -->
+                            <!-- Method A1: PUBLISHED + Staged Replacement Eligible (Primary = Thay video) -->
                             <button type="button"
                                     id="openStagedReplacementBtn"
                                     class="admin-primary-button"
@@ -376,18 +424,29 @@
                                 Thay video
                             </button>
 
-                            <!-- 2) DRAFT + Local-First Enabled (non-ARCHIVED): Primary = Chọn video / Thay video -->
+                            <!-- Method A2: DRAFT + Local-First Enabled (Primary = Chọn video / Thay video) -->
                             <button type="button"
                                     id="openSimpleVideoPickerBtn"
                                     class="admin-primary-button"
-                                    th:if="${localFirstEnabled == true and entry.status.name() == 'DRAFT' and title.status.name() != 'ARCHIVED' and stagedReplacementEligible != true}"
+                                    th:if="${canDraftLocalFirst}"
                                     aria-expanded="false"
                                     aria-controls="simpleVideoWorkflowPanel"
                                     th:text="${entry.videoMediaAssetId != null} ? 'Thay video' : 'Chọn video'">
                                 Chọn video
                             </button>
 
-                            <!-- Secondary: Watch Live Page (only when genuinely publicly watchable) -->
+                            <!-- Method B: Direct Multipart MP4 Upload / Replacement (Primary when Local-First unavailable; Secondary when Local-First is also available) -->
+                            <button type="button"
+                                    id="toggleReplaceBtn"
+                                    th:if="${canDirectMp4}"
+                                    th:class="${(stagedReplacementEligible == true or canDraftLocalFirst)} ? 'admin-secondary-button' : 'admin-primary-button'"
+                                    aria-expanded="false"
+                                    aria-controls="uploadVideoView"
+                                    th:text="${(stagedReplacementEligible == true or canDraftLocalFirst)} ? 'Tải lên MP4 trực tiếp' : (${entry.videoMediaAssetId != null} ? 'Thay video' : 'Chọn video')">
+                                Thay video
+                            </button>
+
+                            <!-- Watch Live Page (Secondary, when publicly watchable) -->
                             <a id="simplePublicWatchLink"
                                th:if="${entry.videoMediaAssetId != null and (videoVisibility == 'PUBLIC' or videoIsLocalFirst == true) and title.status.name() == 'PUBLISHED' and entry.status.name() == 'PUBLISHED'}"
                                th:href="@{/screen/{titleSlug}/watch/{entrySlug}(titleSlug=${title.slug}, entrySlug=${entry.slug})}"
@@ -396,7 +455,7 @@
                                 Xem trang phát sóng ↗
                             </a>
 
-                            <!-- Contextual Retry / Refresh (hidden unless needed by active/failed state) -->
+                            <!-- Contextual Retry / Refresh (hidden unless active/failed) -->
                             <button type="button"
                                     id="simpleRetryPackagingBtn"
                                     class="admin-secondary-button hls-btn-warn"
@@ -411,22 +470,25 @@
                             </button>
                         </div>
 
-                        <!-- Concise Availability Notice when Local-First is Disabled (Never dumps legacy upload UI here) -->
+                        <!-- Truthful Concise Notice when Local-First is Disabled -->
                         <div id="simpleLocalFirstDisabledNotice"
-                             th:if="${localFirstEnabled != true and entry.status.name() != 'ARCHIVED' and title.status.name() != 'ARCHIVED'}"
-                             class="hls-alert hls-alert-info"
-                             style="margin-top: 14px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
-                            <span>Chọn video tự động (Local-First) hiện chưa bật trên máy chủ này.</span>
-                            <button type="button" id="openLegacyUploadFromSimpleBtn" class="admin-secondary-button hls-btn-sm">
-                                Mở tải lên MP4 trong Nâng cao
-                            </button>
+                             th:if="${localFirstEnabled != true and !isArchived}"
+                             class="hls-subtext screen-inline-note"
+                             style="margin-top: 10px;">
+                            <span th:if="${canDirectMp4}">
+                                Chế độ xử lý HLS tự động từ máy tính (Local-First) đang tắt trên máy chủ này. Bạn vẫn có thể
+                                <span th:text="${entry.videoMediaAssetId != null} ? 'thay video bằng tệp MP4 tải lên trực tiếp ngay tại đây.' : 'tải lên tệp MP4 trực tiếp ngay tại đây.'">tải lên tệp MP4 trực tiếp ngay tại đây.</span>
+                            </span>
+                            <span th:unless="${canDirectMp4}">
+                                Chế độ xử lý HLS tự động từ máy tính (Local-First) hiện đang tắt; tập phim HLS-only đã xuất bản không hỗ trợ ghi đè trực tiếp.
+                            </span>
                         </div>
 
-                        <!-- Concise Notice when PUBLISHED & Local-First Enabled, but Staged Replacement is Disabled/Ineligible -->
+                        <!-- Truthful Notice when PUBLISHED & Local-First Enabled, but Staged Replacement is Disabled/Ineligible -->
                         <div id="simplePublishedReplacementNotice"
                              th:if="${localFirstEnabled == true and entry.status.name() == 'PUBLISHED' and title.status.name() != 'ARCHIVED' and stagedReplacementEligible != true}"
                              class="hls-alert hls-alert-warning"
-                             style="margin-top: 14px;">
+                             style="margin-top: 12px;">
                             Tập phim đang ở trạng thái <strong>Đã xuất bản</strong>. Hiện chưa hỗ trợ thay thế trực tiếp video Local-First trên tập đã xuất bản để tránh gián đoạn người xem; video hiện tại vẫn được giữ nguyên.
                         </div>
 
@@ -449,15 +511,15 @@
                         <div id="simpleMediaAlert" style="display: none; margin-top: 12px;" role="status" aria-live="polite"></div>
                         <div id="simpleErrorBanner" class="hls-alert hls-alert-error" style="display: none; margin-top: 12px;" role="alert"></div>
 
-                        <!-- Contextual Video Selection Panel (DRAFT Local-First — Exposes ONLY Video gốc, Audio lồng tiếng, Bắt đầu xử lý) -->
+                        <!-- Method A Contextual Panel: DRAFT Local-First Selection (Video gốc, Audio lồng tiếng, Bắt đầu xử lý) -->
                         <div id="simpleVideoWorkflowPanel"
-                             th:if="${localFirstEnabled == true and entry.status.name() == 'DRAFT' and title.status.name() != 'ARCHIVED' and stagedReplacementEligible != true}"
+                             th:if="${canDraftLocalFirst}"
                              class="screen-contextual-panel"
                              style="display: none;">
                             <div class="screen-contextual-panel-head">
                                 <h4 class="screen-contextual-panel-title"
-                                    th:text="${entry.videoMediaAssetId != null} ? 'Chọn video mới' : 'Chọn video cho tập phim'">
-                                    Chọn video cho tập phim
+                                    th:text="${entry.videoMediaAssetId != null} ? 'Chọn video từ máy tính (Local-First)' : 'Chọn video từ máy tính (Local-First)'">
+                                    Chọn video từ máy tính (Local-First)
                                 </h4>
                                 <button type="button" id="simpleRefreshSourcesBtn" class="admin-secondary-button hls-btn-sm">
                                     Làm mới danh sách
@@ -493,6 +555,78 @@
                             </form>
                         </div>
 
+                        <!-- Method B Contextual Panel: Direct Multipart MP4 Upload / Replacement (Single instance, directly in Video tab!) -->
+                        <div id="uploadVideoView"
+                             th:if="${canDirectMp4}"
+                             class="screen-contextual-panel"
+                             style="display: none;"
+                             th:data-title-id="${title.id}"
+                             th:data-entry-id="${entry.id}"
+                             th:data-is-replacement="${entry.videoMediaAssetId != null}"
+                             th:data-expected-video-asset-id="${entry.videoMediaAssetId}">
+                            <div class="screen-contextual-panel-head">
+                                <h4 class="screen-contextual-panel-title"
+                                    th:text="${entry.videoMediaAssetId != null} ? 'Thay thế video — Tải lên MP4 trực tiếp' : 'Tải lên MP4 trực tiếp'">
+                                    Tải lên MP4 trực tiếp
+                                </h4>
+                                <button type="button" id="cancelReplaceBtn" class="admin-secondary-button hls-btn-sm">
+                                    Đóng
+                                </button>
+                            </div>
+
+                            <div th:if="${entry.videoMediaAssetId != null}" class="hls-alert hls-alert-warning" style="margin-bottom: 12px;">
+                                <strong>Chế độ thay thế MP4 trực tiếp:</strong> Video hiện tại vẫn tiếp tục phát cho tới khi tệp MP4 mới tải lên và gắn hoàn tất (áp dụng ngay sau khi hoàn tất, không dùng bước chờ chuyển riêng như bản HLS thay thế). Tệp video cũ vẫn được bảo toàn trên hệ thống Media.
+                            </div>
+
+                            <p id="videoUploadSizeLimitNotice" class="hls-note">
+                                Chọn tệp MP4 tải lên phân đoạn trực tiếp — giới hạn tối đa <strong>50 GiB</strong> (phân đoạn <strong>25 MiB</strong>, kiểm tra toàn vẹn SHA-256).
+                            </p>
+
+                            <div id="uploadAlertBox" style="display: none; padding: 10px 12px; border-radius: 8px; margin-bottom: 12px; font-size: 13px;" role="status" aria-live="polite"></div>
+
+                            <div id="uploadControls" style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px;">
+                                <input type="file" id="videoFileInput" accept="video/mp4"
+                                       style="max-width: 100%; font-size: 13px; border: 1px solid #d1d5db; padding: 6px 10px; border-radius: 8px; background: #fff;" />
+                                <button type="button" id="startUploadBtn" class="admin-primary-button hls-btn-sm" disabled>
+                                    Bắt đầu tải lên
+                                </button>
+                                <button type="button" id="retryInitBtn" class="admin-secondary-button hls-btn-sm" style="display: none;">
+                                    Thử lại khởi tạo
+                                </button>
+                                <button type="button" id="abortUploadBtn" class="admin-danger-button hls-btn-sm" style="display: none;">
+                                    Hủy tải lên
+                                </button>
+                            </div>
+
+                            <div id="fileInfoBox" style="display: none; background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; font-size: 13px;">
+                                <div><strong>Tên tệp:</strong> <span id="infoFileName"></span></div>
+                                <div style="margin-top: 4px;"><strong>Dung lượng:</strong> <span id="infoFileSize"></span> (<span id="infoPartCount"></span> phần x 25 MiB)</div>
+                            </div>
+
+                            <div id="progressContainer" style="display: none; margin-bottom: 12px;">
+                                <div class="upload-progress-track">
+                                    <div id="progressBar" class="upload-progress-bar"></div>
+                                </div>
+                                <div style="display: flex; justify-content: space-between; font-size: 12px; color: #5f6368;">
+                                    <span id="progressStatusText">Đang chuẩn bị...</span>
+                                    <span id="progressPercentText">0%</span>
+                                </div>
+                            </div>
+
+                            <div id="completedVideoContainer" style="display: none; margin-top: 14px; padding-top: 14px; border-top: 1px solid #e5e7eb;">
+                                <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px;">
+                                    <span class="hls-badge hls-badge-success">✓ Tải lên và gắn video thành công</span>
+                                    <span class="hls-subtext" style="margin: 0;">Asset ID: <code id="completedAssetId"></code></span>
+                                </div>
+                                <video id="completedVideoPlayer" controls preload="metadata" style="max-width: 100%; width: 560px; border-radius: 8px; background: #000;"></video>
+                                <div style="margin-top: 10px;">
+                                    <a id="completedDirectLink" href="#" target="_blank" class="admin-secondary-button hls-btn-sm">
+                                        Mở luồng video trực tiếp ↗
+                                    </a>
+                                </div>
+                            </div>
+                        </div>
+
                         <!-- Compact Staged Published-Video Replacement Panel (Only when eligible) -->
                         <section id="stagedReplacementSection"
                                  th:if="${stagedReplacementEligible == true}"
@@ -514,7 +648,7 @@
                                         <span id="stagedReplStatusBadge" class="hls-badge hls-badge-muted">Không có bản thay thế</span>
                                     </div>
                                     <div id="stagedReplLiveSafetyHint" class="staged-repl-subtitle">
-                                        Video đang phát vẫn giữ nguyên cho người xem cho đến khi bạn xác nhận chuyển.
+                                        Video đang phát vẫn giữ nguyên cho người xem cho đến khi bạn xác nhận chuyển sang video mới.
                                     </div>
                                 </div>
                                 <button type="button"
@@ -528,10 +662,10 @@
                             <div id="stagedReplAlert" style="display: none; margin-top: 10px;" role="status" aria-live="polite"></div>
                             <div id="stagedReplErrorBanner" class="hls-alert hls-alert-error" style="display: none; margin-top: 10px;" role="alert"></div>
 
-                            <!-- Contextual Staged Replacement Selection Form (ONLY Video gốc, Audio lồng tiếng, Bắt đầu xử lý) -->
+                            <!-- Contextual Staged Replacement Selection Form -->
                             <div id="stagedReplacementDrawer" class="screen-contextual-panel" style="display: none;">
                                 <div class="screen-contextual-panel-head">
-                                    <h5 class="screen-contextual-panel-title">Chọn video thay thế</h5>
+                                    <h5 class="screen-contextual-panel-title">Chọn video từ máy tính (Thay thế có kiểm soát)</h5>
                                     <button type="button" id="stagedReplRefreshSourcesBtn" class="admin-secondary-button hls-btn-sm">
                                         Làm mới danh sách
                                     </button>
@@ -573,7 +707,6 @@
                                 <div id="stagedReplStateDescription" class="hls-subtext" style="margin-top: 4px; color: var(--text-primary, #202124);"></div>
                                 <div id="stagedReplCandidateMeta" class="hls-subtext" style="margin-top: 4px;"></div>
 
-                                <!-- Indeterminate Progress (STAGED / PACKAGING) -->
                                 <div id="stagedReplProgressWrap" class="simple-progress-wrap" style="display: none;" role="status" aria-live="polite">
                                     <div id="stagedReplProgressMessage" style="font-size: 13px; font-weight: 700; color: #1967d2;">
                                         Đang xử lý bản video thay thế...
@@ -584,16 +717,13 @@
                                     <div id="stagedReplPollingNote" class="hls-subtext" style="margin-top: 6px;"></div>
                                 </div>
 
-                                <!-- Optional Dub Notice (PENDING / READY / FAILED) -->
                                 <div id="stagedReplDubNotice" style="display: none; margin-top: 10px;" role="status" aria-live="polite"></div>
 
-                                <!-- Review Warnings (READY_FOR_CUTOVER) -->
                                 <div id="stagedReplWarningsBox" class="staged-repl-warnings" style="display: none;">
                                     <strong>Lưu ý trước khi chuyển sang video mới:</strong>
                                     <ul id="stagedReplWarningsList" style="margin: 6px 0 0; padding-left: 18px;"></ul>
                                 </div>
 
-                                <!-- Contextual Actions -->
                                 <div id="stagedReplActionsRow" class="staged-repl-actions">
                                     <button type="button" id="stagedReplCutoverBtn" class="admin-primary-button" style="display: none;">
                                         Chuyển sang video mới
@@ -609,7 +739,6 @@
                                     </button>
                                 </div>
 
-                                <!-- Collapsed Technical Diagnostics -->
                                 <details id="stagedReplTechnicalDetails" class="staged-repl-tech-details">
                                     <summary>Chi tiết kỹ thuật bản thay thế</summary>
                                     <div id="stagedReplTechGrid" class="staged-repl-tech-grid"></div>
@@ -653,19 +782,194 @@
                             </div>
                         </section>
                     </div>
+
+                    <!-- Progressive Disclosure 1 in Video Tab: Interrupted Multipart Upload Recovery (Lazy-loaded on open) -->
+                    <details class="screen-adv-group" id="advRecoveryGroup">
+                        <summary>Quản lý phiên tải lên & Khôi phục video</summary>
+                        <div class="screen-adv-group-body">
+                            <div id="videoRecoveryPanel"
+                                 th:data-title-id="${title.id}"
+                                 th:data-entry-id="${entry.id}"
+                                 th:data-expected-video-asset-id="${entry.videoMediaAssetId}">
+                                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px;">
+                                    <span class="hls-subtext" style="margin: 0;">
+                                        Kiểm tra các phiên tải lên MP4 đã hoàn tất nhưng chưa gắn hoặc cần hủy an toàn.
+                                    </span>
+                                    <button type="button" id="refreshRecoveryBtn" class="admin-secondary-button hls-btn-sm">
+                                        Làm mới danh sách ⟳
+                                    </button>
+                                </div>
+                                <div id="recoveryAlertBox" style="display: none; padding: 10px 12px; border-radius: 8px; margin-bottom: 10px; font-size: 13px;"></div>
+                                <div id="recoveryLoadingSpinner" style="display: none; color: #5f6368; font-size: 13px; padding: 8px 0;">
+                                    Đang kiểm tra các phiên tải lên từ máy chủ...
+                                </div>
+                                <div id="recoveryEmptyMessage" style="display: none; color: #5f6368; font-size: 13px; font-style: italic; padding: 10px 12px; background: #fff; border: 1px dashed #d1d5db; border-radius: 8px;">
+                                    Không có phiên tải lên nào cần khôi phục cho tập phim này.
+                                </div>
+                                <div id="recoverySessionList" style="display: flex; flex-direction: column; gap: 10px;"></div>
+                            </div>
+                        </div>
+                    </details>
+
+                    <!-- Progressive Disclosure 2 in Video Tab: Advanced Video Options (Hybrid HLS, ffprobe, Manual Local-First, Detach) -->
+                    <details class="screen-adv-group" id="videoAdvancedOptionsGroup">
+                        <summary>Tùy chọn video nâng cao (Hybrid HLS, ffprobe &amp; gỡ bỏ)</summary>
+                        <div class="screen-adv-group-body">
+                            <div id="hybridTracksAlert" style="display: none;"></div>
+
+                            <!-- Compact Hybrid HLS Packaging Status & Manual Queue -->
+                            <div class="hls-subcard" id="hybridPackagingStatusCard">
+                                <div class="hls-status-bar">
+                                    <div>
+                                        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                                            <strong style="font-size: 14px;">Trạng thái đóng gói Hybrid HLS</strong>
+                                            <span id="hybridOverallBadge" class="hls-badge hls-badge-neutral">Chưa đóng gói</span>
+                                        </div>
+                                        <div id="hybridVideoStatusText" class="hls-subtext">Đang tải thông tin đóng gói...</div>
+                                        <div id="hybridJobMetaText" class="hls-subtext"></div>
+                                        <div id="hybridPollingHint" class="hls-subtext" style="display: none; color: #1967d2;"></div>
+                                    </div>
+                                    <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                                        <button type="button" id="requestHybridPackagingBtn" class="admin-primary-button hls-btn-sm" disabled>
+                                            Đóng gói Hybrid HLS
+                                        </button>
+                                        <button type="button" id="refreshHybridHlsBtn" class="admin-secondary-button hls-btn-sm">
+                                            Làm mới trạng thái
+                                        </button>
+                                    </div>
+                                </div>
+                                <div id="hybridLastErrorBox" class="hls-error-box" style="display: none; margin-top: 10px;"></div>
+                            </div>
+
+                            <!-- Manual Local-First Source Overrides & ffprobe -->
+                            <div class="hls-subcard" id="localFirstIngestCard">
+                                <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px;">
+                                    <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                                        <h4 style="margin: 0;">Đóng gói Local-First thủ công &amp; Kiểm tra ffprobe</h4>
+                                        <span id="localFirstModeBadge"
+                                              th:class="${localFirstEnabled == true} ? 'hls-badge hls-badge-info' : 'hls-badge hls-badge-muted'"
+                                              th:text="${localFirstEnabled == true} ? 'Local-First: Đang bật' : 'Local-First: Chưa bật'">
+                                            Local-First: Chưa bật
+                                        </span>
+                                    </div>
+                                    <button type="button" id="refreshLocalSourcesBtn"
+                                            th:if="${localFirstEnabled == true}"
+                                            class="admin-secondary-button hls-btn-sm">
+                                        Tải danh sách tệp nội bộ
+                                    </button>
+                                </div>
+
+                                <div id="localFirstDisabledNotice"
+                                     th:if="${localFirstEnabled != true}"
+                                     class="hls-alert hls-alert-info">
+                                    Tính năng Local-First đang tắt (<code>media.hls.local-first.enabled=false</code>).
+                                </div>
+
+                                <div id="advancedLocalFirstArchivedNotice"
+                                     th:if="${localFirstEnabled == true and isArchived}"
+                                     class="hls-alert hls-alert-warning">
+                                    Tập phim hoặc tựa phim đã ở trạng thái <strong>Đã lưu trữ</strong>. Không thể gắn hoặc thay thế video Local-First.
+                                </div>
+
+                                <div id="advancedLocalFirstPublishedNotice"
+                                     th:if="${localFirstEnabled == true and entry.status.name() == 'PUBLISHED' and title.status.name() != 'ARCHIVED'}"
+                                     class="hls-alert hls-alert-warning">
+                                    Tập phim đang ở trạng thái <strong>Đã xuất bản</strong>. Không hỗ trợ ghi đè trực tiếp nguồn Local-First trên tập đã xuất bản.
+                                </div>
+
+                                <form id="localFirstVideoForm"
+                                      th:if="${localFirstEnabled == true and entry.status.name() == 'DRAFT' and title.status.name() != 'ARCHIVED'}"
+                                      style="margin-top: 10px;">
+                                    <div class="hls-form-grid">
+                                        <div>
+                                            <label for="localFirstVideoSelect">Tệp MP4 cục bộ</label>
+                                            <select id="localFirstVideoSelect">
+                                                <option value="">-- Nhấn "Tải danh sách tệp nội bộ" --</option>
+                                            </select>
+                                        </div>
+                                        <div>
+                                            <label for="localFirstVideoPathInput">Hoặc đường dẫn tương đối (.mp4)</label>
+                                            <input type="text" id="localFirstVideoPathInput" placeholder="vd: movies/kiem-lai-tap-01.mp4">
+                                        </div>
+                                        <div>
+                                            <label for="localFirstOrigAudioLang">Mã ngôn ngữ âm thanh gốc</label>
+                                            <input type="text" id="localFirstOrigAudioLang" value="zh" maxlength="16">
+                                        </div>
+                                        <div>
+                                            <label for="localFirstOrigAudioLabel">Tên hiển thị âm thanh gốc</label>
+                                            <input type="text" id="localFirstOrigAudioLabel" th:value="${defaultOriginalAudioDisplayName}" value="Âm thanh gốc" maxlength="120">
+                                        </div>
+                                    </div>
+
+                                    <div style="display: flex; flex-direction: column; gap: 6px; margin-top: 10px; font-size: 13px;">
+                                        <label style="cursor: pointer;">
+                                            <input type="checkbox" id="localFirstExtractAudioCheckbox" checked>
+                                            Tự động tách âm thanh gốc từ tệp MP4 thành gói <code>AUDIO_ONLY</code>
+                                        </label>
+                                        <label style="cursor: pointer;">
+                                            <input type="checkbox" id="localFirstAutoEnqueueCheckbox" checked>
+                                            Tự động đưa yêu cầu đóng gói <code>HYBRID HLS</code> vào hàng đợi
+                                        </label>
+                                    </div>
+
+                                    <div id="localFirstProbeBox" class="hls-probe-box" style="display: none;"></div>
+
+                                    <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px;">
+                                        <button type="button" id="probeLocalVideoBtn" class="admin-secondary-button hls-btn-sm">
+                                            Kiểm tra thông số (ffprobe)
+                                        </button>
+                                        <button type="submit" id="ingestLocalVideoBtn" class="admin-primary-button hls-btn-sm">
+                                            <span th:text="${entry.videoMediaAssetId != null} ? 'Thay thế bằng nguồn Local-First &amp; Đóng gói' : 'Gắn nguồn Local-First &amp; Đóng gói'">
+                                                Gắn nguồn Local-First &amp; Đóng gói
+                                            </span>
+                                        </button>
+                                    </div>
+                                </form>
+                            </div>
+
+                            <!-- Video-Specific Technical Links & Protected Detach Action -->
+                            <div th:if="${entry.videoMediaAssetId != null}" class="hls-subcard" id="videoDangerAndLinksCard">
+                                <h4>Thao tác kỹ thuật &amp; Gỡ bỏ video</h4>
+                                <div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center;">
+                                    <a th:if="${videoIsLocalFirst != true}"
+                                       th:href="@{/admin/screen/titles/{titleId}/entries/{entryId}/video/content(titleId=${title.id}, entryId=${entry.id})}"
+                                       target="_blank"
+                                       class="admin-secondary-button hls-btn-sm">
+                                        Mở luồng video trực tiếp ↗
+                                    </a>
+
+                                    <form th:if="${entry.status.name() != 'PUBLISHED' and !isArchived}"
+                                          method="post"
+                                          th:action="@{/admin/screen/titles/{titleId}/entries/{entryId}/video/detach(titleId=${title.id}, entryId=${entry.id})}"
+                                          style="display: inline;">
+                                        <input type="hidden" name="expectedVideoMediaAssetId" th:value="${entry.videoMediaAssetId}" />
+                                        <button type="submit" class="admin-danger-button hls-btn-sm"
+                                                onclick="return confirm('Bạn có chắc chắn muốn gỡ bỏ video khỏi tập phim này không? Tệp video vẫn được giữ lại trên hệ thống Media.');">
+                                            Gỡ bỏ video
+                                        </button>
+                                    </form>
+                                </div>
+
+                                <div th:if="${entry.status.name() == 'PUBLISHED'}" class="hls-alert hls-alert-info" style="margin-top: 10px;">
+                                    Tập phim đang ở trạng thái PUBLISHED nên không thể gỡ bỏ video trực tiếp. Hãy sử dụng thao tác thay thế video ở phía trên.
+                                </div>
+                            </div>
+                        </div>
+                    </details>
                 </section>
 
                 <!-- =========================================================
-                     TAB 3: ÂM THANH & PHỤ ĐỀ (Compact Rows + Contextual Forms)
+                     TAB 3: ÂM THANH & PHỤ ĐỀ (Complete Contextual Audio & Subtitle Management)
                      ========================================================= -->
                 <section id="tabPanelTracks"
                          class="screen-tab-panel"
                          role="tabpanel"
                          aria-labelledby="tabBtnTracks"
-                         hidden>
+                         hidden
+                         th:with="isArchived=${entry.status.name() == 'ARCHIVED' or title.status.name() == 'ARCHIVED'}">
                     <div id="tracksTabAlert" style="display: none;" role="status" aria-live="polite"></div>
 
-                    <!-- Audio Tracks Card -->
+                    <!-- Audio Management Card -->
                     <div class="screen-card" id="audioTracksOverviewCard">
                         <div class="screen-card-head">
                             <div>
@@ -673,21 +977,33 @@
                                     <h3>Âm thanh</h3>
                                     <span id="simpleAudioCountBadge" class="hls-badge hls-badge-neutral">0</span>
                                 </div>
-                                <p class="screen-card-subtitle">Danh sách âm thanh gốc và lồng tiếng của tập phim.</p>
+                                <p class="screen-card-subtitle">Quản lý âm thanh gốc, lồng tiếng và tùy chọn âm thanh của tập phim.</p>
                             </div>
-                            <button type="button"
-                                    id="openSimpleDubPickerBtn"
-                                    th:if="${localFirstEnabled == true and entry.status.name() != 'ARCHIVED' and title.status.name() != 'ARCHIVED'}"
-                                    aria-expanded="false"
-                                    aria-controls="simpleDubbedAudioPanel"
-                                    class="admin-primary-button hls-btn-sm">
-                                Thêm lồng tiếng
-                            </button>
+                            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                                <!-- Primary when Local-First is enabled: simple dubbed audio workflow -->
+                                <button type="button"
+                                        id="openSimpleDubPickerBtn"
+                                        th:if="${localFirstEnabled == true and !isArchived}"
+                                        aria-expanded="false"
+                                        aria-controls="simpleDubbedAudioPanel"
+                                        class="admin-primary-button hls-btn-sm">
+                                    Thêm lồng tiếng
+                                </button>
+                                <!-- Contextual fallback when Local-First is disabled: opens manual audio form directly inside Audio card -->
+                                <button type="button"
+                                        id="openManualAudioBtn"
+                                        th:if="${localFirstEnabled != true and !isArchived}"
+                                        aria-expanded="false"
+                                        aria-controls="audioAdvancedOptionsGroup"
+                                        class="admin-primary-button hls-btn-sm">
+                                    Thêm âm thanh
+                                </button>
+                            </div>
                         </div>
 
-                        <!-- Contextual Add Dubbed Audio Form (Opens ONLY on click) -->
+                        <!-- Contextual Add Dubbed Audio Form (Opens ONLY on click when Local-First enabled) -->
                         <div id="simpleDubbedAudioPanel"
-                             th:if="${localFirstEnabled == true and entry.status.name() != 'ARCHIVED' and title.status.name() != 'ARCHIVED'}"
+                             th:if="${localFirstEnabled == true and !isArchived}"
                              class="screen-contextual-panel"
                              style="display: none; margin-top: 0; margin-bottom: 14px;">
                             <div class="screen-contextual-panel-head">
@@ -719,12 +1035,130 @@
                             </form>
                         </div>
 
+                        <!-- Truthful Empty Audio State (no unsupported embedded-audio claim) -->
                         <div id="simpleAudioEmptyState" class="hls-subtext" style="font-style: italic;">
-                            Chưa có luồng âm thanh nào cho tập phim này.
+                            <span th:if="${entry.videoMediaAssetId != null and videoIsLocalFirst != true}">
+                                Chưa có luồng âm thanh độc lập. Nếu video MP4 có âm thanh tích hợp, âm thanh đó được phát cùng video.
+                            </span>
+                            <span th:unless="${entry.videoMediaAssetId != null and videoIsLocalFirst != true}">
+                                Chưa có âm thanh độc lập nào cho tập phim này.
+                            </span>
                         </div>
                         <div id="simpleAudioTracksBox" style="display: none;">
                             <div id="simpleAudioSummaryList" class="screen-track-list"></div>
                         </div>
+
+                        <!-- Progressive Disclosure INSIDE Audio Card: Manual Multi-Audio Upload / Attach & Technical Table -->
+                        <details class="screen-inline-advanced" id="audioAdvancedOptionsGroup" style="margin-top: 14px;">
+                            <summary>Tùy chọn âm thanh nâng cao (tải tệp thủ công, gắn Media Asset &amp; bảng kỹ thuật)</summary>
+                            <div class="screen-inline-advanced-body">
+                                <p class="hls-note">
+                                    Tải tệp âm thanh trực tiếp (≤ 50 MiB), gắn Media Asset UUID hoặc chọn tệp Local-First. Bản âm thanh gắn thủ công tạo ở trạng thái <strong>Bản nháp</strong> và cần xuất bản + đóng gói Hybrid HLS để sẵn sàng phát sóng. Âm thanh <strong>Riêng tư</strong> không phát công khai.
+                                </p>
+
+                                <form id="hybridAudioAttachForm"
+                                      th:if="${!isArchived}"
+                                      style="margin-bottom: 14px;"
+                                      th:data-default-original-label="${defaultOriginalAudioDisplayName}"
+                                      th:data-default-dubbed-label="${defaultDubbedAudioDisplayName}">
+                                    <div style="display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; margin-bottom: 10px;">
+                                        <label style="cursor: pointer;">
+                                            <input type="radio" id="audioAttachModeUpload" name="audioAttachMode" value="upload" checked>
+                                            Tải tệp lên (≤ 50 MiB)
+                                        </label>
+                                        <label style="cursor: pointer;">
+                                            <input type="radio" id="audioAttachModeAsset" name="audioAttachMode" value="asset">
+                                            Gắn Media Asset UUID
+                                        </label>
+                                        <label th:if="${localFirstEnabled == true}" style="cursor: pointer;">
+                                            <input type="radio" id="audioAttachModeLocalFirst" name="audioAttachMode" value="local-first">
+                                            Chọn tệp Local-First
+                                        </label>
+                                    </div>
+
+                                    <div class="hls-form-grid">
+                                        <div id="audioUploadFileGroup">
+                                            <label for="hybridAudioFileInput">Tệp âm thanh</label>
+                                            <input type="file" id="hybridAudioFileInput" accept="audio/*,.mp3,.m4a,.aac,.wav,.ogg,.opus,.flac,.webm">
+                                        </div>
+                                        <div id="audioAssetIdGroup" style="display: none;">
+                                            <label for="hybridAudioAssetIdInput">Audio Media Asset ID (UUID)</label>
+                                            <input type="text" id="hybridAudioAssetIdInput" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx">
+                                        </div>
+                                        <div id="audioLocalFirstGroup" style="display: none;">
+                                            <label for="hybridAudioLocalPathInput">Tệp âm thanh nội bộ</label>
+                                            <select id="hybridAudioLocalSelect" style="margin-bottom: 6px;">
+                                                <option value="">-- Chọn từ thư mục Local-First --</option>
+                                            </select>
+                                            <input type="text" id="hybridAudioLocalPathInput" placeholder="vd: audio/thuyet-minh-vi.m4a">
+                                        </div>
+                                        <div>
+                                            <label for="hybridAudioTrackKind">Loại âm thanh</label>
+                                            <select id="hybridAudioTrackKind">
+                                                <option value="ORIGINAL">Âm thanh gốc (ORIGINAL)</option>
+                                                <option value="DUBBED">Lồng tiếng (DUBBED)</option>
+                                                <option value="VOICE_OVER">Thuyết minh (VOICE_OVER)</option>
+                                            </select>
+                                        </div>
+                                        <div>
+                                            <label for="hybridAudioLanguageCode">Mã ngôn ngữ</label>
+                                            <input type="text" id="hybridAudioLanguageCode" value="zh" maxlength="16" required>
+                                        </div>
+                                        <div>
+                                            <label for="hybridAudioDisplayLabel">Tên hiển thị</label>
+                                            <input type="text" id="hybridAudioDisplayLabel"
+                                                   th:placeholder="${defaultOriginalAudioDisplayName}"
+                                                   placeholder="Âm thanh gốc"
+                                                   maxlength="120" required>
+                                        </div>
+                                        <div>
+                                            <label for="hybridAudioAccessMode">Quyền truy cập</label>
+                                            <select id="hybridAudioAccessMode">
+                                                <option value="PUBLIC">Công khai (PUBLIC)</option>
+                                                <option value="PRIVATE">Riêng tư (PRIVATE)</option>
+                                            </select>
+                                        </div>
+                                        <div>
+                                            <label for="hybridAudioDisplayOrder">Thứ tự</label>
+                                            <input type="number" id="hybridAudioDisplayOrder" value="0" min="0" max="999">
+                                        </div>
+                                    </div>
+
+                                    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 10px;">
+                                        <div>
+                                            <label style="font-size: 13px; cursor: pointer;">
+                                                <input type="checkbox" id="hybridAudioIsDefault">
+                                                Đặt làm âm thanh mặc định (chỉ áp dụng cho Công khai)
+                                            </label>
+                                            <div id="hybridAudioDefaultHint" class="hls-subtext" style="display: none; color: #b06000;">
+                                                Âm thanh Riêng tư không thể đặt làm mặc định công khai.
+                                            </div>
+                                        </div>
+                                        <button type="submit" id="hybridAudioSubmitBtn" class="admin-primary-button hls-btn-sm">
+                                            Tải lên &amp; Gắn âm thanh
+                                        </button>
+                                    </div>
+                                </form>
+
+                                <div id="hybridAudioEmptyState" class="hls-subtext" style="font-style: italic; display: none;">
+                                    Chưa có âm thanh độc lập nào cho tập phim này.
+                                </div>
+                                <div id="hybridAudioTableWrap" class="screen-table-wrap" style="display: none;">
+                                    <table class="hls-table" aria-label="Bảng kỹ thuật âm thanh Hybrid HLS">
+                                        <thead>
+                                        <tr>
+                                            <th>Âm thanh</th>
+                                            <th>Quyền &amp; Đích</th>
+                                            <th>Xuất bản</th>
+                                            <th>Sẵn sàng HLS</th>
+                                            <th>Thao tác</th>
+                                        </tr>
+                                        </thead>
+                                        <tbody id="hybridAudioTracksBody"></tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        </details>
                     </div>
 
                     <!-- Subtitles Card -->
@@ -739,7 +1173,7 @@
                             </div>
                             <button type="button"
                                     id="openSubtitleUploadBtn"
-                                    th:if="${entry.status.name() != 'ARCHIVED' and title.status.name() != 'ARCHIVED'}"
+                                    th:if="${!isArchived}"
                                     aria-expanded="false"
                                     aria-controls="subtitleUploadDrawer"
                                     class="admin-primary-button hls-btn-sm">
@@ -749,7 +1183,7 @@
 
                         <!-- Contextual Add Subtitle Form (Opens ONLY on click; uncommon fields collapsed) -->
                         <div id="subtitleUploadDrawer"
-                             th:if="${entry.status.name() != 'ARCHIVED' and title.status.name() != 'ARCHIVED'}"
+                             th:if="${!isArchived}"
                              class="screen-contextual-panel"
                              style="display: none; margin-top: 0; margin-bottom: 14px;">
                             <div class="screen-contextual-panel-head">
@@ -809,7 +1243,7 @@
                         <div id="hybridSubtitlesEmptyState" class="hls-subtext" style="font-style: italic; display: none;">
                             Chưa có phụ đề nào cho tập phim này.
                         </div>
-                        <div class="screen-table-wrap">
+                        <div id="hybridSubtitlesTableWrap" class="screen-table-wrap" style="display: none;">
                             <table class="hls-table" aria-label="Danh sách phụ đề WebVTT">
                                 <thead>
                                 <tr>
@@ -826,7 +1260,7 @@
                 </section>
 
                 <!-- =========================================================
-                     TAB 4: NÂNG CAO (Grouped Technical, Legacy & Recovery Tools)
+                     TAB 4: NÂNG CAO (Shared Cross-Resource Diagnostics Only)
                      ========================================================= -->
                 <section id="tabPanelAdvanced"
                          class="screen-tab-panel"
@@ -834,12 +1268,12 @@
                          aria-labelledby="tabBtnAdvanced"
                          hidden>
                     <div class="hls-alert hls-alert-info" style="margin: 0;">
-                        Khu vực công cụ kỹ thuật, tương thích cũ và khôi phục. Công việc đăng tải hằng ngày không cần mở mục này.
+                        Thông tin định danh hệ thống và đồng bộ quyền hiển thị dùng chung cho tập phim. Các thao tác tải lên, thay thế, khôi phục video nằm trong tab <strong>Video</strong>; quản lý âm thanh và phụ đề nằm trong tab <strong>Âm thanh &amp; Phụ đề</strong>.
                     </div>
 
-                    <!-- Group 1: Identifiers & Visibility Reconciliation -->
-                    <details class="screen-adv-group" id="advDiagnosticsGroup">
-                        <summary>Mã định danh &amp; Đồng bộ hiển thị</summary>
+                    <!-- Shared Technical Identifiers -->
+                    <details class="screen-adv-group" id="advDiagnosticsGroup" open>
+                        <summary>Mã định danh hệ thống</summary>
                         <div class="screen-adv-group-body">
                             <div class="screen-info-grid">
                                 <div class="screen-info-item">
@@ -864,20 +1298,26 @@
                                         <span th:unless="${entry.thumbnailMediaAssetId != null}" style="color: #80868b;">Chưa gắn</span>
                                     </div>
                                 </div>
+                                <div class="screen-info-item full-span" th:if="${videoIsLocalFirst == true and videoLocalRelativePath != null}">
+                                    <div class="screen-info-label">Tệp nguồn cục bộ (Local-First)</div>
+                                    <div class="screen-info-value"><code th:text="${videoLocalRelativePath}">movies/sample.mp4</code></div>
+                                </div>
                             </div>
+                        </div>
+                    </details>
 
-                            <div th:if="${entry.videoMediaAssetId != null}" id="attachedVideoView" class="hls-subcard">
+                    <!-- Shared Media Visibility Reconciliation -->
+                    <details class="screen-adv-group" id="advVisibilitySyncGroup" th:if="${entry.videoMediaAssetId != null}">
+                        <summary>Đồng bộ quyền hiển thị công khai (Media Asset)</summary>
+                        <div class="screen-adv-group-body">
+                            <div id="attachedVideoView" class="hls-subcard">
                                 <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px;">
                                     <span class="hls-badge hls-badge-success">✓ Đã gắn Video Media Asset</span>
                                     <span th:if="${videoIsLocalFirst == true}" id="videoLocalFirstStorageBadge" class="hls-badge hls-badge-info">
                                         Local-First (HLS-only)
                                     </span>
-                                    <span th:if="${videoIsLocalFirst == true and videoLocalRelativePath != null}" class="hls-subtext" style="margin: 0;">
-                                        Tệp nội bộ: <code th:text="${videoLocalRelativePath}">movies/sample.mp4</code>
-                                    </span>
                                 </div>
 
-                                <!-- Video Visibility Lifecycle & Reconciliation Panel -->
                                 <div id="videoVisibilityPanel" style="background: #ffffff; border: 1px solid #e5e7eb; border-radius: 10px; padding: 14px;">
                                     <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 8px;">
                                         <div style="display: flex; align-items: center; gap: 8px;">
@@ -929,364 +1369,6 @@
 
                                     <div id="reconcileAlertBox" style="display: none; margin-top: 10px; padding: 9px 12px; border-radius: 8px; font-size: 13px;" role="status"></div>
                                 </div>
-
-                                <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px;" th:if="${videoIsLocalFirst != true}">
-                                    <a th:href="@{/admin/screen/titles/{titleId}/entries/{entryId}/video/content(titleId=${title.id}, entryId=${entry.id})}"
-                                       target="_blank"
-                                       class="admin-secondary-button hls-btn-sm">
-                                        Mở luồng video trực tiếp ↗
-                                    </a>
-                                </div>
-                            </div>
-                        </div>
-                    </details>
-
-                    <!-- Group 2: Legacy Browser Multipart MP4 Upload & Detach -->
-                    <details class="screen-adv-group" id="advLegacyMp4Group">
-                        <summary>Tải lên MP4 trực tiếp &amp; Gỡ bỏ (Tương thích cũ)</summary>
-                        <div class="screen-adv-group-body">
-                            <div th:if="${entry.videoMediaAssetId != null}" style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center;">
-                                <button type="button" id="toggleReplaceBtn" class="admin-secondary-button hls-btn-sm">
-                                    Thay thế video (Multipart MP4) ⟳
-                                </button>
-
-                                <form th:if="${entry.status.name() != 'PUBLISHED'}"
-                                      method="post"
-                                      th:action="@{/admin/screen/titles/{titleId}/entries/{entryId}/video/detach(titleId=${title.id}, entryId=${entry.id})}"
-                                      style="display: inline;">
-                                    <input type="hidden" name="expectedVideoMediaAssetId" th:value="${entry.videoMediaAssetId}" />
-                                    <button type="submit" class="admin-danger-button hls-btn-sm"
-                                            onclick="return confirm('Bạn có chắc chắn muốn gỡ bỏ video khỏi tập phim này không? Tệp video vẫn được giữ lại trên hệ thống Media.');">
-                                        Gỡ bỏ video
-                                    </button>
-                                </form>
-                            </div>
-
-                            <div th:if="${entry.videoMediaAssetId != null and entry.status.name() == 'PUBLISHED'}" class="hls-alert hls-alert-info">
-                                Tập phim đang ở trạng thái PUBLISHED nên không thể gỡ bỏ video trực tiếp.
-                            </div>
-
-                            <div id="uploadVideoView"
-                                 class="hls-subcard"
-                                 th:style="${entry.videoMediaAssetId != null} ? 'display: none;' : 'display: block;'"
-                                 th:data-title-id="${title.id}"
-                                 th:data-entry-id="${entry.id}"
-                                 th:data-is-replacement="${entry.videoMediaAssetId != null}"
-                                 th:data-expected-video-asset-id="${entry.videoMediaAssetId}">
-                                <h4>Tải lên trực tiếp MP4 qua trình duyệt (Multipart Upload)</h4>
-
-                                <div th:if="${entry.videoMediaAssetId != null}" class="hls-alert hls-alert-warning" style="margin-bottom: 12px;">
-                                    <strong>Chế độ thay thế MP4 cũ:</strong> Video hiện tại tiếp tục phát cho đến khi tải lên hoàn tất.
-                                    <button type="button" id="cancelReplaceBtn" style="margin-left: 8px; background: none; border: none; text-decoration: underline; color: var(--primary, #5d4da8); cursor: pointer;">Hủy thay thế</button>
-                                </div>
-
-                                <p class="hls-note">
-                                    Chọn tệp MP4 tối đa 50 GiB (phân đoạn 25 MiB, kiểm tra SHA-256).
-                                </p>
-
-                                <div id="uploadAlertBox" style="display: none; padding: 10px 12px; border-radius: 8px; margin-bottom: 12px; font-size: 13px;"></div>
-
-                                <div id="uploadControls" style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px;">
-                                    <input type="file" id="videoFileInput" accept="video/mp4"
-                                           style="max-width: 100%; font-size: 13px; border: 1px solid #d1d5db; padding: 6px 10px; border-radius: 8px; background: #fff;" />
-                                    <button type="button" id="startUploadBtn" class="admin-primary-button hls-btn-sm" disabled>
-                                        Bắt đầu tải lên
-                                    </button>
-                                    <button type="button" id="retryInitBtn" class="admin-secondary-button hls-btn-sm" style="display: none;">
-                                        Thử lại khởi tạo
-                                    </button>
-                                    <button type="button" id="abortUploadBtn" class="admin-danger-button hls-btn-sm" style="display: none;">
-                                        Hủy tải lên
-                                    </button>
-                                </div>
-
-                                <div id="fileInfoBox" style="display: none; background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; font-size: 13px;">
-                                    <div><strong>Tên tệp:</strong> <span id="infoFileName"></span></div>
-                                    <div style="margin-top: 4px;"><strong>Dung lượng:</strong> <span id="infoFileSize"></span> (<span id="infoPartCount"></span> phần x 25 MiB)</div>
-                                </div>
-
-                                <div id="progressContainer" style="display: none; margin-bottom: 12px;">
-                                    <div class="upload-progress-track">
-                                        <div id="progressBar" class="upload-progress-bar"></div>
-                                    </div>
-                                    <div style="display: flex; justify-content: space-between; font-size: 12px; color: #5f6368;">
-                                        <span id="progressStatusText">Đang chuẩn bị...</span>
-                                        <span id="progressPercentText">0%</span>
-                                    </div>
-                                </div>
-
-                                <div id="completedVideoContainer" style="display: none; margin-top: 14px; padding-top: 14px; border-top: 1px solid #e5e7eb;">
-                                    <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px;">
-                                        <span class="hls-badge hls-badge-success">✓ Tải lên và gắn video thành công</span>
-                                        <span class="hls-subtext" style="margin: 0;">Asset ID: <code id="completedAssetId"></code></span>
-                                    </div>
-                                    <video id="completedVideoPlayer" controls preload="metadata" style="max-width: 100%; width: 560px; border-radius: 8px; background: #000;"></video>
-                                    <div style="margin-top: 10px;">
-                                        <a id="completedDirectLink" href="#" target="_blank" class="admin-secondary-button hls-btn-sm">
-                                            Mở luồng video trực tiếp ↗
-                                        </a>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    </details>
-
-                    <!-- Group 3: Upload Session Recovery -->
-                    <details class="screen-adv-group" id="advRecoveryGroup">
-                        <summary>Quản lý phiên tải lên & Khôi phục video</summary>
-                        <div class="screen-adv-group-body">
-                            <div id="videoRecoveryPanel">
-                                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px;">
-                                    <span class="hls-subtext" style="margin: 0;">
-                                        Kiểm tra các phiên tải lên MP4 đã hoàn tất nhưng chưa gắn hoặc cần hủy an toàn.
-                                    </span>
-                                    <button type="button" id="refreshRecoveryBtn" class="admin-secondary-button hls-btn-sm">
-                                        Làm mới danh sách ⟳
-                                    </button>
-                                </div>
-                                <div id="recoveryAlertBox" style="display: none; padding: 10px 12px; border-radius: 8px; margin-bottom: 10px; font-size: 13px;"></div>
-                                <div id="recoveryLoadingSpinner" style="display: none; color: #5f6368; font-size: 13px; padding: 8px 0;">
-                                    Đang kiểm tra các phiên tải lên từ máy chủ...
-                                </div>
-                                <div id="recoveryEmptyMessage" style="display: none; color: #5f6368; font-size: 13px; font-style: italic; padding: 10px 12px; background: #fff; border: 1px dashed #d1d5db; border-radius: 8px;">
-                                    Không có phiên tải lên nào cần khôi phục cho tập phim này.
-                                </div>
-                                <div id="recoverySessionList" style="display: flex; flex-direction: column; gap: 10px;"></div>
-                            </div>
-                        </div>
-                    </details>
-
-                    <!-- Group 4: Technical Hybrid HLS, ffprobe & Manual Multi-Audio -->
-                    <details class="screen-adv-group" id="advTechnicalHlsGroup">
-                        <summary>Công cụ kỹ thuật Hybrid HLS, ffprobe &amp; Luồng âm thanh thủ công</summary>
-                        <div class="screen-adv-group-body">
-                            <div id="hybridTracksSection"
-                                 th:data-has-video="${entry.videoMediaAssetId != null}"
-                                 th:data-current-video-asset-id="${entry.videoMediaAssetId != null ? entry.videoMediaAssetId : ''}"
-                                 th:data-video-is-local-first="${videoIsLocalFirst == true}"
-                                 th:data-local-first-enabled="${localFirstEnabled == true}"
-                                 th:data-entry-status="${entry.status.name()}"
-                                 th:data-title-status="${title.status.name()}"
-                                 th:data-video-display-name="${videoDisplayName}"
-                                 th:data-default-original-audio-name="${defaultOriginalAudioDisplayName}"
-                                 th:data-default-dubbed-audio-name="${defaultDubbedAudioDisplayName}"
-                                 th:data-local-first-api="@{/admin/screen/titles/{titleId}/entries/{entryId}/local-first(titleId=${title.id}, entryId=${entry.id})}"
-                                 th:data-tracks-api="@{/admin/screen/titles/{titleId}/entries/{entryId}/tracks(titleId=${title.id}, entryId=${entry.id})}">
-
-                                <div id="hybridTracksAlert" style="display: none; margin-bottom: 12px;"></div>
-
-                                <!-- Subcard A: Manual Local-First Source Overrides & ffprobe -->
-                                <div class="hls-subcard" id="localFirstIngestCard" style="margin-bottom: 14px;">
-                                    <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px;">
-                                        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-                                            <h4 style="margin: 0;">Đóng gói Local-First thủ công &amp; Kiểm tra ffprobe</h4>
-                                            <span id="localFirstModeBadge"
-                                                  th:class="${localFirstEnabled == true} ? 'hls-badge hls-badge-info' : 'hls-badge hls-badge-muted'"
-                                                  th:text="${localFirstEnabled == true} ? 'Local-First: Đang bật' : 'Local-First: Chưa bật'">
-                                                Local-First: Chưa bật
-                                            </span>
-                                        </div>
-                                        <button type="button" id="refreshLocalSourcesBtn"
-                                                th:if="${localFirstEnabled == true}"
-                                                class="admin-secondary-button hls-btn-sm">
-                                            Tải danh sách tệp nội bộ
-                                        </button>
-                                    </div>
-
-                                    <div id="localFirstDisabledNotice"
-                                         th:if="${localFirstEnabled != true}"
-                                         class="hls-alert hls-alert-info">
-                                        Tính năng Local-First đang tắt (<code>media.hls.local-first.enabled=false</code>).
-                                    </div>
-
-                                    <div id="advancedLocalFirstArchivedNotice"
-                                         th:if="${localFirstEnabled == true and (entry.status.name() == 'ARCHIVED' or title.status.name() == 'ARCHIVED')}"
-                                         class="hls-alert hls-alert-warning">
-                                        Tập phim hoặc tựa phim đã ở trạng thái <strong>Đã lưu trữ (ARCHIVED)</strong>. Không thể gắn hoặc thay thế video Local-First.
-                                    </div>
-
-                                    <div id="advancedLocalFirstPublishedNotice"
-                                         th:if="${localFirstEnabled == true and entry.status.name() == 'PUBLISHED' and title.status.name() != 'ARCHIVED'}"
-                                         class="hls-alert hls-alert-warning">
-                                        Tập phim đang ở trạng thái <strong>Đã xuất bản (PUBLISHED)</strong>. Không hỗ trợ ghi đè trực tiếp nguồn Local-First trên tập đã xuất bản.
-                                    </div>
-
-                                    <form id="localFirstVideoForm"
-                                          th:if="${localFirstEnabled == true and entry.status.name() == 'DRAFT' and title.status.name() != 'ARCHIVED'}"
-                                          style="margin-top: 10px;">
-                                        <div class="hls-form-grid">
-                                            <div>
-                                                <label for="localFirstVideoSelect">Tệp MP4 cục bộ</label>
-                                                <select id="localFirstVideoSelect">
-                                                    <option value="">-- Nhấn "Tải danh sách tệp nội bộ" --</option>
-                                                </select>
-                                            </div>
-                                            <div>
-                                                <label for="localFirstVideoPathInput">Hoặc đường dẫn tương đối (.mp4)</label>
-                                                <input type="text" id="localFirstVideoPathInput" placeholder="vd: movies/kiem-lai-tap-01.mp4">
-                                            </div>
-                                            <div>
-                                                <label for="localFirstOrigAudioLang">Mã ngôn ngữ âm thanh gốc</label>
-                                                <input type="text" id="localFirstOrigAudioLang" value="zh" maxlength="16">
-                                            </div>
-                                            <div>
-                                                <label for="localFirstOrigAudioLabel">Tên hiển thị âm thanh gốc</label>
-                                                <input type="text" id="localFirstOrigAudioLabel" th:value="${defaultOriginalAudioDisplayName}" value="Âm thanh gốc" maxlength="120">
-                                            </div>
-                                        </div>
-
-                                        <div style="display: flex; flex-direction: column; gap: 6px; margin-top: 10px; font-size: 13px;">
-                                            <label style="cursor: pointer;">
-                                                <input type="checkbox" id="localFirstExtractAudioCheckbox" checked>
-                                                Tự động tách âm thanh gốc từ tệp MP4 thành luồng <code>AUDIO_ONLY</code>
-                                            </label>
-                                            <label style="cursor: pointer;">
-                                                <input type="checkbox" id="localFirstAutoEnqueueCheckbox" checked>
-                                                Tự động đưa yêu cầu đóng gói <code>HYBRID HLS</code> vào hàng đợi
-                                            </label>
-                                        </div>
-
-                                        <div id="localFirstProbeBox" class="hls-probe-box" style="display: none;"></div>
-
-                                        <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px;">
-                                            <button type="button" id="probeLocalVideoBtn" class="admin-secondary-button hls-btn-sm">
-                                                Kiểm tra thông số (ffprobe)
-                                            </button>
-                                            <button type="submit" id="ingestLocalVideoBtn" class="admin-primary-button hls-btn-sm">
-                                                <span th:text="${entry.videoMediaAssetId != null} ? 'Thay thế bằng nguồn Local-First &amp; Đóng gói' : 'Gắn nguồn Local-First &amp; Đóng gói'">
-                                                    Gắn nguồn Local-First &amp; Đóng gói
-                                                </span>
-                                            </button>
-                                        </div>
-                                    </form>
-                                </div>
-
-                                <!-- Subcard B: Technical Packaging Status & Manual Queue -->
-                                <div class="hls-subcard" style="margin-bottom: 14px;">
-                                    <div class="hls-status-bar">
-                                        <div>
-                                            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-                                                <strong style="font-size: 14px;">Trạng thái đóng gói Hybrid HLS</strong>
-                                                <span id="hybridOverallBadge" class="hls-badge hls-badge-neutral">Chưa đóng gói</span>
-                                            </div>
-                                            <div id="hybridVideoStatusText" class="hls-subtext">Đang tải thông tin đóng gói...</div>
-                                            <div id="hybridJobMetaText" class="hls-subtext"></div>
-                                            <div id="hybridPollingHint" class="hls-subtext" style="display: none; color: #1967d2;"></div>
-                                        </div>
-                                        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-                                            <button type="button" id="requestHybridPackagingBtn" class="admin-primary-button hls-btn-sm" disabled>
-                                                Đóng gói Hybrid HLS
-                                            </button>
-                                            <button type="button" id="refreshHybridHlsBtn" class="admin-secondary-button hls-btn-sm">
-                                                Làm mới trạng thái
-                                            </button>
-                                        </div>
-                                    </div>
-                                    <div id="hybridLastErrorBox" class="hls-error-box" style="display: none; margin-top: 10px;"></div>
-                                </div>
-
-                                <!-- Subcard C: Technical Manual Multi-Audio Attach & Diagnostic Table -->
-                                <div class="hls-subcard">
-                                    <h4>Quản lý kỹ thuật luồng âm thanh (Multi-Audio)</h4>
-                                    <p class="hls-note">
-                                        Gắn thủ công tệp âm thanh từ máy, Media Asset UUID hoặc đường dẫn Local-First; xem chi tiết đích lưu trữ và epoch.
-                                    </p>
-
-                                    <form id="hybridAudioAttachForm" style="margin-bottom: 14px;">
-                                        <div style="display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; margin-bottom: 10px;">
-                                            <label style="cursor: pointer;">
-                                                <input type="radio" id="audioAttachModeUpload" name="audioAttachMode" value="upload" checked>
-                                                Tải tệp lên (≤ 50 MiB)
-                                            </label>
-                                            <label style="cursor: pointer;">
-                                                <input type="radio" id="audioAttachModeAsset" name="audioAttachMode" value="asset">
-                                                Gắn Media Asset UUID
-                                            </label>
-                                            <label th:if="${localFirstEnabled == true}" style="cursor: pointer;">
-                                                <input type="radio" id="audioAttachModeLocalFirst" name="audioAttachMode" value="local-first">
-                                                Chọn tệp Local-First
-                                            </label>
-                                        </div>
-
-                                        <div class="hls-form-grid">
-                                            <div id="audioUploadFileGroup">
-                                                <label for="hybridAudioFileInput">Tệp âm thanh</label>
-                                                <input type="file" id="hybridAudioFileInput" accept="audio/*,.mp3,.m4a,.aac,.wav,.ogg,.opus,.flac,.webm">
-                                            </div>
-                                            <div id="audioAssetIdGroup" style="display: none;">
-                                                <label for="hybridAudioAssetIdInput">Audio Media Asset ID (UUID)</label>
-                                                <input type="text" id="hybridAudioAssetIdInput" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx">
-                                            </div>
-                                            <div id="audioLocalFirstGroup" style="display: none;">
-                                                <label for="hybridAudioLocalPathInput">Tệp âm thanh nội bộ</label>
-                                                <select id="hybridAudioLocalSelect" style="margin-bottom: 6px;">
-                                                    <option value="">-- Chọn từ thư mục Local-First --</option>
-                                                </select>
-                                                <input type="text" id="hybridAudioLocalPathInput" placeholder="vd: audio/thuyet-minh-vi.m4a">
-                                            </div>
-                                            <div>
-                                                <label for="hybridAudioTrackKind">Loại luồng</label>
-                                                <select id="hybridAudioTrackKind">
-                                                    <option value="ORIGINAL">Âm thanh gốc (ORIGINAL)</option>
-                                                    <option value="VOICE_OVER">Thuyết minh (VOICE_OVER)</option>
-                                                    <option value="DUBBED">Lồng tiếng (DUBBED)</option>
-                                                </select>
-                                            </div>
-                                            <div>
-                                                <label for="hybridAudioLanguageCode">Mã ngôn ngữ</label>
-                                                <input type="text" id="hybridAudioLanguageCode" value="vi" maxlength="16" required>
-                                            </div>
-                                            <div>
-                                                <label for="hybridAudioDisplayLabel">Tên hiển thị</label>
-                                                <input type="text" id="hybridAudioDisplayLabel" th:placeholder="${defaultDubbedAudioDisplayName}" placeholder="Tiếng Việt - Lồng tiếng" maxlength="120" required>
-                                            </div>
-                                            <div>
-                                                <label for="hybridAudioAccessMode">Quyền truy cập</label>
-                                                <select id="hybridAudioAccessMode">
-                                                    <option value="PUBLIC">PUBLIC (Công khai)</option>
-                                                    <option value="PRIVATE">PRIVATE (Bảo vệ)</option>
-                                                </select>
-                                            </div>
-                                            <div>
-                                                <label for="hybridAudioDisplayOrder">Thứ tự</label>
-                                                <input type="number" id="hybridAudioDisplayOrder" value="0" min="0" max="999">
-                                            </div>
-                                        </div>
-
-                                        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 10px;">
-                                            <div>
-                                                <label style="font-size: 13px; cursor: pointer;">
-                                                    <input type="checkbox" id="hybridAudioIsDefault">
-                                                    Đặt làm âm thanh mặc định (chỉ PUBLIC)
-                                                </label>
-                                                <div id="hybridAudioDefaultHint" class="hls-subtext" style="display: none; color: #b06000;">
-                                                    Luồng PRIVATE không thể đặt làm mặc định công khai.
-                                                </div>
-                                            </div>
-                                            <button type="submit" id="hybridAudioSubmitBtn" class="admin-primary-button hls-btn-sm">
-                                                Tải lên &amp; Gắn âm thanh
-                                            </button>
-                                        </div>
-                                    </form>
-
-                                    <div id="hybridAudioEmptyState" class="hls-subtext" style="font-style: italic; display: none;">
-                                        Chưa có luồng âm thanh độc lập nào cho tập phim này.
-                                    </div>
-                                    <div class="screen-table-wrap">
-                                        <table class="hls-table" aria-label="Danh sách kỹ thuật luồng âm thanh Hybrid HLS">
-                                            <thead>
-                                            <tr>
-                                                <th>Luồng âm thanh</th>
-                                                <th>Quyền &amp; Đích</th>
-                                                <th>Xuất bản</th>
-                                                <th>Sẵn sàng HLS</th>
-                                                <th>Thao tác</th>
-                                            </tr>
-                                            </thead>
-                                            <tbody id="hybridAudioTracksBody"></tbody>
-                                        </table>
-                                    </div>
-                                </div>
                             </div>
                         </div>
                     </details>
@@ -1304,45 +1386,24 @@
 <script>
 document.addEventListener('DOMContentLoaded', function () {
     const uploadView = document.getElementById('uploadVideoView');
-    if (!uploadView) return;
+    const recoveryPanel = document.getElementById('videoRecoveryPanel');
+    const titleId = (uploadView && uploadView.getAttribute('data-title-id'))
+        || (recoveryPanel && recoveryPanel.getAttribute('data-title-id'))
+        || '';
+    const entryId = (uploadView && uploadView.getAttribute('data-entry-id'))
+        || (recoveryPanel && recoveryPanel.getAttribute('data-entry-id'))
+        || '';
 
-    const titleId = uploadView.getAttribute('data-title-id');
-    const entryId = uploadView.getAttribute('data-entry-id');
-
-    const fileInput = document.getElementById('videoFileInput');
-    const startUploadBtn = document.getElementById('startUploadBtn');
-    const retryInitBtn = document.getElementById('retryInitBtn');
-    const abortUploadBtn = document.getElementById('abortUploadBtn');
-    const alertBox = document.getElementById('uploadAlertBox');
-    const fileInfoBox = document.getElementById('fileInfoBox');
-    const infoFileName = document.getElementById('infoFileName');
-    const infoFileSize = document.getElementById('infoFileSize');
-    const infoPartCount = document.getElementById('infoPartCount');
-    const progressContainer = document.getElementById('progressContainer');
-    const progressBar = document.getElementById('progressBar');
-    const progressStatusText = document.getElementById('progressStatusText');
-    const progressPercentText = document.getElementById('progressPercentText');
-    const completedContainer = document.getElementById('completedVideoContainer');
-    const completedAssetId = document.getElementById('completedAssetId');
-    const completedPlayer = document.getElementById('completedVideoPlayer');
-    const completedDirectLink = document.getElementById('completedDirectLink');
-    const toggleReplaceBtn = document.getElementById('toggleReplaceBtn');
-    const cancelReplaceBtn = document.getElementById('cancelReplaceBtn');
-
-    if (toggleReplaceBtn) {
-        toggleReplaceBtn.addEventListener('click', function () {
-            uploadView.style.display = 'block';
-            toggleReplaceBtn.style.display = 'none';
-        });
-    }
-    if (cancelReplaceBtn) {
-        cancelReplaceBtn.addEventListener('click', function () {
-            uploadView.style.display = 'none';
-            if (toggleReplaceBtn) toggleReplaceBtn.style.display = 'inline-flex';
-        });
+    function getCsrfHeaders(headers = {}) {
+        const token = document.querySelector('meta[name="_csrf"]')?.getAttribute('content');
+        const headerName = document.querySelector('meta[name="_csrf_header"]')?.getAttribute('content');
+        if (token && headerName) {
+            headers[headerName] = token;
+        }
+        return headers;
     }
 
-    // Video Visibility Reconciliation Handler
+    // Video Visibility Reconciliation Handler (independent of uploadView presence)
     const reconcileBtn = document.getElementById('reconcileVisibilityBtn');
     const reconcileAlertBox = document.getElementById('reconcileAlertBox');
     const videoVisibilityBadge = document.getElementById('videoVisibilityBadge');
@@ -1444,30 +1505,64 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     }
 
+    const toggleReplaceBtn = document.getElementById('toggleReplaceBtn');
+    const cancelReplaceBtn = document.getElementById('cancelReplaceBtn');
+    const fileInput = document.getElementById('videoFileInput');
+
+    function setDirectMp4PanelOpen(open) {
+        if (!uploadView) return;
+        uploadView.style.display = open ? 'block' : 'none';
+        if (toggleReplaceBtn) {
+            toggleReplaceBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+        }
+        if (open) {
+            const localDrawer = document.getElementById('simpleVideoWorkflowPanel');
+            if (localDrawer) localDrawer.style.display = 'none';
+            const stagedDrawer = document.getElementById('stagedReplacementDrawer');
+            if (stagedDrawer) stagedDrawer.style.display = 'none';
+            if (fileInput && typeof fileInput.focus === 'function') {
+                fileInput.focus();
+            }
+        }
+    }
+
+    if (toggleReplaceBtn && uploadView) {
+        toggleReplaceBtn.addEventListener('click', function () {
+            const isOpen = uploadView.style.display !== 'none';
+            setDirectMp4PanelOpen(!isOpen);
+        });
+    }
+    if (cancelReplaceBtn && uploadView) {
+        cancelReplaceBtn.addEventListener('click', function () {
+            setDirectMp4PanelOpen(false);
+            if (toggleReplaceBtn && typeof toggleReplaceBtn.focus === 'function') {
+                toggleReplaceBtn.focus();
+            }
+        });
+    }
+
     const PART_SIZE = 26214400; // 25 MiB fixed part size
     const MAX_VIDEO_SIZE_BYTES = 53687091200; // 50 GiB authoritative Media limit
 
     const Uploader = window.ScreenVideoUploader || window.KiemLai?.ScreenVideoUploader;
-    if (!Uploader) {
-        return;
-    }
-
-    const coordinator = new Uploader.UploadCoordinator();
+    const coordinator = Uploader ? new Uploader.UploadCoordinator() : null;
     const STORAGE_KEY = 'screen_video_attempt_' + entryId;
 
     const Recovery = window.ScreenVideoRecovery || window.KiemLai?.ScreenVideoRecovery;
     let recoveryRenderer = null;
     let recoveryCoordinator = null;
 
-    if (Recovery) {
-        const initialAttachedAssetId = uploadView.getAttribute('data-expected-video-asset-id') || null;
+    if (Recovery && titleId && entryId) {
+        const initialAttachedAssetId = (uploadView && uploadView.getAttribute('data-expected-video-asset-id'))
+            || (recoveryPanel && recoveryPanel.getAttribute('data-expected-video-asset-id'))
+            || null;
 
         function checkCanAttach() {
             const isUploaderActiveFn = Recovery.isUploaderActive || function (uCoord) {
                 const active = uCoord ? uCoord.getCurrentAttempt() : null;
                 return Boolean(active && !active.isSettled);
             };
-            if (isUploaderActiveFn(coordinator)) {
+            if (coordinator && isUploaderActiveFn(coordinator)) {
                 return {
                     allowed: false,
                     reason: 'Không thể gắn hoặc thay thế video từ phiên khôi phục trong khi một tiến trình tải lên video khác đang được thực hiện.'
@@ -1497,7 +1592,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 if (session && session.sessionId) {
                     clearMatchingSavedAttempt(session.sessionId);
                 }
-                const currentAttempt = coordinator.getCurrentAttempt();
+                const currentAttempt = coordinator ? coordinator.getCurrentAttempt() : null;
                 if (currentAttempt && currentAttempt.sessionId === session?.sessionId) {
                     coordinator.dismissSettledAttempt();
                 }
@@ -1507,14 +1602,14 @@ document.addEventListener('DOMContentLoaded', function () {
                 if (session && session.sessionId) {
                     clearMatchingSavedAttempt(session.sessionId);
                 }
-                const currentAttempt = coordinator.getCurrentAttempt();
+                const currentAttempt = coordinator ? coordinator.getCurrentAttempt() : null;
                 if (currentAttempt && currentAttempt.sessionId === session?.sessionId) {
                     coordinator.dismissSettledAttempt();
                 }
             }
         });
 
-        // Lazy-load recoverable sessions ONLY when Admin opens the Recovery group inside Nâng cao tab
+        // Lazy-load recoverable sessions ONLY when Admin expands the Recovery disclosure inside Video tab
         const advRecoveryGroup = document.getElementById('advRecoveryGroup');
         let recoveryLoadedOnce = false;
         function loadRecoveryIfNeeded() {
@@ -1530,11 +1625,6 @@ document.addEventListener('DOMContentLoaded', function () {
                 }
             });
         }
-        document.addEventListener('screen:admin-tab-changed', function (ev) {
-            if (ev && ev.detail && ev.detail.tabKey === 'advanced' && advRecoveryGroup && advRecoveryGroup.open) {
-                loadRecoveryIfNeeded();
-            }
-        });
     }
 
     function clearMatchingSavedAttempt(targetSessionId) {
@@ -1553,6 +1643,27 @@ document.addEventListener('DOMContentLoaded', function () {
         return false;
     }
 
+    if (!uploadView || !coordinator || !fileInput) {
+        return;
+    }
+
+    const startUploadBtn = document.getElementById('startUploadBtn');
+    const retryInitBtn = document.getElementById('retryInitBtn');
+    const abortUploadBtn = document.getElementById('abortUploadBtn');
+    const alertBox = document.getElementById('uploadAlertBox');
+    const fileInfoBox = document.getElementById('fileInfoBox');
+    const infoFileName = document.getElementById('infoFileName');
+    const infoFileSize = document.getElementById('infoFileSize');
+    const infoPartCount = document.getElementById('infoPartCount');
+    const progressContainer = document.getElementById('progressContainer');
+    const progressBar = document.getElementById('progressBar');
+    const progressStatusText = document.getElementById('progressStatusText');
+    const progressPercentText = document.getElementById('progressPercentText');
+    const completedContainer = document.getElementById('completedVideoContainer');
+    const completedAssetId = document.getElementById('completedAssetId');
+    const completedPlayer = document.getElementById('completedVideoPlayer');
+    const completedDirectLink = document.getElementById('completedDirectLink');
+
     function saveAttempt(attempt) {
         try {
             if (attempt) {
@@ -1570,15 +1681,6 @@ document.addEventListener('DOMContentLoaded', function () {
         try {
             sessionStorage.removeItem(STORAGE_KEY);
         } catch (e) {}
-    }
-
-    function getCsrfHeaders(headers = {}) {
-        const token = document.querySelector('meta[name="_csrf"]')?.getAttribute('content');
-        const headerName = document.querySelector('meta[name="_csrf_header"]')?.getAttribute('content');
-        if (token && headerName) {
-            headers[headerName] = token;
-        }
-        return headers;
     }
 
     function formatBytes(bytes) {

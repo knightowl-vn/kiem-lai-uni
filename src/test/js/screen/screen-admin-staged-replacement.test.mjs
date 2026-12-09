@@ -280,9 +280,12 @@ function createFakeDomHarness() {
         alertBox,
         errorBanner,
         drawer,
+        sourcesStatusText,
         form,
         videoSelect,
+        selectedVideoMeta,
         dubSelect,
+        selectedDubMeta,
         startBtn,
         statusCard,
         candidateFileEl,
@@ -405,8 +408,11 @@ test('stage submission reuses stable idempotency key across uncertain network er
         }
         if (method === 'GET' && url.endsWith('/local-first/sources')) {
             return Promise.resolve(makeJsonResponse(200, {
-                videoFiles: [{ relativePath: 'ep01-v2.mp4', filename: 'ep01-v2.mp4', sizeBytes: 1048576 }],
-                audioFiles: [{ relativePath: 'dub-vi.m4a', filename: 'dub-vi.m4a', sizeBytes: 512000 }]
+                enabled: true,
+                sources: [
+                    { relativePath: 'ep01-v2.mp4', filename: 'ep01-v2.mp4', sizeBytes: 1048576, mediaKind: 'VIDEO' },
+                    { relativePath: 'dub-vi.m4a', filename: 'dub-vi.m4a', sizeBytes: 512000, mediaKind: 'AUDIO' }
+                ]
             }));
         }
         if (method === 'POST' && url.endsWith('/video-replacements')) {
@@ -1263,6 +1269,157 @@ test('C-R4: bounded single authoritative page reload after cutover or confirmed 
             await harness.flushMicrotasks();
             assert.equal(harness.win.reloadCount, 0);
             assert.equal(harness.statusBadge.textContent, 'Đã chuyển sang video mới');
+        });
+    }
+});
+
+test('local-first sources contract: populates 4 MP4 videos, handles empty sources, optional dubbed audio, and malformed payloads safely', async () => {
+    // Pure helper contract checks
+    assert.deepEqual(stagedRepl.partitionLocalSources(null), { valid: false, enabled: true, videos: [], audios: [] });
+    assert.deepEqual(stagedRepl.partitionLocalSources({}), { valid: false, enabled: true, videos: [], audios: [] });
+    assert.deepEqual(stagedRepl.partitionLocalSources({ enabled: true, sources: 'invalid' }), { valid: false, enabled: true, videos: [], audios: [] });
+    assert.deepEqual(stagedRepl.partitionLocalSources({ enabled: false, sources: [] }), { valid: true, enabled: false, videos: [], audios: [] });
+
+    // 1. Four valid VIDEO MP4 entries + optional AUDIO entries populate dropdowns and preserve metadata
+    {
+        const harness = createFakeDomHarness();
+        const fourVideosAndAudio = {
+            enabled: true,
+            sources: [
+                { relativePath: 'Kiem_Lai_Phan1_Tap1_4K.mp4', filename: 'Kiem_Lai_Phan1_Tap1_4K.mp4', sizeBytes: 1825810177, mediaKind: 'VIDEO' },
+                { relativePath: 'Kiem_Lai_Phan1_Tap2_4K.mp4', filename: 'Kiem_Lai_Phan1_Tap2_4K.mp4', sizeBytes: 1900123456, mediaKind: 'VIDEO' },
+                { relativePath: 'Kiem_Lai_Phan1_Tap3_4K.mp4', filename: 'Kiem_Lai_Phan1_Tap3_4K.mp4', sizeBytes: 1750000000, mediaKind: 'VIDEO' },
+                { relativePath: 'Kiem_Lai_Phan1_Tap4_4K.mp4', filename: 'Kiem_Lai_Phan1_Tap4_4K.mp4', sizeBytes: 2147483648, mediaKind: 'VIDEO' },
+                { relativePath: 'audio/Kiem_Lai_Tap1_Dub_VI.m4a', filename: 'Kiem_Lai_Tap1_Dub_VI.m4a', sizeBytes: 41943040, mediaKind: 'AUDIO' },
+                { relativePath: 'ignored/sub.vtt', filename: 'sub.vtt', sizeBytes: 12000, mediaKind: 'SUBTITLE' },
+                { relativePath: '   ', filename: 'blank.mp4', sizeBytes: 100, mediaKind: 'VIDEO' }
+            ]
+        };
+        const fetchImpl = (url, opts = {}) => {
+            const method = opts.method || 'GET';
+            if (method === 'GET' && url.endsWith('/video-replacements')) {
+                return Promise.resolve(makeJsonResponse(200, sampleSummary()));
+            }
+            if (method === 'GET' && url.endsWith('/local-first/sources')) {
+                return Promise.resolve(makeJsonResponse(200, fourVideosAndAudio));
+            }
+            return Promise.resolve(makeJsonResponse(404, {}));
+        };
+
+        await withDomEnvironment(harness, fetchImpl, async () => {
+            stagedRepl.initStagedReplacementAdmin();
+            await harness.flushMicrotasks();
+
+            harness.openBtn.dispatch('click');
+            await harness.flushMicrotasks();
+
+            // Placeholder + 4 valid VIDEO options (blank path and SUBTITLE ignored)
+            assert.equal(harness.videoSelect.children.length, 5);
+            assert.equal(harness.videoSelect.children[0].value, '');
+            assert.equal(harness.videoSelect.children[0].textContent, '-- Chọn video thay thế (.mp4) --');
+            assert.equal(harness.videoSelect.children[1].value, 'Kiem_Lai_Phan1_Tap1_4K.mp4');
+            assert.match(harness.videoSelect.children[1].textContent, /Kiem_Lai_Phan1_Tap1_4K\.mp4 \(1\.70 GiB\)/);
+            assert.equal(harness.videoSelect.children[4].value, 'Kiem_Lai_Phan1_Tap4_4K.mp4');
+            assert.match(harness.videoSelect.children[4].textContent, /2\.00 GiB/);
+
+            // Placeholder + 1 valid AUDIO option
+            assert.equal(harness.dubSelect.children.length, 2);
+            assert.equal(harness.dubSelect.children[0].value, '');
+            assert.equal(harness.dubSelect.children[0].textContent, 'Không thêm file lồng tiếng lúc này');
+            assert.equal(harness.dubSelect.children[1].value, 'audio/Kiem_Lai_Tap1_Dub_VI.m4a');
+            assert.match(harness.dubSelect.children[1].textContent, /40\.0 MiB/);
+
+            assert.equal(
+                harness.sourcesStatusText.textContent,
+                'Tìm thấy 4 tệp video và 1 tệp âm thanh trong thư mục nguồn cục bộ.'
+            );
+
+            // Selecting video & optional dub populates file metadata using sizeBytes
+            harness.videoSelect.value = 'Kiem_Lai_Phan1_Tap1_4K.mp4';
+            harness.videoSelect.dispatch('change');
+            assert.equal(harness.selectedVideoMeta.style.display, 'block');
+            assert.match(harness.selectedVideoMeta.textContent, /Kiem_Lai_Phan1_Tap1_4K\.mp4 \(1\.70 GiB\)/);
+
+            harness.dubSelect.value = 'audio/Kiem_Lai_Tap1_Dub_VI.m4a';
+            harness.dubSelect.dispatch('change');
+            assert.equal(harness.selectedDubMeta.style.display, 'block');
+            assert.match(harness.selectedDubMeta.textContent, /audio\/Kiem_Lai_Tap1_Dub_VI\.m4a \(40\.0 MiB\)/);
+
+            // Clearing optional dub hides dub meta cleanly
+            harness.dubSelect.value = '';
+            harness.dubSelect.dispatch('change');
+            assert.equal(harness.selectedDubMeta.style.display, 'none');
+
+            harness.win.dispatch('pagehide');
+        });
+    }
+
+    // 2. Empty sources array displays empty placeholder cleanly
+    {
+        const harness = createFakeDomHarness();
+        const fetchImpl = (url, opts = {}) => {
+            const method = opts.method || 'GET';
+            if (method === 'GET' && url.endsWith('/video-replacements')) {
+                return Promise.resolve(makeJsonResponse(200, sampleSummary()));
+            }
+            if (method === 'GET' && url.endsWith('/local-first/sources')) {
+                return Promise.resolve(makeJsonResponse(200, { enabled: true, sources: [] }));
+            }
+            return Promise.resolve(makeJsonResponse(404, {}));
+        };
+
+        await withDomEnvironment(harness, fetchImpl, async () => {
+            stagedRepl.initStagedReplacementAdmin();
+            await harness.flushMicrotasks();
+
+            harness.openBtn.dispatch('click');
+            await harness.flushMicrotasks();
+
+            assert.equal(harness.videoSelect.children.length, 1);
+            assert.equal(harness.videoSelect.children[0].value, '');
+            assert.equal(harness.videoSelect.children[0].textContent, '-- Không tìm thấy tệp .mp4 trong thư mục nguồn --');
+            assert.equal(harness.dubSelect.children.length, 1);
+            assert.equal(harness.dubSelect.children[0].textContent, 'Không thêm file lồng tiếng lúc này');
+            assert.equal(
+                harness.sourcesStatusText.textContent,
+                'Tìm thấy 0 tệp video và 0 tệp âm thanh trong thư mục nguồn cục bộ.'
+            );
+            assert.notEqual(harness.errorBanner.style.display, 'block');
+            assert.equal(harness.errorBanner.textContent, '');
+
+            harness.win.dispatch('pagehide');
+        });
+    }
+
+    // 3. Malformed API payloads (missing sources, non-array sources, null body) fail safely without throwing
+    for (const malformedPayload of [null, {}, { enabled: true, sources: 'corrupt' }, { videoFiles: [] }]) {
+        const harness = createFakeDomHarness();
+        const fetchImpl = (url, opts = {}) => {
+            const method = opts.method || 'GET';
+            if (method === 'GET' && url.endsWith('/video-replacements')) {
+                return Promise.resolve(makeJsonResponse(200, sampleSummary()));
+            }
+            if (method === 'GET' && url.endsWith('/local-first/sources')) {
+                return Promise.resolve(makeJsonResponse(200, malformedPayload));
+            }
+            return Promise.resolve(makeJsonResponse(404, {}));
+        };
+
+        await withDomEnvironment(harness, fetchImpl, async () => {
+            const controller = stagedRepl.initStagedReplacementAdmin();
+            await harness.flushMicrotasks();
+
+            harness.openBtn.dispatch('click');
+            await harness.flushMicrotasks();
+
+            assert.equal(controller.getState().sourcesLoaded, false);
+            assert.equal(harness.videoSelect.children.length, 1);
+            assert.equal(harness.videoSelect.children[0].textContent, '-- Không tìm thấy tệp .mp4 trong thư mục nguồn --');
+            assert.equal(harness.dubSelect.children.length, 1);
+            assert.match(harness.sourcesStatusText.textContent, /không hợp lệ/);
+            assert.equal(harness.errorBanner.style.display, 'block');
+
+            harness.win.dispatch('pagehide');
         });
     }
 });

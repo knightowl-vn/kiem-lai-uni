@@ -1177,7 +1177,7 @@ test('AUD-20: ARCHIVED audio/subtitle rows never render Publish button and Advan
         advForm.dispatch('submit', { preventDefault() {} });
         await harness.flushMicrotasks();
         assert.equal(harness.section.getAttribute('data-video-is-local-first'), 'true');
-        assert.equal(durationEl.textContent, '1425 giây');
+        assert.equal(durationEl.textContent, '23 phút 45 giây');
         assert.equal(ingestBtn.disabled, false);
     });
 });
@@ -1519,5 +1519,97 @@ test('UX-FINAL01: unpublished DRAFT subtitles are never labeled publicly availab
         assert.equal(subtitleRows.length, 1);
         const visibilityBadge = subtitleRows[0].children[1].children[0];
         assert.equal(visibilityBadge.textContent, 'Công khai khi xuất bản');
+    });
+});
+
+test('WORKFLOW-ORG01: human duration formatter, consistent audio track-type defaults (preserving user edits), manual audio toggle, and empty table hiding', async () => {
+    // 1. Human-readable Vietnamese duration formatter
+    assert.equal(adminHls.formatDurationHuman(null), 'Chưa thiết lập');
+    assert.equal(adminHls.formatDurationHuman(0), 'Chưa thiết lập');
+    assert.equal(adminHls.formatDurationHuman(45), '45 giây');
+    assert.equal(adminHls.formatDurationHuman(1200), '20 phút');
+    assert.equal(adminHls.formatDurationHuman(1576), '26 phút 16 giây');
+    assert.equal(adminHls.formatDurationHuman(3600), '1 giờ');
+    assert.equal(adminHls.formatDurationHuman(3725), '1 giờ 2 phút 5 giây');
+
+    // 2. Consistent track-type defaults
+    assert.deepEqual(
+        adminHls.resolveSuggestedAudioTrackDefaults('ORIGINAL', 'Tập 01 - Âm thanh gốc', 'Tập 01 - Lồng tiếng'),
+        { languageCode: 'zh', displayLabelPlaceholder: 'Tập 01 - Âm thanh gốc' }
+    );
+    assert.deepEqual(
+        adminHls.resolveSuggestedAudioTrackDefaults('DUBBED', 'Tập 01 - Âm thanh gốc', 'Tập 01 - Lồng tiếng'),
+        { languageCode: 'vi', displayLabelPlaceholder: 'Tập 01 - Lồng tiếng' }
+    );
+    assert.deepEqual(
+        adminHls.resolveSuggestedAudioTrackDefaults('VOICE_OVER', 'Tập 01 - Âm thanh gốc', 'Tập 01 - Lồng tiếng'),
+        { languageCode: 'vi', displayLabelPlaceholder: 'Thuyết minh' }
+    );
+
+    // 3. DOM integration: track-type change updates placeholder & non-edited language, preserves user-edited language,
+    //    hides empty audio/subtitle tables, and contextual openManualAudioBtn opens audioAdvancedOptionsGroup
+    const harness = createFakeDomHarness();
+    harness.section.setAttribute('data-default-original-audio-name', 'Tập 01 - Âm thanh gốc');
+    harness.section.setAttribute('data-default-dubbed-audio-name', 'Tập 01 - Lồng tiếng');
+
+    const extraElements = new Map();
+    const origGetById = harness.doc.getElementById.bind(harness.doc);
+    harness.doc.getElementById = (id) => extraElements.get(id) || origGetById(id);
+    const addEl = (id, tag = 'div', attrs = {}) => {
+        const el = harness.doc.createElement(tag);
+        el.id = id;
+        el.attributes = { ...attrs };
+        extraElements.set(id, el);
+        return el;
+    };
+
+    const audioTableWrap = addEl('hybridAudioTableWrap', 'div');
+    const subTableWrap = addEl('hybridSubtitlesTableWrap', 'div');
+    const trackKindSelect = addEl('hybridAudioTrackKind', 'select');
+    trackKindSelect.value = 'ORIGINAL';
+    const langInput = addEl('hybridAudioLanguageCode', 'input');
+    langInput.value = 'zh';
+    const labelInput = addEl('hybridAudioDisplayLabel', 'input');
+    const openManualBtn = addEl('openManualAudioBtn', 'button', { 'aria-expanded': 'false' });
+    const audioAdvGroup = addEl('audioAdvancedOptionsGroup', 'details');
+    audioAdvGroup.open = false;
+
+    const fetchImpl = (url) => {
+        if (url.endsWith('/hybrid-packaging/status')) {
+            return Promise.resolve(makeJsonResponse(200, backendStatusPayload()));
+        }
+        return Promise.resolve(makeJsonResponse(200, { audioTracks: [], subtitles: [] }));
+    };
+
+    await withDomEnvironment(harness, fetchImpl, async () => {
+        adminHls.initHybridHlsAdmin();
+        await harness.flushMicrotasks();
+
+        // Empty lists hide redundant table headers
+        assert.equal(audioTableWrap.style.display, 'none');
+        assert.equal(subTableWrap.style.display, 'none');
+
+        // Initial ORIGINAL suggestion matches original audio name (never contradictory Lồng tiếng)
+        assert.equal(labelInput.placeholder, 'Tập 01 - Âm thanh gốc');
+        assert.equal(langInput.value, 'zh');
+
+        // Switching to DUBBED updates placeholder + language automatically when not manually edited
+        trackKindSelect.value = 'DUBBED';
+        trackKindSelect.dispatch('change');
+        assert.equal(labelInput.placeholder, 'Tập 01 - Lồng tiếng');
+        assert.equal(langInput.value, 'vi');
+
+        // Manually editing language preserves user input when switching back to ORIGINAL
+        langInput.value = 'en';
+        langInput.dispatch('input');
+        trackKindSelect.value = 'ORIGINAL';
+        trackKindSelect.dispatch('change');
+        assert.equal(labelInput.placeholder, 'Tập 01 - Âm thanh gốc');
+        assert.equal(langInput.value, 'en');
+
+        // Contextual button opens audioAdvancedOptionsGroup inside Audio card
+        openManualBtn.dispatch('click');
+        assert.equal(audioAdvGroup.open, true);
+        assert.equal(openManualBtn.getAttribute('aria-expanded'), 'true');
     });
 });

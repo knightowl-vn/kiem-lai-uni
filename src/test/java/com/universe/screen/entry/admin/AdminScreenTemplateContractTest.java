@@ -246,7 +246,11 @@ class AdminScreenTemplateContractTest {
         assertThat(template).contains("/js/screen/screen-video-uploader.js");
         assertThat(template).contains("MAX_VIDEO_SIZE_BYTES = 53687091200");
         assertThat(template).contains("File video không được để trống (0 byte)");
-        assertThat(template).contains("Giới hạn dung lượng tối đa: <strong>50 GiB</strong>");
+        assertThat(template).contains("id=\"videoUploadSizeLimitNotice\"");
+        int limitNoticeIdx = template.indexOf("id=\"videoUploadSizeLimitNotice\"");
+        int limitNoticeEnd = template.indexOf("</p>", limitNoticeIdx);
+        String limitNoticeMarkup = template.substring(limitNoticeIdx, limitNoticeEnd);
+        assertThat(limitNoticeMarkup).contains("50 GiB").contains("25 MiB");
         assertThat(template).doesNotContain("524288000");
         assertThat(template).doesNotContain("500 MiB");
         assertThat(template).doesNotContain("V1 Smoke Slice");

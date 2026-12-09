@@ -80,6 +80,33 @@
         return sub.accessMode === 'PRIVATE' ? 'Riêng tư (cần đăng nhập)' : 'Công khai';
     }
 
+    function formatDurationHuman(seconds) {
+        if (typeof seconds !== 'number' || !isFinite(seconds) || seconds <= 0) {
+            return 'Chưa thiết lập';
+        }
+        var total = Math.round(seconds);
+        var hrs = Math.floor(total / 3600);
+        var mins = Math.floor((total % 3600) / 60);
+        var secs = total % 60;
+        var parts = [];
+        if (hrs > 0) parts.push(hrs + ' giờ');
+        if (mins > 0) parts.push(mins + ' phút');
+        if (secs > 0 || parts.length === 0) parts.push(secs + ' giây');
+        return parts.join(' ');
+    }
+
+    function resolveSuggestedAudioTrackDefaults(trackKind, defaultOriginalLabel, defaultDubbedLabel) {
+        var origLabel = defaultOriginalLabel || 'Âm thanh gốc';
+        var dubLabel = defaultDubbedLabel || 'Lồng tiếng';
+        if (trackKind === 'DUBBED') {
+            return { languageCode: 'vi', displayLabelPlaceholder: dubLabel };
+        }
+        if (trackKind === 'VOICE_OVER') {
+            return { languageCode: 'vi', displayLabelPlaceholder: 'Thuyết minh' };
+        }
+        return { languageCode: 'zh', displayLabelPlaceholder: origLabel };
+    }
+
     var TRACK_KIND_LABELS = {
         ORIGINAL: 'Âm thanh gốc',
         VOICE_OVER: 'Thuyết minh',
@@ -767,6 +794,22 @@
         var openSubtitleUploadBtn = document.getElementById('openSubtitleUploadBtn');
         var subtitleUploadDrawer = document.getElementById('subtitleUploadDrawer');
         var cancelSubtitleUploadBtn = document.getElementById('cancelSubtitleUploadBtn');
+        var openManualAudioBtn = document.getElementById('openManualAudioBtn');
+        var audioAdvancedOptionsGroup = document.getElementById('audioAdvancedOptionsGroup');
+        var audioTableWrap = document.getElementById('hybridAudioTableWrap');
+        var subtitleTableWrap = document.getElementById('hybridSubtitlesTableWrap');
+        var videoCardDurationText = document.getElementById('videoCardDurationText');
+        var headerDurationSummary = document.getElementById('headerDurationSummary');
+        var audioForm = document.getElementById('hybridAudioAttachForm');
+        var audioTrackKindSelect = document.getElementById('hybridAudioTrackKind');
+        var audioLanguageInput = document.getElementById('hybridAudioLanguageCode');
+        var audioDisplayLabelInput = document.getElementById('hybridAudioDisplayLabel');
+        var defaultOriginalAudioName = section.getAttribute('data-default-original-audio-name')
+            || (audioForm && audioForm.getAttribute('data-default-original-label'))
+            || 'Âm thanh gốc';
+        var defaultDubbedAudioName = section.getAttribute('data-default-dubbed-audio-name')
+            || (audioForm && audioForm.getAttribute('data-default-dubbed-label'))
+            || 'Lồng tiếng';
 
         var openSimpleVideoPickerBtn = document.getElementById('openSimpleVideoPickerBtn');
         var openSimpleDubPickerBtn = document.getElementById('openSimpleDubPickerBtn');
@@ -826,7 +869,6 @@
         var audioLocalFirstGroup = document.getElementById('audioLocalFirstGroup');
         var hybridAudioLocalSelect = document.getElementById('hybridAudioLocalSelect');
         var hybridAudioLocalPathInput = document.getElementById('hybridAudioLocalPathInput');
-        var audioForm = document.getElementById('hybridAudioAttachForm');
         var audioSubmitBtn = document.getElementById('hybridAudioSubmitBtn');
         var audioAccessSelect = document.getElementById('hybridAudioAccessMode');
         var audioDefaultCheckbox = document.getElementById('hybridAudioIsDefault');
@@ -1274,9 +1316,11 @@
 
             if (tracks.length === 0) {
                 if (audioEmptyState) audioEmptyState.style.display = 'block';
+                if (audioTableWrap) audioTableWrap.style.display = 'none';
                 return;
             }
             if (audioEmptyState) audioEmptyState.style.display = 'none';
+            if (audioTableWrap) audioTableWrap.style.display = 'block';
 
             tracks.forEach(function (track) {
                 var tr = document.createElement('tr');
@@ -1388,9 +1432,11 @@
             subtitleTableBody.replaceChildren();
             if (subs.length === 0) {
                 if (subtitleEmptyState) subtitleEmptyState.style.display = 'block';
+                if (subtitleTableWrap) subtitleTableWrap.style.display = 'none';
                 return;
             }
             if (subtitleEmptyState) subtitleEmptyState.style.display = 'none';
+            if (subtitleTableWrap) subtitleTableWrap.style.display = 'block';
 
             subs.forEach(function (sub) {
                 var tr = document.createElement('tr');
@@ -2314,6 +2360,12 @@
             if (openSimpleVideoPickerBtn) {
                 openSimpleVideoPickerBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
             }
+            if (open) {
+                var uploadViewEl = document.getElementById('uploadVideoView');
+                if (uploadViewEl) uploadViewEl.style.display = 'none';
+                var toggleBtn = document.getElementById('toggleReplaceBtn');
+                if (toggleBtn) toggleBtn.setAttribute('aria-expanded', 'false');
+            }
         }
 
         function setDubDrawerOpen(open) {
@@ -2335,9 +2387,17 @@
         }
 
         function applyAutoPopulatedDuration(updatedDurationSeconds) {
-            if (!entryDurationValue) return;
             if (typeof updatedDurationSeconds === 'number' && isFinite(updatedDurationSeconds) && updatedDurationSeconds > 0) {
-                entryDurationValue.textContent = Math.round(updatedDurationSeconds) + ' giây';
+                var formatted = formatDurationHuman(updatedDurationSeconds);
+                if (entryDurationValue) {
+                    entryDurationValue.textContent = formatted;
+                }
+                if (videoCardDurationText) {
+                    videoCardDurationText.textContent = formatted;
+                }
+                if (headerDurationSummary) {
+                    headerDurationSummary.textContent = 'Thời lượng: ' + formatted;
+                }
             }
         }
 
@@ -2492,15 +2552,6 @@
         if (openLegacyUploadFromSimpleBtn) {
             openLegacyUploadFromSimpleBtn.addEventListener('click', function () {
                 setVideoDrawerOpen(false);
-                if (root && root.ScreenAdminEntryTabsInstance && typeof root.ScreenAdminEntryTabsInstance.activateTab === 'function') {
-                    root.ScreenAdminEntryTabsInstance.activateTab('advanced', { focus: false, updateHash: true });
-                } else if (advancedMediaToolsSection) {
-                    advancedMediaToolsSection.open = true;
-                }
-                var legacyGroup = document.getElementById('advLegacyMp4Group');
-                if (legacyGroup) {
-                    legacyGroup.open = true;
-                }
                 var uploadView = document.getElementById('uploadVideoView');
                 if (uploadView) {
                     uploadView.style.display = 'block';
@@ -2509,6 +2560,46 @@
                     }
                 }
             });
+        }
+        if (openManualAudioBtn && audioAdvancedOptionsGroup) {
+            openManualAudioBtn.addEventListener('click', function () {
+                var willOpen = !audioAdvancedOptionsGroup.open;
+                audioAdvancedOptionsGroup.open = willOpen;
+                openManualAudioBtn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+                if (willOpen && audioTrackKindSelect && typeof audioTrackKindSelect.focus === 'function') {
+                    audioTrackKindSelect.focus();
+                }
+            });
+            audioAdvancedOptionsGroup.addEventListener('toggle', function () {
+                openManualAudioBtn.setAttribute('aria-expanded', audioAdvancedOptionsGroup.open ? 'true' : 'false');
+            });
+        }
+        var audioLangUserEdited = false;
+        if (audioLanguageInput) {
+            audioLanguageInput.addEventListener('input', function () {
+                audioLangUserEdited = true;
+            });
+        }
+        function syncAudioTrackKindSuggestions() {
+            if (!audioTrackKindSelect) return;
+            var suggested = resolveSuggestedAudioTrackDefaults(
+                audioTrackKindSelect.value,
+                defaultOriginalAudioName,
+                defaultDubbedAudioName
+            );
+            if (audioDisplayLabelInput) {
+                audioDisplayLabelInput.placeholder = suggested.displayLabelPlaceholder;
+                if (typeof audioDisplayLabelInput.setAttribute === 'function') {
+                    audioDisplayLabelInput.setAttribute('placeholder', suggested.displayLabelPlaceholder);
+                }
+            }
+            if (audioLanguageInput && !audioLangUserEdited) {
+                audioLanguageInput.value = suggested.languageCode;
+            }
+        }
+        if (audioTrackKindSelect) {
+            audioTrackKindSelect.addEventListener('change', syncAudioTrackKindSuggestions);
+            syncAudioTrackKindSuggestions();
         }
         if (openSubtitleUploadBtn && subtitleUploadDrawer) {
             openSubtitleUploadBtn.addEventListener('click', function () {
@@ -2817,6 +2908,8 @@
                             return;
                         }
                         audioForm.reset();
+                        audioLangUserEdited = false;
+                        syncAudioTrackKindSuggestions();
                         syncAudioAttachModeUI();
                         syncPrivateDefaultConstraint();
                         showAlert('success', 'Đã gắn luồng âm thanh mới ở trạng thái Bản nháp. Hãy xuất bản và đóng gói Hybrid HLS để đưa vào phát trực tuyến.');
@@ -2925,6 +3018,8 @@
         formatSubtitlePublicationStatus: formatSubtitlePublicationStatus,
         formatSubtitleVisibilityLabel: formatSubtitleVisibilityLabel,
         formatLanguageLabel: formatLanguageLabel,
+        formatDurationHuman: formatDurationHuman,
+        resolveSuggestedAudioTrackDefaults: resolveSuggestedAudioTrackDefaults,
         formatPackagingActionError: formatPackagingActionError,
         formatFileSizeBytes: formatFileSizeBytes,
         formatProbeSummaryLines: formatProbeSummaryLines,

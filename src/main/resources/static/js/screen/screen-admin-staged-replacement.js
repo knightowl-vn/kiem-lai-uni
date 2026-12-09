@@ -321,6 +321,30 @@
         };
     }
 
+    function partitionLocalSources(data) {
+        if (!data || typeof data !== 'object' || Array.isArray(data)) {
+            return { valid: false, enabled: true, videos: [], audios: [] };
+        }
+        if (data.enabled === false) {
+            return { valid: true, enabled: false, videos: [], audios: [] };
+        }
+        if (!Array.isArray(data.sources)) {
+            return { valid: false, enabled: true, videos: [], audios: [] };
+        }
+        var videos = [];
+        var audios = [];
+        data.sources.forEach(function (item) {
+            if (!item || typeof item !== 'object') return;
+            if (typeof item.relativePath !== 'string' || !item.relativePath.trim()) return;
+            if (item.mediaKind === 'VIDEO') {
+                videos.push(item);
+            } else if (item.mediaKind === 'AUDIO') {
+                audios.push(item);
+            }
+        });
+        return { valid: true, enabled: true, videos: videos, audios: audios };
+    }
+
     function formatFileSizeBytes(bytes) {
         if (typeof bytes !== 'number' || !isFinite(bytes) || bytes < 0) return '—';
         if (bytes < 1024) return bytes + ' B';
@@ -735,10 +759,53 @@
                         }
                         return;
                     }
-                    state.sourcesLoaded = true;
+                    var parsedSources = partitionLocalSources(data);
                     state.localFilesByPath = {};
-                    var videos = (data && Array.isArray(data.videoFiles)) ? data.videoFiles : [];
-                    var audios = (data && Array.isArray(data.audioFiles)) ? data.audioFiles : [];
+                    if (!parsedSources.valid) {
+                        state.sourcesLoaded = false;
+                        populateSelectOptions(
+                            videoSelect,
+                            [],
+                            '-- Không tìm thấy tệp .mp4 trong thư mục nguồn --'
+                        );
+                        populateSelectOptions(
+                            dubSelect,
+                            [],
+                            'Không thêm file lồng tiếng lúc này'
+                        );
+                        updateSelectedFileMeta(videoSelect, selectedVideoMeta);
+                        updateSelectedFileMeta(dubSelect, selectedDubMeta);
+                        var invalidMsg = 'Dữ liệu danh sách tệp Local-First từ máy chủ không hợp lệ.';
+                        if (sourcesStatusText) {
+                            sourcesStatusText.textContent = invalidMsg;
+                        }
+                        if (!options.silent) {
+                            showError(invalidMsg);
+                        }
+                        return;
+                    }
+                    if (!parsedSources.enabled) {
+                        state.sourcesLoaded = false;
+                        populateSelectOptions(
+                            videoSelect,
+                            [],
+                            '-- Không tìm thấy tệp .mp4 trong thư mục nguồn --'
+                        );
+                        populateSelectOptions(
+                            dubSelect,
+                            [],
+                            'Không thêm file lồng tiếng lúc này'
+                        );
+                        updateSelectedFileMeta(videoSelect, selectedVideoMeta);
+                        updateSelectedFileMeta(dubSelect, selectedDubMeta);
+                        if (sourcesStatusText) {
+                            sourcesStatusText.textContent = 'Chế độ nguồn Local-First hiện đang tắt trên máy chủ.';
+                        }
+                        return;
+                    }
+                    state.sourcesLoaded = true;
+                    var videos = parsedSources.videos;
+                    var audios = parsedSources.audios;
                     videos.concat(audios).forEach(function (f) {
                         if (f && f.relativePath) {
                             state.localFilesByPath[f.relativePath] = f;
@@ -1685,6 +1752,7 @@
         buildStagePayload: buildStagePayload,
         buildCutoverPayload: buildCutoverPayload,
         formatReplacementApiError: formatReplacementApiError,
+        partitionLocalSources: partitionLocalSources,
         formatFileSizeBytes: formatFileSizeBytes,
         formatDurationSeconds: formatDurationSeconds,
         initStagedReplacementAdmin: initStagedReplacementAdmin
