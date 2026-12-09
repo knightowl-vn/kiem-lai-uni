@@ -391,10 +391,25 @@ test('formatQualityLabel and renderQualityOptions display 4K/1080p/720p + Auto c
     container.children[3].click();
     assert.equal(hls.currentLevel, 2);
 
-    // 720p-only source shows only Tự động + 720p (no 4K/1080p/480p/360p)
+    // 1-tier 720p-only package shows ONLY the single real tier (no fake Auto/multi-quality switcher)
     const hls720 = { currentLevel: -1, levels: [{ width: 1280, height: 720 }] };
     ScreenPlayerHls.renderQualityOptions(doc, container, hls720);
-    assert.deepEqual(container.children.map((b) => b.textContent), ['Tự động', '720p']);
+    assert.deepEqual(container.children.map((b) => b.textContent), ['720p']);
+    assert.equal(container.children[0].getAttribute('data-quality-single'), 'true');
+    assert.equal(container.children[0].getAttribute('aria-checked'), 'true');
+
+    // 1-tier cinematic 4K-only package shows ONLY 4K (2160p)
+    const hls4kOnly = { currentLevel: 0, levels: [{ width: 3840, height: 1608 }] };
+    ScreenPlayerHls.renderQualityOptions(doc, container, hls4kOnly);
+    assert.deepEqual(container.children.map((b) => b.textContent), ['4K (2160p)']);
+
+    // 2-tier 4K + 1080p package shows Tự động + both real tiers
+    const hls2Tier = {
+        currentLevel: -1,
+        levels: [{ width: 1920, height: 804 }, { width: 3840, height: 1608 }]
+    };
+    ScreenPlayerHls.renderQualityOptions(doc, container, hls2Tier);
+    assert.deepEqual(container.children.map((b) => b.textContent), ['Tự động', '1080p', '4K (2160p)']);
 });
 
 test('HLS-only entry (blank data-video-src) displays clear unavailable error instead of bogus MP4 fallback on 404 or fatal HLS error', async () => {

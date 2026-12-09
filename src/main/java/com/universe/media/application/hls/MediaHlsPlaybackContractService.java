@@ -237,7 +237,7 @@ public class MediaHlsPlaybackContractService implements MediaHlsPlaybackContract
             return Optional.empty();
         }
         TrackPackageRecord videoPkg = videoPkgOpt.get();
-        List<VideoVariant> videoVariants = parseVideoVariants(videoPkg.renditionsJson());
+        List<VideoVariant> videoVariants = parseVideoVariants(videoPkg.renditionsJson(), videoPkg.basePrefix());
         if (videoVariants.isEmpty()) {
             return Optional.empty();
         }
@@ -426,9 +426,14 @@ public class MediaHlsPlaybackContractService implements MediaHlsPlaybackContract
     }
 
     static List<VideoVariant> parseVideoVariants(String renditionsJson) {
+        return parseVideoVariants(renditionsJson, null);
+    }
+
+    static List<VideoVariant> parseVideoVariants(String renditionsJson, String videoBasePrefix) {
         if (renditionsJson == null || renditionsJson.isBlank()) {
             return List.of();
         }
+        boolean compactPrefix = videoBasePrefix != null && videoBasePrefix.startsWith("hls/v/");
         try {
             JsonNode root = OBJECT_MAPPER.readTree(renditionsJson);
             JsonNode arrayNode = root.isArray() ? root : root.path("video");
@@ -443,7 +448,7 @@ public class MediaHlsPlaybackContractService implements MediaHlsPlaybackContract
                 }
                 String rel = textOrNull(item, "playlist");
                 if (rel == null && label != null) {
-                    rel = root.isArray() ? (label + "/playlist.m3u8") : ("video/" + label + "/playlist.m3u8");
+                    rel = (root.isArray() || compactPrefix) ? (label + "/playlist.m3u8") : ("video/" + label + "/playlist.m3u8");
                 }
                 if (rel == null || rel.isBlank()) {
                     continue;

@@ -56,6 +56,13 @@ public interface MediaHlsTrackPackagePort {
     boolean existsAudioPackageTargetingVideoAsset(UUID videoAssetId);
 
     /**
+     * Returns {@code true} if any {@code READY} {@code AUDIO_ONLY} track package currently depends on
+     * {@code targetVideoPackageId}. Used fail-closed to prevent in-place VIDEO_ONLY supersession
+     * from breaking active video+audio playback continuity (Corrective01 R4).
+     */
+    boolean existsReadyAudioPackageTargetingVideoPackage(UUID targetVideoPackageId);
+
+    /**
      * Locking current-read of all Hybrid HLS track packages owned by {@code assetId},
      * ordered by {@code id ASC} (Global Lock Order: MediaAsset -> MediaVideoPackagingJob -> media_hls_track_packages).
      */

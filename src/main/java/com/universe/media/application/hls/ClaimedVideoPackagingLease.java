@@ -1,11 +1,13 @@
 package com.universe.media.application.hls;
 
+import com.universe.media.domain.HlsRequestedRenditions;
 import com.universe.media.domain.MediaVideoHlsPackage;
 import com.universe.media.domain.MediaVideoPackagingMode;
 import com.universe.media.domain.StorageKey;
 import com.universe.media.domain.StorageProviderId;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -24,7 +26,8 @@ public record ClaimedVideoPackagingLease(
         StorageKey masterManifestKey,
         Instant leaseExpiresAt,
         int segmentDurationSeconds,
-        MediaVideoPackagingMode packagingMode
+        MediaVideoPackagingMode packagingMode,
+        String requestedRenditions
 ) {
 
     public ClaimedVideoPackagingLease {
@@ -58,6 +61,52 @@ public record ClaimedVideoPackagingLease(
             );
         }
         Objects.requireNonNull(packagingMode, "packagingMode cannot be null.");
+        HlsRequestedRenditions validated = HlsRequestedRenditions.fromCanonicalCsvOrNull(requestedRenditions);
+        requestedRenditions = validated != null ? validated.toCanonicalCsv() : null;
+    }
+
+    public List<String> requestedRenditionIdsOrNull() {
+        return HlsRequestedRenditions.toCanonicalIdsOrNull(requestedRenditions);
+    }
+
+    /**
+     * Backward-compatible constructor defaulting {@code requestedRenditions} to {@code null} (auto-ladder).
+     */
+    public ClaimedVideoPackagingLease(
+            UUID jobId,
+            UUID assetId,
+            UUID sourceVersionId,
+            int sourceVersionNumber,
+            UUID packageId,
+            UUID packageUuid,
+            long leaseGeneration,
+            int attemptNumber,
+            StorageProviderId storageProviderId,
+            String storageBucketName,
+            StorageKey basePrefix,
+            StorageKey masterManifestKey,
+            Instant leaseExpiresAt,
+            int segmentDurationSeconds,
+            MediaVideoPackagingMode packagingMode
+    ) {
+        this(
+                jobId,
+                assetId,
+                sourceVersionId,
+                sourceVersionNumber,
+                packageId,
+                packageUuid,
+                leaseGeneration,
+                attemptNumber,
+                storageProviderId,
+                storageBucketName,
+                basePrefix,
+                masterManifestKey,
+                leaseExpiresAt,
+                segmentDurationSeconds,
+                packagingMode,
+                null
+        );
     }
 
     /**

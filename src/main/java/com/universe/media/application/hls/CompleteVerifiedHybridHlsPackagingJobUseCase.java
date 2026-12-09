@@ -10,8 +10,10 @@ import com.universe.media.application.ports.storage.HlsPackageMode;
 import com.universe.media.application.ports.storage.HlsStorageDestination;
 import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort;
 import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort.TrackPackageRecord;
+import com.universe.media.contracts.exceptions.MediaPackagingModeConflictException;
 import com.universe.media.contracts.interfaces.MediaHlsAudioTrackTargetProvider;
 import com.universe.media.contracts.interfaces.MediaHlsAudioTrackTargetProvider.AudioTrackReferenceAssessment;
+import com.universe.media.domain.HlsRequestedRenditions;
 import com.universe.media.domain.MediaAsset;
 import com.universe.media.domain.MediaAssetStatus;
 import com.universe.media.domain.MediaAssetVersion;
@@ -277,6 +279,8 @@ public class CompleteVerifiedHybridHlsPackagingJobUseCase {
         enforceCandidatePackagingFence(videoAsset, job, audioTrackTargetProviders);
 
         // STEP 3: Track package lock THIRD (T7)
+        HlsRequestedRenditions requestedRenditions =
+                HlsRequestedRenditions.fromCanonicalCsvOrNull(job.getRequestedRenditions());
         Optional<TrackPackageRecord> existingReadyOpt = trackPackagePort.findReadyPackageForUpdate(
                 videoAssetId,
                 expectedVideoVersionNumber,
@@ -285,13 +289,41 @@ public class CompleteVerifiedHybridHlsPackagingJobUseCase {
         );
         if (existingReadyOpt.isPresent()) {
             TrackPackageRecord existing = existingReadyOpt.get();
-            if (isCompatibleReadyVideoPackage(existing, videoAssetId, expectedSourceVersionId, expectedVideoVersionNumber)) {
+            if (isCompatibleReadyVideoPackage(
+                    existing, videoAssetId, expectedSourceVersionId, expectedVideoVersionNumber, requestedRenditions)) {
                 return existing;
             }
-            throw new IllegalStateException(
-                    "Incompatible READY VIDEO_ONLY package [" + existing.id() + "] already exists for asset ["
-                            + videoAssetId + "] v" + expectedVideoVersionNumber + "."
-            );
+            // CP06-B2 / Corrective01 R4: Safe in-place repackaging supersession ONLY when existing
+            // READY VIDEO_ONLY package belongs to the exact same (videoAssetId, sourceVersionId,
+            // sourceVersionNumber), differs in renditions from an explicit requestedRenditions
+            // selection, AND has ZERO dependent READY AUDIO_ONLY packages (preserving live playback
+            // continuity; audio-backed published/playable videos must use staged replacement).
+            if (requestedRenditions != null
+                    && isCompatibleReadyVideoPackage(existing, videoAssetId, expectedSourceVersionId, expectedVideoVersionNumber)) {
+                if (trackPackagePort.existsReadyAudioPackageTargetingVideoPackage(existing.id())) {
+                    throw new MediaPackagingModeConflictException(
+                            videoAssetId,
+                            expectedSourceVersionId,
+                            MediaVideoPackagingMode.HYBRID.name(),
+                            MediaVideoPackagingMode.HYBRID.name(),
+                            jobId,
+                            "Refusing in-place VIDEO_ONLY supersession of READY package [" + existing.id()
+                                    + "] for asset [" + videoAssetId + "] v" + expectedVideoVersionNumber
+                                    + " because compatible READY AUDIO_ONLY packages depend on it; "
+                                    + "use staged video replacement to preserve live playback continuity."
+                    );
+                }
+                trackPackagePort.markSupersededWithoutRemoteDelete(
+                        existing.id(),
+                        lockedNow,
+                        lockedNow.plus(SUPERSEDED_RETENTION_GRACE)
+                );
+            } else {
+                throw new IllegalStateException(
+                        "Incompatible READY VIDEO_ONLY package [" + existing.id() + "] already exists for asset ["
+                                + videoAssetId + "] v" + expectedVideoVersionNumber + "."
+                );
+            }
         }
 
         TrackPackageRecord timestamped = withLockedTimestamps(candidateRecord, lockedNow);
@@ -740,13 +772,32 @@ public class CompleteVerifiedHybridHlsPackagingJobUseCase {
             UUID sourceVersionId,
             int sourceVersionNumber
     ) {
-        return record != null
+        return isCompatibleReadyVideoPackage(record, videoAssetId, sourceVersionId, sourceVersionNumber, null);
+    }
+
+    public static boolean isCompatibleReadyVideoPackage(
+            TrackPackageRecord record,
+            UUID videoAssetId,
+            UUID sourceVersionId,
+            int sourceVersionNumber,
+            HlsRequestedRenditions requestedRenditions
+    ) {
+        boolean baseMatch = record != null
                 && "READY".equals(record.status())
                 && record.packageMode() == HlsPackageMode.VIDEO_ONLY
                 && record.destination() == HlsStorageDestination.PUBLIC_HLS
                 && videoAssetId.equals(record.assetId())
                 && sourceVersionId.equals(record.sourceVersionId())
                 && record.sourceVersionNumber() == sourceVersionNumber;
+        if (!baseMatch) {
+            return false;
+        }
+        if (requestedRenditions == null) {
+            return true;
+        }
+        List<String> actualRenditions =
+                MediaHlsHybridPackagingContractService.extractReadyVideoRenditionIds(record.renditionsJson());
+        return requestedRenditions.matchesActualRenditionIds(actualRenditions);
     }
 
     public static boolean isCompatibleReadyAudioPackage(

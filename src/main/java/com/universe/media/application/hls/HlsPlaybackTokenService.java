@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.universe.media.application.ports.storage.HlsPackageKeyValidator;
 import com.universe.media.application.ports.storage.HlsPackageMode;
+import com.universe.media.application.ports.storage.HlsStorageKeyFormat;
 import com.universe.media.domain.StorageKey;
 import com.universe.media.infrastructure.hls.HybridHlsPlaybackProperties;
 import org.springframework.stereotype.Service;
@@ -55,12 +56,13 @@ public class HlsPlaybackTokenService {
             throw new IllegalArgumentException("revocationEpoch must be >= 1.");
         }
 
-        // Strict canonical AUDIO_ONLY prefix validation prevents issuing tokens for arbitrary prefixes
+        // Strict canonical AUDIO_ONLY prefix validation (V1 or V2) prevents issuing tokens for arbitrary prefixes.
+        // For V1, embedded assetId must match audioAssetId; for V2, authoritative ownership is bound via DB package row + signed aid/tid/eid claims.
         var parsedPrefix = HlsPackageKeyValidator.parseAndValidateCanonicalPrefix(
                 HlsPackageMode.AUDIO_ONLY,
                 StorageKey.of(basePrefix)
         );
-        if (!parsedPrefix.assetId().equals(audioAssetId)) {
+        if (parsedPrefix.keyFormat() == HlsStorageKeyFormat.V1 && !audioAssetId.equals(parsedPrefix.assetId())) {
             throw new IllegalArgumentException("audioAssetId does not match basePrefix.");
         }
 

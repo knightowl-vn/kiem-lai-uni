@@ -228,6 +228,18 @@ public class JpaMediaHlsTrackPackageAdapter implements MediaHlsTrackPackagePort,
     }
 
     @Override
+    public boolean existsReadyAudioPackageTargetingVideoPackage(UUID targetVideoPackageId) {
+        if (targetVideoPackageId == null) {
+            return false;
+        }
+        return packageRepository.existsByTargetVideoPackageIdAndPackageModeAndStatus(
+                targetVideoPackageId.toString(),
+                HlsPackageMode.AUDIO_ONLY.name(),
+                "READY"
+        );
+    }
+
+    @Override
     @Transactional
     public List<TrackPackageRecord> findByAssetIdForUpdateOrderByIdAsc(UUID assetId) {
         if (assetId == null) {

@@ -535,6 +535,21 @@
         }
         setSectionHidden(sectionEl, false);
 
+        if (choices.length === 1) {
+            // Single-tier package (CP06-B2): display one truthful fixed quality option without a fake Auto switcher
+            var singleChoice = choices[0];
+            var singleBtn = doc.createElement('button');
+            singleBtn.type = 'button';
+            singleBtn.className = 'screen-player-speed-option is-active';
+            singleBtn.setAttribute('role', 'menuitemradio');
+            singleBtn.setAttribute('aria-checked', 'true');
+            singleBtn.setAttribute('data-quality-level', String(singleChoice.index));
+            singleBtn.setAttribute('data-quality-single', 'true');
+            singleBtn.textContent = singleChoice.label;
+            container.appendChild(singleBtn);
+            return 1;
+        }
+
         var autoActive = isAutoQualityEnabled(hls, qualityState);
         var deliveredIdx = getDeliveredQualityLevelIndex(hls);
         var deliveredLabel = (deliveredIdx >= 0 && hls.levels[deliveredIdx])

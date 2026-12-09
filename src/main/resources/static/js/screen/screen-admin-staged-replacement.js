@@ -229,6 +229,9 @@
         if (opts.supersedesReplacementId) {
             payload.supersedesReplacementId = opts.supersedesReplacementId;
         }
+        if (Array.isArray(opts.requestedVideoRenditions) && opts.requestedVideoRenditions.length > 0) {
+            payload.requestedVideoRenditions = opts.requestedVideoRenditions;
+        }
         return payload;
     }
 
@@ -458,7 +461,46 @@
         var candidateMetaEl = document.getElementById('stagedReplCandidateMeta');
         var progressWrap = document.getElementById('stagedReplProgressWrap');
         var progressMessage = document.getElementById('stagedReplProgressMessage');
+        var progressTrack = document.getElementById('stagedReplProgressTrack');
+        var progressBar = document.getElementById('stagedReplProgressBar');
+        var progressMetrics = document.getElementById('stagedReplProgressMetrics');
+        var progressTiers = document.getElementById('stagedReplProgressTiers');
+        var progressStaleNote = document.getElementById('stagedReplProgressStaleNote');
         var pollingNote = document.getElementById('stagedReplPollingNote');
+        var HlsProgressUi = (typeof window !== 'undefined' && window.ScreenAdminHlsProgress)
+            || (typeof globalThis !== 'undefined' && globalThis.ScreenAdminHlsProgress)
+            || null;
+        var probeCache = {};
+        var probeSeq = 0;
+        var renditionController = null;
+        if (HlsProgressUi && typeof HlsProgressUi.bindRenditionSelector === 'function' && document.getElementById('stagedReplTier1080p')) {
+            renditionController = HlsProgressUi.bindRenditionSelector({
+                checkboxes: {
+                    '2160p': document.getElementById('stagedReplTier2160p'),
+                    '1080p': document.getElementById('stagedReplTier1080p'),
+                    '720p': document.getElementById('stagedReplTier720p')
+                },
+                reasonEls: {
+                    '2160p': document.getElementById('stagedReplTier2160pReason'),
+                    '1080p': document.getElementById('stagedReplTier1080pReason'),
+                    '720p': document.getElementById('stagedReplTier720pReason')
+                },
+                sourceSummaryEl: document.getElementById('stagedReplRenditionSourceSummary'),
+                resetBtn: document.getElementById('stagedReplRenditionResetBtn'),
+                estimateEl: document.getElementById('stagedReplRenditionEstimate'),
+                warningEl: document.getElementById('stagedReplRenditionWarning'),
+                errorEl: document.getElementById('stagedReplRenditionError')
+            }, {
+                onSelectionChange: function (selected) {
+                    if (typeof state !== 'undefined' && state) {
+                        resetStageIdempotencyKey();
+                        if (startBtn && !state.mutating && !state.featureDisabled && !state.reloadTriggered) {
+                            startBtn.disabled = selected.length === 0;
+                        }
+                    }
+                }
+            });
+        }
         var dubNotice = document.getElementById('stagedReplDubNotice');
         var warningsBox = document.getElementById('stagedReplWarningsBox');
         var warningsList = document.getElementById('stagedReplWarningsList');
@@ -880,6 +922,9 @@
                 ['Candidate Video Asset', shortId(detail.candidateVideoMediaAssetId)],
                 ['Candidate Original Audio', shortId(detail.candidateOriginalAudioMediaAssetId)]
             ];
+            if (Array.isArray(detail.requestedVideoRenditions) && detail.requestedVideoRenditions.length > 0) {
+                pairs.push(['Mức chất lượng yêu cầu', detail.requestedVideoRenditions.join(', ')]);
+            }
             pairs.forEach(function (pair) {
                 var item = document.createElement('div');
                 item.className = 'staged-repl-tech-item';
@@ -892,6 +937,19 @@
                 item.appendChild(val);
                 techGrid.appendChild(item);
             });
+            if (detail.candidateVideoBasePrefix && HlsProgressUi && typeof HlsProgressUi.createCopyPrefixElement === 'function') {
+                var copyRow = HlsProgressUi.createCopyPrefixElement(detail.candidateVideoBasePrefix);
+                if (copyRow) {
+                    var pfxItem = document.createElement('div');
+                    pfxItem.className = 'staged-repl-tech-item';
+                    var pfxLabel = document.createElement('div');
+                    pfxLabel.style.fontWeight = '600';
+                    pfxLabel.textContent = 'Prefix lưu trữ HLS';
+                    pfxItem.appendChild(pfxLabel);
+                    pfxItem.appendChild(copyRow);
+                    techGrid.appendChild(pfxItem);
+                }
+            }
         }
 
         function renderState() {
@@ -961,15 +1019,31 @@
                 candidateMetaEl.textContent = parts.join(' • ');
             }
 
-            // Indeterminate progress indicator (STAGED / PACKAGING / pending dub)
+            // Live or indeterminate progress indicator (STAGED / PACKAGING / pending dub)
             var isPollingState = shouldPollReplacement(detail);
             if (progressWrap) {
                 progressWrap.style.display = isPollingState ? 'block' : 'none';
             }
-            if (progressMessage && isPollingState) {
-                progressMessage.textContent = detail.status === 'STAGED'
+            if (isPollingState) {
+                var fallbackMsg = detail.status === 'STAGED'
                     ? 'Đang chuẩn bị và đăng ký tệp video thay thế...'
-                    : 'Đang đóng gói Hybrid HLS (4K / 1080p / 720p) cho bản thay thế...';
+                    : 'Đang đóng gói Hybrid HLS cho bản thay thế...';
+                if (HlsProgressUi && typeof HlsProgressUi.renderProgressTelemetry === 'function') {
+                    HlsProgressUi.renderProgressTelemetry({
+                        messageEl: progressMessage,
+                        trackEl: progressTrack,
+                        barEl: progressBar,
+                        metricsEl: progressMetrics,
+                        tiersEl: progressTiers,
+                        staleEl: progressStaleNote
+                    }, detail.packagingProgress || null, {
+                        active: true,
+                        fallbackMessage: fallbackMsg,
+                        heartbeatAt: detail.packagingJobHeartbeatAt || null
+                    });
+                } else if (progressMessage) {
+                    progressMessage.textContent = fallbackMsg;
+                }
             }
 
             // Optional dub status notice
@@ -1260,6 +1334,14 @@
                 showError('Vui lòng chọn tệp video thay thế (.mp4) trước khi bắt đầu.');
                 return;
             }
+            var selectedRenditions = null;
+            if (renditionController) {
+                selectedRenditions = renditionController.getSelectedTiers();
+                if (!selectedRenditions || selectedRenditions.length === 0) {
+                    showError('Vui lòng chọn ít nhất 1 mức chất lượng video.');
+                    return;
+                }
+            }
 
             clearMessages();
             state.mutating = true;
@@ -1269,7 +1351,8 @@
             resetRetryIdempotencyKey();
             renderState();
 
-            var idempotencyKey = getOrCreateStageIdempotencyKey(videoPath, dubPath, null);
+            var renditionSig = Array.isArray(selectedRenditions) ? selectedRenditions.join(',') : '';
+            var idempotencyKey = getOrCreateStageIdempotencyKey(videoPath, dubPath + '|' + renditionSig, null);
             var payload = buildStagePayload({
                 idempotencyKey: idempotencyKey,
                 candidateVideoRelativePath: videoPath,
@@ -1278,7 +1361,8 @@
                 candidateDubbedAudioRelativePath: dubPath || null,
                 dubbedAudioLanguage: 'vi',
                 dubbedAudioLabel: defaultDubbedAudioName,
-                archiveSupersededOriginalAudio: true
+                archiveSupersededOriginalAudio: true,
+                requestedVideoRenditions: selectedRenditions
             });
 
             var headers = getCsrfHeaders();
@@ -1632,10 +1716,43 @@
                 loadLocalSources({ force: true, silent: false });
             });
         }
+        function probeCandidateVideoForRenditions(relPath) {
+            if (!renditionController || !localFirstApi) return;
+            if (!relPath) {
+                renditionController.applyProbe(null);
+                return;
+            }
+            if (probeCache[relPath]) {
+                renditionController.applyProbe(probeCache[relPath]);
+                return;
+            }
+            var seq = ++probeSeq;
+            var headers = getCsrfHeaders();
+            headers['Accept'] = 'application/json';
+            headers['Content-Type'] = 'application/json';
+            fetch(localFirstApi + '/probe-video', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: headers,
+                body: JSON.stringify({ relativePath: relPath })
+            }).then(function (resp) {
+                return parseJsonSafely(resp).then(function (data) {
+                    if (seq !== probeSeq) return;
+                    if (resp.ok && data) {
+                        probeCache[relPath] = data;
+                        renditionController.applyProbe(data);
+                    }
+                });
+            }).catch(function () {
+                // Keep selector usable; backend enforces authoritative source-tier validation
+            });
+        }
+
         if (videoSelect) {
             videoSelect.addEventListener('change', function () {
                 updateSelectedFileMeta(videoSelect, selectedVideoMeta);
                 resetStageIdempotencyKey();
+                probeCandidateVideoForRenditions(videoSelect.value ? String(videoSelect.value).trim() : '');
             });
         }
         if (dubSelect) {

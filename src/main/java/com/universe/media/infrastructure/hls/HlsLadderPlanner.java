@@ -1,6 +1,8 @@
 package com.universe.media.infrastructure.hls;
 
 import com.universe.media.application.ports.storage.HlsPackageMode;
+import com.universe.media.domain.HlsRequestedRenditions;
+import com.universe.media.domain.HlsVideoRenditionTier;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -127,37 +129,6 @@ public final class HlsLadderPlanner {
                 throw new IllegalArgumentException("VIDEO_ONLY plan must not include any audio rendition.");
             }
         }
-
-        public HlsPackagingPlan(
-                List<VideoTierSpec> videoTiers,
-                boolean includeAudio,
-                String audioRelativeDir,
-                String audioGroupId,
-                int audioBitrateKbps,
-                int audioChannels,
-                int audioSampleRateHz,
-                int segmentDurationSeconds,
-                int gopSizeFrames,
-                boolean below720FallbackApplied
-        ) {
-            this(
-                    videoTiers,
-                    includeAudio,
-                    audioRelativeDir,
-                    audioGroupId,
-                    audioBitrateKbps,
-                    audioChannels,
-                    audioSampleRateHz,
-                    segmentDurationSeconds,
-                    gopSizeFrames,
-                    below720FallbackApplied,
-                    HlsPackageMode.COMBINED_LEGACY
-            );
-        }
-
-        public String audioPlaylistRelativeUri() {
-            return audioRelativeDir + "/playlist.m3u8";
-        }
     }
 
     public record AudioPackagingPlan(
@@ -230,7 +201,7 @@ public final class HlsLadderPlanner {
             Below720Policy below720Policy,
             HdrPolicy hdrPolicy
     ) {
-        return planVideoWithMode(source, segmentDurationSeconds, below720Policy, hdrPolicy, HlsPackageMode.COMBINED_LEGACY);
+        return planVideoWithMode(source, segmentDurationSeconds, below720Policy, hdrPolicy, HlsPackageMode.COMBINED_LEGACY, null, false);
     }
 
     public HlsPackagingPlan planVideoOnly(
@@ -239,14 +210,32 @@ public final class HlsLadderPlanner {
             Below720Policy below720Policy,
             HdrPolicy hdrPolicy
     ) {
-        return planVideoWithMode(source, segmentDurationSeconds, below720Policy, hdrPolicy, HlsPackageMode.VIDEO_ONLY);
+        return planVideoWithMode(source, segmentDurationSeconds, below720Policy, hdrPolicy, HlsPackageMode.VIDEO_ONLY, null, false);
     }
 
-    public AudioPackagingPlan planAudioOnly(
-            FfprobeMediaSourceProbe.ProbedAudioSource source,
-            int segmentDurationSeconds
+    public HlsPackagingPlan planVideoOnly(
+            ProbedVideoSource source,
+            int segmentDurationSeconds,
+            Below720Policy below720Policy,
+            HdrPolicy hdrPolicy,
+            HlsRequestedRenditions requestedRenditions
     ) {
-        return planAudioOnly(source, segmentDurationSeconds, null, DEFAULT_MAX_DURATION_DRIFT_SECONDS);
+        return planVideoWithMode(
+                source, segmentDurationSeconds, below720Policy, hdrPolicy, HlsPackageMode.VIDEO_ONLY, requestedRenditions, false
+        );
+    }
+
+    public HlsPackagingPlan planVideoOnly(
+            ProbedVideoSource source,
+            int segmentDurationSeconds,
+            Below720Policy below720Policy,
+            HdrPolicy hdrPolicy,
+            HlsRequestedRenditions requestedRenditions,
+            boolean compactTierPaths
+    ) {
+        return planVideoWithMode(
+                source, segmentDurationSeconds, below720Policy, hdrPolicy, HlsPackageMode.VIDEO_ONLY, requestedRenditions, compactTierPaths
+        );
     }
 
     public AudioPackagingPlan planAudioOnly(
@@ -324,7 +313,9 @@ public final class HlsLadderPlanner {
             int segmentDurationSeconds,
             Below720Policy below720Policy,
             HdrPolicy hdrPolicy,
-            HlsPackageMode mode
+            HlsPackageMode mode,
+            HlsRequestedRenditions requestedRenditions,
+            boolean compactTierPaths
     ) {
         Objects.requireNonNull(source, "source cannot be null.");
         Objects.requireNonNull(below720Policy, "below720Policy cannot be null.");
@@ -364,13 +355,34 @@ public final class HlsLadderPlanner {
             int[] scaled = scaleToBoxWithoutUpscale(srcW, srcH, maxW, maxH);
             selectedTiers.add(new VideoTierSpec(
                     tier.label(),
-                    tier.relativeDir(),
+                    compactTierPaths ? tier.label() : tier.relativeDir(),
                     scaled[0],
                     scaled[1],
                     tier.crf(),
                     tier.maxrateKbps(),
                     tier.bufsizeKbps()
             ));
+        }
+
+        if (requestedRenditions != null) {
+            List<String> eligibleLabels = selectedTiers.stream().map(VideoTierSpec::label).toList();
+            List<String> unsupported = new ArrayList<>();
+            for (HlsVideoRenditionTier reqTier : requestedRenditions.tiers()) {
+                if (!eligibleLabels.contains(reqTier.id())) {
+                    unsupported.add(reqTier.id());
+                }
+            }
+            if (!unsupported.isEmpty()) {
+                String supportedDesc = eligibleLabels.isEmpty() ? "none (below 720p)" : String.join(", ", eligibleLabels);
+                throw new UnsupportedHlsSourceException(
+                        "Requested video rendition(s) [" + String.join(", ", unsupported)
+                                + "] are not supported for source resolution " + srcW + "x" + srcH
+                                + " (no upscaling). Supported tiers: [" + supportedDesc + "]."
+                );
+            }
+            selectedTiers = new ArrayList<>(selectedTiers.stream()
+                    .filter(spec -> requestedRenditions.toCanonicalIds().contains(spec.label()))
+                    .toList());
         }
 
         boolean below720FallbackApplied = false;

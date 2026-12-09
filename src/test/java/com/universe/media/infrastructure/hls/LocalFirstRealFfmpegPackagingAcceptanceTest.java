@@ -427,7 +427,9 @@ class LocalFirstRealFfmpegPackagingAcceptanceTest {
                     videoAssetId, versionId, 1, scope.sourceFile(), "lease-lf02-mut", token -> true,
                     com.universe.media.application.ports.storage.HlsPhysicalUploadLifecycleObserver.NO_OP,
                     null,
-                    scope::verifySourceUnchanged
+                    scope::verifySourceUnchanged,
+                    null,
+                    null
             )).isInstanceOf(MediaAssetVersionContentHashMismatchException.class);
         }
         long elapsedMs = (System.nanoTime() - tStart) / 1_000_000L;
@@ -462,7 +464,9 @@ class LocalFirstRealFfmpegPackagingAcceptanceTest {
                     videoAssetId, versionId, 1, scope.sourceFile(), "lease-lf02-del", token -> true,
                     com.universe.media.application.ports.storage.HlsPhysicalUploadLifecycleObserver.NO_OP,
                     null,
-                    scope::verifySourceUnchanged
+                    scope::verifySourceUnchanged,
+                    null,
+                    null
             )).isInstanceOf(StorageObjectNotFoundException.class);
         }
         assertThat(recordingStorage.uploadedByDestination.get(HlsStorageDestination.PUBLIC_HLS)).isEmpty();

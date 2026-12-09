@@ -61,6 +61,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
@@ -558,6 +561,80 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
             }
             throw new StorageException("Failed uploading immutable public artifact " + objectKey.value() + ": " + e.getMessage(), e);
         }
+    }
+
+    /**
+     * Uploads one individually verified immutable HLS artifact from a local scratch file using
+     * create-only {@code If-None-Match: *} semantics, destination cache control, bounded retries,
+     * and 412 / ambiguous-completion SHA-256 reconciliation (CP06-D bounded concurrent spool upload).
+     */
+    public void putImmutableTypedArtifactFromFile(
+            String bucketName,
+            HlsTypedArtifactDescriptor descriptor,
+            Path localFilePath,
+            BooleanSupplier abortCheck
+    ) {
+        Objects.requireNonNull(descriptor, "descriptor cannot be null.");
+        Objects.requireNonNull(localFilePath, "localFilePath cannot be null.");
+        String trustedBucket = HlsPackageKeyValidator.validateTrustedDestination(
+                HlsPackageKeyValidator.REQUIRED_PROVIDER_ID,
+                bucketName,
+                properties.bucket()
+        );
+        if (isClosed.get()) {
+            throw new StorageException("Cannot upload spool artifact: R2 storage adapter is closed.");
+        }
+        if (Files.isSymbolicLink(localFilePath) || !Files.isRegularFile(localFilePath, LinkOption.NOFOLLOW_LINKS)) {
+            throw new StorageException("Spool artifact is missing or unsafe: " + localFilePath.getFileName());
+        }
+        long actualSize;
+        try {
+            actualSize = Files.size(localFilePath);
+        } catch (IOException e) {
+            throw new StorageException("Unable to inspect spool artifact size for " + descriptor.objectKey().value(), e);
+        }
+        if (actualSize != descriptor.sizeBytes() || actualSize <= 0L || actualSize > properties.maxArtifactSizeBytes()) {
+            throw new StorageException(
+                    "Spool artifact size mismatch or out of bounds for " + descriptor.objectKey().value()
+                            + ": expected=" + descriptor.sizeBytes() + ", actual=" + actualSize
+            );
+        }
+        BooleanSupplier effectiveAbort = abortCheck != null
+                ? () -> isClosed.get() || Thread.currentThread().isInterrupted() || abortCheck.getAsBoolean()
+                : () -> isClosed.get() || Thread.currentThread().isInterrupted();
+
+        PutObjectRequest.Builder putBuilder = PutObjectRequest.builder()
+                .bucket(trustedBucket)
+                .key(descriptor.objectKey().value())
+                .ifNoneMatch("*")
+                .contentType(descriptor.contentType().value())
+                .contentLength(descriptor.sizeBytes());
+        if (defaultUploadCacheControl != null) {
+            putBuilder.cacheControl(defaultUploadCacheControl);
+        }
+        PutObjectRequest putRequest = putBuilder.build();
+        ContentStreamProvider streamProvider = () -> {
+            try {
+                if (effectiveAbort.getAsBoolean()) {
+                    throw new IOException("Upload aborted before opening local spool file: " + descriptor.objectKey().value());
+                }
+                return Files.newInputStream(localFilePath, LinkOption.NOFOLLOW_LINKS);
+            } catch (IOException e) {
+                throw new UncheckedIOException("Failed opening spool artifact stream for " + descriptor.objectKey().value(), e);
+            }
+        };
+        RequestBody requestBody = RequestBody.fromContentProvider(
+                streamProvider,
+                descriptor.sizeBytes(),
+                descriptor.contentType().value()
+        );
+        executeCreateOnlyPutWithRetry(
+                trustedBucket,
+                putRequest,
+                requestBody,
+                ArtifactEntry.fromTyped(descriptor),
+                effectiveAbort
+        );
     }
 
     public List<StorageKey> listKeysUnderPrefix(StorageKey prefixKey) {

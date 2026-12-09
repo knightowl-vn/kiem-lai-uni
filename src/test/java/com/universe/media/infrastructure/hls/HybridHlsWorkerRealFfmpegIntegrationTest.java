@@ -475,6 +475,12 @@ class HybridHlsWorkerRealFfmpegIntegrationTest {
         @Override public boolean hasAnyPublicPackageExposure(UUID assetId) { return false; }
         @Override public synchronized boolean existsByAssetId(UUID assetId) { return map.values().stream().anyMatch(r -> assetId.equals(r.assetId())); }
         @Override public synchronized boolean existsAudioPackageTargetingVideoAsset(UUID videoAssetId) { return false; }
+        @Override public synchronized boolean existsReadyAudioPackageTargetingVideoPackage(UUID targetVideoPackageId) {
+            return targetVideoPackageId != null && map.values().stream().anyMatch(r ->
+                    r.packageMode() == HlsPackageMode.AUDIO_ONLY
+                            && "READY".equals(r.status())
+                            && targetVideoPackageId.equals(r.targetVideoPackageId()));
+        }
         @Override public synchronized List<TrackPackageRecord> findByAssetIdForUpdateOrderByIdAsc(UUID assetId) {
             return map.values().stream().filter(r -> assetId.equals(r.assetId())).toList();
         }

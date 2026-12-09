@@ -21,6 +21,9 @@ public final class HlsPackageKeyValidator {
     public static final String PREFIX_ROOT = "objects/hls/";
     public static final String VIDEO_PREFIX_ROOT = "objects/hls/video/";
     public static final String AUDIO_PREFIX_ROOT = "objects/hls/audio/";
+    public static final String V2_PREFIX_ROOT = "hls/";
+    public static final String V2_VIDEO_PREFIX_ROOT = "hls/v/";
+    public static final String V2_AUDIO_PREFIX_ROOT = "hls/a/";
     public static final Set<String> APPROVED_VIDEO_TIERS = Set.of("720p", "1080p", "2160p", "source");
     public static final int MAX_STORAGE_KEY_LENGTH = 500;
 
@@ -41,6 +44,12 @@ public final class HlsPackageKeyValidator {
     private static final Pattern AUDIO_ONLY_PREFIX_PATTERN = Pattern.compile(
             "^objects/hls/audio/(" + CANONICAL_LOWER_UUID_REGEX + ")/v([1-9][0-9]*)/(" + CANONICAL_LOWER_UUID_REGEX + ")/$"
     );
+    private static final Pattern V2_VIDEO_ONLY_PREFIX_PATTERN = Pattern.compile(
+            "^hls/v/(" + HlsCompactPackageToken.CANONICAL_TOKEN_REGEX + ")/$"
+    );
+    private static final Pattern V2_AUDIO_ONLY_PREFIX_PATTERN = Pattern.compile(
+            "^hls/a/(" + HlsCompactPackageToken.CANONICAL_TOKEN_REGEX + ")/$"
+    );
     private static final Pattern SAFE_INIT_NAME_PATTERN = Pattern.compile("^init[a-zA-Z0-9_-]*\\.mp4$");
     private static final Pattern SAFE_SEGMENT_NAME_PATTERN = Pattern.compile("^seg_[0-9]+\\.m4s$");
 
@@ -59,7 +68,8 @@ public final class HlsPackageKeyValidator {
             int versionNumber,
             UUID packageUuid,
             StorageKey basePrefix,
-            StorageKey entryManifestKey
+            StorageKey entryManifestKey,
+            HlsStorageKeyFormat keyFormat
     ) {
     }
 
@@ -126,12 +136,33 @@ public final class HlsPackageKeyValidator {
             int versionNumber,
             UUID packageUuid
     ) {
+        return buildCanonicalPrefix(mode, assetId, versionNumber, packageUuid, HlsStorageKeyFormat.V1);
+    }
+
+    public static StorageKey buildCanonicalPrefix(
+            HlsPackageMode mode,
+            UUID assetId,
+            int versionNumber,
+            UUID packageUuid,
+            HlsStorageKeyFormat keyFormat
+    ) {
         Objects.requireNonNull(mode, "HlsPackageMode cannot be null.");
         Objects.requireNonNull(assetId, "assetId cannot be null.");
         if (versionNumber < 1) {
             throw new IllegalArgumentException("sourceVersionNumber must be >= 1, got: " + versionNumber);
         }
         Objects.requireNonNull(packageUuid, "packageUuid cannot be null.");
+        HlsStorageKeyFormat effectiveFormat = keyFormat != null ? keyFormat : HlsStorageKeyFormat.V1;
+        if (effectiveFormat == HlsStorageKeyFormat.V2) {
+            String compactToken = HlsCompactPackageToken.encode(packageUuid);
+            return switch (mode) {
+                case VIDEO_ONLY -> StorageKey.of(V2_VIDEO_PREFIX_ROOT + compactToken + "/");
+                case AUDIO_ONLY -> StorageKey.of(V2_AUDIO_PREFIX_ROOT + compactToken + "/");
+                case COMBINED_LEGACY -> throw new IllegalArgumentException(
+                        "Compact V2 storage keys are supported only for VIDEO_ONLY and AUDIO_ONLY packages, not COMBINED_LEGACY."
+                );
+            };
+        }
         String root = switch (mode) {
             case COMBINED_LEGACY -> PREFIX_ROOT;
             case VIDEO_ONLY -> VIDEO_PREFIX_ROOT;
@@ -142,6 +173,26 @@ public final class HlsPackageKeyValidator {
                 + "/v" + versionNumber
                 + "/" + packageUuid.toString().toLowerCase(java.util.Locale.ROOT) + "/";
         return StorageKey.of(canonical);
+    }
+
+    public static boolean isAllowedPublicTextArtifactKey(String rawKey) {
+        if (rawKey == null || rawKey.isBlank() || hasControlOrWhitespace(rawKey)
+                || rawKey.contains("..") || rawKey.contains("\\")) {
+            return false;
+        }
+        if (rawKey.startsWith(PREFIX_ROOT) || rawKey.startsWith("objects/subtitles/")) {
+            return true;
+        }
+        if (rawKey.startsWith(V2_VIDEO_PREFIX_ROOT) || rawKey.startsWith(V2_AUDIO_PREFIX_ROOT)) {
+            int rootLen = V2_VIDEO_PREFIX_ROOT.length(); // both "hls/v/" and "hls/a/" are 6 chars
+            int slashAfterToken = rawKey.indexOf('/', rootLen);
+            if (slashAfterToken <= rootLen || slashAfterToken == rawKey.length() - 1) {
+                return false;
+            }
+            String token = rawKey.substring(rootLen, slashAfterToken);
+            return HlsCompactPackageToken.isCanonical(token);
+        }
+        return false;
     }
 
     public static ParsedCanonicalPrefix parseAndValidateCanonicalPrefix(StorageKey basePrefix) {
@@ -165,27 +216,39 @@ public final class HlsPackageKeyValidator {
                     "HLS basePrefix must not start with '/' and must end with '/': " + raw
             );
         }
-        Pattern pattern = patternForMode(mode);
-        Matcher matcher = pattern.matcher(raw);
-        if (!matcher.matches()) {
-            throw new IllegalArgumentException(
-                    "HLS basePrefix for mode " + mode + " does not match canonical pattern, got: " + raw
-            );
+        Pattern v1Pattern = patternForMode(mode);
+        Matcher v1Matcher = v1Pattern.matcher(raw);
+        if (v1Matcher.matches()) {
+            UUID assetId = UUID.fromString(v1Matcher.group(1));
+            int version;
+            try {
+                version = Integer.parseInt(v1Matcher.group(2));
+            } catch (NumberFormatException e) {
+                throw new IllegalArgumentException("Invalid sourceVersionNumber in HLS basePrefix: " + raw, e);
+            }
+            if (version < 1) {
+                throw new IllegalArgumentException("sourceVersionNumber must be >= 1 in HLS basePrefix: " + raw);
+            }
+            UUID packageUuid = UUID.fromString(v1Matcher.group(3));
+            String entryManifestRel = mode == HlsPackageMode.AUDIO_ONLY ? "playlist.m3u8" : "master.m3u8";
+            StorageKey entryManifestKey = buildAndValidateObjectKey(mode, basePrefix, entryManifestRel);
+            return new ParsedTypedPrefix(mode, assetId, version, packageUuid, basePrefix, entryManifestKey, HlsStorageKeyFormat.V1);
         }
-        UUID assetId = UUID.fromString(matcher.group(1));
-        int version;
-        try {
-            version = Integer.parseInt(matcher.group(2));
-        } catch (NumberFormatException e) {
-            throw new IllegalArgumentException("Invalid sourceVersionNumber in HLS basePrefix: " + raw, e);
+
+        Pattern v2Pattern = v2PatternForModeOrNull(mode);
+        if (v2Pattern != null) {
+            Matcher v2Matcher = v2Pattern.matcher(raw);
+            if (v2Matcher.matches()) {
+                UUID packageUuid = HlsCompactPackageToken.decodeStrict(v2Matcher.group(1));
+                String entryManifestRel = mode == HlsPackageMode.AUDIO_ONLY ? "playlist.m3u8" : "master.m3u8";
+                StorageKey entryManifestKey = buildAndValidateObjectKey(mode, basePrefix, entryManifestRel);
+                return new ParsedTypedPrefix(mode, null, 0, packageUuid, basePrefix, entryManifestKey, HlsStorageKeyFormat.V2);
+            }
         }
-        if (version < 1) {
-            throw new IllegalArgumentException("sourceVersionNumber must be >= 1 in HLS basePrefix: " + raw);
-        }
-        UUID packageUuid = UUID.fromString(matcher.group(3));
-        String entryManifestRel = mode == HlsPackageMode.AUDIO_ONLY ? "playlist.m3u8" : "master.m3u8";
-        StorageKey entryManifestKey = buildAndValidateObjectKey(mode, basePrefix, entryManifestRel);
-        return new ParsedTypedPrefix(mode, assetId, version, packageUuid, basePrefix, entryManifestKey);
+
+        throw new IllegalArgumentException(
+                "HLS basePrefix for mode " + mode + " does not match canonical V1 or V2 pattern, got: " + raw
+        );
     }
 
     public static ParsedCanonicalPrefix validatePrefixMatchesIdentity(
@@ -214,7 +277,7 @@ public final class HlsPackageKeyValidator {
             StorageKey suppliedBasePrefix
     ) {
         ParsedTypedPrefix parsed = parseAndValidateCanonicalPrefix(mode, suppliedBasePrefix);
-        StorageKey expected = buildCanonicalPrefix(mode, assetId, versionNumber, packageUuid);
+        StorageKey expected = buildCanonicalPrefix(mode, assetId, versionNumber, packageUuid, parsed.keyFormat());
         if (!expected.equals(parsed.basePrefix())) {
             throw new IllegalArgumentException(
                     "HLS basePrefix does not match package identity: expected='" + expected.value()
@@ -287,6 +350,16 @@ public final class HlsPackageKeyValidator {
             );
         }
 
+        // Compact V2 VIDEO_ONLY layout: <tier>/<file> (e.g., 1080p/playlist.m3u8, 1080p/seg_00001.m4s)
+        if (mode == HlsPackageMode.VIDEO_ONLY && parts.length == 2) {
+            String renditionDir = parts[0];
+            String fileName = parts[1];
+            if (!APPROVED_VIDEO_TIERS.contains(renditionDir)) {
+                throw new IllegalArgumentException("Unapproved HLS video tier '" + renditionDir + "' in: " + relativePath);
+            }
+            return classifyMediaRenditionFile(relativePath, fileName, false);
+        }
+
         if (parts.length != 3) {
             throw new IllegalArgumentException("Unsupported HLS artifact path layout: " + relativePath);
         }
@@ -327,7 +400,16 @@ public final class HlsPackageKeyValidator {
         Objects.requireNonNull(validatedBasePrefix, "validatedBasePrefix cannot be null.");
         String prefix = validatedBasePrefix.value();
         rejectUnsafeCharacters(prefix, "HLS basePrefix");
-        if (!patternForMode(mode).matcher(prefix).matches()) {
+        boolean matchesV1 = patternForMode(mode).matcher(prefix).matches();
+        Pattern v2Pattern = v2PatternForModeOrNull(mode);
+        boolean matchesV2 = false;
+        if (!matchesV1 && v2Pattern != null) {
+            Matcher v2Matcher = v2Pattern.matcher(prefix);
+            if (v2Matcher.matches() && HlsCompactPackageToken.isCanonical(v2Matcher.group(1))) {
+                matchesV2 = true;
+            }
+        }
+        if (!matchesV1 && !matchesV2) {
             throw new IllegalArgumentException("Invalid canonical HLS basePrefix for mode " + mode + ": " + prefix);
         }
         ValidatedArtifactClassification classified = validateAndClassifyRelativePath(mode, relativePath);
@@ -412,6 +494,14 @@ public final class HlsPackageKeyValidator {
             case COMBINED_LEGACY -> CANONICAL_PREFIX_PATTERN;
             case VIDEO_ONLY -> VIDEO_ONLY_PREFIX_PATTERN;
             case AUDIO_ONLY -> AUDIO_ONLY_PREFIX_PATTERN;
+        };
+    }
+
+    private static Pattern v2PatternForModeOrNull(HlsPackageMode mode) {
+        return switch (mode) {
+            case VIDEO_ONLY -> V2_VIDEO_ONLY_PREFIX_PATTERN;
+            case AUDIO_ONLY -> V2_AUDIO_ONLY_PREFIX_PATTERN;
+            case COMBINED_LEGACY -> null;
         };
     }
 

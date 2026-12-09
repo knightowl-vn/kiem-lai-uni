@@ -1,5 +1,6 @@
 package com.universe.media.application.hls;
 
+import com.universe.media.domain.HlsPackagingProgressSnapshot;
 import com.universe.media.domain.MediaVideoPackagingMode;
 import com.universe.shared.time.ClockPort;
 import org.slf4j.Logger;
@@ -29,6 +30,7 @@ public final class HlsPackagingHeartbeatSupervisor {
 
     private static final Logger log = LoggerFactory.getLogger(HlsPackagingHeartbeatSupervisor.class);
     private static final long STOP_WAIT_CAP_MILLIS = 5_000L;
+    public static final Duration DEFAULT_MIN_PROGRESS_PERSIST_INTERVAL = Duration.ofSeconds(10);
 
     private final ClaimedVideoPackagingLease lease;
     private final String workerId;
@@ -41,6 +43,9 @@ public final class HlsPackagingHeartbeatSupervisor {
     private final ClockPort clockPort;
     private final LongSupplier nanoTimeSupplier;
     private final int maxConsecutiveFailures;
+    private final long minProgressPersistIntervalNanos;
+    private final AtomicBoolean hasPersistedProgress = new AtomicBoolean(false);
+    private volatile long lastProgressPersistedNanos = 0L;
 
     @FunctionalInterface
     interface SchedulerFactory {
@@ -108,6 +113,7 @@ public final class HlsPackagingHeartbeatSupervisor {
         this.schedulerFactory = Objects.requireNonNull(schedulerFactory, "schedulerFactory cannot be null.");
         long beatsPerLease = Math.max(1L, leaseDuration.toMillis() / Math.max(1L, heartbeatInterval.toMillis()));
         this.maxConsecutiveFailures = (int) Math.min(Integer.MAX_VALUE, Math.max(4L, beatsPerLease * 2L));
+        this.minProgressPersistIntervalNanos = DEFAULT_MIN_PROGRESS_PERSIST_INTERVAL.toNanos();
     }
 
     public void start() {
@@ -198,20 +204,41 @@ public final class HlsPackagingHeartbeatSupervisor {
                 return;
             }
 
-            boolean renewed = lease.packagingMode() == MediaVideoPackagingMode.LEGACY
-                    ? heartbeatUseCase.execute(
-                            lease.jobId(),
-                            workerId,
-                            lease.leaseGeneration(),
-                            leaseDuration
-                    )
-                    : heartbeatUseCase.execute(
-                            lease.jobId(),
-                            lease.packagingMode(),
-                            workerId,
-                            lease.leaseGeneration(),
-                            leaseDuration
-                    );
+            HlsPackagingProgressSnapshot progressSnapshot = leaseGuard.latestProgress().orElse(null);
+            long beatNanos = nanoTimeSupplier.getAsLong();
+            boolean shouldPersistProgress = progressSnapshot != null
+                    && (!hasPersistedProgress.get()
+                            || (beatNanos - lastProgressPersistedNanos) >= minProgressPersistIntervalNanos);
+            boolean renewed;
+            if (shouldPersistProgress) {
+                renewed = heartbeatUseCase.executeWithProgress(
+                        lease.jobId(),
+                        lease.packagingMode(),
+                        workerId,
+                        lease.leaseGeneration(),
+                        leaseDuration,
+                        progressSnapshot
+                );
+                if (renewed) {
+                    lastProgressPersistedNanos = beatNanos;
+                    hasPersistedProgress.set(true);
+                }
+            } else if (lease.packagingMode() == MediaVideoPackagingMode.LEGACY) {
+                renewed = heartbeatUseCase.execute(
+                        lease.jobId(),
+                        workerId,
+                        lease.leaseGeneration(),
+                        leaseDuration
+                );
+            } else {
+                renewed = heartbeatUseCase.execute(
+                        lease.jobId(),
+                        lease.packagingMode(),
+                        workerId,
+                        lease.leaseGeneration(),
+                        leaseDuration
+                );
+            }
             if (renewed) {
                 heartbeatSuccessCount.incrementAndGet();
                 consecutiveFailureCount.set(0);

@@ -51,13 +51,27 @@ public record HlsTypedPackageIdentity(
             StorageProviderId providerId,
             HlsStorageDestination destination
     ) {
+        return ofVideoOnly(
+                videoAssetId, sourceVersionNumber, videoPackageUuid, providerId, destination, HlsStorageKeyFormat.V1
+        );
+    }
+
+    public static HlsTypedPackageIdentity ofVideoOnly(
+            UUID videoAssetId,
+            int sourceVersionNumber,
+            UUID videoPackageUuid,
+            StorageProviderId providerId,
+            HlsStorageDestination destination,
+            HlsStorageKeyFormat keyFormat
+    ) {
         return ofCanonical(
                 HlsPackageMode.VIDEO_ONLY,
                 videoAssetId,
                 sourceVersionNumber,
                 videoPackageUuid,
                 providerId,
-                destination
+                destination,
+                keyFormat
         );
     }
 
@@ -68,13 +82,27 @@ public record HlsTypedPackageIdentity(
             StorageProviderId providerId,
             HlsStorageDestination destination
     ) {
+        return ofAudioOnly(
+                audioAssetId, audioVersionNumber, audioPackageUuid, providerId, destination, HlsStorageKeyFormat.V1
+        );
+    }
+
+    public static HlsTypedPackageIdentity ofAudioOnly(
+            UUID audioAssetId,
+            int audioVersionNumber,
+            UUID audioPackageUuid,
+            StorageProviderId providerId,
+            HlsStorageDestination destination,
+            HlsStorageKeyFormat keyFormat
+    ) {
         return ofCanonical(
                 HlsPackageMode.AUDIO_ONLY,
                 audioAssetId,
                 audioVersionNumber,
                 audioPackageUuid,
                 providerId,
-                destination
+                destination,
+                keyFormat
         );
     }
 
@@ -103,7 +131,21 @@ public record HlsTypedPackageIdentity(
             StorageProviderId providerId,
             HlsStorageDestination destination
     ) {
-        StorageKey basePrefix = HlsPackageKeyValidator.buildCanonicalPrefix(mode, assetId, versionNumber, packageUuid);
+        return ofCanonical(mode, assetId, versionNumber, packageUuid, providerId, destination, HlsStorageKeyFormat.V1);
+    }
+
+    public static HlsTypedPackageIdentity ofCanonical(
+            HlsPackageMode mode,
+            UUID assetId,
+            int versionNumber,
+            UUID packageUuid,
+            StorageProviderId providerId,
+            HlsStorageDestination destination,
+            HlsStorageKeyFormat keyFormat
+    ) {
+        StorageKey basePrefix = HlsPackageKeyValidator.buildCanonicalPrefix(
+                mode, assetId, versionNumber, packageUuid, keyFormat
+        );
         String entryRel = mode == HlsPackageMode.AUDIO_ONLY ? "playlist.m3u8" : "master.m3u8";
         StorageKey entryKey = HlsPackageKeyValidator.buildAndValidateObjectKey(mode, basePrefix, entryRel);
         return new HlsTypedPackageIdentity(

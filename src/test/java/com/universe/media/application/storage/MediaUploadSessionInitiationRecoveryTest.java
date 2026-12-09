@@ -16,8 +16,6 @@ import com.universe.media.domain.StorageKeyAllocation;
 import com.universe.media.domain.StorageKeyAllocationStatus;
 import com.universe.media.domain.StorageKeyAllocationType;
 import com.universe.media.domain.StorageProviderId;
-import com.universe.screen.entry.admin.AdminScreenEntryVideoController;
-import com.universe.screen.entry.admin.dto.ScreenVideoErrorResponse;
 import com.universe.shared.time.ClockPort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -30,8 +28,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.springframework.dao.OptimisticLockingFailureException;
-import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseEntity;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.SimpleTransactionStatus;
@@ -707,60 +703,5 @@ class MediaUploadSessionInitiationRecoveryTest {
                 .hasMessageContaining("expected owner 'INITIATION_CLAIM:worker-2' but found 'INITIATION_CLAIM:worker-1'");
 
         assertThat(session.getLeaseOwner()).isEqualTo(worker1Token);
-    }
-
-    // =============================================================================================
-    // T11: Controller error mapping tests
-    // =============================================================================================
-    @Test
-    @DisplayName("T11: AdminScreenEntryVideoController maps initiation exceptions to appropriate HTTP responses")
-    void t11_controllerMapsInitiationExceptionsToSanitizedResponses() {
-        AdminScreenEntryVideoController controller = new AdminScreenEntryVideoController(
-                org.mockito.Mockito.mock(com.universe.screen.application.usecase.GetScreenTitleDetailUseCase.class),
-                org.mockito.Mockito.mock(com.universe.screen.application.usecase.GetScreenEntryDetailUseCase.class),
-                org.mockito.Mockito.mock(com.universe.screen.application.usecase.AttachScreenEntryVideoUseCase.class),
-                org.mockito.Mockito.mock(com.universe.screen.application.usecase.DetachScreenEntryVideoUseCase.class),
-                org.mockito.Mockito.mock(com.universe.screen.application.usecase.ReplaceScreenEntryVideoUseCase.class),
-                org.mockito.Mockito.mock(com.universe.media.contracts.interfaces.MediaContract.class),
-                org.mockito.Mockito.mock(com.universe.screen.application.usecase.DiscardScreenEntryVideoUploadUseCase.class),
-                org.mockito.Mockito.mock(com.universe.screen.application.usecase.ReconcileScreenEntryVideoVisibilityUseCase.class)
-        );
-        UUID sessionId = UUID.randomUUID();
-
-        // 1. Conflict on in-progress initiation
-        UploadSessionInitiationConflictException conflictEx =
-                new UploadSessionInitiationConflictException(sessionId, "INITIATION_CLAIM:worker", "Concurrent initiation in progress");
-        ResponseEntity<ScreenVideoErrorResponse> conflictResp = controller.handleInitiationConflict(conflictEx);
-        assertThat(conflictResp.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
-        assertThat(conflictResp.getBody()).isNotNull();
-        assertThat(conflictResp.getBody().error()).isEqualTo("MEDIA_UPLOAD_INITIATION_IN_PROGRESS");
-        assertThat(conflictResp.getBody().message()).doesNotContain("INITIATION_CLAIM");
-
-        // 2. Conflict on historical unconfirmed claim requiring reconciliation
-        UploadSessionUnconfirmedInitiationException unconfirmedEx =
-                new UploadSessionUnconfirmedInitiationException(sessionId, "INITIATION_CLAIM:worker", "Unconfirmed earlier initiation");
-        ResponseEntity<ScreenVideoErrorResponse> unconfirmedResp = controller.handleUnconfirmedInitiation(unconfirmedEx);
-        assertThat(unconfirmedResp.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
-        assertThat(unconfirmedResp.getBody()).isNotNull();
-        assertThat(unconfirmedResp.getBody().error()).isEqualTo("MEDIA_UPLOAD_INITIATION_UNCONFIRMED_CLAIM");
-        assertThat(unconfirmedResp.getBody().message()).contains("đối soát an toàn");
-
-        // 3. Bad Gateway on definitive provider rejection
-        StorageInitiationRejectedException rejectedEx =
-                new StorageInitiationRejectedException("Provider rejected (MalformedAccessKeyId)");
-        ResponseEntity<ScreenVideoErrorResponse> rejectedResp = controller.handleStorageInitiationRejected(rejectedEx);
-        assertThat(rejectedResp.getStatusCode()).isEqualTo(HttpStatus.BAD_GATEWAY);
-        assertThat(rejectedResp.getBody()).isNotNull();
-        assertThat(rejectedResp.getBody().error()).isEqualTo("MEDIA_STORAGE_INITIATION_REJECTED");
-        assertThat(rejectedResp.getBody().message()).doesNotContain("MalformedAccessKeyId");
-
-        // 4. Gateway Timeout on ambiguous provider timeout
-        StorageAmbiguousInitiationException timeoutEx =
-                new StorageAmbiguousInitiationException("Provider call timed out");
-        ResponseEntity<ScreenVideoErrorResponse> timeoutResp = controller.handleStorageAmbiguousInitiation(timeoutEx);
-        assertThat(timeoutResp.getStatusCode()).isEqualTo(HttpStatus.GATEWAY_TIMEOUT);
-        assertThat(timeoutResp.getBody()).isNotNull();
-        assertThat(timeoutResp.getBody().error()).isEqualTo("MEDIA_STORAGE_INITIATION_AMBIGUOUS");
-        assertThat(timeoutResp.getBody().message()).contains("đối soát");
     }
 }

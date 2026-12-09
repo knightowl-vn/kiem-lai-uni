@@ -17,12 +17,29 @@ public interface ScreenHybridPackagingPort {
             List<AudioTrackPackagingExpectation> expectedAudioTracks
     );
 
+    default HybridPackagingRequestOutcomeView requestHybridPackaging(
+            UUID videoMediaAssetId,
+            List<AudioTrackPackagingExpectation> expectedAudioTracks,
+            List<String> requestedVideoRenditions
+    ) {
+        return requestHybridPackaging(videoMediaAssetId, expectedAudioTracks);
+    }
+
     default HybridPackagingRequestOutcomeView requestHybridPackagingWithJobId(
             UUID preallocatedJobId,
             UUID videoMediaAssetId,
             List<AudioTrackPackagingExpectation> expectedAudioTracks
     ) {
         return requestHybridPackaging(videoMediaAssetId, expectedAudioTracks);
+    }
+
+    default HybridPackagingRequestOutcomeView requestHybridPackagingWithJobId(
+            UUID preallocatedJobId,
+            UUID videoMediaAssetId,
+            List<AudioTrackPackagingExpectation> expectedAudioTracks,
+            List<String> requestedVideoRenditions
+    ) {
+        return requestHybridPackagingWithJobId(preallocatedJobId, videoMediaAssetId, expectedAudioTracks);
     }
 
     default java.util.Optional<PackagingJobView> findPackagingJobById(UUID jobId) {
@@ -45,6 +62,36 @@ public interface ScreenHybridPackagingPort {
         return getHybridPackagingStatus(videoMediaAssetId, expectedAudioTracks);
     }
 
+    record PackagingTierProgressView(
+            String id,
+            Integer completedSegments,
+            int uploadedSegments,
+            String state
+    ) {
+    }
+
+    record PackagingProgressView(
+            String phase,
+            Integer overallPercent,
+            Integer encodePercent,
+            Double encodedSeconds,
+            Double totalDurationSeconds,
+            Double encodeSpeed,
+            Double encodeFps,
+            Long etaSeconds,
+            List<String> requestedRenditions,
+            List<PackagingTierProgressView> tiers,
+            int uploadedFiles,
+            long uploadedBytes,
+            int spoolPendingFiles,
+            long spoolPendingBytes,
+            int inFlightUploads,
+            boolean sourceFenced,
+            Long updatedAtEpochMs,
+            Long encodeProgressUpdatedAtEpochMs
+    ) {
+    }
+
     record PackagingJobView(
             UUID jobId,
             UUID videoMediaAssetId,
@@ -56,8 +103,43 @@ public interface ScreenHybridPackagingPort {
             String lastError,
             Instant createdAt,
             Instant updatedAt,
-            Instant completedAt
+            Instant completedAt,
+            List<String> requestedVideoRenditions,
+            Instant heartbeatAt,
+            Instant leaseExpiresAt,
+            PackagingProgressView progress
     ) {
+        public PackagingJobView(
+                UUID jobId,
+                UUID videoMediaAssetId,
+                int sourceVersionNumber,
+                String packagingMode,
+                String status,
+                int attemptCount,
+                int maxAttempts,
+                String lastError,
+                Instant createdAt,
+                Instant updatedAt,
+                Instant completedAt
+        ) {
+            this(
+                    jobId,
+                    videoMediaAssetId,
+                    sourceVersionNumber,
+                    packagingMode,
+                    status,
+                    attemptCount,
+                    maxAttempts,
+                    lastError,
+                    createdAt,
+                    updatedAt,
+                    completedAt,
+                    null,
+                    null,
+                    null,
+                    null
+            );
+        }
     }
 
     record AudioTrackPackagingExpectation(
@@ -103,7 +185,13 @@ public interface ScreenHybridPackagingPort {
             boolean publicPlaybackReady,
             String publicReadinessReason,
             boolean hasPendingOrUnreadyOptionalPrivateAudio,
-            boolean hasUnpublishedPublicAudio
+            boolean hasUnpublishedPublicAudio,
+            List<String> latestJobRequestedRenditions,
+            List<String> readyVideoRenditions,
+            String readyVideoBasePrefix,
+            Instant latestJobHeartbeatAt,
+            Instant latestJobLeaseExpiresAt,
+            PackagingProgressView latestJobProgress
     ) {
         public HybridPackagingStatusView(
                 UUID videoMediaAssetId,
@@ -135,7 +223,57 @@ public interface ScreenHybridPackagingPort {
                     false,
                     null,
                     false,
-                    false
+                    false,
+                    null,
+                    List.of(),
+                    null,
+                    null,
+                    null,
+                    null
+            );
+        }
+
+        public HybridPackagingStatusView(
+                UUID videoMediaAssetId,
+                Integer currentVideoVersionNumber,
+                boolean videoOnlyReady,
+                UUID readyVideoPackageId,
+                UUID latestJobId,
+                String latestJobStatus,
+                int latestJobAttemptCount,
+                int latestJobMaxAttempts,
+                String latestJobLastError,
+                Instant latestJobUpdatedAt,
+                List<AudioTrackPackagingStatusView> audioTracks,
+                boolean hybridPlaybackArtifactsReady,
+                boolean publicPlaybackReady,
+                String publicReadinessReason,
+                boolean hasPendingOrUnreadyOptionalPrivateAudio,
+                boolean hasUnpublishedPublicAudio
+        ) {
+            this(
+                    videoMediaAssetId,
+                    currentVideoVersionNumber,
+                    videoOnlyReady,
+                    readyVideoPackageId,
+                    latestJobId,
+                    latestJobStatus,
+                    latestJobAttemptCount,
+                    latestJobMaxAttempts,
+                    latestJobLastError,
+                    latestJobUpdatedAt,
+                    audioTracks,
+                    hybridPlaybackArtifactsReady,
+                    publicPlaybackReady,
+                    publicReadinessReason,
+                    hasPendingOrUnreadyOptionalPrivateAudio,
+                    hasUnpublishedPublicAudio,
+                    null,
+                    List.of(),
+                    null,
+                    null,
+                    null,
+                    null
             );
         }
 
@@ -161,7 +299,13 @@ public interface ScreenHybridPackagingPort {
                     publicPlaybackReady,
                     publicReadinessReason,
                     hasPendingOrUnreadyOptionalPrivateAudio,
-                    hasUnpublishedPublicAudio
+                    hasUnpublishedPublicAudio,
+                    latestJobRequestedRenditions,
+                    readyVideoRenditions,
+                    readyVideoBasePrefix,
+                    latestJobHeartbeatAt,
+                    latestJobLeaseExpiresAt,
+                    latestJobProgress
             );
         }
     }

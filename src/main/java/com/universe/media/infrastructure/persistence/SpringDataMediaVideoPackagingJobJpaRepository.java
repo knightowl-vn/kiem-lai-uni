@@ -1,5 +1,6 @@
 package com.universe.media.infrastructure.persistence;
 
+import com.universe.media.domain.HlsPackagingProgressPhase;
 import com.universe.media.domain.MediaVideoPackagingJobStatus;
 import com.universe.media.domain.MediaVideoPackagingMode;
 import jakarta.persistence.LockModeType;
@@ -189,6 +190,38 @@ public interface SpringDataMediaVideoPackagingJobJpaRepository
             @Param("now") Instant now,
             @Param("heartbeatAt") Instant heartbeatAt,
             @Param("leaseExpiresAt") Instant leaseExpiresAt,
+            @Param("updatedAt") Instant updatedAt
+    );
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("""
+            UPDATE MediaVideoPackagingJobJpaEntity j
+            SET j.heartbeatAt = :heartbeatAt,
+                j.leaseExpiresAt = :leaseExpiresAt,
+                j.progressPhase = :progressPhase,
+                j.progressPercent = :progressPercent,
+                j.progressJson = :progressJson,
+                j.updatedAt = :updatedAt,
+                j.persistenceVersion = j.persistenceVersion + 1
+            WHERE j.id = :jobId
+              AND j.packagingMode = :packagingMode
+              AND j.status = com.universe.media.domain.MediaVideoPackagingJobStatus.LEASED
+              AND j.leaseOwner = :leaseOwner
+              AND j.leaseGeneration = :leaseGeneration
+              AND j.leaseExpiresAt IS NOT NULL
+              AND j.leaseExpiresAt > :now
+            """)
+    int updateHeartbeatAndProgressIfLeaseAndModeMatch(
+            @Param("jobId") String jobId,
+            @Param("packagingMode") MediaVideoPackagingMode packagingMode,
+            @Param("leaseOwner") String leaseOwner,
+            @Param("leaseGeneration") long leaseGeneration,
+            @Param("now") Instant now,
+            @Param("heartbeatAt") Instant heartbeatAt,
+            @Param("leaseExpiresAt") Instant leaseExpiresAt,
+            @Param("progressPhase") HlsPackagingProgressPhase progressPhase,
+            @Param("progressPercent") Integer progressPercent,
+            @Param("progressJson") String progressJson,
             @Param("updatedAt") Instant updatedAt
     );
 

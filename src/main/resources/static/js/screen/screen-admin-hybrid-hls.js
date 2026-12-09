@@ -776,7 +776,44 @@
         var simpleManualRefreshBtn = document.getElementById('simpleManualRefreshBtn');
         var simpleProcessingProgressWrap = document.getElementById('simpleProcessingProgressWrap');
         var simpleProgressMessage = document.getElementById('simpleProgressMessage');
+        var simpleProgressTrack = document.getElementById('simpleProgressTrack');
+        var simpleProgressBar = document.getElementById('simpleProgressBar');
+        var simpleProgressMetrics = document.getElementById('simpleProgressMetrics');
+        var simpleProgressTiers = document.getElementById('simpleProgressTiers');
+        var simpleProgressStaleNote = document.getElementById('simpleProgressStaleNote');
         var simplePollingNote = document.getElementById('simplePollingNote');
+        var videoCardFormatText = document.getElementById('videoCardFormatText');
+        var HlsProgressUi = (typeof window !== 'undefined' && window.ScreenAdminHlsProgress)
+            || (typeof globalThis !== 'undefined' && globalThis.ScreenAdminHlsProgress)
+            || null;
+        var simpleProbeCache = {};
+        var simpleProbeSeq = 0;
+        var simpleRenditionController = null;
+        if (HlsProgressUi && typeof HlsProgressUi.bindRenditionSelector === 'function' && document.getElementById('simpleTier1080p')) {
+            simpleRenditionController = HlsProgressUi.bindRenditionSelector({
+                checkboxes: {
+                    '2160p': document.getElementById('simpleTier2160p'),
+                    '1080p': document.getElementById('simpleTier1080p'),
+                    '720p': document.getElementById('simpleTier720p')
+                },
+                reasonEls: {
+                    '2160p': document.getElementById('simpleTier2160pReason'),
+                    '1080p': document.getElementById('simpleTier1080pReason'),
+                    '720p': document.getElementById('simpleTier720pReason')
+                },
+                sourceSummaryEl: document.getElementById('simpleRenditionSourceSummary'),
+                resetBtn: document.getElementById('simpleRenditionResetBtn'),
+                estimateEl: document.getElementById('simpleRenditionEstimate'),
+                warningEl: document.getElementById('simpleRenditionWarning'),
+                errorEl: document.getElementById('simpleRenditionError')
+            }, {
+                onSelectionChange: function (selected) {
+                    if (typeof state !== 'undefined' && state && simpleSaveAndProcessBtn && !state.mutating) {
+                        simpleSaveAndProcessBtn.disabled = selected.length === 0 || isArchivedReadOnly;
+                    }
+                }
+            });
+        }
         var simpleDubStatusBanner = document.getElementById('simpleDubStatusBanner');
         var simpleMediaAlert = document.getElementById('simpleMediaAlert');
         var simpleErrorBanner = document.getElementById('simpleErrorBanner');
@@ -1080,10 +1117,34 @@
             if (simpleProcessingProgressWrap) {
                 simpleProcessingProgressWrap.style.display = simpleState.active ? 'block' : 'none';
             }
-            if (simpleProgressMessage && simpleState.active) {
-                simpleProgressMessage.textContent = simpleState.dubNotice
+            if (simpleState.active) {
+                var fallbackMsg = simpleState.dubNotice
                     ? simpleState.dubNotice
                     : (simpleState.label + '...');
+                if (HlsProgressUi && typeof HlsProgressUi.renderProgressTelemetry === 'function') {
+                    HlsProgressUi.renderProgressTelemetry({
+                        messageEl: simpleProgressMessage,
+                        trackEl: simpleProgressTrack,
+                        barEl: simpleProgressBar,
+                        metricsEl: simpleProgressMetrics,
+                        tiersEl: simpleProgressTiers,
+                        staleEl: simpleProgressStaleNote
+                    }, status ? status.latestJobProgress : null, {
+                        active: true,
+                        fallbackMessage: fallbackMsg,
+                        heartbeatAt: status ? status.latestJobHeartbeatAt : null
+                    });
+                } else if (simpleProgressMessage) {
+                    simpleProgressMessage.textContent = fallbackMsg;
+                }
+            }
+            if (videoCardFormatText && videoIsLocalFirst && status) {
+                var readyTiers = Array.isArray(status.readyVideoRenditions) && status.readyVideoRenditions.length > 0
+                    ? status.readyVideoRenditions
+                    : (Array.isArray(status.latestJobRequestedRenditions) ? status.latestJobRequestedRenditions : []);
+                if (readyTiers.length > 0 && HlsProgressUi && typeof HlsProgressUi.formatRenditionBadgeList === 'function') {
+                    videoCardFormatText.textContent = 'HLS (' + HlsProgressUi.formatRenditionBadgeList(readyTiers) + ')';
+                }
             }
             if (simpleDubStatusBanner) {
                 if (simpleState.dubNotice && !simpleState.active) {
@@ -2342,9 +2403,42 @@
                 loadLocalFirstCandidates({ force: true, silent: true });
             });
         }
+        function probeLocalVideoForRenditions(relPath) {
+            if (!simpleRenditionController || !localFirstEnabled || !localFirstApi) return;
+            if (!relPath) {
+                simpleRenditionController.applyProbe(null);
+                return;
+            }
+            if (simpleProbeCache[relPath]) {
+                simpleRenditionController.applyProbe(simpleProbeCache[relPath]);
+                return;
+            }
+            var seq = ++simpleProbeSeq;
+            var headers = getCsrfHeaders();
+            headers['Accept'] = 'application/json';
+            headers['Content-Type'] = 'application/json';
+            fetch(localFirstApi + '/probe-video', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: headers,
+                body: JSON.stringify({ relativePath: relPath })
+            }).then(function (resp) {
+                return parseJsonSafely(resp).then(function (data) {
+                    if (seq !== simpleProbeSeq) return;
+                    if (resp.ok && data) {
+                        simpleProbeCache[relPath] = data;
+                        simpleRenditionController.applyProbe(data);
+                    }
+                });
+            }).catch(function () {
+                // Keep selector interactive with server-side validation as fallback
+            });
+        }
+
         if (simpleVideoSelect) {
             simpleVideoSelect.addEventListener('change', function () {
                 updateSimpleSelectedFileMeta(simpleVideoSelect, simpleSelectedVideoMeta);
+                probeLocalVideoForRenditions(simpleVideoSelect.value ? simpleVideoSelect.value.trim() : '');
             });
         }
         if (simpleDubAudioSelect) {
@@ -2433,6 +2527,9 @@
             }
             if (config.dubbedAudioRelativePath) {
                 requestBody.dubbedAudioRelativePath = config.dubbedAudioRelativePath;
+            }
+            if (Array.isArray(config.requestedVideoRenditions) && config.requestedVideoRenditions.length > 0) {
+                requestBody.requestedVideoRenditions = config.requestedVideoRenditions;
             }
 
             fetch(localFirstApi + '/ingest-video', {
@@ -2638,9 +2735,18 @@
                 e.preventDefault();
                 var relPath = simpleVideoSelect ? simpleVideoSelect.value.trim() : '';
                 var optionalDubPath = simpleOptionalDubSelect ? simpleOptionalDubSelect.value.trim() : '';
+                var selectedRenditions = null;
+                if (simpleRenditionController) {
+                    selectedRenditions = simpleRenditionController.getSelectedTiers();
+                    if (!selectedRenditions || selectedRenditions.length === 0) {
+                        showAlert('error', 'Vui lòng chọn ít nhất 1 mức chất lượng video.');
+                        return;
+                    }
+                }
                 submitLocalFirstVideoIngest({
                     relativePath: relPath,
                     dubbedAudioRelativePath: optionalDubPath || null,
+                    requestedVideoRenditions: selectedRenditions,
                     extractEmbeddedOriginalAudio: true,
                     enqueueHybridPackaging: true,
                     submitBtn: simpleSaveAndProcessBtn,

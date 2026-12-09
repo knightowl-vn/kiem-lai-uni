@@ -399,6 +399,11 @@ class HlsRevocationOutboxDispatcherTest {
         }
 
         @Override
+        public boolean existsReadyAudioPackageTargetingVideoPackage(UUID targetVideoPackageId) {
+            return false;
+        }
+
+        @Override
         public List<TrackPackageRecord> findByAssetIdForUpdateOrderByIdAsc(UUID assetId) {
             return List.of();
         }

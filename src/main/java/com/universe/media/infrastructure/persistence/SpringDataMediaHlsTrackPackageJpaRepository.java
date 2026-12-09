@@ -170,6 +170,12 @@ public interface SpringDataMediaHlsTrackPackageJpaRepository extends JpaReposito
             """)
     boolean existsAudioPackageTargetingVideoAsset(@Param("videoAssetId") String videoAssetId);
 
+    boolean existsByTargetVideoPackageIdAndPackageModeAndStatus(
+            String targetVideoPackageId,
+            String packageMode,
+            String status
+    );
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT p FROM MediaHlsTrackPackageJpaEntity p WHERE p.assetId = :assetId ORDER BY p.id ASC")
     List<MediaHlsTrackPackageJpaEntity> findByAssetIdForUpdateOrderByIdAsc(@Param("assetId") String assetId);

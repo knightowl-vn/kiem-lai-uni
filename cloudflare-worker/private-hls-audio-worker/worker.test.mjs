@@ -339,3 +339,69 @@ test('rejects mismatched aid vs pfx, unsupported methods, and handles OPTIONS/HE
     assert.equal(await resHead.text(), '');
     assert.ok(Number(resHead.headers.get('Content-Length')) > 0);
 });
+
+test('CP06-C: supports V2 compact private audio prefix (hls/a/<22-char>/) with full HMAC + KV revocation checks', async () => {
+    const invalidV2Prefix = 'hls/a/0123456789ABCDEFabcdef/';
+    const validV2Prefix = 'hls/a/AAAAAAAAAAAAAAAAAAAAAQ/';
+    const v2Objects = new Map([
+        [validV2Prefix + 'playlist.m3u8', TEXT_ENCODER.encode('#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-MAP:URI="init.mp4"\n#EXTINF:6.000,\nseg_00001.m4s\n#EXT-X-ENDLIST\n')],
+        [validV2Prefix + 'seg_00001.m4s', new Uint8Array([0x00, 0x00, 0x00, 0x18, 0x73, 0x74, 0x79, 0x70, 0x6d, 0x73, 0x64, 0x68])]
+    ]);
+    let v2BucketGets = 0;
+    const env = createBaseEnv({
+        PRIVATE_HLS_BUCKET: {
+            getBucketGetCalls() { return v2BucketGets; },
+            async get(key) {
+                v2BucketGets++;
+                const buf = v2Objects.get(key);
+                if (!buf) return null;
+                return { size: buf.length, body: buf };
+            }
+        }
+    });
+
+    // 1. Valid V2 token serves playlist & segment with strict private no-store headers
+    const v2Tok = await signPayload(validPayload({ pfx: validV2Prefix }), SECRET_K1);
+    const resPl = await handlePrivateHlsRequest(
+        new Request(`https://audio.kiemlai.vn/t/${v2Tok}/playlist.m3u8`, { headers: { Origin: 'https://kiemlai.vn' } }),
+        env
+    );
+    assert.equal(resPl.status, 200);
+    assert.equal(resPl.headers.get('Cache-Control'), 'private, no-store');
+    assert.match(await resPl.text(), /seg_00001\.m4s/);
+
+    const resSeg = await handlePrivateHlsRequest(
+        new Request(`https://audio.kiemlai.vn/t/${v2Tok}/seg_00001.m4s`, { headers: { Origin: 'https://kiemlai.vn' } }),
+        env
+    );
+    assert.equal(resSeg.status, 200);
+
+    // 2. Non-canonical 22nd char (outside [AQgw]) in V2 prefix is rejected BEFORE R2 read
+    const beforeInvalid = env.PRIVATE_HLS_BUCKET.getBucketGetCalls();
+    const badV2Tok = await signPayload(validPayload({ pfx: invalidV2Prefix }), SECRET_K1);
+    const resBad = await handlePrivateHlsRequest(
+        new Request(`https://audio.kiemlai.vn/t/${badV2Tok}/playlist.m3u8`, { headers: { Origin: 'https://kiemlai.vn' } }),
+        env
+    );
+    assert.equal(resBad.status, 401);
+    assert.equal(env.PRIVATE_HLS_BUCKET.getBucketGetCalls(), beforeInvalid);
+
+    // 3. Video V2 prefix (hls/v/...) MUST be rejected by private audio Worker BEFORE R2 read
+    const videoV2Tok = await signPayload(validPayload({ pfx: 'hls/v/AAAAAAAAAAAAAAAAAAAAAQ/' }), SECRET_K1);
+    const resVideoPfx = await handlePrivateHlsRequest(
+        new Request(`https://audio.kiemlai.vn/t/${videoV2Tok}/playlist.m3u8`, { headers: { Origin: 'https://kiemlai.vn' } }),
+        env
+    );
+    assert.equal(resVideoPfx.status, 401);
+    assert.equal(env.PRIVATE_HLS_BUCKET.getBucketGetCalls(), beforeInvalid);
+
+    // 4. KV revocation still blocks V2 token BEFORE R2 read
+    env.HLS_REVOCATION_KV._store.set('track:' + TRACK_ID, kvRecord(5, 2));
+    const resRev = await handlePrivateHlsRequest(
+        new Request(`https://audio.kiemlai.vn/t/${v2Tok}/playlist.m3u8`, { headers: { Origin: 'https://kiemlai.vn' } }),
+        env
+    );
+    assert.equal(resRev.status, 403);
+    assert.equal((await resRev.json()).error, 'TOKEN_REVOKED');
+    assert.equal(env.PRIVATE_HLS_BUCKET.getBucketGetCalls(), beforeInvalid);
+});

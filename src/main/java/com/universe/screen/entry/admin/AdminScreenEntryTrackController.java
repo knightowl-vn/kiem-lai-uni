@@ -6,6 +6,7 @@ import com.universe.screen.application.exceptions.InvalidScreenMediaAssetTypeExc
 import com.universe.screen.application.exceptions.ScreenEntryNotFoundException;
 import com.universe.screen.application.exceptions.ScreenHybridPackagingConflictException;
 import com.universe.screen.application.exceptions.ScreenHybridPackagingDisabledException;
+import com.universe.screen.application.exceptions.ScreenInvalidHlsRenditionSelectionException;
 import com.universe.screen.application.exceptions.ScreenMediaAssetNotFoundException;
 import com.universe.screen.application.exceptions.ScreenTitleNotFoundException;
 import com.universe.screen.application.exceptions.ScreenTrackConcurrentModificationException;
@@ -40,6 +41,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -319,15 +321,26 @@ public class AdminScreenEntryTrackController {
                 .body(bytes);
     }
 
+    public ResponseEntity<HybridPackagingRequestOutcomeView> requestHybridPackaging(
+            UUID titleId,
+            UUID entryId
+    ) {
+        return requestHybridPackaging(titleId, entryId, null);
+    }
+
     @PostMapping(value = "/hybrid-packaging", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<HybridPackagingRequestOutcomeView> requestHybridPackaging(
             @PathVariable UUID titleId,
-            @PathVariable UUID entryId
+            @PathVariable UUID entryId,
+            @RequestBody(required = false) RequestHybridPackagingRequest request
     ) {
         if (hybridPackagingUseCase == null) {
             throw new IllegalStateException("Hybrid packaging service is unavailable.");
         }
-        HybridPackagingRequestOutcomeView result = hybridPackagingUseCase.requestHybridPackaging(titleId, entryId);
+        List<String> requestedRenditions = request != null ? request.requestedVideoRenditions() : null;
+        HybridPackagingRequestOutcomeView result = requestedRenditions != null
+                ? hybridPackagingUseCase.requestHybridPackaging(titleId, entryId, requestedRenditions)
+                : hybridPackagingUseCase.requestHybridPackaging(titleId, entryId);
         HttpStatus status = "ALREADY_READY".equals(result.outcome()) ? HttpStatus.OK : HttpStatus.ACCEPTED;
         return ResponseEntity.status(status).body(result);
     }
@@ -391,6 +404,14 @@ public class AdminScreenEntryTrackController {
                 .body(new TrackApiError("INVALID_UPLOAD_REQUEST", "Yêu cầu tải tệp lên không hợp lệ."));
     }
 
+    @ExceptionHandler(ScreenInvalidHlsRenditionSelectionException.class)
+    public ResponseEntity<TrackApiError> handleInvalidRenditionSelection(
+            ScreenInvalidHlsRenditionSelectionException ex
+    ) {
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .body(new TrackApiError(ScreenInvalidHlsRenditionSelectionException.ERROR_CODE, ex.getMessage()));
+    }
+
     @ExceptionHandler({InvalidScreenMediaAssetTypeException.class, IllegalArgumentException.class, IllegalStateException.class})
     public ResponseEntity<TrackApiError> handleBadRequest(RuntimeException ex) {
         return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(new TrackApiError("INVALID_TRACK_REQUEST", ex.getMessage()));
@@ -436,6 +457,11 @@ public class AdminScreenEntryTrackController {
             String resolvedDestination,
             boolean priorPublicUrlsRemainAccessible,
             String message
+    ) {
+    }
+
+    public record RequestHybridPackagingRequest(
+            List<String> requestedVideoRenditions
     ) {
     }
 

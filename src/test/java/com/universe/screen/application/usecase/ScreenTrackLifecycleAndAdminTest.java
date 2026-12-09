@@ -2168,6 +2168,14 @@ class ScreenTrackLifecycleAndAdminTest {
         }
 
         @Override
+        public synchronized boolean existsReadyAudioPackageTargetingVideoPackage(UUID targetVideoPackageId) {
+            return targetVideoPackageId != null && byId.values().stream().anyMatch(r ->
+                    r.packageMode() == HlsPackageMode.AUDIO_ONLY
+                            && "READY".equals(r.status())
+                            && targetVideoPackageId.equals(r.targetVideoPackageId()));
+        }
+
+        @Override
         public synchronized List<TrackPackageRecord> findByAssetIdForUpdateOrderByIdAsc(UUID assetId) {
             return byId.values().stream()
                     .filter(r -> assetId.equals(r.assetId()))

@@ -629,7 +629,7 @@ class LocalFfmpegHlsPackagingEngineTest {
                         LocalFfmpegHlsPackagingEngine::deleteAttemptDirectorySafely
                 );
 
-        LocalFfmpegHlsPackagingEngine.LocalHlsPackagingResult.ActiveUsagePin pin = result.acquireUsagePin();
+        var pin = result.acquireUsagePin();
 
         // Closing on an already-interrupted thread must NOT block on active pins, must preserve interrupt flag, and must keep attemptDir intact while pinned
         Thread.currentThread().interrupt();
@@ -689,8 +689,8 @@ class LocalFfmpegHlsPackagingEngineTest {
                         }
                 );
 
-        LocalFfmpegHlsPackagingEngine.LocalHlsPackagingResult.ActiveUsagePin pin1 = result.acquireUsagePin();
-        LocalFfmpegHlsPackagingEngine.LocalHlsPackagingResult.ActiveUsagePin pin2 = result.acquireUsagePin();
+        var pin1 = result.acquireUsagePin();
+        var pin2 = result.acquireUsagePin();
 
         // Double release of pin1 must NOT miscount active pins while pin2 remains open
         pin1.close();

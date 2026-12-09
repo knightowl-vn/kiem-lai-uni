@@ -1,5 +1,7 @@
 package com.universe.media.application.hls;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.universe.media.application.exceptions.MediaAssetNotFoundException;
 import com.universe.media.application.exceptions.MediaAssetVersionNotFoundException;
 import com.universe.media.application.ports.MediaAssetRepositoryPort;
@@ -10,11 +12,14 @@ import com.universe.media.application.ports.storage.HlsStorageDestination;
 import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort;
 import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort.TrackPackageRecord;
 import com.universe.media.contracts.exceptions.HybridHlsPackagingDisabledException;
+import com.universe.media.contracts.exceptions.InvalidHlsRenditionSelectionException;
 import com.universe.media.contracts.exceptions.MediaCandidatePackagingFencedException;
 import com.universe.media.contracts.exceptions.MediaPackagingModeConflictException;
 import com.universe.media.contracts.interfaces.MediaHlsAudioTrackTargetProvider;
 import com.universe.media.contracts.interfaces.MediaHlsAudioTrackTargetProvider.CandidatePackagingFenceAssessment;
 import com.universe.media.contracts.interfaces.MediaHlsHybridPackagingContract;
+import com.universe.media.domain.HlsPackagingProgressSnapshot;
+import com.universe.media.domain.HlsRequestedRenditions;
 import com.universe.media.domain.MediaAsset;
 import com.universe.media.domain.MediaAssetStatus;
 import com.universe.media.domain.MediaAssetVersion;
@@ -51,6 +56,8 @@ import java.util.UUID;
 @Service
 public class MediaHlsHybridPackagingContractService implements MediaHlsHybridPackagingContract {
 
+    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
+
     private final MediaAssetRepositoryPort mediaAssetRepositoryPort;
     private final MediaAssetVersionRepositoryPort mediaAssetVersionRepositoryPort;
     private final MediaVideoPackagingJobRepositoryPort packagingJobRepositoryPort;
@@ -60,24 +67,6 @@ public class MediaHlsHybridPackagingContractService implements MediaHlsHybridPac
     private final List<MediaHlsAudioTrackTargetProvider> audioTrackTargetProviders;
     private final boolean hybridRequestEnabled;
     private final TransactionTemplate writeTransactionTemplate;
-
-    public MediaHlsHybridPackagingContractService(
-            MediaAssetRepositoryPort mediaAssetRepositoryPort,
-            MediaAssetVersionRepositoryPort mediaAssetVersionRepositoryPort,
-            MediaVideoPackagingJobRepositoryPort packagingJobRepositoryPort,
-            MediaHlsTrackPackagePort trackPackagePort,
-            CreateMediaVideoPackagingJobUseCase createJobUseCase
-    ) {
-        this(
-                mediaAssetRepositoryPort,
-                mediaAssetVersionRepositoryPort,
-                packagingJobRepositoryPort,
-                trackPackagePort,
-                createJobUseCase,
-                false,
-                (PlatformTransactionManager) null
-        );
-    }
 
     public MediaHlsHybridPackagingContractService(
             MediaAssetRepositoryPort mediaAssetRepositoryPort,
@@ -152,29 +141,6 @@ public class MediaHlsHybridPackagingContractService implements MediaHlsHybridPac
             MediaHlsTrackPackagePort trackPackagePort,
             CreateMediaVideoPackagingJobUseCase createJobUseCase,
             CancelOrSupersedeMediaVideoPackagingUseCase cancelOrSupersedeUseCase,
-            boolean hybridRequestEnabled,
-            PlatformTransactionManager transactionManager
-    ) {
-        this(
-                mediaAssetRepositoryPort,
-                mediaAssetVersionRepositoryPort,
-                packagingJobRepositoryPort,
-                trackPackagePort,
-                createJobUseCase,
-                cancelOrSupersedeUseCase,
-                List.of(),
-                hybridRequestEnabled,
-                transactionManager
-        );
-    }
-
-    public MediaHlsHybridPackagingContractService(
-            MediaAssetRepositoryPort mediaAssetRepositoryPort,
-            MediaAssetVersionRepositoryPort mediaAssetVersionRepositoryPort,
-            MediaVideoPackagingJobRepositoryPort packagingJobRepositoryPort,
-            MediaHlsTrackPackagePort trackPackagePort,
-            CreateMediaVideoPackagingJobUseCase createJobUseCase,
-            CancelOrSupersedeMediaVideoPackagingUseCase cancelOrSupersedeUseCase,
             List<MediaHlsAudioTrackTargetProvider> audioTrackTargetProviders,
             boolean hybridRequestEnabled,
             PlatformTransactionManager transactionManager
@@ -215,7 +181,16 @@ public class MediaHlsHybridPackagingContractService implements MediaHlsHybridPac
             UUID videoMediaAssetId,
             List<ExpectedAudioTrackDTO> expectedAudioTracks
     ) {
-        return doRequestHybridPackaging(null, videoMediaAssetId, expectedAudioTracks);
+        return doRequestHybridPackaging(null, videoMediaAssetId, expectedAudioTracks, null);
+    }
+
+    @Override
+    public HybridPackagingRequestResultDTO requestHybridPackaging(
+            UUID videoMediaAssetId,
+            List<ExpectedAudioTrackDTO> expectedAudioTracks,
+            List<String> requestedVideoRenditions
+    ) {
+        return doRequestHybridPackaging(null, videoMediaAssetId, expectedAudioTracks, requestedVideoRenditions);
     }
 
     @Override
@@ -225,13 +200,25 @@ public class MediaHlsHybridPackagingContractService implements MediaHlsHybridPac
             List<ExpectedAudioTrackDTO> expectedAudioTracks
     ) {
         Objects.requireNonNull(preallocatedJobId, "preallocatedJobId cannot be null.");
-        return doRequestHybridPackaging(preallocatedJobId, videoMediaAssetId, expectedAudioTracks);
+        return doRequestHybridPackaging(preallocatedJobId, videoMediaAssetId, expectedAudioTracks, null);
+    }
+
+    @Override
+    public HybridPackagingRequestResultDTO requestHybridPackagingWithJobId(
+            UUID preallocatedJobId,
+            UUID videoMediaAssetId,
+            List<ExpectedAudioTrackDTO> expectedAudioTracks,
+            List<String> requestedVideoRenditions
+    ) {
+        Objects.requireNonNull(preallocatedJobId, "preallocatedJobId cannot be null.");
+        return doRequestHybridPackaging(preallocatedJobId, videoMediaAssetId, expectedAudioTracks, requestedVideoRenditions);
     }
 
     private HybridPackagingRequestResultDTO doRequestHybridPackaging(
             UUID preallocatedJobId,
             UUID videoMediaAssetId,
-            List<ExpectedAudioTrackDTO> expectedAudioTracks
+            List<ExpectedAudioTrackDTO> expectedAudioTracks,
+            List<String> requestedVideoRenditions
     ) {
         // Fail closed BEFORE opening any DB transaction or acquiring any lock when admission is disabled.
         if (!hybridRequestEnabled) {
@@ -240,6 +227,18 @@ public class MediaHlsHybridPackagingContractService implements MediaHlsHybridPac
             );
         }
         Objects.requireNonNull(videoMediaAssetId, "videoMediaAssetId cannot be null.");
+        HlsRequestedRenditions normalizedRenditions;
+        try {
+            normalizedRenditions = HlsRequestedRenditions.fromRequestOrNull(requestedVideoRenditions);
+        } catch (IllegalArgumentException ex) {
+            throw new InvalidHlsRenditionSelectionException(
+                    ex.getMessage(),
+                    requestedVideoRenditions != null ? requestedVideoRenditions : List.of(),
+                    List.of("2160p", "1080p", "720p")
+            );
+        }
+        String canonicalRequestedRenditions = normalizedRenditions != null ? normalizedRenditions.toCanonicalCsv() : null;
+
         List<ExpectedAudioTrackDTO> safeTracks = expectedAudioTracks != null ? expectedAudioTracks : List.of();
         for (ExpectedAudioTrackDTO track : safeTracks) {
             if (track == null) {
@@ -250,16 +249,22 @@ public class MediaHlsHybridPackagingContractService implements MediaHlsHybridPac
 
         if (writeTransactionTemplate != null && !TransactionSynchronizationManager.isActualTransactionActive()) {
             return writeTransactionTemplate.execute(status ->
-                    executeRequestHybridPackagingInTx(preallocatedJobId, videoMediaAssetId, safeTracks)
+                    executeRequestHybridPackagingInTx(
+                            preallocatedJobId, videoMediaAssetId, safeTracks, normalizedRenditions, canonicalRequestedRenditions
+                    )
             );
         }
-        return executeRequestHybridPackagingInTx(preallocatedJobId, videoMediaAssetId, safeTracks);
+        return executeRequestHybridPackagingInTx(
+                preallocatedJobId, videoMediaAssetId, safeTracks, normalizedRenditions, canonicalRequestedRenditions
+        );
     }
 
     private HybridPackagingRequestResultDTO executeRequestHybridPackagingInTx(
             UUID preallocatedJobId,
             UUID videoMediaAssetId,
-            List<ExpectedAudioTrackDTO> safeTracks
+            List<ExpectedAudioTrackDTO> safeTracks,
+            HlsRequestedRenditions normalizedRenditions,
+            String canonicalRequestedRenditions
     ) {
         // STEP 1: Acquire MediaAsset lock FIRST (Global Lock Order) and validate eligibility
         MediaAsset videoAsset = mediaAssetRepositoryPort.findByIdForUpdate(videoMediaAssetId)
@@ -307,10 +312,17 @@ public class MediaHlsHybridPackagingContractService implements MediaHlsHybridPac
                                     + "] mismatches target video asset [" + videoMediaAssetId + "]."
                     );
                 }
+                if (!Objects.equals(existingJob.getRequestedRenditions(), canonicalRequestedRenditions)) {
+                    throw new IllegalStateException(
+                            "Preallocated HYBRID packaging job [" + preallocatedJobId
+                                    + "] mismatches requestedRenditions (persisted=" + existingJob.getRequestedRenditions()
+                                    + ", requested=" + canonicalRequestedRenditions + ")."
+                    );
+                }
                 HybridPackagingStatusDTO status = buildStatusSnapshot(
                         videoAsset, currentVideoVersion, existingJob, safeTracks, false
                 );
-                PackagingRequestOutcome outcome = isFullyReadyForRequestedTracks(status)
+                PackagingRequestOutcome outcome = isFullyReadyForRequestedTracksAndRenditions(status, normalizedRenditions)
                         ? PackagingRequestOutcome.ALREADY_READY
                         : PackagingRequestOutcome.REUSED_ACTIVE_JOB;
                 return new HybridPackagingRequestResultDTO(
@@ -339,6 +351,19 @@ public class MediaHlsHybridPackagingContractService implements MediaHlsHybridPac
                         "Cannot request HYBRID HLS packaging for video asset [" + videoMediaAssetId
                                 + "] v" + currentVideoVersionNumber + ": active " + activeJob.getPackagingMode()
                                 + " job [" + activeJob.getId() + "] (" + activeJob.getStatus() + ") already exists."
+                );
+            }
+            if (!Objects.equals(activeJob.getRequestedRenditions(), canonicalRequestedRenditions)) {
+                throw new MediaPackagingModeConflictException(
+                        videoMediaAssetId,
+                        currentVideoVersion.getId(),
+                        MediaVideoPackagingMode.HYBRID.name(),
+                        activeJob.getPackagingMode().name(),
+                        activeJob.getId(),
+                        "Cannot request HYBRID HLS packaging with requestedRenditions=" + canonicalRequestedRenditions
+                                + " for video asset [" + videoMediaAssetId + "] v" + currentVideoVersionNumber
+                                + ": active HYBRID job [" + activeJob.getId() + "] already running with requestedRenditions="
+                                + activeJob.getRequestedRenditions() + "."
                 );
             }
             HybridPackagingStatusDTO status = buildStatusSnapshot(
@@ -387,7 +412,7 @@ public class MediaHlsHybridPackagingContractService implements MediaHlsHybridPac
         HybridPackagingStatusDTO preStatus = buildStatusSnapshot(
                 videoAsset, currentVideoVersion, latestHybridJobOpt.orElse(null), safeTracks, false
         );
-        if (preallocatedJobId == null && isFullyReadyForRequestedTracks(preStatus)) {
+        if (preallocatedJobId == null && isFullyReadyForRequestedTracksAndRenditions(preStatus, normalizedRenditions)) {
             return new HybridPackagingRequestResultDTO(
                     PackagingRequestOutcome.ALREADY_READY,
                     preStatus.latestJobId(),
@@ -398,17 +423,44 @@ public class MediaHlsHybridPackagingContractService implements MediaHlsHybridPac
             );
         }
 
+        // STEP 3B (Corrective01 R4): Preserve live Video + Audio playback continuity.
+        // Reject rendition-changing in-place repackaging of an actively audio-backed READY VIDEO_ONLY
+        // package and require the existing staged replacement workflow (which creates a fresh
+        // candidate video asset so live playback is never disrupted).
+        if (preallocatedJobId == null
+                && preStatus.videoOnlyReady()
+                && preStatus.readyVideoPackageId() != null
+                && normalizedRenditions != null
+                && !normalizedRenditions.matchesActualRenditionIds(preStatus.readyVideoRenditions())
+                && (preStatus.hybridPlaybackArtifactsReady()
+                        || trackPackagePort.existsReadyAudioPackageTargetingVideoPackage(preStatus.readyVideoPackageId()))) {
+            throw new MediaPackagingModeConflictException(
+                    videoMediaAssetId,
+                    currentVideoVersion.getId(),
+                    MediaVideoPackagingMode.HYBRID.name(),
+                    MediaVideoPackagingMode.HYBRID.name(),
+                    preStatus.latestJobId(),
+                    "Cannot repackage active READY VIDEO_ONLY package [" + preStatus.readyVideoPackageId()
+                            + "] in-place to renditions [" + canonicalRequestedRenditions
+                            + "] while compatible READY AUDIO_ONLY tracks depend on it; use staged video replacement "
+                            + "to preserve live playback continuity."
+            );
+        }
+
         // STEP 4: Delegate durable HYBRID job creation to CreateMediaVideoPackagingJobUseCase (joins current TX cleanly)
         MediaVideoPackagingJob createdJob = preallocatedJobId != null
                 ? createJobUseCase.executeWithPreallocatedJobId(
                         preallocatedJobId,
                         videoMediaAssetId,
                         MediaVideoPackagingMode.HYBRID,
+                        canonicalRequestedRenditions,
                         MediaVideoPackagingJob.DEFAULT_MAX_ATTEMPTS
                 )
                 : createJobUseCase.execute(
                         videoMediaAssetId,
-                        MediaVideoPackagingMode.HYBRID
+                        MediaVideoPackagingMode.HYBRID,
+                        canonicalRequestedRenditions,
+                        MediaVideoPackagingJob.DEFAULT_MAX_ATTEMPTS
                 );
         PackagingRequestOutcome outcome = (createdJob.getStatus() == MediaVideoPackagingJobStatus.PENDING
                 && createdJob.getAttemptCount() == 0)
@@ -445,7 +497,11 @@ public class MediaHlsHybridPackagingContractService implements MediaHlsHybridPac
                         job.getLastError(),
                         job.getCreatedAt(),
                         job.getUpdatedAt(),
-                        job.getCompletedAt()
+                        job.getCompletedAt(),
+                        HlsRequestedRenditions.toCanonicalIdsOrNull(job.getRequestedRenditions()),
+                        job.getHeartbeatAt(),
+                        job.getLeaseExpiresAt(),
+                        toProgressDto(job)
                 ));
     }
 
@@ -589,6 +645,13 @@ public class MediaHlsHybridPackagingContractService implements MediaHlsHybridPac
             ));
         }
 
+        List<String> readyVideoRenditions = readyVideoOpt
+                .map(pkg -> extractReadyVideoRenditionIds(pkg.renditionsJson()))
+                .orElse(List.of());
+        String readyVideoBasePrefix = readyVideoOpt
+                .map(TrackPackageRecord::basePrefix)
+                .orElse(null);
+
         return new HybridPackagingStatusDTO(
                 videoAsset.getId(),
                 videoVerNum,
@@ -601,12 +664,24 @@ public class MediaHlsHybridPackagingContractService implements MediaHlsHybridPac
                 latestHybridJob != null ? latestHybridJob.getLastError() : null,
                 latestHybridJob != null ? latestHybridJob.getUpdatedAt() : null,
                 List.copyOf(audioStatuses),
-                videoOnlyReady && anyCompatibleAudioReady
+                videoOnlyReady && anyCompatibleAudioReady,
+                latestHybridJob != null ? HlsRequestedRenditions.toCanonicalIdsOrNull(latestHybridJob.getRequestedRenditions()) : null,
+                readyVideoRenditions,
+                readyVideoBasePrefix,
+                latestHybridJob != null ? latestHybridJob.getHeartbeatAt() : null,
+                latestHybridJob != null ? latestHybridJob.getLeaseExpiresAt() : null,
+                toProgressDto(latestHybridJob)
         );
     }
 
-    private static boolean isFullyReadyForRequestedTracks(HybridPackagingStatusDTO status) {
+    private static boolean isFullyReadyForRequestedTracksAndRenditions(
+            HybridPackagingStatusDTO status,
+            HlsRequestedRenditions requestedRenditions
+    ) {
         if (!status.videoOnlyReady()) {
+            return false;
+        }
+        if (requestedRenditions != null && !requestedRenditions.matchesActualRenditionIds(status.readyVideoRenditions())) {
             return false;
         }
         for (AudioTrackPackagingStatusDTO audio : status.audioTracks()) {
@@ -615,5 +690,154 @@ public class MediaHlsHybridPackagingContractService implements MediaHlsHybridPac
             }
         }
         return true;
+    }
+
+    static List<String> extractReadyVideoRenditionIds(String renditionsJson) {
+        if (renditionsJson == null || renditionsJson.isBlank()) {
+            return List.of();
+        }
+        try {
+            JsonNode root = OBJECT_MAPPER.readTree(renditionsJson);
+            JsonNode arrayNode = root.isArray() ? root : root.path("video");
+            if (!arrayNode.isArray()) {
+                return List.of();
+            }
+            List<String> ids = new ArrayList<>();
+            for (JsonNode item : arrayNode) {
+                String label = item.has("tier") && item.get("tier").isTextual()
+                        ? item.get("tier").asText()
+                        : (item.has("label") && item.get("label").isTextual()
+                                ? item.get("label").asText()
+                                : (item.has("id") && item.get("id").isTextual() ? item.get("id").asText() : null));
+                if (label != null && !label.isBlank() && !ids.contains(label.trim())) {
+                    ids.add(label.trim());
+                }
+            }
+            return List.copyOf(ids);
+        } catch (Exception ignored) {
+            return List.of();
+        }
+    }
+
+    private static PackagingProgressDTO toProgressDto(MediaVideoPackagingJob job) {
+        if (job == null) {
+            return null;
+        }
+        HlsPackagingProgressSnapshot snap = null;
+        if (job.getProgressJson() != null && !job.getProgressJson().isBlank()) {
+            try {
+                snap = HlsPackagingProgressSnapshot.fromJsonOrNull(job.getProgressJson());
+            } catch (RuntimeException ignored) {
+                snap = null;
+            }
+        }
+        List<String> req = HlsRequestedRenditions.toCanonicalIdsOrNull(job.getRequestedRenditions());
+        List<String> resolvedReq = (snap != null && !snap.requestedRenditions().isEmpty())
+                ? snap.requestedRenditions()
+                : (req != null ? req : List.of());
+
+        // Terminal jobs MUST never present stale in-progress phase/ETA/in-flight activity as current activity.
+        MediaVideoPackagingJobStatus status = job.getStatus();
+        if (status == MediaVideoPackagingJobStatus.SUCCEEDED
+                || status == MediaVideoPackagingJobStatus.FAILED
+                || status == MediaVideoPackagingJobStatus.CANCELLED) {
+            String terminalPhase = switch (status) {
+                case SUCCEEDED -> "COMPLETED";
+                case FAILED -> "FAILED";
+                case CANCELLED -> "CANCELLED";
+                default -> status.name();
+            };
+            Integer terminalOverallPct = status == MediaVideoPackagingJobStatus.SUCCEEDED ? 100 : null;
+            Integer terminalEncodePct = status == MediaVideoPackagingJobStatus.SUCCEEDED
+                    ? 100
+                    : (snap != null ? snap.encodePercent() : null);
+            Long terminalUpdatedMs = job.getCompletedAt() != null
+                    ? job.getCompletedAt().toEpochMilli()
+                    : (job.getUpdatedAt() != null ? job.getUpdatedAt().toEpochMilli() : null);
+            List<PackagingTierProgressDTO> terminalTiers = snap != null
+                    ? snap.tiers().stream()
+                            .map(t -> new PackagingTierProgressDTO(
+                                    t.id(),
+                                    t.completedSegments(),
+                                    t.uploadedSegments(),
+                                    status == MediaVideoPackagingJobStatus.SUCCEEDED ? "DONE" : terminalPhase
+                            ))
+                            .toList()
+                    : List.of();
+            return new PackagingProgressDTO(
+                    terminalPhase,
+                    terminalOverallPct,
+                    terminalEncodePct,
+                    snap != null ? snap.encodedSeconds() : null,
+                    snap != null ? snap.totalDurationSeconds() : null,
+                    null,
+                    null,
+                    null,
+                    resolvedReq,
+                    terminalTiers,
+                    snap != null ? snap.uploadedFiles() : 0,
+                    snap != null ? snap.uploadedBytes() : 0L,
+                    0,
+                    0L,
+                    0,
+                    snap != null && snap.sourceFenced(),
+                    terminalUpdatedMs,
+                    snap != null ? snap.encodeProgressUpdatedAtEpochMs() : null
+            );
+        }
+
+        if (snap != null) {
+            List<PackagingTierProgressDTO> tiers = snap.tiers().stream()
+                    .map(t -> new PackagingTierProgressDTO(
+                            t.id(),
+                            t.completedSegments(),
+                            t.uploadedSegments(),
+                            t.state()
+                    ))
+                    .toList();
+            return new PackagingProgressDTO(
+                    job.getProgressPhase() != null ? job.getProgressPhase().name() : snap.phase().name(),
+                    job.getProgressPercent() != null ? job.getProgressPercent() : snap.overallPercent(),
+                    snap.encodePercent(),
+                    snap.encodedSeconds(),
+                    snap.totalDurationSeconds(),
+                    snap.encodeSpeed(),
+                    snap.encodeFps(),
+                    snap.etaSeconds(),
+                    resolvedReq,
+                    tiers,
+                    snap.uploadedFiles(),
+                    snap.uploadedBytes(),
+                    snap.spoolPendingFiles(),
+                    snap.spoolPendingBytes(),
+                    snap.inFlightUploads(),
+                    snap.sourceFenced(),
+                    snap.updatedAtEpochMs(),
+                    snap.encodeProgressUpdatedAtEpochMs()
+            );
+        }
+        if (job.getProgressPhase() == null && job.getProgressPercent() == null) {
+            return null;
+        }
+        return new PackagingProgressDTO(
+                job.getProgressPhase() != null ? job.getProgressPhase().name() : null,
+                job.getProgressPercent(),
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                resolvedReq,
+                List.of(),
+                0,
+                0L,
+                0,
+                0L,
+                0,
+                false,
+                job.getHeartbeatAt() != null ? job.getHeartbeatAt().toEpochMilli() : null,
+                null
+        );
     }
 }

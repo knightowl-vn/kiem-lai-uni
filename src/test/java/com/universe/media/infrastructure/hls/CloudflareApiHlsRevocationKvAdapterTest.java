@@ -490,6 +490,7 @@ class CloudflareApiHlsRevocationKvAdapterTest {
         @Override public boolean hasAnyPublicPackageExposure(UUID assetId) { return false; }
         @Override public boolean existsByAssetId(UUID assetId) { return false; }
         @Override public boolean existsAudioPackageTargetingVideoAsset(UUID videoAssetId) { return false; }
+        @Override public boolean existsReadyAudioPackageTargetingVideoPackage(UUID targetVideoPackageId) { return false; }
         @Override public List<TrackPackageRecord> findByAssetIdForUpdateOrderByIdAsc(UUID assetId) { return List.of(); }
         @Override public TrackPackageRecord saveNewReadyPackage(TrackPackageRecord record) { return record; }
         @Override public void markSupersededWithoutRemoteDelete(UUID packageId, Instant supersededAt, Instant purgeAfter) {}

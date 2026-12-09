@@ -5,6 +5,7 @@ import com.universe.media.application.ports.MediaAssetVersionRepositoryPort;
 import com.universe.media.application.ports.MediaVideoHlsPackageRepositoryPort;
 import com.universe.media.application.ports.MediaVideoPackagingJobCandidate;
 import com.universe.media.application.ports.MediaVideoPackagingJobRepositoryPort;
+import com.universe.media.application.ports.storage.HlsPackageKeyValidator;
 import com.universe.media.contracts.interfaces.MediaHlsAudioTrackTargetProvider;
 import com.universe.media.contracts.interfaces.MediaHlsAudioTrackTargetProvider.CandidatePackagingFenceAssessment;
 import com.universe.media.domain.MediaAsset;
@@ -338,9 +339,11 @@ public class ClaimMediaVideoPackagingJobUseCase {
         UUID attemptPackageId = UUID.randomUUID();
         UUID packageUuid = UUID.randomUUID();
         int nextAttemptNumber = job.getAttemptCount() + 1;
-        String basePrefix = "objects/hls/" + job.getAssetId()
-                + "/v" + job.getSourceVersionNumber()
-                + "/" + packageUuid + "/";
+        StorageKey basePrefix = HlsPackageKeyValidator.buildCanonicalPrefix(
+                job.getAssetId(),
+                job.getSourceVersionNumber(),
+                packageUuid
+        );
 
         MediaVideoHlsPackage attemptPackage = MediaVideoHlsPackage.startProcessing(
                 attemptPackageId,
@@ -351,7 +354,7 @@ public class ClaimMediaVideoPackagingJobUseCase {
                 nextAttemptNumber,
                 outputProviderId,
                 outputBucketName,
-                StorageKey.of(basePrefix),
+                basePrefix,
                 segmentDurationSeconds,
                 lockedNow
         );
@@ -375,7 +378,8 @@ public class ClaimMediaVideoPackagingJobUseCase {
                 savedPackage.getMasterManifestKey(),
                 savedJob.getLeaseExpiresAt(),
                 savedPackage.getSegmentDurationSeconds(),
-                savedJob.getPackagingMode()
+                savedJob.getPackagingMode(),
+                savedJob.getRequestedRenditions()
         ));
     }
 

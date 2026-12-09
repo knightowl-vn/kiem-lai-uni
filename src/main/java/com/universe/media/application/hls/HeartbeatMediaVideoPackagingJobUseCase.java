@@ -1,6 +1,7 @@
 package com.universe.media.application.hls;
 
 import com.universe.media.application.ports.MediaVideoPackagingJobRepositoryPort;
+import com.universe.media.domain.HlsPackagingProgressSnapshot;
 import com.universe.media.domain.MediaVideoPackagingMode;
 import com.universe.shared.time.ClockPort;
 import org.springframework.stereotype.Service;
@@ -62,6 +63,52 @@ public class HeartbeatMediaVideoPackagingJobUseCase {
                 now,
                 now,
                 now.plus(leaseExtension),
+                now
+        );
+        return updated == 1;
+    }
+
+    /**
+     * Fenced conditional lease heartbeat with piggybacked durable progress telemetry in the
+     * exact same single-row UPDATE transaction (CP06-A / V107). Returns {@code false} if the
+     * lease was expired, reclaimed by a higher generation, cancelled, or completed.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean executeWithProgress(
+            UUID jobId,
+            MediaVideoPackagingMode expectedPackagingMode,
+            String workerId,
+            long leaseGeneration,
+            Duration leaseExtension,
+            HlsPackagingProgressSnapshot progressSnapshot
+    ) {
+        if (progressSnapshot == null) {
+            return execute(jobId, expectedPackagingMode, workerId, leaseGeneration, leaseExtension);
+        }
+        Objects.requireNonNull(jobId, "Job ID cannot be null.");
+        Objects.requireNonNull(expectedPackagingMode, "expectedPackagingMode cannot be null.");
+        Objects.requireNonNull(workerId, "workerId cannot be null.");
+        if (workerId.isBlank()) {
+            throw new IllegalArgumentException("workerId cannot be blank.");
+        }
+        Objects.requireNonNull(leaseExtension, "leaseExtension cannot be null.");
+        if (leaseExtension.isNegative() || leaseExtension.isZero()) {
+            throw new IllegalArgumentException("leaseExtension must be strictly positive.");
+        }
+
+        Instant now = clockPort.now();
+        String boundedJson = progressSnapshot.toBoundedJson();
+        int updated = packagingJobRepositoryPort.updateHeartbeatAndProgressIfLeaseMatches(
+                jobId,
+                expectedPackagingMode,
+                workerId.trim(),
+                leaseGeneration,
+                now,
+                now,
+                now.plus(leaseExtension),
+                progressSnapshot.phase(),
+                progressSnapshot.overallPercent(),
+                boundedJson,
                 now
         );
         return updated == 1;

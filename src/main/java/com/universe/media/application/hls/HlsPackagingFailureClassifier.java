@@ -6,6 +6,7 @@ import com.universe.media.application.exceptions.MediaAssetVersionNotFoundExcept
 import com.universe.media.application.exceptions.StalePackagingLeaseException;
 import com.universe.media.application.exceptions.StorageObjectNotFoundException;
 import com.universe.media.application.exceptions.UploadContentMimeMismatchException;
+import com.universe.media.contracts.exceptions.MediaPackagingModeConflictException;
 import com.universe.media.domain.PackagingFailureDisposition;
 
 import java.time.Duration;
@@ -88,6 +89,9 @@ public final class HlsPackagingFailureClassifier {
         }
         if ((matched = findInChain(failure, HybridAudioPackageTargetConflictException.class)) != null) {
             return permanent("AUDIO_PACKAGE_TARGET_CONFLICT", matched, failure);
+        }
+        if ((matched = findInChain(failure, MediaPackagingModeConflictException.class)) != null) {
+            return permanent("VIDEO_REPACKAGING_PLAYBACK_CONFLICT", matched, failure);
         }
         if ((matched = findInChain(failure, MediaAssetVersionContentHashMismatchException.class)) != null) {
             return permanent("SOURCE_CONTENT_HASH_MISMATCH", matched, failure);

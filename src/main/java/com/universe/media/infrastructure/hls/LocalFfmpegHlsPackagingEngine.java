@@ -5,6 +5,13 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 import com.universe.media.application.ports.storage.HlsArtifactStreamSource;
+import com.universe.media.application.ports.storage.HlsDualDestinationStoragePort;
+import com.universe.media.application.ports.storage.HlsPhysicalUploadLifecycleObserver;
+import com.universe.media.application.ports.storage.HlsStorageDestination;
+import com.universe.media.application.ports.storage.HlsStorageKeyFormat;
+import com.universe.media.application.ports.storage.HlsTypedPackageIdentity;
+import com.universe.media.domain.HlsRequestedRenditions;
+import com.universe.media.domain.StorageProviderId;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -21,8 +28,12 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 /**
  * Production infrastructure engine orchestrating local FFmpeg fMP4 HLS packaging
@@ -353,26 +364,8 @@ public class LocalFfmpegHlsPackagingEngine {
             return lifecycle.lastCleanupFailure();
         }
 
-        final class ActiveUsagePin implements HlsArtifactStreamSource.ActiveUploadScope {
-            private final HlsArtifactStreamSource.ActiveUploadScope delegate;
-
-            private ActiveUsagePin(HlsArtifactStreamSource.ActiveUploadScope delegate) {
-                this.delegate = delegate;
-            }
-
-            @Override
-            public boolean isCloseRequested() {
-                return delegate.isCloseRequested();
-            }
-
-            @Override
-            public void close() {
-                delegate.close();
-            }
-        }
-
-        ActiveUsagePin acquireUsagePin() {
-            return new ActiveUsagePin(lifecycle.acquireUsagePin());
+        HlsArtifactStreamSource.ActiveUploadScope acquireUsagePin() {
+            return lifecycle.acquireUsagePin();
         }
 
         @Override
@@ -456,26 +449,8 @@ public class LocalFfmpegHlsPackagingEngine {
             return lifecycle.lastCleanupFailure();
         }
 
-        final class ActiveUsagePin implements HlsArtifactStreamSource.ActiveUploadScope {
-            private final HlsArtifactStreamSource.ActiveUploadScope delegate;
-
-            private ActiveUsagePin(HlsArtifactStreamSource.ActiveUploadScope delegate) {
-                this.delegate = delegate;
-            }
-
-            @Override
-            public boolean isCloseRequested() {
-                return delegate.isCloseRequested();
-            }
-
-            @Override
-            public void close() {
-                delegate.close();
-            }
-        }
-
-        ActiveUsagePin acquireUsagePin() {
-            return new ActiveUsagePin(lifecycle.acquireUsagePin());
+        HlsArtifactStreamSource.ActiveUploadScope acquireUsagePin() {
+            return lifecycle.acquireUsagePin();
         }
 
         @Override
@@ -511,18 +486,7 @@ public class LocalFfmpegHlsPackagingEngine {
         );
     }
 
-    public LocalFfmpegHlsPackagingEngine(
-            HlsPackagingProperties properties,
-            HlsFfmpegExecutionGate executionGate,
-            FfprobeMediaSourceProbe sourceProbe,
-            HlsLadderPlanner ladderPlanner,
-            FfmpegHlsPackager packager,
-            LocalHlsPackageVerifier verifier
-    ) {
-        this(properties, executionGate, sourceProbe, ladderPlanner, packager, verifier, new HlsScratchOwnership());
-    }
-
-    LocalFfmpegHlsPackagingEngine(
+        LocalFfmpegHlsPackagingEngine(
             HlsPackagingProperties properties,
             HlsFfmpegExecutionGate executionGate,
             FfprobeMediaSourceProbe sourceProbe,
@@ -556,16 +520,49 @@ public class LocalFfmpegHlsPackagingEngine {
             HlsLadderPlanner.Below720Policy below720Policy,
             HlsLadderPlanner.HdrPolicy hdrPolicy
     ) throws IOException, InterruptedException, TimeoutException {
-        return packageVideoInternal(sourceFile, segmentDurationSeconds, below720Policy, hdrPolicy, false);
+        return packageVideoInternal(
+                sourceFile, segmentDurationSeconds, below720Policy, hdrPolicy, false, null, false, null, null
+        );
     }
 
     public LocalHlsPackagingResult packageVideoOnlySource(Path sourceFile)
             throws IOException, InterruptedException, TimeoutException {
+        return packageVideoOnlySource(sourceFile, (HlsRequestedRenditions) null, HlsStorageKeyFormat.V1);
+    }
+
+    public LocalHlsPackagingResult packageVideoOnlySource(
+            Path sourceFile,
+            HlsRequestedRenditions requestedRenditions,
+            HlsStorageKeyFormat keyFormat
+    ) throws IOException, InterruptedException, TimeoutException {
         return packageVideoOnlySource(
                 sourceFile,
                 properties.defaultSegmentDurationSeconds(),
                 HlsLadderPlanner.Below720Policy.REJECT_BELOW_720P,
-                HlsLadderPlanner.HdrPolicy.REJECT_EXPLICIT
+                HlsLadderPlanner.HdrPolicy.REJECT_EXPLICIT,
+                requestedRenditions,
+                keyFormat,
+                null,
+                null
+        );
+    }
+
+    public LocalHlsPackagingResult packageVideoOnlySource(
+            Path sourceFile,
+            HlsRequestedRenditions requestedRenditions,
+            HlsStorageKeyFormat keyFormat,
+            HlsPackagingProgressTracker progressTracker,
+            BooleanSupplier cancelRequested
+    ) throws IOException, InterruptedException, TimeoutException {
+        return packageVideoOnlySource(
+                sourceFile,
+                properties.defaultSegmentDurationSeconds(),
+                HlsLadderPlanner.Below720Policy.REJECT_BELOW_720P,
+                HlsLadderPlanner.HdrPolicy.REJECT_EXPLICIT,
+                requestedRenditions,
+                keyFormat,
+                progressTracker,
+                cancelRequested
         );
     }
 
@@ -573,9 +570,218 @@ public class LocalFfmpegHlsPackagingEngine {
             Path sourceFile,
             int segmentDurationSeconds,
             HlsLadderPlanner.Below720Policy below720Policy,
-            HlsLadderPlanner.HdrPolicy hdrPolicy
+            HlsLadderPlanner.HdrPolicy hdrPolicy,
+            HlsRequestedRenditions requestedRenditions
     ) throws IOException, InterruptedException, TimeoutException {
-        return packageVideoInternal(sourceFile, segmentDurationSeconds, below720Policy, hdrPolicy, true);
+        return packageVideoOnlySource(
+                sourceFile, segmentDurationSeconds, below720Policy, hdrPolicy, requestedRenditions, HlsStorageKeyFormat.V1, null, null
+        );
+    }
+
+    public LocalHlsPackagingResult packageVideoOnlySource(
+            Path sourceFile,
+            int segmentDurationSeconds,
+            HlsLadderPlanner.Below720Policy below720Policy,
+            HlsLadderPlanner.HdrPolicy hdrPolicy,
+            HlsRequestedRenditions requestedRenditions,
+            HlsStorageKeyFormat keyFormat,
+            HlsPackagingProgressTracker progressTracker,
+            BooleanSupplier cancelRequested
+    ) throws IOException, InterruptedException, TimeoutException {
+        boolean compactTierPaths = keyFormat == HlsStorageKeyFormat.V2;
+        return packageVideoInternal(
+                sourceFile, segmentDurationSeconds, below720Policy, hdrPolicy, true,
+                requestedRenditions, compactTierPaths, progressTracker, cancelRequested
+        );
+    }
+
+    /**
+     * Streaming-spool packaging result carrying the probed source, plan, remote verification,
+     * complete artifact manifest, and bounded spool telemetry without retaining local binary segments.
+     */
+    public record SpoolVideoPackagingResult(
+            HlsLadderPlanner.ProbedVideoSource probedSource,
+            HlsLadderPlanner.HlsPackagingPlan plan,
+            BoundedHlsSpoolUploader.SpoolCompletionResult spoolResult,
+            long encodeElapsedMillis
+    ) {
+    }
+
+    /**
+     * Opt-in bounded concurrent spool packaging path (CP06-D / Corrective01 R1 &amp; R5):
+     * initializes {@code progressTracker} using the single authoritative probe and selected ladder
+     * plan (no extra FFprobe), runs FFmpeg with {@code -hls_flags independent_segments+temp_file}
+     * while {@link BoundedHlsSpoolUploader} concurrently verifies (including per-tier pre-eviction
+     * FFprobe codec/dimension validation), uploads, and evicts finalized binary segments under
+     * scratch thresholds, enforces the LF-02 source stability barrier before uploading Stage 2/3
+     * manifests, and defers attempt scratch cleanup if a blocked uploader reader has not exited.
+     */
+    public SpoolVideoPackagingResult packageVideoOnlySourceWithSpool(
+            Path sourceFile,
+            HlsRequestedRenditions requestedRenditions,
+            HlsStorageKeyFormat keyFormat,
+            UUID videoAssetId,
+            int sourceVersionNumber,
+            UUID packageUuid,
+            StorageProviderId providerId,
+            HlsStorageDestination destination,
+            String trustedBucket,
+            HlsSpoolUploaderProperties spoolProperties,
+            HlsDualDestinationStoragePort storagePort,
+            BooleanSupplier leaseKeepAlive,
+            HlsPhysicalUploadLifecycleObserver uploadLifecycleObserver,
+            Runnable sourceStabilityBarrier,
+            HlsPackagingProgressTracker progressTracker,
+            Consumer<String> ffmpegProgressLineConsumer,
+            Consumer<BoundedHlsSpoolUploader.SpoolMetricsSnapshot> spoolMetricsConsumer
+    ) throws IOException, InterruptedException, TimeoutException {
+        Objects.requireNonNull(sourceFile, "sourceFile cannot be null.");
+        Objects.requireNonNull(spoolProperties, "spoolProperties cannot be null.");
+        Objects.requireNonNull(storagePort, "storagePort cannot be null.");
+
+        Path realSource = validateReadableSourceFile(sourceFile);
+        Path scratchRoot = prepareScratchRootOutsideSource(realSource);
+
+        if (progressTracker != null) {
+            progressTracker.markProbingSource();
+        }
+        HlsLadderPlanner.ProbedVideoSource probed = sourceProbe.probeSource(realSource);
+        boolean compactTierPaths = keyFormat == HlsStorageKeyFormat.V2;
+        HlsLadderPlanner.HlsPackagingPlan plan = ladderPlanner.planVideoOnly(
+                probed,
+                properties.defaultSegmentDurationSeconds(),
+                HlsLadderPlanner.Below720Policy.REJECT_BELOW_720P,
+                HlsLadderPlanner.HdrPolicy.REJECT_EXPLICIT,
+                requestedRenditions,
+                compactTierPaths
+        );
+        if (progressTracker != null) {
+            List<String> tierLabels = plan.videoTiers().stream().map(HlsLadderPlanner.VideoTierSpec::label).toList();
+            progressTracker.beginVideoEncode(probed.durationSeconds(), tierLabels);
+        }
+        Consumer<String> combinedProgressLineConsumer = combineConsumers(
+                progressTracker != null ? progressTracker::acceptFfmpegProgressLine : null,
+                ffmpegProgressLineConsumer
+        );
+        Consumer<BoundedHlsSpoolUploader.SpoolMetricsSnapshot> combinedMetricsConsumer = combineConsumers(
+                progressTracker != null ? progressTracker::onSpoolMetrics : null,
+                spoolMetricsConsumer
+        );
+
+        HlsTypedPackageIdentity identity = HlsTypedPackageIdentity.ofVideoOnly(
+                videoAssetId, sourceVersionNumber, packageUuid, providerId, destination, keyFormat
+        );
+        BoundedHlsSpoolUploader spoolUploader = new BoundedHlsSpoolUploader(spoolProperties, storagePort, verifier);
+
+        try {
+            return executionGate.execute(() -> executeGuardedAttemptWithDeferral(realSource, scratchRoot, (attemptDir, lease, deferCleanupFlag) -> {
+                for (HlsLadderPlanner.VideoTierSpec tier : plan.videoTiers()) {
+                    Files.createDirectories(attemptDir.resolve(tier.relativeDir()));
+                }
+                BoundedHlsSpoolUploader.SpoolSession session = spoolUploader.startVideoOnlySession(
+                        attemptDir,
+                        plan,
+                        identity,
+                        trustedBucket,
+                        leaseKeepAlive,
+                        uploadLifecycleObserver,
+                        combinedMetricsConsumer
+                );
+                try {
+                    FfmpegHlsPackager.PackagingExecution exec = packager.packageToDirectory(
+                            realSource,
+                            attemptDir,
+                            plan,
+                            combinedProgressLineConsumer,
+                            session::shouldCancelEncode
+                    );
+                    if (progressTracker != null) {
+                        progressTracker.markUploadingVideo();
+                    }
+                    Runnable onVerificationStarted = progressTracker != null
+                            ? () -> progressTracker.markVerifyingVideo(sourceStabilityBarrier != null)
+                            : null;
+                    BoundedHlsSpoolUploader.SpoolCompletionResult completed =
+                            session.drainVerifyAndPublishManifests(sourceStabilityBarrier, onVerificationStarted);
+                    runOrDeferSpoolAttemptCleanup(session, attemptDir, scratchRoot, lease, deferCleanupFlag);
+                    return new SpoolVideoPackagingResult(probed, plan, completed, exec.elapsedMillis());
+                } catch (CancellationException cancelEx) {
+                    session.abortAndDrain(cancelEx);
+                    if (!session.isCleanlyDrained()) {
+                        runOrDeferSpoolAttemptCleanup(session, attemptDir, scratchRoot, lease, deferCleanupFlag);
+                    }
+                    Throwable spoolFailure = session.failureOrNull();
+                    if (spoolFailure instanceof IOException ioe) {
+                        throw ioe;
+                    }
+                    if (spoolFailure instanceof RuntimeException re) {
+                        throw re;
+                    }
+                    throw new IOException("Concurrent HLS spool packaging cancelled: " + cancelEx.getMessage(), cancelEx);
+                } catch (Throwable failure) {
+                    session.abortAndDrain(failure);
+                    if (!session.isCleanlyDrained()) {
+                        runOrDeferSpoolAttemptCleanup(session, attemptDir, scratchRoot, lease, deferCleanupFlag);
+                    }
+                    throw failure;
+                }
+            }));
+        } catch (IOException | InterruptedException | TimeoutException | RuntimeException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalStateException("Unexpected HLS streaming-spool packaging failure: " + e.getMessage(), e);
+        }
+    }
+
+    private static <T> Consumer<T> combineConsumers(Consumer<T> first, Consumer<T> second) {
+        if (first == null) {
+            return second;
+        }
+        if (second == null) {
+            return first;
+        }
+        return value -> {
+            first.accept(value);
+            second.accept(value);
+        };
+    }
+
+    private static void runOrDeferSpoolAttemptCleanup(
+            BoundedHlsSpoolUploader.SpoolSession session,
+            Path attemptDir,
+            Path scratchRoot,
+            HlsScratchOwnership.OwnershipLease lease,
+            AtomicBoolean deferCleanupFlag
+    ) throws IOException {
+        if (session.isCleanlyDrained()) {
+            deleteAttemptDirectorySafely(attemptDir, scratchRoot);
+            lease.releaseAndDeleteMarker();
+            return;
+        }
+        // Corrective01 R5: Never delete attemptDir or release scratch ownership lease while a blocked
+        // uploader thread still reads local scratch files; defer cleanup strictly until final exit.
+        deferCleanupFlag.set(true);
+        session.runOrDeferScratchCleanup(() -> {
+            boolean failed = false;
+            try {
+                deleteAttemptDirectorySafely(attemptDir, scratchRoot);
+            } catch (IOException | RuntimeException ex) {
+                failed = true;
+                log.warn("Deferred HLS spool scratch cleanup failed for [{}]: {}",
+                        attemptDir.getFileName(), ex.getMessage());
+            } finally {
+                try {
+                    if (failed) {
+                        lease.releaseKeepMarker();
+                    } else {
+                        lease.releaseAndDeleteMarker();
+                    }
+                } catch (IOException | RuntimeException releaseEx) {
+                    log.warn("Deferred HLS spool ownership lease release failed for [{}]: {}",
+                            attemptDir.getFileName(), releaseEx.getMessage());
+                }
+            }
+        });
     }
 
     public LocalHlsAudioPackagingResult packageAudioOnlySource(Path sourceFile)
@@ -637,7 +843,11 @@ public class LocalFfmpegHlsPackagingEngine {
             int segmentDurationSeconds,
             HlsLadderPlanner.Below720Policy below720Policy,
             HlsLadderPlanner.HdrPolicy hdrPolicy,
-            boolean videoOnly
+            boolean videoOnly,
+            HlsRequestedRenditions requestedRenditions,
+            boolean compactTierPaths,
+            HlsPackagingProgressTracker progressTracker,
+            BooleanSupplier cancelRequested
     ) throws IOException, InterruptedException, TimeoutException {
         Objects.requireNonNull(sourceFile, "sourceFile cannot be null.");
         Objects.requireNonNull(below720Policy, "below720Policy cannot be null.");
@@ -646,15 +856,34 @@ public class LocalFfmpegHlsPackagingEngine {
         Path realSource = validateReadableSourceFile(sourceFile);
         Path scratchRoot = prepareScratchRootOutsideSource(realSource);
 
+        if (progressTracker != null) {
+            progressTracker.markProbingSource();
+        }
         // Probe and plan before waiting on the heavy encode permit so unsupported inputs fail fast
         HlsLadderPlanner.ProbedVideoSource probed = sourceProbe.probeSource(realSource);
         HlsLadderPlanner.HlsPackagingPlan plan = videoOnly
-                ? ladderPlanner.planVideoOnly(probed, segmentDurationSeconds, below720Policy, hdrPolicy)
+                ? ladderPlanner.planVideoOnly(probed, segmentDurationSeconds, below720Policy, hdrPolicy, requestedRenditions, compactTierPaths)
                 : ladderPlanner.plan(probed, segmentDurationSeconds, below720Policy, hdrPolicy);
+
+        if (progressTracker != null) {
+            List<String> tierLabels = plan.videoTiers().stream().map(HlsLadderPlanner.VideoTierSpec::label).toList();
+            progressTracker.beginVideoEncode(probed.durationSeconds(), tierLabels);
+        }
 
         try {
             return executionGate.execute(() -> executeGuardedAttempt(realSource, scratchRoot, (attemptDir, lease) -> {
-                FfmpegHlsPackager.PackagingExecution exec = packager.packageToDirectory(realSource, attemptDir, plan);
+                FfmpegHlsPackager.PackagingExecution exec = (progressTracker != null || cancelRequested != null)
+                        ? packager.packageToDirectory(
+                                realSource,
+                                attemptDir,
+                                plan,
+                                progressTracker != null ? progressTracker::acceptFfmpegProgressLine : null,
+                                cancelRequested
+                        )
+                        : packager.packageToDirectory(realSource, attemptDir, plan);
+                if (progressTracker != null) {
+                    progressTracker.markVerifyingVideo(false);
+                }
                 LocalHlsPackageVerifier.LocalHlsVerificationReport report = verifier.verify(attemptDir, plan);
                 return new LocalHlsPackagingResult(
                         attemptDir,
@@ -703,30 +932,47 @@ public class LocalFfmpegHlsPackagingEngine {
                 throws IOException, InterruptedException, TimeoutException;
     }
 
+    @FunctionalInterface
+    private interface DeferrableGuardedAttemptBody<R> {
+        R run(Path attemptDir, HlsScratchOwnership.OwnershipLease lease, AtomicBoolean deferCleanupFlag)
+                throws IOException, InterruptedException, TimeoutException;
+    }
+
     private <R> R executeGuardedAttempt(
             Path realSource,
             Path realScratchRoot,
             GuardedAttemptBody<R> body
+    ) throws IOException, InterruptedException, TimeoutException {
+        return executeGuardedAttemptWithDeferral(
+                realSource, realScratchRoot, (attemptDir, lease, deferFlag) -> body.run(attemptDir, lease)
+        );
+    }
+
+    private <R> R executeGuardedAttemptWithDeferral(
+            Path realSource,
+            Path realScratchRoot,
+            DeferrableGuardedAttemptBody<R> body
     ) throws IOException, InterruptedException, TimeoutException {
         ensureSufficientScratchSpace(realScratchRoot);
 
         Path attemptDir = Files.createTempDirectory(realScratchRoot, ATTEMPT_DIR_PREFIX).toRealPath();
         HlsScratchOwnership.OwnershipLease ownershipLease = null;
         boolean succeeded = false;
+        AtomicBoolean cleanupDeferredToActiveReaders = new AtomicBoolean(false);
         Throwable primaryFailure = null;
         try {
             ownershipLease = scratchOwnership.acquireForPackagingAttempt(realScratchRoot, attemptDir, null);
             if (realSource.startsWith(attemptDir)) {
                 throw new IllegalStateException("Attempt output directory overlaps source file.");
             }
-            R result = body.run(attemptDir, ownershipLease);
+            R result = body.run(attemptDir, ownershipLease, cleanupDeferredToActiveReaders);
             succeeded = true;
             return result;
         } catch (Throwable failure) {
             primaryFailure = failure;
             throw failure;
         } finally {
-            if (!succeeded) {
+            if (!succeeded && !cleanupDeferredToActiveReaders.get()) {
                 boolean cleanupFailed = false;
                 try {
                     deleteAttemptDirectorySafely(attemptDir, realScratchRoot);

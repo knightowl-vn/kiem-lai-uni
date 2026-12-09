@@ -9,6 +9,7 @@ import com.universe.media.application.ports.storage.HlsPackageKeyValidator;
 import com.universe.media.application.ports.storage.HlsPackageMode;
 import com.universe.media.application.ports.storage.HlsPackageUploadCommand;
 import com.universe.media.application.ports.storage.HlsStorageDestination;
+import com.universe.media.application.ports.storage.HlsStorageKeyFormat;
 import com.universe.media.application.ports.storage.HlsTypedArtifactDescriptor;
 import com.universe.media.application.ports.storage.HlsTypedPackageIdentity;
 import com.universe.media.application.ports.storage.HlsTypedPackageManifest;
@@ -143,10 +144,6 @@ public final class LocalHlsPackageInventory {
         public HlsArtifactStreamSource openArtifactStreamSource() {
             ensureResultAlive(owningResult, realPackageRoot);
             return new ScopedResultStreamSource(owningResult, entriesByKey);
-        }
-
-        public boolean isOwningResultAlive() {
-            return !owningResult.isClosed() && Files.isDirectory(realPackageRoot, LinkOption.NOFOLLOW_LINKS);
         }
     }
 
@@ -382,9 +379,8 @@ public final class LocalHlsPackageInventory {
             UUID videoPackageUuid,
             StorageProviderId providerId,
             HlsStorageDestination destination,
-            InventoryLimits limits
+            HlsStorageKeyFormat keyFormat
     ) throws IOException {
-        Objects.requireNonNull(limits, "InventoryLimits cannot be null.");
         return fromVerifiedVideoResult(
                 result,
                 videoAssetId,
@@ -392,8 +388,9 @@ public final class LocalHlsPackageInventory {
                 videoPackageUuid,
                 providerId,
                 destination,
-                limits.maxObjectCount(),
-                limits.maxSingleObjectBytes()
+                DEFAULT_MAX_OBJECT_COUNT,
+                DEFAULT_MAX_SINGLE_OBJECT_BYTES,
+                keyFormat
         );
     }
 
@@ -407,8 +404,33 @@ public final class LocalHlsPackageInventory {
             int maxObjectCount,
             long maxSingleObjectBytes
     ) throws IOException {
+        return fromVerifiedVideoResult(
+                result,
+                videoAssetId,
+                sourceVersionNumber,
+                videoPackageUuid,
+                providerId,
+                destination,
+                maxObjectCount,
+                maxSingleObjectBytes,
+                HlsStorageKeyFormat.V1
+        );
+    }
+
+    public static LocalHlsTypedPackageInventory fromVerifiedVideoResult(
+            LocalFfmpegHlsPackagingEngine.LocalHlsPackagingResult result,
+            UUID videoAssetId,
+            int sourceVersionNumber,
+            UUID videoPackageUuid,
+            StorageProviderId providerId,
+            HlsStorageDestination destination,
+            int maxObjectCount,
+            long maxSingleObjectBytes,
+            HlsStorageKeyFormat keyFormat
+    ) throws IOException {
         Objects.requireNonNull(result, "LocalHlsPackagingResult cannot be null.");
         validateLimits(maxObjectCount, maxSingleObjectBytes);
+        HlsStorageKeyFormat effectiveFormat = keyFormat != null ? keyFormat : HlsStorageKeyFormat.V1;
         HlsLadderPlanner.HlsPackagingPlan plan = result.plan();
         if (plan.packageMode() != HlsPackageMode.VIDEO_ONLY || plan.includeAudio()) {
             throw new IllegalArgumentException(
@@ -417,12 +439,18 @@ public final class LocalHlsPackageInventory {
         }
         ResultLifecycleAccess lifecycle = wrapVideoResult(result);
         HlsTypedPackageIdentity identity = HlsTypedPackageIdentity.ofVideoOnly(
-                videoAssetId, sourceVersionNumber, videoPackageUuid, providerId, destination
+                videoAssetId, sourceVersionNumber, videoPackageUuid, providerId, destination, effectiveFormat
         );
         Set<String> allowedVideoDirs = new HashSet<>();
+        boolean allowVideoContainerDir = false;
         for (HlsLadderPlanner.VideoTierSpec tier : plan.videoTiers()) {
-            allowedVideoDirs.add("video/" + tier.label());
+            String dir = tier.relativeDir();
+            allowedVideoDirs.add(dir);
+            if (dir.startsWith("video/")) {
+                allowVideoContainerDir = true;
+            }
         }
+        final boolean allowVideoRootDir = allowVideoContainerDir;
         LocalHlsPackageVerifier.LocalHlsVerificationReport report = result.verificationReport();
         return buildTypedInventory(
                 lifecycle,
@@ -430,7 +458,7 @@ public final class LocalHlsPackageInventory {
                 maxObjectCount,
                 maxSingleObjectBytes,
                 report.renditionsSummaryJson(),
-                (relDir) -> validateAllowedDirectory(relDir, allowedVideoDirs, false),
+                (relDir) -> validateAllowedDirectory(relDir, allowedVideoDirs, false, allowVideoRootDir),
                 (manifest) -> verifyTypedVideoMatchesReport(manifest, report, plan)
         );
     }
@@ -462,9 +490,8 @@ public final class LocalHlsPackageInventory {
             UUID audioPackageUuid,
             StorageProviderId providerId,
             HlsStorageDestination destination,
-            InventoryLimits limits
+            HlsStorageKeyFormat keyFormat
     ) throws IOException {
-        Objects.requireNonNull(limits, "InventoryLimits cannot be null.");
         return fromVerifiedAudioResult(
                 result,
                 audioAssetId,
@@ -472,8 +499,9 @@ public final class LocalHlsPackageInventory {
                 audioPackageUuid,
                 providerId,
                 destination,
-                limits.maxObjectCount(),
-                limits.maxSingleObjectBytes()
+                DEFAULT_MAX_OBJECT_COUNT,
+                DEFAULT_MAX_SINGLE_OBJECT_BYTES,
+                keyFormat
         );
     }
 
@@ -487,11 +515,36 @@ public final class LocalHlsPackageInventory {
             int maxObjectCount,
             long maxSingleObjectBytes
     ) throws IOException {
+        return fromVerifiedAudioResult(
+                result,
+                audioAssetId,
+                audioVersionNumber,
+                audioPackageUuid,
+                providerId,
+                destination,
+                maxObjectCount,
+                maxSingleObjectBytes,
+                HlsStorageKeyFormat.V1
+        );
+    }
+
+    public static LocalHlsTypedPackageInventory fromVerifiedAudioResult(
+            LocalFfmpegHlsPackagingEngine.LocalHlsAudioPackagingResult result,
+            UUID audioAssetId,
+            int audioVersionNumber,
+            UUID audioPackageUuid,
+            StorageProviderId providerId,
+            HlsStorageDestination destination,
+            int maxObjectCount,
+            long maxSingleObjectBytes,
+            HlsStorageKeyFormat keyFormat
+    ) throws IOException {
         Objects.requireNonNull(result, "LocalHlsAudioPackagingResult cannot be null.");
         validateLimits(maxObjectCount, maxSingleObjectBytes, HlsTypedPackageManifest.MIN_AUDIO_ONLY_OBJECT_COUNT);
+        HlsStorageKeyFormat effectiveFormat = keyFormat != null ? keyFormat : HlsStorageKeyFormat.V1;
         ResultLifecycleAccess lifecycle = wrapAudioResult(result);
         HlsTypedPackageIdentity identity = HlsTypedPackageIdentity.ofAudioOnly(
-                audioAssetId, audioVersionNumber, audioPackageUuid, providerId, destination
+                audioAssetId, audioVersionNumber, audioPackageUuid, providerId, destination, effectiveFormat
         );
         LocalHlsPackageVerifier.LocalAudioVerificationReport report = result.verificationReport();
         return buildTypedInventory(
@@ -872,7 +925,16 @@ public final class LocalHlsPackageInventory {
             Set<String> allowedVideoDirs,
             boolean includeAudio
     ) {
-        if ("video".equals(relDir) || allowedVideoDirs.contains(relDir)) {
+        validateAllowedDirectory(relDir, allowedVideoDirs, includeAudio, true);
+    }
+
+    private static void validateAllowedDirectory(
+            String relDir,
+            Set<String> allowedVideoDirs,
+            boolean includeAudio,
+            boolean allowVideoContainerDir
+    ) {
+        if ((allowVideoContainerDir && "video".equals(relDir)) || allowedVideoDirs.contains(relDir)) {
             return;
         }
         if (includeAudio && ("audio".equals(relDir) || "audio/main".equals(relDir))) {
@@ -934,7 +996,7 @@ public final class LocalHlsPackageInventory {
             }
         }
         for (HlsLadderPlanner.VideoTierSpec tier : plan.videoTiers()) {
-            String tierDir = "video/" + tier.label();
+            String tierDir = tier.relativeDir();
             int actualSegs = observedSegmentsPerPrefix.getOrDefault(tierDir, 0);
             int expectedSegs = report.videoSegmentCountsByTier().getOrDefault(tier.label(), -1);
             if (actualSegs != expectedSegs) {
@@ -982,7 +1044,7 @@ public final class LocalHlsPackageInventory {
             }
         }
         for (HlsLadderPlanner.VideoTierSpec tier : plan.videoTiers()) {
-            String tierDir = "video/" + tier.label();
+            String tierDir = tier.relativeDir();
             int actualSegs = observedSegmentsPerPrefix.getOrDefault(tierDir, 0);
             int expectedSegs = report.videoSegmentCountsByTier().getOrDefault(tier.label(), -1);
             if (actualSegs != expectedSegs) {
@@ -1049,7 +1111,7 @@ public final class LocalHlsPackageInventory {
         }
     }
 
-    private static ContentHash streamSha256(Path file, long expectedSizeBytes) throws IOException {
+    static ContentHash streamSha256(Path file, long expectedSizeBytes) throws IOException {
         MessageDigest digest;
         try {
             digest = MessageDigest.getInstance("SHA-256");

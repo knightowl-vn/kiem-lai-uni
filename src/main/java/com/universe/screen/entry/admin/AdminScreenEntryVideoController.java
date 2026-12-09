@@ -1,8 +1,5 @@
 package com.universe.screen.entry.admin;
 
-import com.universe.media.contracts.dto.AllocateUploadSessionRequestDTO;
-import com.universe.media.contracts.dto.ClaimCompletionIntentRequestDTO;
-import com.universe.media.contracts.dto.CompleteMultipartUploadRequestDTO;
 import com.universe.media.contracts.dto.MediaUploadSessionResponseDTO;
 import com.universe.media.contracts.interfaces.MediaContract;
 import com.universe.media.contracts.interfaces.MediaHlsLocalFirstContract;
@@ -11,7 +8,6 @@ import com.universe.screen.application.dto.DiscardScreenEntryVideoUploadResult;
 import com.universe.screen.application.dto.ScreenEntryDTO;
 import com.universe.screen.application.exceptions.InvalidScreenMediaAssetTypeException;
 import com.universe.screen.application.exceptions.ScreenEntryNotFoundException;
-import com.universe.screen.application.exceptions.ScreenEntryVideoAlreadyAttachedException;
 import com.universe.screen.application.exceptions.ScreenEntryVideoConflictException;
 import com.universe.screen.application.exceptions.ScreenEntryVideoNotAttachedException;
 import com.universe.screen.application.exceptions.ScreenMediaAssetNotFoundException;
@@ -21,22 +17,15 @@ import com.universe.screen.application.exceptions.ScreenVideoAlreadyReferencedEx
 import com.universe.screen.application.exceptions.ScreenVideoDiscardAccessDeniedException;
 import com.universe.screen.application.dto.ReconcileScreenVideoVisibilityResult;
 import com.universe.screen.application.exceptions.ScreenVideoDiscardValidationException;
-import com.universe.screen.application.usecase.AttachScreenEntryVideoUseCase;
 import com.universe.screen.application.usecase.DetachScreenEntryVideoUseCase;
 import com.universe.screen.application.usecase.DiscardScreenEntryVideoUploadUseCase;
 import com.universe.screen.application.usecase.GetScreenEntryDetailUseCase;
 import com.universe.screen.application.usecase.GetScreenTitleDetailUseCase;
 import com.universe.screen.application.usecase.ReconcileScreenEntryVideoVisibilityUseCase;
-import com.universe.screen.application.usecase.ReplaceScreenEntryVideoUseCase;
-import com.universe.screen.entry.admin.dto.CompleteVideoUploadResponse;
-import com.universe.screen.entry.admin.dto.CompleteVideoUploadSessionRequest;
 import com.universe.screen.entry.admin.dto.DiscardVideoUploadResponse;
 import com.universe.screen.entry.admin.dto.DiscardVideoUploadSessionRequest;
-import com.universe.screen.entry.admin.dto.InitiateVideoUploadSessionRequest;
 import com.universe.screen.entry.admin.dto.ReconcileScreenVideoVisibilityResponse;
 import com.universe.screen.entry.admin.dto.ScreenVideoErrorResponse;
-import com.universe.screen.entry.admin.dto.VideoPartUploadUrlView;
-import com.universe.screen.entry.admin.dto.VideoUploadSessionView;
 import com.universe.shared.exceptions.BaseApplicationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -53,14 +42,9 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 import com.universe.media.application.exceptions.MediaAssetNotFoundException;
-import com.universe.media.application.exceptions.StorageAmbiguousInitiationException;
-import com.universe.media.application.exceptions.StorageInitiationRejectedException;
-import com.universe.media.application.exceptions.UploadSessionInitiationConflictException;
-import com.universe.media.application.exceptions.UploadSessionUnconfirmedInitiationException;
 import com.universe.media.contracts.dto.MediaAssetDetailDTO;
 import com.universe.media.contracts.dto.MediaAssetStatusDTO;
 import com.universe.media.contracts.dto.MediaAssetStreamDTO;
@@ -125,9 +109,7 @@ public class AdminScreenEntryVideoController {
 
     private final GetScreenTitleDetailUseCase getScreenTitleDetailUseCase;
     private final GetScreenEntryDetailUseCase getScreenEntryDetailUseCase;
-    private final AttachScreenEntryVideoUseCase attachScreenEntryVideoUseCase;
     private final DetachScreenEntryVideoUseCase detachScreenEntryVideoUseCase;
-    private final ReplaceScreenEntryVideoUseCase replaceScreenEntryVideoUseCase;
     private final MediaContract mediaContract;
     private final DiscardScreenEntryVideoUploadUseCase discardScreenEntryVideoUploadUseCase;
     private final ReconcileScreenEntryVideoVisibilityUseCase reconcileScreenEntryVideoVisibilityUseCase;
@@ -136,9 +118,7 @@ public class AdminScreenEntryVideoController {
     public AdminScreenEntryVideoController(
             GetScreenTitleDetailUseCase getScreenTitleDetailUseCase,
             GetScreenEntryDetailUseCase getScreenEntryDetailUseCase,
-            AttachScreenEntryVideoUseCase attachScreenEntryVideoUseCase,
             DetachScreenEntryVideoUseCase detachScreenEntryVideoUseCase,
-            ReplaceScreenEntryVideoUseCase replaceScreenEntryVideoUseCase,
             MediaContract mediaContract,
             DiscardScreenEntryVideoUploadUseCase discardScreenEntryVideoUploadUseCase,
             ReconcileScreenEntryVideoVisibilityUseCase reconcileScreenEntryVideoVisibilityUseCase
@@ -146,9 +126,7 @@ public class AdminScreenEntryVideoController {
         this(
                 getScreenTitleDetailUseCase,
                 getScreenEntryDetailUseCase,
-                attachScreenEntryVideoUseCase,
                 detachScreenEntryVideoUseCase,
-                replaceScreenEntryVideoUseCase,
                 mediaContract,
                 discardScreenEntryVideoUploadUseCase,
                 reconcileScreenEntryVideoVisibilityUseCase,
@@ -160,9 +138,7 @@ public class AdminScreenEntryVideoController {
     public AdminScreenEntryVideoController(
             GetScreenTitleDetailUseCase getScreenTitleDetailUseCase,
             GetScreenEntryDetailUseCase getScreenEntryDetailUseCase,
-            AttachScreenEntryVideoUseCase attachScreenEntryVideoUseCase,
             DetachScreenEntryVideoUseCase detachScreenEntryVideoUseCase,
-            ReplaceScreenEntryVideoUseCase replaceScreenEntryVideoUseCase,
             MediaContract mediaContract,
             DiscardScreenEntryVideoUploadUseCase discardScreenEntryVideoUploadUseCase,
             ReconcileScreenEntryVideoVisibilityUseCase reconcileScreenEntryVideoVisibilityUseCase,
@@ -170,9 +146,7 @@ public class AdminScreenEntryVideoController {
     ) {
         this.getScreenTitleDetailUseCase = Objects.requireNonNull(getScreenTitleDetailUseCase, "GetScreenTitleDetailUseCase cannot be null.");
         this.getScreenEntryDetailUseCase = Objects.requireNonNull(getScreenEntryDetailUseCase, "GetScreenEntryDetailUseCase cannot be null.");
-        this.attachScreenEntryVideoUseCase = Objects.requireNonNull(attachScreenEntryVideoUseCase, "AttachScreenEntryVideoUseCase cannot be null.");
         this.detachScreenEntryVideoUseCase = Objects.requireNonNull(detachScreenEntryVideoUseCase, "DetachScreenEntryVideoUseCase cannot be null.");
-        this.replaceScreenEntryVideoUseCase = Objects.requireNonNull(replaceScreenEntryVideoUseCase, "ReplaceScreenEntryVideoUseCase cannot be null.");
         this.mediaContract = Objects.requireNonNull(mediaContract, "MediaContract cannot be null.");
         this.discardScreenEntryVideoUploadUseCase = Objects.requireNonNull(discardScreenEntryVideoUploadUseCase, "DiscardScreenEntryVideoUploadUseCase cannot be null.");
         this.reconcileScreenEntryVideoVisibilityUseCase = Objects.requireNonNull(reconcileScreenEntryVideoVisibilityUseCase, "ReconcileScreenEntryVideoVisibilityUseCase cannot be null.");
@@ -188,7 +162,6 @@ public class AdminScreenEntryVideoController {
     public ResponseEntity<ScreenVideoErrorResponse> initiateUploadSession(
             @PathVariable UUID titleId,
             @PathVariable UUID entryId,
-            @RequestBody(required = false) InitiateVideoUploadSessionRequest request,
             Authentication authentication
     ) {
         resolvePrincipalId(authentication);
@@ -224,7 +197,6 @@ public class AdminScreenEntryVideoController {
             @PathVariable UUID titleId,
             @PathVariable UUID entryId,
             @PathVariable UUID sessionId,
-            @RequestBody(required = false) CompleteVideoUploadSessionRequest request,
             Authentication authentication
     ) {
         resolvePrincipalId(authentication);
@@ -319,7 +291,6 @@ public class AdminScreenEntryVideoController {
     public ResponseEntity<ScreenVideoErrorResponse> attachExistingVideo(
             @PathVariable UUID titleId,
             @PathVariable UUID entryId,
-            @RequestBody(required = false) Map<String, String> payload,
             Authentication authentication
     ) {
         resolvePrincipalId(authentication);
@@ -748,15 +719,6 @@ public class AdminScreenEntryVideoController {
         ));
     }
 
-    @ExceptionHandler(com.universe.screen.application.exceptions.ScreenTitleVideoConflictException.class)
-    public ResponseEntity<ScreenVideoErrorResponse> handleTitleVideoConflict(com.universe.screen.application.exceptions.ScreenTitleVideoConflictException ex) {
-        log.warn("Title video dynamic conflict in Screen Video Controller: {} - {}", ex.getErrorCode(), ex.getMessage());
-        return ResponseEntity.status(HttpStatus.CONFLICT).body(new ScreenVideoErrorResponse(
-                ex.getErrorCode(),
-                ex.getMessage()
-        ));
-    }
-
     @ExceptionHandler(com.universe.screen.application.exceptions.ScreenVideoProvenanceException.class)
     public ResponseEntity<ScreenVideoErrorResponse> handleProvenanceViolation(com.universe.screen.application.exceptions.ScreenVideoProvenanceException ex) {
         log.warn("Provenance violation in Screen Video Controller: {} - {}", ex.getErrorCode(), ex.getMessage());
@@ -798,8 +760,7 @@ public class AdminScreenEntryVideoController {
         }
 
         if (ex instanceof ScreenVideoAlreadyReferencedException
-                || ex instanceof ScreenEntryVideoConflictException
-                || ex instanceof com.universe.screen.application.exceptions.ScreenTitleVideoConflictException) {
+                || ex instanceof ScreenEntryVideoConflictException) {
             log.warn("Conflict in Screen Video Controller: {} - {}", ex.getErrorCode(), ex.getMessage());
             return ResponseEntity.status(HttpStatus.CONFLICT).body(new ScreenVideoErrorResponse(
                     ex.getErrorCode(),
@@ -817,7 +778,6 @@ public class AdminScreenEntryVideoController {
 
         if (ex instanceof ScreenVideoDiscardValidationException
                 || ex instanceof InvalidScreenMediaAssetTypeException
-                || ex instanceof ScreenEntryVideoAlreadyAttachedException
                 || ex instanceof ScreenEntryVideoNotAttachedException
                 || ex instanceof com.universe.screen.application.exceptions.ScreenVideoProvenanceException) {
             log.warn("Business validation error in Screen Video Controller: {} - {}", ex.getErrorCode(), ex.getMessage());
@@ -885,42 +845,6 @@ public class AdminScreenEntryVideoController {
         return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(new ScreenVideoErrorResponse(
                 "BAD_REQUEST",
                 "Thiếu tham số yêu cầu bắt buộc: " + ex.getParameterName()
-        ));
-    }
-
-    @ExceptionHandler(UploadSessionInitiationConflictException.class)
-    public ResponseEntity<ScreenVideoErrorResponse> handleInitiationConflict(UploadSessionInitiationConflictException ex) {
-        log.warn("Initiation conflict in Screen Video Controller: session={}, error={}", ex.getSessionId(), ex.getErrorCode());
-        return ResponseEntity.status(HttpStatus.CONFLICT).body(new ScreenVideoErrorResponse(
-                ex.getErrorCode(),
-                "Phiên tải lên đang được khởi tạo bởi một tiến trình khác. Vui lòng thử lại sau giây lát."
-        ));
-    }
-
-    @ExceptionHandler(UploadSessionUnconfirmedInitiationException.class)
-    public ResponseEntity<ScreenVideoErrorResponse> handleUnconfirmedInitiation(UploadSessionUnconfirmedInitiationException ex) {
-        log.warn("Unconfirmed initiation claim in Screen Video Controller: session={}, error={}", ex.getSessionId(), ex.getErrorCode());
-        return ResponseEntity.status(HttpStatus.CONFLICT).body(new ScreenVideoErrorResponse(
-                ex.getErrorCode(),
-                "Phiên tải lên tồn tại yêu cầu khởi tạo trước đó chưa xác nhận kết quả. Cần thực hiện đối soát an toàn trước khi có thể thử lại."
-        ));
-    }
-
-    @ExceptionHandler(StorageInitiationRejectedException.class)
-    public ResponseEntity<ScreenVideoErrorResponse> handleStorageInitiationRejected(StorageInitiationRejectedException ex) {
-        log.error("Storage provider rejected multipart initiation in Screen Video Controller: {}", ex.getMessage());
-        return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(new ScreenVideoErrorResponse(
-                ex.getErrorCode(),
-                "Nhà cung cấp lưu trữ từ chối yêu cầu khởi tạo tải lên nhiều phần do cấu hình hoặc quyền truy cập không hợp lệ. Vui lòng kiểm tra cấu hình lưu trữ."
-        ));
-    }
-
-    @ExceptionHandler(StorageAmbiguousInitiationException.class)
-    public ResponseEntity<ScreenVideoErrorResponse> handleStorageAmbiguousInitiation(StorageAmbiguousInitiationException ex) {
-        log.error("Storage provider initiation timed out or returned ambiguous error in Screen Video Controller: {}", ex.getMessage());
-        return ResponseEntity.status(HttpStatus.GATEWAY_TIMEOUT).body(new ScreenVideoErrorResponse(
-                ex.getErrorCode(),
-                "Yêu cầu khởi tạo tải lên nhiều phần tới nhà cung cấp lưu trữ chưa được xác nhận hoặc bị gián đoạn. Cần đối soát trạng thái trước khi thử lại."
         ));
     }
 

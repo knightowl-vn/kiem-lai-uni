@@ -1,7 +1,10 @@
 package com.universe.media.infrastructure.persistence;
 
+import com.universe.media.domain.HlsPackagingProgressPhase;
 import com.universe.media.domain.MediaVideoPackagingJobStatus;
 import com.universe.media.domain.MediaVideoPackagingMode;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -37,6 +40,9 @@ public class MediaVideoPackagingJobJpaEntity implements Persistable<String> {
     @Column(name = "packaging_mode", nullable = false, updatable = false, length = 20)
     private MediaVideoPackagingMode packagingMode = MediaVideoPackagingMode.LEGACY;
 
+    @Column(name = "requested_renditions", updatable = false, length = 32)
+    private String requestedRenditions;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 20)
     private MediaVideoPackagingJobStatus status;
@@ -61,6 +67,17 @@ public class MediaVideoPackagingJobJpaEntity implements Persistable<String> {
 
     @Column(name = "heartbeat_at")
     private Instant heartbeatAt;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "progress_phase", length = 32)
+    private HlsPackagingProgressPhase progressPhase;
+
+    @JdbcTypeCode(SqlTypes.TINYINT)
+    @Column(name = "progress_percent")
+    private Integer progressPercent;
+
+    @Column(name = "progress_json", length = 1500)
+    private String progressJson;
 
     @Column(name = "next_attempt_at", nullable = false)
     private Instant nextAttemptAt;
@@ -115,6 +132,8 @@ public class MediaVideoPackagingJobJpaEntity implements Persistable<String> {
     public void setSourceVersionNumber(int sourceVersionNumber) { this.sourceVersionNumber = sourceVersionNumber; }
     public MediaVideoPackagingMode getPackagingMode() { return packagingMode; }
     public void setPackagingMode(MediaVideoPackagingMode packagingMode) { this.packagingMode = packagingMode; }
+    public String getRequestedRenditions() { return requestedRenditions; }
+    public void setRequestedRenditions(String requestedRenditions) { this.requestedRenditions = requestedRenditions; }
     public MediaVideoPackagingJobStatus getStatus() { return status; }
     public void setStatus(MediaVideoPackagingJobStatus status) { this.status = status; }
     public long getLeaseGeneration() { return leaseGeneration; }
@@ -131,6 +150,12 @@ public class MediaVideoPackagingJobJpaEntity implements Persistable<String> {
     public void setLeaseExpiresAt(Instant leaseExpiresAt) { this.leaseExpiresAt = leaseExpiresAt; }
     public Instant getHeartbeatAt() { return heartbeatAt; }
     public void setHeartbeatAt(Instant heartbeatAt) { this.heartbeatAt = heartbeatAt; }
+    public HlsPackagingProgressPhase getProgressPhase() { return progressPhase; }
+    public void setProgressPhase(HlsPackagingProgressPhase progressPhase) { this.progressPhase = progressPhase; }
+    public Integer getProgressPercent() { return progressPercent; }
+    public void setProgressPercent(Integer progressPercent) { this.progressPercent = progressPercent; }
+    public String getProgressJson() { return progressJson; }
+    public void setProgressJson(String progressJson) { this.progressJson = progressJson; }
     public Instant getNextAttemptAt() { return nextAttemptAt; }
     public void setNextAttemptAt(Instant nextAttemptAt) { this.nextAttemptAt = nextAttemptAt; }
     public String getLastError() { return lastError; }

@@ -16,7 +16,6 @@ import com.universe.media.contracts.interfaces.MediaContract;
 import com.universe.screen.application.dto.ScreenEntryDTO;
 import com.universe.screen.application.dto.ScreenTitleDTO;
 import com.universe.screen.application.usecase.ArchiveScreenEntryUseCase;
-import com.universe.screen.application.usecase.AttachScreenEntryVideoUseCase;
 import com.universe.screen.application.usecase.CreateScreenEntryUseCase;
 import com.universe.screen.application.usecase.DetachScreenEntryVideoUseCase;
 import com.universe.screen.application.usecase.DiscardScreenEntryVideoUploadUseCase;
@@ -24,7 +23,6 @@ import com.universe.screen.application.usecase.GetScreenEntryDetailUseCase;
 import com.universe.screen.application.usecase.GetScreenTitleDetailUseCase;
 import com.universe.screen.application.usecase.PublishScreenEntryUseCase;
 import com.universe.screen.application.usecase.ReconcileScreenEntryVideoVisibilityUseCase;
-import com.universe.screen.application.usecase.ReplaceScreenEntryVideoUseCase;
 import com.universe.screen.application.usecase.UpdateScreenEntryUseCase;
 import com.universe.screen.domain.ScreenEntryType;
 import com.universe.screen.domain.ScreenPresentation;
@@ -154,12 +152,6 @@ class AdminScreenEntryDetachRoutingTest {
 
     @MockBean
     private GetScreenEntryDetailUseCase getScreenEntryDetailUseCase;
-
-    @MockBean
-    private AttachScreenEntryVideoUseCase attachScreenEntryVideoUseCase;
-
-    @MockBean
-    private ReplaceScreenEntryVideoUseCase replaceScreenEntryVideoUseCase;
 
     @MockBean
     private MediaContract mediaContract;

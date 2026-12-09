@@ -389,8 +389,8 @@
                                         </span>
                                         <span class="screen-video-fact">
                                             <span>Định dạng:</span>
-                                            <strong th:if="${videoIsLocalFirst == true}">HLS (tối đa 4K / 1080p / 720p)</strong>
-                                            <strong th:unless="${videoIsLocalFirst == true}">MP4 trực tiếp</strong>
+                                            <strong id="videoCardFormatText" th:if="${videoIsLocalFirst == true}">HLS (tối đa 4K / 1080p / 720p)</strong>
+                                            <strong id="videoCardFormatText" th:unless="${videoIsLocalFirst == true}">MP4 trực tiếp</strong>
                                         </span>
                                         <span class="screen-video-fact" id="simpleLocalFirstSummaryBox"
                                               th:style="${videoIsLocalFirst == true} ? 'display: inline-flex;' : 'display: none;'">
@@ -474,7 +474,7 @@
                             Tập phim đang ở trạng thái <strong>Đã xuất bản</strong>. Hiện chưa hỗ trợ thay thế trực tiếp video Local-First trên tập đã xuất bản để tránh gián đoạn người xem; video hiện tại vẫn được giữ nguyên.
                         </div>
 
-                        <!-- Indeterminate Processing Progress (DRAFT / Active Packaging) -->
+                        <!-- Live Processing Progress (DRAFT / Active Packaging — Determinate when real progress reported, Indeterminate otherwise) -->
                         <div id="simpleProcessingProgressWrap"
                              class="simple-progress-wrap"
                              style="display: none;"
@@ -483,9 +483,12 @@
                             <div id="simpleProgressMessage" style="font-size: 13px; font-weight: 700; color: #1967d2;">
                                 Đang xử lý video và âm thanh...
                             </div>
-                            <div class="simple-progress-track" aria-hidden="true">
-                                <div class="simple-progress-bar"></div>
+                            <div id="simpleProgressTrack" class="simple-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100">
+                                <div id="simpleProgressBar" class="simple-progress-bar"></div>
                             </div>
+                            <div id="simpleProgressMetrics" class="hls-progress-metrics" style="display: none;"></div>
+                            <div id="simpleProgressTiers" class="hls-tier-progress-row" style="display: none;"></div>
+                            <div id="simpleProgressStaleNote" class="hls-stale-heartbeat-note" style="display: none;"></div>
                             <div id="simplePollingNote" class="hls-subtext" style="margin-top: 6px;"></div>
                         </div>
 
@@ -518,6 +521,42 @@
                                     </select>
                                     <div id="simpleSelectedVideoMeta" class="screen-field-meta" style="display: none;"></div>
                                 </div>
+
+                                <fieldset id="simpleRenditionFieldset" class="hls-rendition-fieldset">
+                                    <legend>Mức chất lượng HLS đầu ra</legend>
+                                    <div class="hls-rendition-head">
+                                        <span id="simpleRenditionSourceSummary" class="hls-subtext" style="margin-top: 0; display: none;"></span>
+                                        <button type="button" id="simpleRenditionResetBtn" class="admin-secondary-button hls-btn-sm">
+                                            Khôi phục mặc định
+                                        </button>
+                                    </div>
+                                    <div class="hls-rendition-options">
+                                        <label class="hls-rendition-option" for="simpleTier2160p">
+                                            <span class="hls-rendition-option-top">
+                                                <input type="checkbox" id="simpleTier2160p" value="2160p" checked>
+                                                <span>4K (2160p)</span>
+                                            </span>
+                                            <span id="simpleTier2160pReason" class="hls-rendition-reason" style="display: none;"></span>
+                                        </label>
+                                        <label class="hls-rendition-option" for="simpleTier1080p">
+                                            <span class="hls-rendition-option-top">
+                                                <input type="checkbox" id="simpleTier1080p" value="1080p" checked>
+                                                <span>Full HD (1080p)</span>
+                                            </span>
+                                            <span id="simpleTier1080pReason" class="hls-rendition-reason" style="display: none;"></span>
+                                        </label>
+                                        <label class="hls-rendition-option" for="simpleTier720p">
+                                            <span class="hls-rendition-option-top">
+                                                <input type="checkbox" id="simpleTier720p" value="720p" checked>
+                                                <span>HD (720p)</span>
+                                            </span>
+                                            <span id="simpleTier720pReason" class="hls-rendition-reason" style="display: none;"></span>
+                                        </label>
+                                    </div>
+                                    <div id="simpleRenditionEstimate" class="hls-subtext" style="display: none; margin-top: 6px;"></div>
+                                    <div id="simpleRenditionWarning" class="hls-alert hls-alert-warning" style="display: none; margin-top: 6px;"></div>
+                                    <div id="simpleRenditionError" class="hls-alert hls-alert-error" style="display: none; margin-top: 6px;" role="alert"></div>
+                                </fieldset>
 
                                 <div class="screen-field">
                                     <label for="simpleOptionalDubSelect">Audio lồng tiếng (không bắt buộc)</label>
@@ -592,6 +631,42 @@
                                         <div id="stagedReplSelectedVideoMeta" class="screen-field-meta" style="display: none;"></div>
                                     </div>
 
+                                    <fieldset id="stagedReplRenditionFieldset" class="hls-rendition-fieldset">
+                                        <legend>Mức chất lượng HLS đầu ra</legend>
+                                        <div class="hls-rendition-head">
+                                            <span id="stagedReplRenditionSourceSummary" class="hls-subtext" style="margin-top: 0; display: none;"></span>
+                                            <button type="button" id="stagedReplRenditionResetBtn" class="admin-secondary-button hls-btn-sm">
+                                                Khôi phục mặc định
+                                            </button>
+                                        </div>
+                                        <div class="hls-rendition-options">
+                                            <label class="hls-rendition-option" for="stagedReplTier2160p">
+                                                <span class="hls-rendition-option-top">
+                                                    <input type="checkbox" id="stagedReplTier2160p" value="2160p" checked>
+                                                    <span>4K (2160p)</span>
+                                                </span>
+                                                <span id="stagedReplTier2160pReason" class="hls-rendition-reason" style="display: none;"></span>
+                                            </label>
+                                            <label class="hls-rendition-option" for="stagedReplTier1080p">
+                                                <span class="hls-rendition-option-top">
+                                                    <input type="checkbox" id="stagedReplTier1080p" value="1080p" checked>
+                                                    <span>Full HD (1080p)</span>
+                                                </span>
+                                                <span id="stagedReplTier1080pReason" class="hls-rendition-reason" style="display: none;"></span>
+                                            </label>
+                                            <label class="hls-rendition-option" for="stagedReplTier720p">
+                                                <span class="hls-rendition-option-top">
+                                                    <input type="checkbox" id="stagedReplTier720p" value="720p" checked>
+                                                    <span>HD (720p)</span>
+                                                </span>
+                                                <span id="stagedReplTier720pReason" class="hls-rendition-reason" style="display: none;"></span>
+                                            </label>
+                                        </div>
+                                        <div id="stagedReplRenditionEstimate" class="hls-subtext" style="display: none; margin-top: 6px;"></div>
+                                        <div id="stagedReplRenditionWarning" class="hls-alert hls-alert-warning" style="display: none; margin-top: 6px;"></div>
+                                        <div id="stagedReplRenditionError" class="hls-alert hls-alert-error" style="display: none; margin-top: 6px;" role="alert"></div>
+                                    </fieldset>
+
                                     <div class="screen-field">
                                         <label for="stagedReplDubSelect">Audio lồng tiếng (không bắt buộc)</label>
                                         <select id="stagedReplDubSelect">
@@ -621,9 +696,12 @@
                                     <div id="stagedReplProgressMessage" style="font-size: 13px; font-weight: 700; color: #1967d2;">
                                         Đang xử lý bản video thay thế...
                                     </div>
-                                    <div class="simple-progress-track" aria-hidden="true">
-                                        <div class="simple-progress-bar"></div>
+                                    <div id="stagedReplProgressTrack" class="simple-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100">
+                                        <div id="stagedReplProgressBar" class="simple-progress-bar"></div>
                                     </div>
+                                    <div id="stagedReplProgressMetrics" class="hls-progress-metrics" style="display: none;"></div>
+                                    <div id="stagedReplProgressTiers" class="hls-tier-progress-row" style="display: none;"></div>
+                                    <div id="stagedReplProgressStaleNote" class="hls-stale-heartbeat-note" style="display: none;"></div>
                                     <div id="stagedReplPollingNote" class="hls-subtext" style="margin-top: 6px;"></div>
                                 </div>
 
@@ -1290,6 +1368,7 @@
 
 <script th:src="@{/js/screen/screen-admin-entry-tabs.js}"></script>
 <script th:src="@{/js/screen/screen-video-recovery.js}"></script>
+<script th:src="@{/js/screen/screen-admin-hls-progress.js}"></script>
 <script th:src="@{/js/screen/screen-admin-hybrid-hls.js}"></script>
 <script th:src="@{/js/screen/screen-admin-staged-replacement.js}"></script>
 <script>

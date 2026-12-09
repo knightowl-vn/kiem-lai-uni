@@ -1,5 +1,6 @@
 package com.universe.media.application.hls;
 
+import com.universe.media.domain.HlsPackagingProgressSnapshot;
 import com.universe.shared.time.ClockPort;
 
 import java.time.DateTimeException;
@@ -46,6 +47,7 @@ public final class SupervisedHlsPackagingLeaseGuard implements HlsPackagingLease
     private final AtomicReference<CancellationCause> cancellationCause = new AtomicReference<>();
     private final AtomicReference<String> cancellationReason = new AtomicReference<>();
     private final AtomicReference<Thread> executionThread = new AtomicReference<>();
+    private final AtomicReference<HlsPackagingProgressSnapshot> latestProgress = new AtomicReference<>();
     private final Object threadLifecycleLock = new Object();
     private final Runnable cancellationListener;
     private final Function<String, PhysicalWorkToken> physicalWorkRegistrar;
@@ -205,6 +207,18 @@ public final class SupervisedHlsPackagingLeaseGuard implements HlsPackagingLease
     @Override
     public Optional<String> cancellationReason() {
         return Optional.ofNullable(cancellationReason.get());
+    }
+
+    @Override
+    public void updateProgress(HlsPackagingProgressSnapshot snapshot) {
+        if (snapshot != null && !cancelled.get() && !terminalOutcomeReached.get()) {
+            latestProgress.set(snapshot);
+        }
+    }
+
+    @Override
+    public Optional<HlsPackagingProgressSnapshot> latestProgress() {
+        return Optional.ofNullable(latestProgress.get());
     }
 
     public Optional<CancellationCause> cancellationCause() {

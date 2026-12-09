@@ -388,6 +388,14 @@ class HybridHlsOfflineE2ETest {
         }
 
         @Override
+        public boolean existsReadyAudioPackageTargetingVideoPackage(UUID targetVideoPackageId) {
+            return targetVideoPackageId != null && rows.values().stream().anyMatch(r ->
+                    r.packageMode() == HlsPackageMode.AUDIO_ONLY
+                            && "READY".equals(r.status())
+                            && targetVideoPackageId.equals(r.targetVideoPackageId()));
+        }
+
+        @Override
         public List<TrackPackageRecord> findByAssetIdForUpdateOrderByIdAsc(UUID assetId) {
             return rows.values().stream()
                     .filter(r -> assetId.equals(r.assetId()))

@@ -1,6 +1,7 @@
 package com.universe.screen.domain;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -51,6 +52,7 @@ public final class ScreenEntryVideoReplacement {
     private final String candidateVideoSourceFileKey;
     private String candidateVideoSha256;
     private Long candidateVideoDurationSeconds;
+    private final String requestedRenditions;
 
     private final UUID candidateOriginalAudioMediaAssetId;
     private Integer candidateOriginalAudioVersionNumber;
@@ -113,6 +115,7 @@ public final class ScreenEntryVideoReplacement {
             String candidateVideoSourceFileKey,
             String candidateVideoSha256,
             Long candidateVideoDurationSeconds,
+            String requestedRenditions,
             UUID candidateOriginalAudioMediaAssetId,
             Integer candidateOriginalAudioVersionNumber,
             String candidateOriginalAudioLanguage,
@@ -199,6 +202,7 @@ public final class ScreenEntryVideoReplacement {
             throw new IllegalArgumentException("candidateVideoDurationSeconds must be > 0.");
         }
         this.candidateVideoDurationSeconds = candidateVideoDurationSeconds;
+        this.requestedRenditions = ScreenRequestedRenditions.validatePersistedCanonicalCsvOrNull(requestedRenditions);
 
         this.candidateOriginalAudioMediaAssetId = Objects.requireNonNull(
                 candidateOriginalAudioMediaAssetId, "candidateOriginalAudioMediaAssetId cannot be null."
@@ -386,6 +390,80 @@ public final class ScreenEntryVideoReplacement {
             String initiatedByPrincipalId,
             Instant now
     ) {
+        return stageNew(
+                id,
+                screenEntryId,
+                idempotencyKey,
+                requestSemanticFingerprintSha256,
+                supersedesReplacementId,
+                candidateGeneration,
+                preparationOwnerId,
+                preparationLeaseExpiresAt,
+                baseLiveVideoMediaAssetId,
+                baseLiveVideoVersionNumber,
+                candidateVideoMediaAssetId,
+                candidateVideoRelativePath,
+                candidateVideoSourceSizeBytes,
+                candidateVideoSourceMtimeEpochMs,
+                candidateVideoSourceMtimeSubmsNanos,
+                candidateVideoSourceFileKey,
+                candidateVideoDurationSeconds,
+                null,
+                candidateOriginalAudioMediaAssetId,
+                candidateOriginalAudioLanguage,
+                candidateOriginalAudioLabel,
+                candidateDubbedAudioMediaAssetId,
+                candidateDubbedAudioRelativePath,
+                candidateDubbedAudioSourceSizeBytes,
+                candidateDubbedAudioSourceMtimeEpochMs,
+                candidateDubbedAudioSourceMtimeSubmsNanos,
+                candidateDubbedAudioSourceFileKey,
+                candidateDubbedAudioLanguage,
+                candidateDubbedAudioLabel,
+                archiveSupersededOriginalAudio,
+                updateDurationOnCutover,
+                packagingJobId,
+                initiatedByPrincipalId,
+                now
+        );
+    }
+
+    public static ScreenEntryVideoReplacement stageNew(
+            UUID id,
+            UUID screenEntryId,
+            String idempotencyKey,
+            String requestSemanticFingerprintSha256,
+            UUID supersedesReplacementId,
+            long candidateGeneration,
+            String preparationOwnerId,
+            Instant preparationLeaseExpiresAt,
+            UUID baseLiveVideoMediaAssetId,
+            int baseLiveVideoVersionNumber,
+            UUID candidateVideoMediaAssetId,
+            String candidateVideoRelativePath,
+            long candidateVideoSourceSizeBytes,
+            long candidateVideoSourceMtimeEpochMs,
+            int candidateVideoSourceMtimeSubmsNanos,
+            String candidateVideoSourceFileKey,
+            Long candidateVideoDurationSeconds,
+            String requestedRenditions,
+            UUID candidateOriginalAudioMediaAssetId,
+            String candidateOriginalAudioLanguage,
+            String candidateOriginalAudioLabel,
+            UUID candidateDubbedAudioMediaAssetId,
+            String candidateDubbedAudioRelativePath,
+            Long candidateDubbedAudioSourceSizeBytes,
+            Long candidateDubbedAudioSourceMtimeEpochMs,
+            Integer candidateDubbedAudioSourceMtimeSubmsNanos,
+            String candidateDubbedAudioSourceFileKey,
+            String candidateDubbedAudioLanguage,
+            String candidateDubbedAudioLabel,
+            boolean archiveSupersededOriginalAudio,
+            boolean updateDurationOnCutover,
+            UUID packagingJobId,
+            String initiatedByPrincipalId,
+            Instant now
+    ) {
         Objects.requireNonNull(now, "now cannot be null.");
         ScreenVideoReplacementOptionalDubStatus initialDubStatus = candidateDubbedAudioMediaAssetId != null
                 ? ScreenVideoReplacementOptionalDubStatus.PENDING
@@ -411,6 +489,7 @@ public final class ScreenEntryVideoReplacement {
                 candidateVideoSourceFileKey,
                 null,
                 candidateVideoDurationSeconds,
+                requestedRenditions,
                 candidateOriginalAudioMediaAssetId,
                 null,
                 candidateOriginalAudioLanguage,
@@ -616,6 +695,122 @@ public final class ScreenEntryVideoReplacement {
             Instant supersededAt,
             long persistenceVersion
     ) {
+        return rehydrate(
+                id,
+                screenEntryId,
+                idempotencyKey,
+                requestSemanticFingerprintSha256,
+                supersedesReplacementId,
+                candidateGeneration,
+                preparationOwnerId,
+                preparationLeaseExpiresAt,
+                preparationAttempt,
+                baseLiveVideoMediaAssetId,
+                baseLiveVideoVersionNumber,
+                candidateVideoMediaAssetId,
+                candidateVideoVersionNumber,
+                candidateVideoRelativePath,
+                candidateVideoSourceSizeBytes,
+                candidateVideoSourceMtimeEpochMs,
+                candidateVideoSourceMtimeSubmsNanos,
+                candidateVideoSourceFileKey,
+                candidateVideoSha256,
+                candidateVideoDurationSeconds,
+                null,
+                candidateOriginalAudioMediaAssetId,
+                candidateOriginalAudioVersionNumber,
+                candidateOriginalAudioLanguage,
+                candidateOriginalAudioLabel,
+                candidateDubbedAudioMediaAssetId,
+                candidateDubbedAudioVersionNumber,
+                candidateDubbedAudioRelativePath,
+                candidateDubbedAudioSourceSizeBytes,
+                candidateDubbedAudioSourceMtimeEpochMs,
+                candidateDubbedAudioSourceMtimeSubmsNanos,
+                candidateDubbedAudioSourceFileKey,
+                candidateDubbedAudioSha256,
+                candidateDubbedAudioLanguage,
+                candidateDubbedAudioLabel,
+                optionalDubStatus,
+                dubFailureReason,
+                archiveSupersededOriginalAudio,
+                updateDurationOnCutover,
+                packagingJobId,
+                packagingJobCreatedAt,
+                status,
+                failureCode,
+                failureReason,
+                initiatedByPrincipalId,
+                confirmedByPrincipalId,
+                cancelledByPrincipalId,
+                createdAt,
+                updatedAt,
+                readyAt,
+                cutoverAt,
+                cancelledAt,
+                failedAt,
+                supersededAt,
+                persistenceVersion
+        );
+    }
+
+    public static ScreenEntryVideoReplacement rehydrate(
+            UUID id,
+            UUID screenEntryId,
+            String idempotencyKey,
+            String requestSemanticFingerprintSha256,
+            UUID supersedesReplacementId,
+            long candidateGeneration,
+            String preparationOwnerId,
+            Instant preparationLeaseExpiresAt,
+            long preparationAttempt,
+            UUID baseLiveVideoMediaAssetId,
+            int baseLiveVideoVersionNumber,
+            UUID candidateVideoMediaAssetId,
+            Integer candidateVideoVersionNumber,
+            String candidateVideoRelativePath,
+            long candidateVideoSourceSizeBytes,
+            long candidateVideoSourceMtimeEpochMs,
+            int candidateVideoSourceMtimeSubmsNanos,
+            String candidateVideoSourceFileKey,
+            String candidateVideoSha256,
+            Long candidateVideoDurationSeconds,
+            String requestedRenditions,
+            UUID candidateOriginalAudioMediaAssetId,
+            Integer candidateOriginalAudioVersionNumber,
+            String candidateOriginalAudioLanguage,
+            String candidateOriginalAudioLabel,
+            UUID candidateDubbedAudioMediaAssetId,
+            Integer candidateDubbedAudioVersionNumber,
+            String candidateDubbedAudioRelativePath,
+            Long candidateDubbedAudioSourceSizeBytes,
+            Long candidateDubbedAudioSourceMtimeEpochMs,
+            Integer candidateDubbedAudioSourceMtimeSubmsNanos,
+            String candidateDubbedAudioSourceFileKey,
+            String candidateDubbedAudioSha256,
+            String candidateDubbedAudioLanguage,
+            String candidateDubbedAudioLabel,
+            ScreenVideoReplacementOptionalDubStatus optionalDubStatus,
+            String dubFailureReason,
+            boolean archiveSupersededOriginalAudio,
+            boolean updateDurationOnCutover,
+            UUID packagingJobId,
+            Instant packagingJobCreatedAt,
+            ScreenVideoReplacementStatus status,
+            String failureCode,
+            String failureReason,
+            String initiatedByPrincipalId,
+            String confirmedByPrincipalId,
+            String cancelledByPrincipalId,
+            Instant createdAt,
+            Instant updatedAt,
+            Instant readyAt,
+            Instant cutoverAt,
+            Instant cancelledAt,
+            Instant failedAt,
+            Instant supersededAt,
+            long persistenceVersion
+    ) {
         return new ScreenEntryVideoReplacement(
                 id,
                 screenEntryId,
@@ -637,6 +832,7 @@ public final class ScreenEntryVideoReplacement {
                 candidateVideoSourceFileKey,
                 candidateVideoSha256,
                 candidateVideoDurationSeconds,
+                requestedRenditions,
                 candidateOriginalAudioMediaAssetId,
                 candidateOriginalAudioVersionNumber,
                 candidateOriginalAudioLanguage,
@@ -1129,6 +1325,10 @@ public final class ScreenEntryVideoReplacement {
     public String getCandidateVideoSourceFileKey() { return candidateVideoSourceFileKey; }
     public String getCandidateVideoSha256() { return candidateVideoSha256; }
     public Long getCandidateVideoDurationSeconds() { return candidateVideoDurationSeconds; }
+    public String getRequestedRenditions() { return requestedRenditions; }
+    public List<String> getRequestedRenditionsList() {
+        return ScreenRequestedRenditions.toCanonicalListOrNull(requestedRenditions);
+    }
     public UUID getCandidateOriginalAudioMediaAssetId() { return candidateOriginalAudioMediaAssetId; }
     public Integer getCandidateOriginalAudioVersionNumber() { return candidateOriginalAudioVersionNumber; }
     public String getCandidateOriginalAudioLanguage() { return candidateOriginalAudioLanguage; }

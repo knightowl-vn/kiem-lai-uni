@@ -2,6 +2,7 @@ package com.universe.media.application.hls;
 
 import com.universe.media.application.exceptions.StalePackagingLeaseException;
 import com.universe.media.application.ports.storage.HlsPhysicalUploadLifecycleObserver;
+import com.universe.media.domain.HlsPackagingProgressSnapshot;
 
 import java.util.Optional;
 
@@ -51,5 +52,20 @@ public interface HlsPackagingLeaseGuard {
      */
     default HlsPhysicalUploadLifecycleObserver uploadLifecycleObserver() {
         return () -> acquirePhysicalWorkToken("storage-upload")::close;
+    }
+
+    /**
+     * Publishes the latest in-memory progress snapshot for this attempt so the heartbeat
+     * supervisor can piggyback it onto the next fenced heartbeat UPDATE (CP06-E1).
+     */
+    default void updateProgress(HlsPackagingProgressSnapshot snapshot) {
+        // Default no-op for minimal guards
+    }
+
+    /**
+     * Returns the latest in-memory progress snapshot reported by the active attempt, if any.
+     */
+    default Optional<HlsPackagingProgressSnapshot> latestProgress() {
+        return Optional.empty();
     }
 }

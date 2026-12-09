@@ -3,6 +3,7 @@ package com.universe.screen.entry.admin;
 import com.universe.screen.application.exceptions.ScreenEntryNotFoundException;
 import com.universe.screen.application.exceptions.ScreenHybridPackagingConflictException;
 import com.universe.screen.application.exceptions.ScreenHybridPackagingDisabledException;
+import com.universe.screen.application.exceptions.ScreenInvalidHlsRenditionSelectionException;
 import com.universe.screen.application.exceptions.ScreenLocalFirstDisabledException;
 import com.universe.screen.application.exceptions.ScreenMediaAssetNotFoundException;
 import com.universe.screen.application.exceptions.ScreenTitleNotFoundException;
@@ -33,6 +34,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.net.InetAddress;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -94,7 +96,8 @@ public class AdminScreenEntryVideoReplacementController {
                 request.archiveSupersededOriginalAudio(),
                 request.updateDurationOnCutover(),
                 request.supersedesReplacementId(),
-                resolvePrincipalId(authentication)
+                resolvePrincipalId(authentication),
+                request.requestedVideoRenditions()
         ));
         if (result.inProgressAccepted()) {
             return ResponseEntity.status(HttpStatus.ACCEPTED).body(result);
@@ -247,6 +250,17 @@ public class AdminScreenEntryVideoReplacementController {
                 .body(new ReplacementApiError(code, sanitizePathMessage(ex.getMessage(), "Xung đột trạng thái bản thay thế video.")));
     }
 
+    @ExceptionHandler(ScreenInvalidHlsRenditionSelectionException.class)
+    public ResponseEntity<ReplacementApiError> handleInvalidRenditionSelection(
+            ScreenInvalidHlsRenditionSelectionException ex
+    ) {
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .body(new ReplacementApiError(
+                        ScreenInvalidHlsRenditionSelectionException.ERROR_CODE,
+                        sanitizePathMessage(ex.getMessage(), "Lựa chọn mức chất lượng video không hợp lệ.")
+                ));
+    }
+
     @ExceptionHandler({IllegalArgumentException.class, IllegalStateException.class})
     public ResponseEntity<ReplacementApiError> handleBadRequest(RuntimeException ex) {
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
@@ -293,8 +307,35 @@ public class AdminScreenEntryVideoReplacementController {
             String dubbedAudioLabel,
             Boolean archiveSupersededOriginalAudio,
             Boolean updateDurationOnCutover,
-            UUID supersedesReplacementId
+            UUID supersedesReplacementId,
+            List<String> requestedVideoRenditions
     ) {
+        public StageVideoReplacementRequest(
+                String idempotencyKey,
+                String candidateVideoRelativePath,
+                String originalAudioLanguage,
+                String originalAudioLabel,
+                String candidateDubbedAudioRelativePath,
+                String dubbedAudioLanguage,
+                String dubbedAudioLabel,
+                Boolean archiveSupersededOriginalAudio,
+                Boolean updateDurationOnCutover,
+                UUID supersedesReplacementId
+        ) {
+            this(
+                    idempotencyKey,
+                    candidateVideoRelativePath,
+                    originalAudioLanguage,
+                    originalAudioLabel,
+                    candidateDubbedAudioRelativePath,
+                    dubbedAudioLanguage,
+                    dubbedAudioLabel,
+                    archiveSupersededOriginalAudio,
+                    updateDurationOnCutover,
+                    supersedesReplacementId,
+                    null
+            );
+        }
     }
 
     public record RetryVideoReplacementRequest(String idempotencyKey) {

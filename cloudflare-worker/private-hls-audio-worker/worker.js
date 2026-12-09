@@ -17,8 +17,21 @@
 
 const ALLOWED_REL_PATH_RE = /^(playlist\.m3u8|init[a-zA-Z0-9_-]*\.mp4|seg_[0-9]+\.m4s)$/;
 const TOKEN_FORMAT_RE = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
-const PREFIX_FORMAT_RE = /^objects\/hls\/audio\/[0-9a-f-]{36}\/v[1-9][0-9]*\/[0-9a-f-]{36}\/$/;
+const V1_PREFIX_FORMAT_RE = /^objects\/hls\/audio\/[0-9a-f-]{36}\/v[1-9][0-9]*\/[0-9a-f-]{36}\/$/;
+const V2_PREFIX_FORMAT_RE = /^hls\/a\/[A-Za-z0-9_-]{21}[AQgw]\/$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isValidAuthorizedAudioPrefix(pfx, aid) {
+    if (typeof pfx !== 'string' || typeof aid !== 'string' || !UUID_RE.test(aid)) {
+        return false;
+    }
+    if (V1_PREFIX_FORMAT_RE.test(pfx)) {
+        return pfx.toLowerCase().startsWith('objects/hls/audio/' + aid.toLowerCase() + '/');
+    }
+    // V2 compact immutable audio prefix: strict canonical 22-char Base64URL UUID with zero trailing pad bits.
+    // Authoritative ownership is verified by the backend DB lookup and bound inside the HMAC-signed claims (aid, tid, eid, pfx).
+    return V2_PREFIX_FORMAT_RE.test(pfx);
+}
 const MAX_TOKEN_LENGTH = 2048;
 const MAX_IAT_FUTURE_SKEW_SEC = 60;
 
@@ -282,14 +295,13 @@ export async function handlePrivateHlsRequest(request, env) {
         nowSec > payload.exp ||
         payload.iat > nowSec + MAX_IAT_FUTURE_SKEW_SEC ||
         typeof payload.pfx !== 'string' ||
-        !PREFIX_FORMAT_RE.test(payload.pfx) ||
         typeof payload.tid !== 'string' ||
         !UUID_RE.test(payload.tid) ||
         typeof payload.eid !== 'string' ||
         !UUID_RE.test(payload.eid) ||
         typeof payload.aid !== 'string' ||
         !UUID_RE.test(payload.aid) ||
-        !payload.pfx.toLowerCase().startsWith('objects/hls/audio/' + payload.aid.toLowerCase() + '/') ||
+        !isValidAuthorizedAudioPrefix(payload.pfx, payload.aid) ||
         typeof payload.jti !== 'string' ||
         payload.jti.trim().length < 8
     ) {

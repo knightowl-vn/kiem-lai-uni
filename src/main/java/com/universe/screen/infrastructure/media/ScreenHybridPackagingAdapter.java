@@ -1,14 +1,17 @@
 package com.universe.screen.infrastructure.media;
 
 import com.universe.media.contracts.exceptions.HybridHlsPackagingDisabledException;
+import com.universe.media.contracts.exceptions.InvalidHlsRenditionSelectionException;
 import com.universe.media.contracts.exceptions.MediaCandidatePackagingFencedException;
 import com.universe.media.contracts.exceptions.MediaPackagingModeConflictException;
 import com.universe.media.contracts.interfaces.MediaHlsHybridPackagingContract;
 import com.universe.media.contracts.interfaces.MediaHlsHybridPackagingContract.ExpectedAudioTrackDTO;
 import com.universe.media.contracts.interfaces.MediaHlsHybridPackagingContract.HybridPackagingRequestResultDTO;
 import com.universe.media.contracts.interfaces.MediaHlsHybridPackagingContract.HybridPackagingStatusDTO;
+import com.universe.media.contracts.interfaces.MediaHlsHybridPackagingContract.PackagingProgressDTO;
 import com.universe.screen.application.exceptions.ScreenHybridPackagingConflictException;
 import com.universe.screen.application.exceptions.ScreenHybridPackagingDisabledException;
+import com.universe.screen.application.exceptions.ScreenInvalidHlsRenditionSelectionException;
 import com.universe.screen.application.ports.ScreenHybridPackagingPort;
 import org.springframework.stereotype.Component;
 
@@ -32,14 +35,33 @@ public class ScreenHybridPackagingAdapter implements ScreenHybridPackagingPort {
             UUID videoMediaAssetId,
             List<AudioTrackPackagingExpectation> expectedAudioTracks
     ) {
+        return requestHybridPackaging(videoMediaAssetId, expectedAudioTracks, null);
+    }
+
+    @Override
+    public HybridPackagingRequestOutcomeView requestHybridPackaging(
+            UUID videoMediaAssetId,
+            List<AudioTrackPackagingExpectation> expectedAudioTracks,
+            List<String> requestedVideoRenditions
+    ) {
         HybridPackagingRequestResultDTO res;
         try {
-            res = packagingContract.requestHybridPackaging(
-                    videoMediaAssetId,
-                    mapExpectations(expectedAudioTracks)
-            );
+            res = requestedVideoRenditions != null
+                    ? packagingContract.requestHybridPackaging(
+                            videoMediaAssetId,
+                            mapExpectations(expectedAudioTracks),
+                            requestedVideoRenditions
+                    )
+                    : packagingContract.requestHybridPackaging(
+                            videoMediaAssetId,
+                            mapExpectations(expectedAudioTracks)
+                    );
         } catch (HybridHlsPackagingDisabledException ex) {
             throw new ScreenHybridPackagingDisabledException(ex.getMessage(), ex);
+        } catch (InvalidHlsRenditionSelectionException ex) {
+            throw new ScreenInvalidHlsRenditionSelectionException(
+                    ex.getMessage(), ex.getRequestedRenditions(), ex.getSupportedRenditions(), ex
+            );
         } catch (MediaCandidatePackagingFencedException ex) {
             throw new ScreenHybridPackagingConflictException(ex.getMessage(), ex, true);
         } catch (MediaPackagingModeConflictException ex) {
@@ -61,15 +83,36 @@ public class ScreenHybridPackagingAdapter implements ScreenHybridPackagingPort {
             UUID videoMediaAssetId,
             List<AudioTrackPackagingExpectation> expectedAudioTracks
     ) {
+        return requestHybridPackagingWithJobId(preallocatedJobId, videoMediaAssetId, expectedAudioTracks, null);
+    }
+
+    @Override
+    public HybridPackagingRequestOutcomeView requestHybridPackagingWithJobId(
+            UUID preallocatedJobId,
+            UUID videoMediaAssetId,
+            List<AudioTrackPackagingExpectation> expectedAudioTracks,
+            List<String> requestedVideoRenditions
+    ) {
         HybridPackagingRequestResultDTO res;
         try {
-            res = packagingContract.requestHybridPackagingWithJobId(
-                    preallocatedJobId,
-                    videoMediaAssetId,
-                    mapExpectations(expectedAudioTracks)
-            );
+            res = requestedVideoRenditions != null
+                    ? packagingContract.requestHybridPackagingWithJobId(
+                            preallocatedJobId,
+                            videoMediaAssetId,
+                            mapExpectations(expectedAudioTracks),
+                            requestedVideoRenditions
+                    )
+                    : packagingContract.requestHybridPackagingWithJobId(
+                            preallocatedJobId,
+                            videoMediaAssetId,
+                            mapExpectations(expectedAudioTracks)
+                    );
         } catch (HybridHlsPackagingDisabledException ex) {
             throw new ScreenHybridPackagingDisabledException(ex.getMessage(), ex);
+        } catch (InvalidHlsRenditionSelectionException ex) {
+            throw new ScreenInvalidHlsRenditionSelectionException(
+                    ex.getMessage(), ex.getRequestedRenditions(), ex.getSupportedRenditions(), ex
+            );
         } catch (MediaCandidatePackagingFencedException ex) {
             throw new ScreenHybridPackagingConflictException(ex.getMessage(), ex, true);
         } catch (MediaPackagingModeConflictException ex) {
@@ -99,7 +142,11 @@ public class ScreenHybridPackagingAdapter implements ScreenHybridPackagingPort {
                         j.lastError(),
                         j.createdAt(),
                         j.updatedAt(),
-                        j.completedAt()
+                        j.completedAt(),
+                        j.requestedVideoRenditions(),
+                        j.heartbeatAt(),
+                        j.leaseExpiresAt(),
+                        mapProgress(j.progress())
                 ));
     }
 
@@ -166,7 +213,53 @@ public class ScreenHybridPackagingAdapter implements ScreenHybridPackagingPort {
                 dto.latestJobLastError(),
                 dto.latestJobUpdatedAt(),
                 tracks,
-                dto.hybridPlaybackArtifactsReady()
+                dto.hybridPlaybackArtifactsReady(),
+                false,
+                null,
+                false,
+                false,
+                dto.latestJobRequestedRenditions(),
+                dto.readyVideoRenditions() != null ? dto.readyVideoRenditions() : List.of(),
+                dto.readyVideoBasePrefix(),
+                dto.latestJobHeartbeatAt(),
+                dto.latestJobLeaseExpiresAt(),
+                mapProgress(dto.latestJobProgress())
+        );
+    }
+
+    private static PackagingProgressView mapProgress(PackagingProgressDTO dto) {
+        if (dto == null) {
+            return null;
+        }
+        List<PackagingTierProgressView> tiers = dto.tiers() != null
+                ? dto.tiers().stream()
+                        .map(t -> new PackagingTierProgressView(
+                                t.id(),
+                                t.completedSegments(),
+                                t.uploadedSegments(),
+                                t.state()
+                        ))
+                        .toList()
+                : List.of();
+        return new PackagingProgressView(
+                dto.phase(),
+                dto.overallPercent(),
+                dto.encodePercent(),
+                dto.encodedSeconds(),
+                dto.totalDurationSeconds(),
+                dto.encodeSpeed(),
+                dto.encodeFps(),
+                dto.etaSeconds(),
+                dto.requestedRenditions() != null ? dto.requestedRenditions() : List.of(),
+                tiers,
+                dto.uploadedFiles(),
+                dto.uploadedBytes(),
+                dto.spoolPendingFiles(),
+                dto.spoolPendingBytes(),
+                dto.inFlightUploads(),
+                dto.sourceFenced(),
+                dto.updatedAtEpochMs(),
+                dto.encodeProgressUpdatedAtEpochMs()
         );
     }
 }

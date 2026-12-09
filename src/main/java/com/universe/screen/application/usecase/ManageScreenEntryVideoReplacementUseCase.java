@@ -2,6 +2,7 @@ package com.universe.screen.application.usecase;
 
 import com.universe.screen.application.exceptions.ScreenEntryNotFoundException;
 import com.universe.screen.application.exceptions.ScreenHybridPackagingConflictException;
+import com.universe.screen.application.exceptions.ScreenInvalidHlsRenditionSelectionException;
 import com.universe.screen.application.exceptions.ScreenTitleNotFoundException;
 import com.universe.screen.application.exceptions.ScreenVideoReplacementConflictException;
 import com.universe.screen.application.exceptions.ScreenVideoReplacementDisabledException;
@@ -18,6 +19,7 @@ import com.universe.screen.application.ports.ScreenHybridPackagingPort.AudioTrac
 import com.universe.screen.application.ports.ScreenHybridPackagingPort.HybridPackagingRequestOutcomeView;
 import com.universe.screen.application.ports.ScreenHybridPackagingPort.HybridPackagingStatusView;
 import com.universe.screen.application.ports.ScreenHybridPackagingPort.PackagingJobView;
+import com.universe.screen.application.ports.ScreenHybridPackagingPort.PackagingProgressView;
 import com.universe.screen.application.ports.ScreenLocalFirstSourcePort;
 import com.universe.screen.application.ports.ScreenLocalFirstSourcePort.LocalAudioProbeView;
 import com.universe.screen.application.ports.ScreenLocalFirstSourcePort.LocalSourceFileFingerprint;
@@ -32,6 +34,7 @@ import com.universe.screen.domain.ScreenEntryAudioTrack;
 import com.universe.screen.domain.ScreenEntrySubtitle;
 import com.universe.screen.domain.ScreenEntryVideoReplacement;
 import com.universe.screen.domain.ScreenPublicationStatus;
+import com.universe.screen.domain.ScreenRequestedRenditions;
 import com.universe.screen.domain.ScreenTitle;
 import com.universe.screen.domain.ScreenTrackAccessMode;
 import com.universe.screen.domain.ScreenTrackKind;
@@ -214,6 +217,7 @@ public class ManageScreenEntryVideoReplacementUseCase {
                 : null;
         boolean archiveSuperseded = command.archiveSupersededOriginalAudio() == null || command.archiveSupersededOriginalAudio();
         boolean updateDuration = Boolean.TRUE.equals(command.updateDurationOnCutover());
+        String canonicalRequestedRenditions = normalizeRequestedRenditionsCsvOrNull(command.requestedVideoRenditions());
 
         String semanticFingerprint = computeCanonicalRequestSemanticFingerprint(
                 command.entryId(),
@@ -224,7 +228,8 @@ public class ManageScreenEntryVideoReplacementUseCase {
                 dubLang,
                 dubLabel,
                 archiveSuperseded,
-                updateDuration
+                updateDuration,
+                canonicalRequestedRenditions
         );
 
         // STEP 0: Fast read-only idempotent check BEFORE touching disk or probing files so
@@ -257,6 +262,7 @@ public class ManageScreenEntryVideoReplacementUseCase {
                     "Video thay thế bắt buộc phải có luồng âm thanh gốc nhúng hợp lệ để đảm bảo phát công khai."
             );
         }
+        validateRequestedRenditionsAgainstProbe(canonicalRequestedRenditions, videoProbe);
         LocalSourceFileFingerprint videoFp = requireFingerprint(videoProbe.sourceFingerprint(), videoProbe.relativePath(), videoProbe.sizeBytes());
 
         LocalAudioProbeView dubProbe = null;
@@ -283,6 +289,7 @@ public class ManageScreenEntryVideoReplacementUseCase {
                 videoProbe.relativePath(),
                 videoFp,
                 probedDurationSeconds,
+                canonicalRequestedRenditions,
                 origLang,
                 origLabel,
                 dubProbe != null ? dubProbe.relativePath() : null,
@@ -527,7 +534,8 @@ public class ManageScreenEntryVideoReplacementUseCase {
                 prior.isArchiveSupersededOriginalAudio(),
                 prior.isUpdateDurationOnCutover(),
                 failedReplacementId,
-                principalId
+                principalId,
+                prior.getRequestedRenditionsList()
         ));
     }
 
@@ -682,6 +690,7 @@ public class ManageScreenEntryVideoReplacementUseCase {
             String candidateVideoRelativePath,
             LocalSourceFileFingerprint videoFp,
             Long probedDurationSeconds,
+            String canonicalRequestedRenditions,
             String origLang,
             String origLabel,
             String candidateDubRelativePath,
@@ -771,6 +780,7 @@ public class ManageScreenEntryVideoReplacementUseCase {
                             ScreenEntryVideoReplacement.extractSubmsNanos(videoFp.lastModifiedAt()),
                             videoFp.fileKeySignature(),
                             probedDurationSeconds,
+                            canonicalRequestedRenditions,
                             candOrigAudioId,
                             origLang,
                             origLabel,
@@ -1044,11 +1054,19 @@ public class ManageScreenEntryVideoReplacementUseCase {
         List<AudioTrackPackagingExpectation> expectations = buildCandidateAudioExpectations(freshBeforeEnqueue);
         HybridPackagingRequestOutcomeView enqueueOutcome;
         try {
-            enqueueOutcome = hybridPackagingPort.requestHybridPackagingWithJobId(
-                    freshBeforeEnqueue.getPackagingJobId(),
-                    freshBeforeEnqueue.getCandidateVideoMediaAssetId(),
-                    expectations
-            );
+            List<String> requestedRenditions = freshBeforeEnqueue.getRequestedRenditionsList();
+            enqueueOutcome = requestedRenditions != null
+                    ? hybridPackagingPort.requestHybridPackagingWithJobId(
+                            freshBeforeEnqueue.getPackagingJobId(),
+                            freshBeforeEnqueue.getCandidateVideoMediaAssetId(),
+                            expectations,
+                            requestedRenditions
+                    )
+                    : hybridPackagingPort.requestHybridPackagingWithJobId(
+                            freshBeforeEnqueue.getPackagingJobId(),
+                            freshBeforeEnqueue.getCandidateVideoMediaAssetId(),
+                            expectations
+                    );
         } catch (ScreenHybridPackagingConflictException ex) {
             if (ex.isCandidateFenced()) {
                 ScreenEntryVideoReplacement latest = inReadOnlyTx(() ->
@@ -1671,6 +1689,38 @@ public class ManageScreenEntryVideoReplacementUseCase {
             boolean archiveSupersededOriginalAudio,
             boolean updateDurationOnCutover
     ) {
+        return computeCanonicalRequestSemanticFingerprint(
+                screenEntryId,
+                candidateVideoRelativePath,
+                candidateDubbedAudioRelativePath,
+                originalAudioLanguage,
+                originalAudioLabel,
+                dubbedAudioLanguage,
+                dubbedAudioLabel,
+                archiveSupersededOriginalAudio,
+                updateDurationOnCutover,
+                null
+        );
+    }
+
+    /**
+     * Computes canonical SHA-256 of request semantics. When {@code requestedRenditionsCanonical}
+     * is {@code null} (omitted / legacy auto-ladder), produces the exact legacy {@code v1} hash
+     * unchanged; when explicit renditions are supplied, appends the canonical descending CSV so
+     * equivalent reordered/duplicated selections converge and differing selections conflict.
+     */
+    public static String computeCanonicalRequestSemanticFingerprint(
+            UUID screenEntryId,
+            String candidateVideoRelativePath,
+            String candidateDubbedAudioRelativePath,
+            String originalAudioLanguage,
+            String originalAudioLabel,
+            String dubbedAudioLanguage,
+            String dubbedAudioLabel,
+            boolean archiveSupersededOriginalAudio,
+            boolean updateDurationOnCutover,
+            String requestedRenditionsCanonical
+    ) {
         StringBuilder sb = new StringBuilder("v1\n");
         appendCanonicalField(sb, "entryId", screenEntryId.toString());
         appendCanonicalField(sb, "videoPath", candidateVideoRelativePath);
@@ -1681,12 +1731,63 @@ public class ManageScreenEntryVideoReplacementUseCase {
         appendCanonicalField(sb, "dubLabel", dubbedAudioLabel);
         appendCanonicalField(sb, "archiveSuperseded", String.valueOf(archiveSupersededOriginalAudio));
         appendCanonicalField(sb, "updateDuration", String.valueOf(updateDurationOnCutover));
+        if (requestedRenditionsCanonical != null) {
+            appendCanonicalField(sb, "requestedRenditions", requestedRenditionsCanonical);
+        }
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             byte[] hash = digest.digest(sb.toString().getBytes(StandardCharsets.UTF_8));
             return HexFormat.of().formatHex(hash);
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException("SHA-256 unavailable", e);
+        }
+    }
+
+    private static String normalizeRequestedRenditionsCsvOrNull(List<String> requestedVideoRenditions) {
+        if (requestedVideoRenditions == null) {
+            return null;
+        }
+        try {
+            return ScreenRequestedRenditions.normalizeCanonicalCsvOrNull(requestedVideoRenditions);
+        } catch (IllegalArgumentException ex) {
+            throw new ScreenInvalidHlsRenditionSelectionException(
+                    ex.getMessage(),
+                    requestedVideoRenditions,
+                    ScreenRequestedRenditions.CANONICAL_DESCENDING_ORDER,
+                    ex
+            );
+        }
+    }
+
+    private static void validateRequestedRenditionsAgainstProbe(
+            String canonicalRequestedRenditions,
+            LocalVideoProbeView probe
+    ) {
+        if (canonicalRequestedRenditions == null || probe == null || probe.eligibleTiers().isEmpty()) {
+            return;
+        }
+        List<String> requested = ScreenRequestedRenditions.toCanonicalListOrNull(canonicalRequestedRenditions);
+        if (requested == null || requested.isEmpty()) {
+            return;
+        }
+        List<String> supported = probe.eligibleTiers().stream()
+                .map(ScreenLocalFirstSourcePort.LocalVideoTierView::tierName)
+                .filter(Objects::nonNull)
+                .toList();
+        if (supported.isEmpty()) {
+            return;
+        }
+        List<String> unsupported = requested.stream()
+                .filter(req -> !supported.contains(req))
+                .toList();
+        if (!unsupported.isEmpty()) {
+            throw new ScreenInvalidHlsRenditionSelectionException(
+                    "Video thay thế (" + probe.displayWidth() + "x" + probe.displayHeight()
+                            + ") không hỗ trợ mức chất lượng đã chọn: " + String.join(", ", unsupported)
+                            + ". Mức được hỗ trợ cho tệp này: " + String.join(", ", supported) + ".",
+                    requested,
+                    supported
+            );
         }
     }
 
@@ -1811,7 +1912,11 @@ public class ManageScreenEntryVideoReplacementUseCase {
                 r.getFailedAt(),
                 r.getSupersededAt(),
                 r.getPersistenceVersion(),
-                reviewWarnings
+                reviewWarnings,
+                r.getRequestedRenditionsList(),
+                jobView != null ? jobView.heartbeatAt() : null,
+                jobView != null ? jobView.leaseExpiresAt() : null,
+                jobView != null ? jobView.progress() : null
         );
     }
 
@@ -1913,8 +2018,41 @@ public class ManageScreenEntryVideoReplacementUseCase {
             Boolean archiveSupersededOriginalAudio,
             Boolean updateDurationOnCutover,
             UUID supersedesReplacementId,
-            String initiatedByPrincipalId
+            String initiatedByPrincipalId,
+            List<String> requestedVideoRenditions
     ) {
+        public StageVideoReplacementCommand(
+                UUID titleId,
+                UUID entryId,
+                String idempotencyKey,
+                String candidateVideoRelativePath,
+                String originalAudioLanguage,
+                String originalAudioLabel,
+                String candidateDubbedAudioRelativePath,
+                String dubbedAudioLanguage,
+                String dubbedAudioLabel,
+                Boolean archiveSupersededOriginalAudio,
+                Boolean updateDurationOnCutover,
+                UUID supersedesReplacementId,
+                String initiatedByPrincipalId
+        ) {
+            this(
+                    titleId,
+                    entryId,
+                    idempotencyKey,
+                    candidateVideoRelativePath,
+                    originalAudioLanguage,
+                    originalAudioLabel,
+                    candidateDubbedAudioRelativePath,
+                    dubbedAudioLanguage,
+                    dubbedAudioLabel,
+                    archiveSupersededOriginalAudio,
+                    updateDurationOnCutover,
+                    supersedesReplacementId,
+                    initiatedByPrincipalId,
+                    null
+            );
+        }
     }
 
     public record CommitVideoReplacementCutoverCommand(
@@ -1983,7 +2121,94 @@ public class ManageScreenEntryVideoReplacementUseCase {
             Instant failedAt,
             Instant supersededAt,
             long persistenceVersion,
-            List<String> reviewWarnings
+            List<String> reviewWarnings,
+            List<String> requestedVideoRenditions,
+            Instant packagingHeartbeatAt,
+            Instant packagingLeaseExpiresAt,
+            PackagingProgressView packagingProgress
     ) {
+        public ReplacementDetailView(
+                UUID replacementId,
+                UUID screenEntryId,
+                String idempotencyKey,
+                UUID supersedesReplacementId,
+                long candidateGeneration,
+                String status,
+                UUID baseLiveVideoMediaAssetId,
+                int baseLiveVideoVersionNumber,
+                UUID candidateVideoMediaAssetId,
+                Integer candidateVideoVersionNumber,
+                String candidateVideoRelativePath,
+                Long candidateVideoDurationSeconds,
+                UUID candidateOriginalAudioMediaAssetId,
+                String candidateOriginalAudioLanguage,
+                String candidateOriginalAudioLabel,
+                UUID candidateDubbedAudioMediaAssetId,
+                String candidateDubbedAudioRelativePath,
+                String optionalDubStatus,
+                String dubFailureReason,
+                boolean archiveSupersededOriginalAudio,
+                boolean updateDurationOnCutover,
+                UUID packagingJobId,
+                Instant packagingJobCreatedAt,
+                String packagingJobStatus,
+                int packagingJobAttemptCount,
+                int packagingJobMaxAttempts,
+                String failureCode,
+                String failureReason,
+                Instant createdAt,
+                Instant updatedAt,
+                Instant readyAt,
+                Instant cutoverAt,
+                Instant cancelledAt,
+                Instant failedAt,
+                Instant supersededAt,
+                long persistenceVersion,
+                List<String> reviewWarnings
+        ) {
+            this(
+                    replacementId,
+                    screenEntryId,
+                    idempotencyKey,
+                    supersedesReplacementId,
+                    candidateGeneration,
+                    status,
+                    baseLiveVideoMediaAssetId,
+                    baseLiveVideoVersionNumber,
+                    candidateVideoMediaAssetId,
+                    candidateVideoVersionNumber,
+                    candidateVideoRelativePath,
+                    candidateVideoDurationSeconds,
+                    candidateOriginalAudioMediaAssetId,
+                    candidateOriginalAudioLanguage,
+                    candidateOriginalAudioLabel,
+                    candidateDubbedAudioMediaAssetId,
+                    candidateDubbedAudioRelativePath,
+                    optionalDubStatus,
+                    dubFailureReason,
+                    archiveSupersededOriginalAudio,
+                    updateDurationOnCutover,
+                    packagingJobId,
+                    packagingJobCreatedAt,
+                    packagingJobStatus,
+                    packagingJobAttemptCount,
+                    packagingJobMaxAttempts,
+                    failureCode,
+                    failureReason,
+                    createdAt,
+                    updatedAt,
+                    readyAt,
+                    cutoverAt,
+                    cancelledAt,
+                    failedAt,
+                    supersededAt,
+                    persistenceVersion,
+                    reviewWarnings,
+                    null,
+                    null,
+                    null,
+                    null
+            );
+        }
     }
 }

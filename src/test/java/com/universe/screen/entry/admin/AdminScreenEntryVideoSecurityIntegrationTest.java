@@ -12,9 +12,6 @@ import com.universe.identity.infrastructure.security.AccountStatusFilter;
 import com.universe.identity.infrastructure.security.CustomAuthenticationFailureHandler;
 import com.universe.identity.infrastructure.security.GoogleOAuthSuccessHandler;
 import com.universe.identity.infrastructure.security.SafeReturnToValidator;
-import com.universe.media.contracts.dto.AllocateUploadSessionRequestDTO;
-import com.universe.media.contracts.dto.ClaimCompletionIntentRequestDTO;
-import com.universe.media.contracts.dto.CompleteMultipartUploadRequestDTO;
 import com.universe.media.contracts.dto.MediaAssetDetailDTO;
 import com.universe.media.contracts.dto.MediaAssetStatusDTO;
 import com.universe.media.contracts.dto.MediaAssetStreamDTO;
@@ -22,7 +19,6 @@ import com.universe.media.contracts.dto.MediaTypeDTO;
 import com.universe.media.contracts.dto.MediaUploadSessionResponseDTO;
 import com.universe.media.contracts.dto.MediaVersionDTO;
 import com.universe.media.contracts.dto.MediaVisibilityDTO;
-import com.universe.media.contracts.dto.MultipartManifestPartDTO;
 import com.universe.media.contracts.interfaces.MediaContract;
 import java.io.ByteArrayInputStream;
 import com.universe.screen.application.dto.ScreenEntryDTO;
@@ -40,20 +36,16 @@ import com.universe.screen.application.exceptions.ScreenVideoAlreadyReferencedEx
 import com.universe.screen.application.exceptions.ScreenVideoDiscardAccessDeniedException;
 import com.universe.screen.application.exceptions.ScreenVideoDiscardValidationException;
 import com.universe.shared.exceptions.BaseApplicationException;
-import com.universe.screen.application.usecase.AttachScreenEntryVideoUseCase;
 import com.universe.screen.application.usecase.DetachScreenEntryVideoUseCase;
 import com.universe.screen.application.usecase.DiscardScreenEntryVideoUploadUseCase;
 import com.universe.screen.application.usecase.GetScreenEntryDetailUseCase;
 import com.universe.screen.application.usecase.GetScreenTitleDetailUseCase;
 import com.universe.screen.application.usecase.ReconcileScreenEntryVideoVisibilityUseCase;
-import com.universe.screen.application.usecase.ReplaceScreenEntryVideoUseCase;
 import com.universe.screen.domain.ScreenEntryType;
 import com.universe.screen.domain.ScreenPresentation;
 import com.universe.screen.domain.ScreenPublicationStatus;
 import com.universe.screen.domain.ScreenStructure;
-import com.universe.screen.entry.admin.dto.CompleteVideoUploadSessionRequest;
 import com.universe.screen.entry.admin.dto.DiscardVideoUploadSessionRequest;
-import com.universe.screen.entry.admin.dto.InitiateVideoUploadSessionRequest;
 import com.universe.shared.security.AuthenticatedEmailResolver;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -159,13 +151,7 @@ class AdminScreenEntryVideoSecurityIntegrationTest {
     private GetScreenEntryDetailUseCase getScreenEntryDetailUseCase;
 
     @MockBean
-    private AttachScreenEntryVideoUseCase attachScreenEntryVideoUseCase;
-
-    @MockBean
     private DetachScreenEntryVideoUseCase detachScreenEntryVideoUseCase;
-
-    @MockBean
-    private ReplaceScreenEntryVideoUseCase replaceScreenEntryVideoUseCase;
 
     @MockBean
     private MediaContract mediaContract;
@@ -228,12 +214,12 @@ class AdminScreenEntryVideoSecurityIntegrationTest {
     @Test
     @DisplayName("Security: Anonymous user cannot access upload-session (redirects to /login)")
     void anonymousUser_cannotInitiateUploadSession() throws Exception {
-        InitiateVideoUploadSessionRequest req = new InitiateVideoUploadSessionRequest(26214400L, "video.mp4", null);
+        String payload = objectMapper.writeValueAsString(java.util.Map.of("fileSizeBytes", 26214400L, "originalFilename", "video.mp4"));
 
         mockMvc.perform(post("/admin/screen/titles/{titleId}/entries/{entryId}/video/upload-session", TITLE_ID, ENTRY_ID)
                         .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(req)))
+                        .content(payload))
                 .andExpect(status().is3xxRedirection())
                 .andExpect(redirectedUrlPattern("**/login"));
     }
@@ -242,12 +228,12 @@ class AdminScreenEntryVideoSecurityIntegrationTest {
     @DisplayName("Security: Regular USER role is redirected to /access-denied")
     @WithMockUser(username = USER_EMAIL, roles = {"USER"})
     void regularUser_cannotInitiateUploadSession() throws Exception {
-        InitiateVideoUploadSessionRequest req = new InitiateVideoUploadSessionRequest(26214400L, "video.mp4", null);
+        String payload = objectMapper.writeValueAsString(java.util.Map.of("fileSizeBytes", 26214400L, "originalFilename", "video.mp4"));
 
         mockMvc.perform(post("/admin/screen/titles/{titleId}/entries/{entryId}/video/upload-session", TITLE_ID, ENTRY_ID)
                         .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(req)))
+                        .content(payload))
                 .andExpect(status().is3xxRedirection())
                 .andExpect(redirectedUrl("/access-denied"));
     }
@@ -256,11 +242,11 @@ class AdminScreenEntryVideoSecurityIntegrationTest {
     @DisplayName("Security: ADMIN role without CSRF token is rejected and redirected to /access-denied")
     @WithMockUser(username = ADMIN_EMAIL, roles = {"ADMIN"})
     void adminUser_withoutCsrf_isForbidden() throws Exception {
-        InitiateVideoUploadSessionRequest req = new InitiateVideoUploadSessionRequest(26214400L, "video.mp4", null);
+        String payload = objectMapper.writeValueAsString(java.util.Map.of("fileSizeBytes", 26214400L, "originalFilename", "video.mp4"));
 
         mockMvc.perform(post("/admin/screen/titles/{titleId}/entries/{entryId}/video/upload-session", TITLE_ID, ENTRY_ID)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(req)))
+                        .content(payload))
                 .andExpect(status().is3xxRedirection())
                 .andExpect(redirectedUrl("/access-denied"));
     }
@@ -269,12 +255,12 @@ class AdminScreenEntryVideoSecurityIntegrationTest {
     @DisplayName("Security: ADMIN role with CSRF token receives 410 Gone on retired upload-session endpoint with zero Media allocation")
     @WithMockUser(username = ADMIN_EMAIL, roles = {"ADMIN"})
     void adminUser_withCsrf_receivesGoneOnRetiredUploadSession() throws Exception {
-        InitiateVideoUploadSessionRequest req = new InitiateVideoUploadSessionRequest(26214400L, "video.mp4", null);
+        String payload = objectMapper.writeValueAsString(java.util.Map.of("fileSizeBytes", 26214400L, "originalFilename", "video.mp4"));
 
         mockMvc.perform(post("/admin/screen/titles/{titleId}/entries/{entryId}/video/upload-session", TITLE_ID, ENTRY_ID)
                         .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(req)))
+                        .content(payload))
                 .andExpect(status().isGone())
                 .andExpect(jsonPath("$.error").value(AdminScreenEntryVideoController.LEGACY_DIRECT_MP4_UPLOAD_RETIRED_CODE));
 
@@ -310,23 +296,21 @@ class AdminScreenEntryVideoSecurityIntegrationTest {
     @DisplayName("Security: ADMIN role with CSRF receives 410 Gone on retired upload completion endpoint without touching Media or Screen")
     @WithMockUser(username = ADMIN_EMAIL, roles = {"ADMIN"})
     void adminUser_receivesGoneOnRetiredCompleteUploadSession() throws Exception {
-        CompleteVideoUploadSessionRequest req = new CompleteVideoUploadSessionRequest(
-                "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                List.of(new MultipartManifestPartDTO(1, 26214400L, "\"etag-1\""))
-        );
+        String payload = objectMapper.writeValueAsString(java.util.Map.of(
+                "contentSha256Hex", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "parts", List.of(java.util.Map.of("partNumber", 1, "sizeBytes", 26214400L, "etag", "\"etag-1\""))
+        ));
 
         mockMvc.perform(post("/admin/screen/titles/{titleId}/entries/{entryId}/video/upload-session/{sessionId}/complete",
                         TITLE_ID, ENTRY_ID, SESSION_ID)
                         .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(req)))
+                        .content(payload))
                 .andExpect(status().isGone())
                 .andExpect(jsonPath("$.error").value(AdminScreenEntryVideoController.LEGACY_DIRECT_MP4_UPLOAD_RETIRED_CODE));
 
         verify(mediaContract, never()).claimCompletionIntent(any());
         verify(mediaContract, never()).completeMultipartUpload(any());
-        verify(attachScreenEntryVideoUseCase, never()).execute(any(), any(), any());
-        verify(replaceScreenEntryVideoUseCase, never()).execute(any(), any(), any(), any());
     }
 
     @Test
@@ -366,9 +350,6 @@ class AdminScreenEntryVideoSecurityIntegrationTest {
                         ))))
                 .andExpect(status().isGone())
                 .andExpect(jsonPath("$.error").value(AdminScreenEntryVideoController.LEGACY_DIRECT_MP4_UPLOAD_RETIRED_CODE));
-
-        verify(attachScreenEntryVideoUseCase, never()).execute(any(), any(), any());
-        verify(replaceScreenEntryVideoUseCase, never()).execute(any(), any(), any(), any());
     }
 
     @Test

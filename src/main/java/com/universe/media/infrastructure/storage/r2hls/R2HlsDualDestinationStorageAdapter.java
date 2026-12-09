@@ -5,6 +5,7 @@ import com.universe.media.application.ports.storage.HlsDualDestinationStoragePor
 import com.universe.media.application.ports.storage.HlsPackageKeyValidator;
 import com.universe.media.application.ports.storage.HlsPackageMode;
 import com.universe.media.application.ports.storage.HlsStorageDestination;
+import com.universe.media.application.ports.storage.HlsStorageKeyFormat;
 import com.universe.media.application.ports.storage.HlsTypedArtifactDescriptor;
 import com.universe.media.application.ports.storage.HlsTypedPackageIdentity;
 import com.universe.media.application.ports.storage.HlsTypedPackageManifest;
@@ -19,6 +20,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import software.amazon.awssdk.services.s3.S3Client;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -121,12 +123,27 @@ public class R2HlsDualDestinationStorageAdapter implements HlsDualDestinationSto
     ) {
         Objects.requireNonNull(objectKey, "objectKey cannot be null.");
         String raw = objectKey.value();
-        if (!raw.startsWith(HlsPackageKeyValidator.PREFIX_ROOT) && !raw.startsWith("objects/subtitles/")) {
+        if (!HlsPackageKeyValidator.isAllowedPublicTextArtifactKey(raw)) {
             throw new IllegalArgumentException(
-                    "Immutable public artifact key must reside under 'objects/hls/' or 'objects/subtitles/': " + raw
+                    "Immutable public artifact key must reside under 'objects/hls/', 'hls/v/', 'hls/a/', or 'objects/subtitles/': " + raw
             );
         }
         publicAdapter.putImmutableObjectBytes(objectKey, contentBytes, contentType, cacheControl);
+    }
+
+    @Override
+    public void putImmutableTypedArtifact(
+            HlsStorageDestination destination,
+            String bucketName,
+            HlsTypedArtifactDescriptor descriptor,
+            Path localFilePath,
+            BooleanSupplier abortCheck
+    ) {
+        Objects.requireNonNull(destination, "destination cannot be null.");
+        Objects.requireNonNull(descriptor, "descriptor cannot be null.");
+        Objects.requireNonNull(localFilePath, "localFilePath cannot be null.");
+        R2HlsPackageStorageAdapter target = adapterFor(destination);
+        target.putImmutableTypedArtifactFromFile(bucketName, descriptor, localFilePath, abortCheck);
     }
 
     @Override
@@ -176,8 +193,9 @@ public class R2HlsDualDestinationStorageAdapter implements HlsDualDestinationSto
                 srcIdentity.packageMode(),
                 targetPrefix
         );
-        if (!parsedTarget.assetId().equals(srcIdentity.assetId())
-                || parsedTarget.versionNumber() != srcIdentity.versionNumber()) {
+        if (parsedTarget.keyFormat() == HlsStorageKeyFormat.V1
+                && (!srcIdentity.assetId().equals(parsedTarget.assetId())
+                        || parsedTarget.versionNumber() != srcIdentity.versionNumber())) {
             throw new IllegalArgumentException(
                     "Target prefix assetId/versionNumber does not match source package identity."
             );

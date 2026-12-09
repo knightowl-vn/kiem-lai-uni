@@ -1318,13 +1318,6 @@ describe('MS-08E3-S3 Mocked End-to-End Recovery Workflows', () => {
             // Zero upload initiation calls were made
             assert.strictEqual(uploadInitiated, false);
         });
-
-        test('C7: Existing E3-S2 cancellation, hashing and multipart behavior contracts remain satisfied', () => {
-            const uploaderModule = require('../../../main/resources/static/js/screen/screen-video-uploader.js');
-            assert.ok(uploaderModule.UploadCoordinator, 'UploadCoordinator must remain intact');
-            assert.ok(uploaderModule.IncrementalSha256, 'IncrementalSha256 must remain intact');
-            assert.ok(uploaderModule.validateFileConstraints, 'validateFileConstraints must remain intact');
-        });
     });
 
     describe('MS-08E3-S3 Concurrent Uploader / Recovery Mutual Exclusion E2E Integration Guard', () => {

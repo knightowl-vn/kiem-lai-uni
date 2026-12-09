@@ -168,7 +168,7 @@ public class HlsLadderPlannerAndVerifierUnitTest {
         assertThat(mapIdx).isGreaterThan(0);
         assertThat(cmdWithAudio.get(mapIdx + 1))
                 .isEqualTo("v:0,agroup:aud,name:video/720p v:1,agroup:aud,name:video/1080p a:0,agroup:aud,name:audio/main,default:yes");
-        assertThat(cmdWithAudio).contains("fmp4", "vod", "independent_segments", "init.mp4", "%v/seg_%05d.m4s");
+        assertThat(cmdWithAudio).contains("fmp4", "vod", "independent_segments+temp_file", "init.mp4", "%v/seg_%05d.m4s");
 
         HlsLadderPlanner.HlsPackagingPlan noAudio = planner.plan(
                 source(1920, 1080, 0, "1:1", 23.976, "yuv420p", 8, "bt709", "bt709", false, 0),

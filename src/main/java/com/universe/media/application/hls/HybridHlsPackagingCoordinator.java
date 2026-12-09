@@ -4,23 +4,30 @@ import com.universe.media.application.ports.storage.HlsDualDestinationStoragePor
 import com.universe.media.application.ports.storage.HlsPackageMode;
 import com.universe.media.application.ports.storage.HlsPhysicalUploadLifecycleObserver;
 import com.universe.media.application.ports.storage.HlsStorageDestination;
+import com.universe.media.application.ports.storage.HlsStorageKeyFormat;
 import com.universe.media.application.ports.storage.HlsTypedPackageUploadCommand;
 import com.universe.media.application.ports.storage.HlsTypedPackageVerification;
 import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort;
 import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort.TrackPackageRecord;
+import com.universe.media.domain.HlsRequestedRenditions;
 import com.universe.media.domain.StorageProviderId;
 import com.universe.media.infrastructure.hls.HlsLadderPlanner;
+import com.universe.media.infrastructure.hls.HlsPackagingProgressTracker;
+import com.universe.media.infrastructure.hls.HlsSpoolUploaderProperties;
 import com.universe.media.infrastructure.hls.LocalFfmpegHlsPackagingEngine;
 import com.universe.media.infrastructure.hls.LocalFfmpegHlsPackagingEngine.LocalHlsAudioPackagingResult;
 import com.universe.media.infrastructure.hls.LocalFfmpegHlsPackagingEngine.LocalHlsPackagingResult;
 import com.universe.media.infrastructure.hls.LocalHlsPackageInventory;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.Locale;
 import java.util.Objects;
@@ -44,21 +51,62 @@ import java.util.concurrent.TimeoutException;
 @ConditionalOnProperty(prefix = "media.hls.hybrid.worker", name = "enabled", havingValue = "true")
 public class HybridHlsPackagingCoordinator {
 
+    private static final Logger log = LoggerFactory.getLogger(HybridHlsPackagingCoordinator.class);
     private static final StorageProviderId PROVIDER_R2_HLS = StorageProviderId.of("r2-hls");
-    private static final Duration SUPERSEDED_RETENTION_GRACE = Duration.ofDays(7);
 
     private final LocalFfmpegHlsPackagingEngine packagingEngine;
     private final HlsDualDestinationStoragePort storagePort;
     private final MediaHlsTrackPackagePort trackPackagePort;
+    private final HlsStorageKeyFormat storageKeyFormat;
+    private final HlsSpoolUploaderProperties spoolUploaderProperties;
 
     public HybridHlsPackagingCoordinator(
             LocalFfmpegHlsPackagingEngine packagingEngine,
             HlsDualDestinationStoragePort storagePort,
             MediaHlsTrackPackagePort trackPackagePort
     ) {
+        this(packagingEngine, storagePort, trackPackagePort, HlsStorageKeyFormat.V1, HlsSpoolUploaderProperties.disabledDefaults());
+    }
+
+    @Autowired
+    public HybridHlsPackagingCoordinator(
+            LocalFfmpegHlsPackagingEngine packagingEngine,
+            HlsDualDestinationStoragePort storagePort,
+            MediaHlsTrackPackagePort trackPackagePort,
+            @Value("${media.hls.storage.key-format:V1}") String storageKeyFormat,
+            @org.springframework.beans.factory.annotation.Autowired(required = false) HlsSpoolUploaderProperties spoolUploaderProperties
+    ) {
+        this(
+                packagingEngine,
+                storagePort,
+                trackPackagePort,
+                HlsStorageKeyFormat.fromPropertyOrDefault(storageKeyFormat),
+                spoolUploaderProperties != null ? spoolUploaderProperties : HlsSpoolUploaderProperties.disabledDefaults()
+        );
+    }
+
+    public HybridHlsPackagingCoordinator(
+            LocalFfmpegHlsPackagingEngine packagingEngine,
+            HlsDualDestinationStoragePort storagePort,
+            MediaHlsTrackPackagePort trackPackagePort,
+            HlsStorageKeyFormat storageKeyFormat,
+            HlsSpoolUploaderProperties spoolUploaderProperties
+    ) {
         this.packagingEngine = Objects.requireNonNull(packagingEngine, "packagingEngine cannot be null.");
         this.storagePort = Objects.requireNonNull(storagePort, "storagePort cannot be null.");
         this.trackPackagePort = Objects.requireNonNull(trackPackagePort, "trackPackagePort cannot be null.");
+        this.storageKeyFormat = storageKeyFormat != null ? storageKeyFormat : HlsStorageKeyFormat.V1;
+        this.spoolUploaderProperties = spoolUploaderProperties != null
+                ? spoolUploaderProperties
+                : HlsSpoolUploaderProperties.disabledDefaults();
+    }
+
+    public HlsStorageKeyFormat storageKeyFormat() {
+        return storageKeyFormat;
+    }
+
+    public boolean isStreamingSpoolEnabled() {
+        return spoolUploaderProperties.enabled();
     }
 
     public TrackPackageRecord ensureVideoOnlyPackagedOnce(
@@ -76,27 +124,10 @@ public class HybridHlsPackagingCoordinator {
                 localVideoSourcePath,
                 leaseToken,
                 leaseCheck,
-                HlsPhysicalUploadLifecycleObserver.NO_OP
-        );
-    }
-
-    public TrackPackageRecord ensureVideoOnlyPackagedOnce(
-            UUID videoAssetId,
-            UUID sourceVersionId,
-            int sourceVersionNumber,
-            Path localVideoSourcePath,
-            String leaseToken,
-            LeaseFencingCheck leaseCheck,
-            HlsPhysicalUploadLifecycleObserver uploadLifecycleObserver
-    ) {
-        return ensureVideoOnlyPackagedOnce(
-                videoAssetId,
-                sourceVersionId,
-                sourceVersionNumber,
-                localVideoSourcePath,
-                leaseToken,
-                leaseCheck,
-                uploadLifecycleObserver,
+                HlsPhysicalUploadLifecycleObserver.NO_OP,
+                null,
+                SourceStabilityCheck.NO_OP,
+                null,
                 null
         );
     }
@@ -109,31 +140,10 @@ public class HybridHlsPackagingCoordinator {
             String leaseToken,
             LeaseFencingCheck leaseCheck,
             HlsPhysicalUploadLifecycleObserver uploadLifecycleObserver,
-            ReadyTrackPackagePublisher readyPublisher
-    ) {
-        return ensureVideoOnlyPackagedOnce(
-                videoAssetId,
-                sourceVersionId,
-                sourceVersionNumber,
-                localVideoSourcePath,
-                leaseToken,
-                leaseCheck,
-                uploadLifecycleObserver,
-                readyPublisher,
-                SourceStabilityCheck.NO_OP
-        );
-    }
-
-    public TrackPackageRecord ensureVideoOnlyPackagedOnce(
-            UUID videoAssetId,
-            UUID sourceVersionId,
-            int sourceVersionNumber,
-            Path localVideoSourcePath,
-            String leaseToken,
-            LeaseFencingCheck leaseCheck,
-            HlsPhysicalUploadLifecycleObserver uploadLifecycleObserver,
             ReadyTrackPackagePublisher readyPublisher,
-            SourceStabilityCheck sourceStabilityCheck
+            SourceStabilityCheck sourceStabilityCheck,
+            HlsRequestedRenditions requestedRenditions,
+            HlsPackagingProgressTracker progressTracker
     ) {
         Objects.requireNonNull(videoAssetId, "videoAssetId cannot be null.");
         Objects.requireNonNull(sourceVersionId, "sourceVersionId cannot be null.");
@@ -149,51 +159,121 @@ public class HybridHlsPackagingCoordinator {
         if (existingOpt.isPresent()
                 && (readyPublisher == null
                         || CompleteVerifiedHybridHlsPackagingJobUseCase.isCompatibleReadyVideoPackage(
-                                existingOpt.get(), videoAssetId, sourceVersionId, sourceVersionNumber))) {
+                                existingOpt.get(), videoAssetId, sourceVersionId, sourceVersionNumber, requestedRenditions))) {
             return existingOpt.get();
         }
 
         UUID packageUuid = UUID.randomUUID();
         String bucket = storagePort.configuredBucketFor(HlsStorageDestination.PUBLIC_HLS);
 
+        HlsPackagingProgressTracker effectiveTracker = progressTracker;
         HlsTypedPackageVerification verification;
         Double durationSeconds;
         String renditionsJson;
         String artifactsManifestJson;
         int segDur;
-        try (LocalHlsPackagingResult local = packagingEngine.packageVideoOnlySource(localVideoSourcePath)) {
-            requireLeaseStillHeld(leaseToken, leaseCheck);
-            // LF-02: Re-verify direct local-first source identity & SHA-256 AFTER FFmpeg reads
-            // and BEFORE uploading any artifact to cloud storage or committing READY metadata.
-            if (sourceStabilityCheck != null) {
-                sourceStabilityCheck.verifySourceUnchanged();
+        boolean hasActiveLf02Barrier = sourceStabilityCheck != null && sourceStabilityCheck != SourceStabilityCheck.NO_OP;
+        boolean useStreamingSpool = spoolUploaderProperties.enabled()
+                && (!hasActiveLf02Barrier || spoolUploaderProperties.allowPreLf02PublicBinaryUpload());
+        if (spoolUploaderProperties.enabled() && hasActiveLf02Barrier && !spoolUploaderProperties.allowPreLf02PublicBinaryUpload()) {
+            log.info(
+                    "Streaming-spool enabled for videoAsset={} v{}, but falling back fail-closed to batch encode-then-upload "
+                            + "because LF-02 source stability barrier is active and allow-pre-lf02-public-binary-upload=false.",
+                    videoAssetId, sourceVersionNumber
+            );
+        }
+        if (useStreamingSpool) {
+            try {
+                LocalFfmpegHlsPackagingEngine.SpoolVideoPackagingResult spoolRes =
+                        packagingEngine.packageVideoOnlySourceWithSpool(
+                                localVideoSourcePath,
+                                requestedRenditions,
+                                storageKeyFormat,
+                                videoAssetId,
+                                sourceVersionNumber,
+                                packageUuid,
+                                PROVIDER_R2_HLS,
+                                HlsStorageDestination.PUBLIC_HLS,
+                                bucket,
+                                spoolUploaderProperties,
+                                storagePort,
+                                () -> leaseCheck == null || leaseCheck.isLeaseStillHeld(leaseToken),
+                                uploadLifecycleObserver,
+                                sourceStabilityCheck != null ? sourceStabilityCheck::verifySourceUnchanged : null,
+                                effectiveTracker,
+                                null,
+                                null
+                        );
+                durationSeconds = spoolRes.probedSource().durationSeconds();
+                segDur = spoolRes.plan().segmentDurationSeconds();
+                var manifest = spoolRes.spoolResult().manifest();
+                renditionsJson = manifest.renditionsSummaryJson();
+                artifactsManifestJson = HlsTypedPackageManifestJsonCodec.serialize(manifest);
+                verification = spoolRes.spoolResult().verification();
+            } catch (HlsLadderPlanner.UnsupportedHlsSourceException ex) {
+                throw new UnsupportedHlsSourceMediaException("Unsupported VIDEO_ONLY HLS source: " + ex.getMessage(), ex);
+            } catch (IOException ex) {
+                throw classifyIoFailure("VIDEO_ONLY", ex);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new HlsLocalPackagingException("VIDEO_ONLY spool packaging interrupted.", ex);
+            } catch (TimeoutException ex) {
+                throw new HlsLocalPackagingException("VIDEO_ONLY spool packaging timed out.", ex);
             }
-            durationSeconds = local.probedSource().durationSeconds();
-            segDur = local.plan().segmentDurationSeconds();
-            var inv = LocalHlsPackageInventory.fromVerifiedVideoResult(
-                    local, videoAssetId, sourceVersionNumber, packageUuid, PROVIDER_R2_HLS, HlsStorageDestination.PUBLIC_HLS
-            );
-            var manifest = inv.expectedManifest();
-            renditionsJson = manifest.renditionsSummaryJson();
-            artifactsManifestJson = HlsTypedPackageManifestJsonCodec.serialize(manifest);
-            verification = storagePort.uploadAndVerifyTypedPackage(
-                    new HlsTypedPackageUploadCommand(
-                            HlsStorageDestination.PUBLIC_HLS,
-                            bucket,
-                            manifest,
-                            inv.openArtifactStreamSource(),
-                            uploadLifecycleObserver
+        } else {
+            try (LocalHlsPackagingResult local = (effectiveTracker != null)
+                    ? packagingEngine.packageVideoOnlySource(
+                            localVideoSourcePath,
+                            requestedRenditions,
+                            storageKeyFormat,
+                            effectiveTracker,
+                            () -> leaseCheck != null && !leaseCheck.isLeaseStillHeld(leaseToken)
                     )
-            );
-        } catch (HlsLadderPlanner.UnsupportedHlsSourceException ex) {
-            throw new UnsupportedHlsSourceMediaException("Unsupported VIDEO_ONLY HLS source: " + ex.getMessage(), ex);
-        } catch (IOException ex) {
-            throw classifyIoFailure("VIDEO_ONLY", ex);
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
-            throw new HlsLocalPackagingException("VIDEO_ONLY packaging interrupted.", ex);
-        } catch (TimeoutException ex) {
-            throw new HlsLocalPackagingException("VIDEO_ONLY packaging timed out.", ex);
+                    : ((requestedRenditions != null || storageKeyFormat == HlsStorageKeyFormat.V2)
+                            ? packagingEngine.packageVideoOnlySource(localVideoSourcePath, requestedRenditions, storageKeyFormat)
+                            : packagingEngine.packageVideoOnlySource(localVideoSourcePath))) {
+                requireLeaseStillHeld(leaseToken, leaseCheck);
+                // LF-02: Re-verify direct local-first source identity & SHA-256 AFTER FFmpeg reads
+                // and BEFORE uploading any artifact to cloud storage or committing READY metadata.
+                if (sourceStabilityCheck != null) {
+                    sourceStabilityCheck.verifySourceUnchanged();
+                }
+                if (effectiveTracker != null) {
+                    effectiveTracker.markUploadingVideo();
+                }
+                durationSeconds = local.probedSource().durationSeconds();
+                segDur = local.plan().segmentDurationSeconds();
+                var inv = LocalHlsPackageInventory.fromVerifiedVideoResult(
+                        local,
+                        videoAssetId,
+                        sourceVersionNumber,
+                        packageUuid,
+                        PROVIDER_R2_HLS,
+                        HlsStorageDestination.PUBLIC_HLS,
+                        storageKeyFormat
+                );
+                var manifest = inv.expectedManifest();
+                renditionsJson = manifest.renditionsSummaryJson();
+                artifactsManifestJson = HlsTypedPackageManifestJsonCodec.serialize(manifest);
+                verification = storagePort.uploadAndVerifyTypedPackage(
+                        new HlsTypedPackageUploadCommand(
+                                HlsStorageDestination.PUBLIC_HLS,
+                                bucket,
+                                manifest,
+                                inv.openArtifactStreamSource(),
+                                uploadLifecycleObserver
+                        )
+                );
+            } catch (HlsLadderPlanner.UnsupportedHlsSourceException ex) {
+                throw new UnsupportedHlsSourceMediaException("Unsupported VIDEO_ONLY HLS source: " + ex.getMessage(), ex);
+            } catch (IOException ex) {
+                throw classifyIoFailure("VIDEO_ONLY", ex);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new HlsLocalPackagingException("VIDEO_ONLY packaging interrupted.", ex);
+            } catch (TimeoutException ex) {
+                throw new HlsLocalPackagingException("VIDEO_ONLY packaging timed out.", ex);
+            }
         }
 
         requireLeaseStillHeld(leaseToken, leaseCheck);
@@ -268,74 +348,8 @@ public class HybridHlsPackagingCoordinator {
                 6,
                 leaseToken,
                 leaseCheck,
-                HlsPhysicalUploadLifecycleObserver.NO_OP
-        );
-    }
-
-    public TrackPackageRecord packageAudioOnlyTrack(
-            UUID audioAssetId,
-            UUID sourceVersionId,
-            int sourceVersionNumber,
-            Path localAudioSourcePath,
-            HlsStorageDestination destination,
-            UUID targetVideoPackageId,
-            int audioStreamIndex,
-            Double referenceDurationSeconds,
-            double maxDurationDriftSeconds,
-            int segmentDurationSeconds,
-            String leaseToken,
-            LeaseFencingCheck leaseCheck,
-            HlsPhysicalUploadLifecycleObserver uploadLifecycleObserver
-    ) {
-        return packageAudioOnlyTrack(
-                audioAssetId,
-                sourceVersionId,
-                sourceVersionNumber,
-                localAudioSourcePath,
-                destination,
-                targetVideoPackageId,
-                audioStreamIndex,
-                referenceDurationSeconds,
-                maxDurationDriftSeconds,
-                segmentDurationSeconds,
-                leaseToken,
-                leaseCheck,
-                uploadLifecycleObserver,
-                null
-        );
-    }
-
-    public TrackPackageRecord packageAudioOnlyTrack(
-            UUID audioAssetId,
-            UUID sourceVersionId,
-            int sourceVersionNumber,
-            Path localAudioSourcePath,
-            HlsStorageDestination destination,
-            UUID targetVideoPackageId,
-            int audioStreamIndex,
-            Double referenceDurationSeconds,
-            double maxDurationDriftSeconds,
-            int segmentDurationSeconds,
-            String leaseToken,
-            LeaseFencingCheck leaseCheck,
-            HlsPhysicalUploadLifecycleObserver uploadLifecycleObserver,
-            ReadyTrackPackagePublisher readyPublisher
-    ) {
-        return packageAudioOnlyTrack(
-                audioAssetId,
-                sourceVersionId,
-                sourceVersionNumber,
-                localAudioSourcePath,
-                destination,
-                targetVideoPackageId,
-                audioStreamIndex,
-                referenceDurationSeconds,
-                maxDurationDriftSeconds,
-                segmentDurationSeconds,
-                leaseToken,
-                leaseCheck,
-                uploadLifecycleObserver,
-                readyPublisher,
+                HlsPhysicalUploadLifecycleObserver.NO_OP,
+                null,
                 SourceStabilityCheck.NO_OP
         );
     }
@@ -406,7 +420,7 @@ public class HybridHlsPackagingCoordinator {
             channels = local.verificationReport().channels();
             segDur = segmentDurationSeconds;
             var inv = LocalHlsPackageInventory.fromVerifiedAudioResult(
-                    local, audioAssetId, sourceVersionNumber, packageUuid, PROVIDER_R2_HLS, destination
+                    local, audioAssetId, sourceVersionNumber, packageUuid, PROVIDER_R2_HLS, destination, storageKeyFormat
             );
             var manifest = inv.expectedManifest();
             renditionsJson = manifest.renditionsSummaryJson();

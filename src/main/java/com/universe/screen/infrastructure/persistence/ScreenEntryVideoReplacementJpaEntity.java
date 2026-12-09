@@ -94,6 +94,9 @@ public class ScreenEntryVideoReplacementJpaEntity {
     @Column(name = "candidate_video_duration_seconds")
     private Long candidateVideoDurationSeconds;
 
+    @Column(name = "requested_renditions", updatable = false, length = 32)
+    private String requestedRenditions;
+
     @Column(name = "candidate_original_audio_media_asset_id", nullable = false, length = 36, columnDefinition = "CHAR(36)")
     private String candidateOriginalAudioMediaAssetId;
 
@@ -221,6 +224,7 @@ public class ScreenEntryVideoReplacementJpaEntity {
             String candidateVideoSourceFileKey,
             String candidateVideoSha256,
             Long candidateVideoDurationSeconds,
+            String requestedRenditions,
             String candidateOriginalAudioMediaAssetId,
             Integer candidateOriginalAudioVersionNumber,
             String candidateOriginalAudioLanguage,
@@ -275,6 +279,7 @@ public class ScreenEntryVideoReplacementJpaEntity {
         this.candidateVideoSourceFileKey = candidateVideoSourceFileKey;
         this.candidateVideoSha256 = candidateVideoSha256;
         this.candidateVideoDurationSeconds = candidateVideoDurationSeconds;
+        this.requestedRenditions = requestedRenditions;
         this.candidateOriginalAudioMediaAssetId = candidateOriginalAudioMediaAssetId;
         this.candidateOriginalAudioVersionNumber = candidateOriginalAudioVersionNumber;
         this.candidateOriginalAudioLanguage = candidateOriginalAudioLanguage;
@@ -336,6 +341,7 @@ public class ScreenEntryVideoReplacementJpaEntity {
     public void setCandidateVideoSha256(String candidateVideoSha256) { this.candidateVideoSha256 = candidateVideoSha256; }
     public Long getCandidateVideoDurationSeconds() { return candidateVideoDurationSeconds; }
     public void setCandidateVideoDurationSeconds(Long candidateVideoDurationSeconds) { this.candidateVideoDurationSeconds = candidateVideoDurationSeconds; }
+    public String getRequestedRenditions() { return requestedRenditions; }
     public String getCandidateOriginalAudioMediaAssetId() { return candidateOriginalAudioMediaAssetId; }
     public Integer getCandidateOriginalAudioVersionNumber() { return candidateOriginalAudioVersionNumber; }
     public void setCandidateOriginalAudioVersionNumber(Integer candidateOriginalAudioVersionNumber) { this.candidateOriginalAudioVersionNumber = candidateOriginalAudioVersionNumber; }

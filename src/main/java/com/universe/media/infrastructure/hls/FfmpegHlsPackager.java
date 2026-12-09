@@ -12,6 +12,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.TimeoutException;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 /**
  * Infrastructure adapter invoking local {@code ffmpeg} to package an authorized local source
@@ -87,6 +89,16 @@ public class FfmpegHlsPackager {
             Path outputRoot,
             HlsLadderPlanner.HlsPackagingPlan plan
     ) throws IOException, InterruptedException, TimeoutException {
+        return packageToDirectory(sourceFile, outputRoot, plan, null, null);
+    }
+
+    public PackagingExecution packageToDirectory(
+            Path sourceFile,
+            Path outputRoot,
+            HlsLadderPlanner.HlsPackagingPlan plan,
+            Consumer<String> progressLineConsumer,
+            BooleanSupplier cancelRequested
+    ) throws IOException, InterruptedException, TimeoutException {
         Objects.requireNonNull(sourceFile, "sourceFile cannot be null.");
         Objects.requireNonNull(outputRoot, "outputRoot cannot be null.");
         Objects.requireNonNull(plan, "plan cannot be null.");
@@ -103,9 +115,12 @@ public class FfmpegHlsPackager {
             Files.createDirectories(outputRoot.resolve(plan.audioRelativeDir()));
         }
 
-        List<String> command = buildFfmpegCommand(sourceFile.toAbsolutePath(), plan);
-        BoundedSubprocessRunner.ProcessResult result =
-                runner.execute(command, outputRoot.toAbsolutePath(), encodeTimeout, 64 * 1024);
+        boolean emitProgress = progressLineConsumer != null;
+        List<String> command = buildFfmpegCommand(sourceFile.toAbsolutePath(), plan, emitProgress);
+        BoundedSubprocessRunner.ProcessResult result = (emitProgress || cancelRequested != null)
+                ? runner.executeStreaming(
+                        command, outputRoot.toAbsolutePath(), encodeTimeout, 64 * 1024, progressLineConsumer, cancelRequested)
+                : runner.execute(command, outputRoot.toAbsolutePath(), encodeTimeout, 64 * 1024);
         if (result.exitCode() != 0) {
             throw new IOException("FFmpeg HLS packaging failed (exit=" + result.exitCode() + "): " + result.output());
         }
@@ -124,6 +139,16 @@ public class FfmpegHlsPackager {
             Path outputRoot,
             HlsLadderPlanner.AudioPackagingPlan plan
     ) throws IOException, InterruptedException, TimeoutException {
+        return packageAudioToDirectory(sourceFile, outputRoot, plan, null, null);
+    }
+
+    public AudioPackagingExecution packageAudioToDirectory(
+            Path sourceFile,
+            Path outputRoot,
+            HlsLadderPlanner.AudioPackagingPlan plan,
+            Consumer<String> progressLineConsumer,
+            BooleanSupplier cancelRequested
+    ) throws IOException, InterruptedException, TimeoutException {
         Objects.requireNonNull(sourceFile, "sourceFile cannot be null.");
         Objects.requireNonNull(outputRoot, "outputRoot cannot be null.");
         Objects.requireNonNull(plan, "plan cannot be null.");
@@ -133,9 +158,12 @@ public class FfmpegHlsPackager {
         }
 
         Files.createDirectories(outputRoot);
-        List<String> command = buildAudioFfmpegCommand(sourceFile.toAbsolutePath(), plan);
-        BoundedSubprocessRunner.ProcessResult result =
-                runner.execute(command, outputRoot.toAbsolutePath(), encodeTimeout, 64 * 1024);
+        boolean emitProgress = progressLineConsumer != null;
+        List<String> command = buildAudioFfmpegCommand(sourceFile.toAbsolutePath(), plan, emitProgress);
+        BoundedSubprocessRunner.ProcessResult result = (emitProgress || cancelRequested != null)
+                ? runner.executeStreaming(
+                        command, outputRoot.toAbsolutePath(), encodeTimeout, 64 * 1024, progressLineConsumer, cancelRequested)
+                : runner.execute(command, outputRoot.toAbsolutePath(), encodeTimeout, 64 * 1024);
         if (result.exitCode() != 0) {
             throw new IOException("FFmpeg HLS audio packaging failed (exit=" + result.exitCode() + "): " + result.output());
         }
@@ -149,7 +177,11 @@ public class FfmpegHlsPackager {
         );
     }
 
-    public List<String> buildAudioFfmpegCommand(Path absoluteSourceFile, HlsLadderPlanner.AudioPackagingPlan plan) {
+    public List<String> buildAudioFfmpegCommand(
+            Path absoluteSourceFile,
+            HlsLadderPlanner.AudioPackagingPlan plan,
+            boolean emitProgress
+    ) {
         Objects.requireNonNull(absoluteSourceFile, "absoluteSourceFile cannot be null.");
         Objects.requireNonNull(plan, "plan cannot be null.");
         List<String> cmd = new ArrayList<>();
@@ -159,6 +191,11 @@ public class FfmpegHlsPackager {
         cmd.add("-v");
         cmd.add("warning");
         cmd.add("-nostdin");
+        if (emitProgress) {
+            cmd.add("-progress");
+            cmd.add("pipe:1");
+            cmd.add("-nostats");
+        }
         cmd.add("-threads");
         cmd.add(Integer.toString(ffmpegThreads));
         cmd.add("-i");
@@ -189,7 +226,7 @@ public class FfmpegHlsPackager {
         cmd.add("-hls_segment_type");
         cmd.add("fmp4");
         cmd.add("-hls_flags");
-        cmd.add("independent_segments");
+        cmd.add("independent_segments+temp_file");
         cmd.add("-hls_fmp4_init_filename");
         cmd.add("init.mp4");
         cmd.add("-hls_segment_filename");
@@ -199,12 +236,26 @@ public class FfmpegHlsPackager {
     }
 
     public List<String> buildFfmpegCommand(Path absoluteSourceFile, HlsLadderPlanner.HlsPackagingPlan plan) {
+        return buildFfmpegCommand(absoluteSourceFile, plan, false);
+    }
+
+    public List<String> buildFfmpegCommand(
+            Path absoluteSourceFile,
+            HlsLadderPlanner.HlsPackagingPlan plan,
+            boolean emitProgress
+    ) {
         List<String> cmd = new ArrayList<>();
         cmd.add(ffmpegExecutable);
         cmd.add("-y");
         cmd.add("-hide_banner");
         cmd.add("-v");
         cmd.add("warning");
+        cmd.add("-nostdin");
+        if (emitProgress) {
+            cmd.add("-progress");
+            cmd.add("pipe:1");
+            cmd.add("-nostats");
+        }
         cmd.add("-threads");
         cmd.add(Integer.toString(ffmpegThreads));
         cmd.add("-i");
@@ -313,7 +364,7 @@ public class FfmpegHlsPackager {
         cmd.add("-hls_segment_type");
         cmd.add("fmp4");
         cmd.add("-hls_flags");
-        cmd.add("independent_segments");
+        cmd.add("independent_segments+temp_file");
         cmd.add("-hls_fmp4_init_filename");
         cmd.add("init.mp4");
         cmd.add("-hls_segment_filename");

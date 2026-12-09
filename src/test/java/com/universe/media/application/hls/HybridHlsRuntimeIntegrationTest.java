@@ -850,7 +850,7 @@ class HybridHlsRuntimeIntegrationTest {
 
             // Stub coordinator delegating final publication to the REAL atomic ReadyTrackPackagePublisher
             HybridHlsPackagingCoordinator coordinator = mock(HybridHlsPackagingCoordinator.class);
-            when(coordinator.ensureVideoOnlyPackagedOnce(any(), any(), anyInt(), any(), anyString(), any(), any(), any()))
+            when(coordinator.ensureVideoOnlyPackagedOnce(any(), any(), anyInt(), any(), anyString(), any(), any(), any(), any(), any(), any()))
                     .thenAnswer(inv -> {
                         UUID assetId = inv.getArgument(0);
                         UUID versionId = inv.getArgument(1);
@@ -885,7 +885,7 @@ class HybridHlsRuntimeIntegrationTest {
                         return publisher != null ? publisher.publish(rec) : trackPkgStore.saveNewReadyPackage(rec);
                     });
 
-            when(coordinator.packageAudioOnlyTrack(any(), any(), anyInt(), any(), any(), any(), anyInt(), any(), anyDouble(), anyInt(), anyString(), any(), any(), any()))
+            when(coordinator.packageAudioOnlyTrack(any(), any(), anyInt(), any(), any(), any(), anyInt(), any(), anyDouble(), anyInt(), anyString(), any(), any(), any(), any()))
                     .thenAnswer(inv -> {
                         UUID audioId = inv.getArgument(0);
                         UUID versionId = inv.getArgument(1);
@@ -1298,6 +1298,14 @@ class HybridHlsRuntimeIntegrationTest {
                             && r.targetVideoPackageId() != null
                             && records.values().stream().anyMatch(v ->
                                     v.id().equals(r.targetVideoPackageId()) && videoAssetId.equals(v.assetId())));
+        }
+
+        @Override
+        public synchronized boolean existsReadyAudioPackageTargetingVideoPackage(UUID targetVideoPackageId) {
+            return targetVideoPackageId != null && records.values().stream().anyMatch(r ->
+                    r.packageMode() == HlsPackageMode.AUDIO_ONLY
+                            && "READY".equals(r.status())
+                            && targetVideoPackageId.equals(r.targetVideoPackageId()));
         }
 
         @Override

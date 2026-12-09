@@ -7,6 +7,7 @@ import com.universe.screen.application.exceptions.ScreenEntryVideoConflictExcept
 import com.universe.screen.application.exceptions.ScreenEntryVideoNotAttachedException;
 import com.universe.screen.application.exceptions.ScreenHybridPackagingConflictException;
 import com.universe.screen.application.exceptions.ScreenHybridPackagingDisabledException;
+import com.universe.screen.application.exceptions.ScreenInvalidHlsRenditionSelectionException;
 import com.universe.screen.application.exceptions.ScreenLocalFirstDisabledException;
 import com.universe.screen.application.exceptions.ScreenLocalFirstPartialIngestException;
 import com.universe.screen.application.exceptions.ScreenMediaAssetNotFoundException;
@@ -130,7 +131,8 @@ public class AdminScreenEntryLocalFirstController {
                 request.enqueueHybridPackaging() == null || request.enqueueHybridPackaging(),
                 request.dubbedAudioRelativePath(),
                 request.dubbedAudioLanguage(),
-                request.dubbedAudioLabel()
+                request.dubbedAudioLabel(),
+                request.requestedVideoRenditions()
         ));
         return ResponseEntity.status(HttpStatus.CREATED).body(result);
     }
@@ -220,6 +222,17 @@ public class AdminScreenEntryLocalFirstController {
     public ResponseEntity<LocalFirstApiError> handleConflict(RuntimeException ex) {
         return ResponseEntity.status(HttpStatus.CONFLICT)
                 .body(new LocalFirstApiError("CONFLICT", ex.getMessage()));
+    }
+
+    @ExceptionHandler(ScreenInvalidHlsRenditionSelectionException.class)
+    public ResponseEntity<LocalFirstApiError> handleInvalidRenditionSelection(
+            ScreenInvalidHlsRenditionSelectionException ex
+    ) {
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .body(new LocalFirstApiError(
+                        ScreenInvalidHlsRenditionSelectionException.ERROR_CODE,
+                        sanitizePathMessage(ex.getMessage(), "Lựa chọn mức chất lượng video không hợp lệ.")
+                ));
     }
 
     @ExceptionHandler({
@@ -318,8 +331,37 @@ public class AdminScreenEntryLocalFirstController {
             Boolean enqueueHybridPackaging,
             String dubbedAudioRelativePath,
             String dubbedAudioLanguage,
-            String dubbedAudioLabel
+            String dubbedAudioLabel,
+            List<String> requestedVideoRenditions
     ) {
+        public IngestLocalVideoRequest(
+                String relativePath,
+                Boolean replaceExisting,
+                UUID expectedCurrentVideoMediaAssetId,
+                Boolean extractEmbeddedOriginalAudio,
+                String originalAudioLanguage,
+                String originalAudioLabel,
+                Boolean publishOriginalAudioTrack,
+                Boolean enqueueHybridPackaging,
+                String dubbedAudioRelativePath,
+                String dubbedAudioLanguage,
+                String dubbedAudioLabel
+        ) {
+            this(
+                    relativePath,
+                    replaceExisting,
+                    expectedCurrentVideoMediaAssetId,
+                    extractEmbeddedOriginalAudio,
+                    originalAudioLanguage,
+                    originalAudioLabel,
+                    publishOriginalAudioTrack,
+                    enqueueHybridPackaging,
+                    dubbedAudioRelativePath,
+                    dubbedAudioLanguage,
+                    dubbedAudioLabel,
+                    null
+            );
+        }
     }
 
     public record AddDubbedLocalAudioRequest(

@@ -1,6 +1,7 @@
 package com.universe.screen.application.usecase;
 
 import com.universe.screen.application.exceptions.ScreenEntryNotFoundException;
+import com.universe.screen.application.exceptions.ScreenInvalidHlsRenditionSelectionException;
 import com.universe.screen.application.exceptions.ScreenTitleNotFoundException;
 import com.universe.screen.application.ports.ScreenEntryAudioTrackRepositoryPort;
 import com.universe.screen.application.ports.ScreenEntryRepositoryPort;
@@ -12,6 +13,7 @@ import com.universe.screen.application.ports.ScreenTitleRepositoryPort;
 import com.universe.screen.domain.ScreenEntry;
 import com.universe.screen.domain.ScreenEntryAudioTrack;
 import com.universe.screen.domain.ScreenPublicationStatus;
+import com.universe.screen.domain.ScreenRequestedRenditions;
 import com.universe.screen.domain.ScreenTitle;
 import com.universe.screen.domain.ScreenTrackPublicationStatus;
 import org.springframework.stereotype.Service;
@@ -56,6 +58,19 @@ public class ManageScreenEntryHybridPackagingUseCase {
      * cleanly separated across bounded transactions.
      */
     public HybridPackagingRequestOutcomeView requestHybridPackaging(UUID titleId, UUID entryId) {
+        return requestHybridPackaging(titleId, entryId, null);
+    }
+
+    /**
+     * Requests asynchronous Hybrid HLS packaging with optional explicit video renditions
+     * ({@code null} preserves legacy auto-ladder).
+     */
+    public HybridPackagingRequestOutcomeView requestHybridPackaging(
+            UUID titleId,
+            UUID entryId,
+            List<String> requestedVideoRenditions
+    ) {
+        List<String> canonicalRenditions = normalizeRequestedRenditionsOrNull(requestedVideoRenditions);
         EntryPackagingContext context = loadEntryContext(titleId, entryId);
         if (context.titleStatus() == ScreenPublicationStatus.ARCHIVED
                 || context.entryStatus() == ScreenPublicationStatus.ARCHIVED) {
@@ -68,10 +83,16 @@ public class ManageScreenEntryHybridPackagingUseCase {
                     "ScreenEntry [" + entryId + "] has no attached video media asset for Hybrid HLS packaging."
             );
         }
-        HybridPackagingRequestOutcomeView rawOutcome = hybridPackagingPort.requestHybridPackaging(
-                context.videoMediaAssetId(),
-                context.audioExpectations()
-        );
+        HybridPackagingRequestOutcomeView rawOutcome = canonicalRenditions != null
+                ? hybridPackagingPort.requestHybridPackaging(
+                        context.videoMediaAssetId(),
+                        context.audioExpectations(),
+                        canonicalRenditions
+                )
+                : hybridPackagingPort.requestHybridPackaging(
+                        context.videoMediaAssetId(),
+                        context.audioExpectations()
+                );
         if (rawOutcome == null || rawOutcome.status() == null) {
             return rawOutcome;
         }
@@ -83,6 +104,23 @@ public class ManageScreenEntryHybridPackagingUseCase {
                 rawOutcome.videoSourceVersionNumber(),
                 enrichWithAuthoritativePublicReadiness(context.allTracks(), rawOutcome.status())
         );
+    }
+
+    private static List<String> normalizeRequestedRenditionsOrNull(List<String> requestedVideoRenditions) {
+        if (requestedVideoRenditions == null) {
+            return null;
+        }
+        try {
+            String csv = ScreenRequestedRenditions.normalizeCanonicalCsvOrNull(requestedVideoRenditions);
+            return ScreenRequestedRenditions.toCanonicalListOrNull(csv);
+        } catch (IllegalArgumentException ex) {
+            throw new ScreenInvalidHlsRenditionSelectionException(
+                    ex.getMessage(),
+                    requestedVideoRenditions,
+                    ScreenRequestedRenditions.CANONICAL_DESCENDING_ORDER,
+                    ex
+            );
+        }
     }
 
     @Transactional(readOnly = true)

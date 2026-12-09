@@ -1,15 +1,7 @@
 package com.universe.screen.entry.admin;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.universe.media.application.exceptions.StorageAmbiguousInitiationException;
-import com.universe.media.application.exceptions.StorageInitiationRejectedException;
-import com.universe.media.application.exceptions.UploadSessionInitiationConflictException;
-import com.universe.media.application.exceptions.UploadSessionUnconfirmedInitiationException;
-import com.universe.media.contracts.dto.AllocateUploadSessionRequestDTO;
-import com.universe.media.contracts.dto.ClaimCompletionIntentRequestDTO;
-import com.universe.media.contracts.dto.CompleteMultipartUploadRequestDTO;
 import com.universe.media.contracts.dto.MediaUploadSessionResponseDTO;
-import com.universe.media.contracts.dto.MultipartManifestPartDTO;
 import com.universe.media.contracts.interfaces.MediaContract;
 import com.universe.screen.application.dto.DiscardScreenEntryVideoUploadCommand;
 import com.universe.screen.application.dto.DiscardScreenEntryVideoUploadResult;
@@ -18,25 +10,20 @@ import com.universe.screen.application.dto.ReconcileScreenVideoVisibilityResult;
 import com.universe.screen.application.dto.ScreenEntryDTO;
 import com.universe.screen.application.dto.ScreenTitleDTO;
 import com.universe.screen.application.exceptions.ScreenEntryNotFoundException;
-import com.universe.screen.application.exceptions.ScreenEntryVideoAlreadyAttachedException;
 import com.universe.screen.application.exceptions.ScreenEntryVideoConflictException;
 import com.universe.screen.application.exceptions.ScreenEntryVideoNotAttachedException;
 import com.universe.screen.application.exceptions.ScreenTitleNotFoundException;
 import com.universe.shared.exceptions.BaseApplicationException;
-import com.universe.screen.application.usecase.AttachScreenEntryVideoUseCase;
 import com.universe.screen.application.usecase.DetachScreenEntryVideoUseCase;
 import com.universe.screen.application.usecase.DiscardScreenEntryVideoUploadUseCase;
 import com.universe.screen.application.usecase.GetScreenEntryDetailUseCase;
 import com.universe.screen.application.usecase.GetScreenTitleDetailUseCase;
 import com.universe.screen.application.usecase.ReconcileScreenEntryVideoVisibilityUseCase;
-import com.universe.screen.application.usecase.ReplaceScreenEntryVideoUseCase;
 import com.universe.screen.domain.ScreenEntryType;
 import com.universe.screen.domain.ScreenPresentation;
 import com.universe.screen.domain.ScreenPublicationStatus;
 import com.universe.screen.domain.ScreenStructure;
-import com.universe.screen.entry.admin.dto.CompleteVideoUploadSessionRequest;
 import com.universe.screen.entry.admin.dto.DiscardVideoUploadSessionRequest;
-import com.universe.screen.entry.admin.dto.InitiateVideoUploadSessionRequest;
 import com.universe.media.contracts.dto.MediaAssetDetailDTO;
 import com.universe.media.contracts.dto.MediaAssetStatusDTO;
 import com.universe.media.contracts.dto.MediaAssetStreamDTO;
@@ -107,13 +94,7 @@ class AdminScreenEntryVideoControllerTest {
     private GetScreenEntryDetailUseCase getScreenEntryDetailUseCase;
 
     @Mock
-    private AttachScreenEntryVideoUseCase attachScreenEntryVideoUseCase;
-
-    @Mock
     private DetachScreenEntryVideoUseCase detachScreenEntryVideoUseCase;
-
-    @Mock
-    private ReplaceScreenEntryVideoUseCase replaceScreenEntryVideoUseCase;
 
     @Mock
     private MediaContract mediaContract;
@@ -139,9 +120,7 @@ class AdminScreenEntryVideoControllerTest {
         controller = new AdminScreenEntryVideoController(
                 getScreenTitleDetailUseCase,
                 getScreenEntryDetailUseCase,
-                attachScreenEntryVideoUseCase,
                 detachScreenEntryVideoUseCase,
-                replaceScreenEntryVideoUseCase,
                 mediaContract,
                 discardScreenEntryVideoUploadUseCase,
                 reconcileScreenEntryVideoVisibilityUseCase
@@ -153,8 +132,10 @@ class AdminScreenEntryVideoControllerTest {
     @Test
     @DisplayName("CP05-D POST /upload-session: returns 410 Gone for initial and replacement direct MP4 upload initiation with zero Media allocation")
     void shouldReturnGoneForRetiredInitiateUploadSession() throws Exception {
-        InitiateVideoUploadSessionRequest initialReq = new InitiateVideoUploadSessionRequest(
-                52428800L, "video.mp4", "idem-initial"
+        Map<String, Object> initialReq = Map.of(
+                "fileSizeBytes", 52428800L,
+                "originalFilename", "video.mp4",
+                "idempotencyKey", "idem-initial"
         );
         mockMvc.perform(post("/admin/screen/titles/{titleId}/entries/{entryId}/video/upload-session", titleId, entryId)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -163,8 +144,12 @@ class AdminScreenEntryVideoControllerTest {
                 .andExpect(status().isGone())
                 .andExpect(jsonPath("$.error").value(AdminScreenEntryVideoController.LEGACY_DIRECT_MP4_UPLOAD_RETIRED_CODE));
 
-        InitiateVideoUploadSessionRequest replaceReq = new InitiateVideoUploadSessionRequest(
-                52428800L, "video-v2.mp4", "idem-replace", true, assetId
+        Map<String, Object> replaceReq = Map.of(
+                "fileSizeBytes", 52428800L,
+                "originalFilename", "video-v2.mp4",
+                "idempotencyKey", "idem-replace",
+                "replaceExisting", true,
+                "expectedCurrentVideoMediaAssetId", assetId.toString()
         );
         mockMvc.perform(post("/admin/screen/titles/{titleId}/entries/{entryId}/video/upload-session", titleId, entryId)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -192,9 +177,9 @@ class AdminScreenEntryVideoControllerTest {
     @Test
     @DisplayName("CP05-D POST /upload-session/{sessionId}/complete: returns 410 Gone with zero provider completion or Screen attachment")
     void shouldReturnGoneForRetiredCompleteUploadSession() throws Exception {
-        CompleteVideoUploadSessionRequest req = new CompleteVideoUploadSessionRequest(
-                "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                List.of(new MultipartManifestPartDTO(1, 26214400L, "\"etag-1\""))
+        Map<String, Object> req = Map.of(
+                "contentSha256Hex", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "parts", List.of(Map.of("partNumber", 1, "sizeBytes", 26214400L, "etag", "\"etag-1\""))
         );
 
         mockMvc.perform(post("/admin/screen/titles/{titleId}/entries/{entryId}/video/upload-session/{sessionId}/complete",
@@ -207,8 +192,6 @@ class AdminScreenEntryVideoControllerTest {
 
         verify(mediaContract, never()).claimCompletionIntent(any());
         verify(mediaContract, never()).completeMultipartUpload(any());
-        verify(attachScreenEntryVideoUseCase, never()).execute(any(), any(), any());
-        verify(replaceScreenEntryVideoUseCase, never()).execute(any(), any(), any(), any());
     }
 
     @Test
@@ -225,8 +208,6 @@ class AdminScreenEntryVideoControllerTest {
                 .andExpect(jsonPath("$.error").value(AdminScreenEntryVideoController.LEGACY_DIRECT_MP4_UPLOAD_RETIRED_CODE));
 
         verify(mediaContract, never()).getUploadSession(any());
-        verify(attachScreenEntryVideoUseCase, never()).execute(any(), any(), any());
-        verify(replaceScreenEntryVideoUseCase, never()).execute(any(), any(), any(), any());
     }
 
     @Test
@@ -1542,10 +1523,11 @@ class AdminScreenEntryVideoControllerTest {
     @Test
     @DisplayName("AUD-23 / CP05-D POST /upload-session: rejects ARCHIVED entry or ARCHIVED title with 410 Gone before allocating upload session")
     void shouldRejectInitiateUploadSessionForArchivedEntryOrTitle() throws Exception {
-        InitiateVideoUploadSessionRequest req = new InitiateVideoUploadSessionRequest(
-                1048576L, "episode.mp4", null, false, null
-        );
-        String payload = objectMapper.writeValueAsString(req);
+        String payload = objectMapper.writeValueAsString(Map.of(
+                "fileSizeBytes", 1048576L,
+                "originalFilename", "episode.mp4",
+                "replaceExisting", false
+        ));
 
         mockMvc.perform(post("/admin/screen/titles/{titleId}/entries/{entryId}/video/upload-session", titleId, entryId)
                         .principal(new TestingAuthenticationToken("admin", "pass"))

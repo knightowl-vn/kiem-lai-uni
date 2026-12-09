@@ -1,6 +1,7 @@
 package com.universe.media.application.ports;
 
 import com.universe.media.application.hls.HlsWorkerSourceLocalityFilter;
+import com.universe.media.domain.HlsPackagingProgressPhase;
 import com.universe.media.domain.MediaVideoPackagingJob;
 import com.universe.media.domain.MediaVideoPackagingJobStatus;
 import com.universe.media.domain.MediaVideoPackagingMode;
@@ -117,6 +118,28 @@ public interface MediaVideoPackagingJobRepositoryPort {
     ) {
         return updateHeartbeatIfLeaseMatches(
                 jobId, leaseOwner, leaseGeneration, now, heartbeatAt, leaseExpiresAt, updatedAt
+        );
+    }
+
+    /**
+     * Mode- and lease-fenced conditional heartbeat + progress persistence in one single-row UPDATE
+     * modifying zero FK columns and acquiring zero parent locks (CP06-A / V107).
+     */
+    default int updateHeartbeatAndProgressIfLeaseMatches(
+            UUID jobId,
+            MediaVideoPackagingMode packagingMode,
+            String leaseOwner,
+            long leaseGeneration,
+            Instant now,
+            Instant heartbeatAt,
+            Instant leaseExpiresAt,
+            HlsPackagingProgressPhase progressPhase,
+            Integer progressPercent,
+            String progressJson,
+            Instant updatedAt
+    ) {
+        return updateHeartbeatIfLeaseMatches(
+                jobId, packagingMode, leaseOwner, leaseGeneration, now, heartbeatAt, leaseExpiresAt, updatedAt
         );
     }
 

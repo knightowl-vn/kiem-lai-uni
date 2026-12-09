@@ -3,6 +3,7 @@ package com.universe.media.application.ports.storage;
 import com.universe.media.domain.MimeType;
 import com.universe.media.domain.StorageKey;
 
+import java.nio.file.Path;
 import java.util.Optional;
 import java.util.function.BooleanSupplier;
 
@@ -30,6 +31,21 @@ public interface HlsDualDestinationStoragePort {
      * standalone WebVTT subtitle) into {@link HlsStorageDestination#PUBLIC_HLS} using create-only semantics.
      */
     void putImmutablePublicTextArtifact(StorageKey objectKey, byte[] contentBytes, MimeType contentType, String cacheControl);
+
+    /**
+     * Uploads one individually verified immutable HLS artifact from a local file into the exact
+     * destination bucket using create-only {@code If-None-Match: *} semantics, destination cache
+     * policy, bounded retry, and 412 content reconciliation (CP06-D bounded concurrent spool upload).
+     */
+    default void putImmutableTypedArtifact(
+            HlsStorageDestination destination,
+            String bucketName,
+            HlsTypedArtifactDescriptor descriptor,
+            Path localFilePath,
+            BooleanSupplier abortCheck
+    ) {
+        throw new UnsupportedOperationException("putImmutableTypedArtifact must be implemented for streaming spool upload.");
+    }
 
     /**
      * Non-destructively copies a manifest-validated typed package across R2 buckets using bounded

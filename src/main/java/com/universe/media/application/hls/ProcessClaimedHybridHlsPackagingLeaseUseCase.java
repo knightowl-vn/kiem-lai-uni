@@ -8,10 +8,12 @@ import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort;
 import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort.TrackPackageRecord;
 import com.universe.media.contracts.interfaces.MediaHlsAudioTrackTargetProvider;
 import com.universe.media.contracts.interfaces.MediaHlsAudioTrackTargetProvider.AudioTrackPackagingTarget;
+import com.universe.media.domain.HlsRequestedRenditions;
 import com.universe.media.domain.MediaVideoPackagingJob;
 import com.universe.media.domain.MediaVideoPackagingMode;
 import com.universe.media.domain.StorageProviderId;
 import com.universe.media.infrastructure.hls.HlsLadderPlanner;
+import com.universe.media.infrastructure.hls.HlsPackagingProgressTracker;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -147,8 +149,17 @@ public class ProcessClaimedHybridHlsPackagingLeaseUseCase implements ClaimedHlsP
             MediaVideoSourceSnapshot videoSnapshot = resolveVideoSourceSnapshotUseCase.resolve(lease);
             validateResolvedVideoSnapshotMatchesLease(lease, videoSnapshot);
 
-            // Reuse existing verified READY VIDEO_ONLY package when present; otherwise download & package
+            // Reuse existing verified READY VIDEO_ONLY package when present AND matching requested renditions;
+            // otherwise download & package
             leaseGuard.ensureActive();
+            HlsRequestedRenditions requestedRenditions =
+                    HlsRequestedRenditions.fromCanonicalCsvOrNull(lease.requestedRenditions());
+            List<String> requestedTierLabels = requestedRenditions != null
+                    ? requestedRenditions.tiers().stream().map(com.universe.media.domain.HlsVideoRenditionTier::id).toList()
+                    : List.of();
+            HlsPackagingProgressTracker progressTracker =
+                    new HlsPackagingProgressTracker(requestedTierLabels, leaseGuard::updateProgress);
+            progressTracker.markProbingSource();
             TrackPackageRecord videoPkg;
             Optional<TrackPackageRecord> existingVideoOpt = trackPackagePort.findReadyPackage(
                     lease.assetId(),
@@ -158,7 +169,11 @@ public class ProcessClaimedHybridHlsPackagingLeaseUseCase implements ClaimedHlsP
             );
             if (existingVideoOpt.isPresent()
                     && CompleteVerifiedHybridHlsPackagingJobUseCase.isCompatibleReadyVideoPackage(
-                            existingVideoOpt.get(), lease.assetId(), lease.sourceVersionId(), lease.sourceVersionNumber())) {
+                            existingVideoOpt.get(),
+                            lease.assetId(),
+                            lease.sourceVersionId(),
+                            lease.sourceVersionNumber(),
+                            requestedRenditions)) {
                 videoPkg = existingVideoOpt.get();
             } else {
                 activeSourceScope = videoSourceDownloadPort.downloadVerifiedSource(videoSnapshot);
@@ -186,34 +201,26 @@ public class ProcessClaimedHybridHlsPackagingLeaseUseCase implements ClaimedHlsP
                     return publishVideoWithSafeReconciliation(lease, normalizedWorkerId, leaseGuard, candidate);
                 };
 
-                if (videoScopeRef.requiresPostEncodeStabilityCheck()) {
-                    HybridHlsPackagingCoordinator.SourceStabilityCheck videoStabilityCheck = () -> {
-                        videoScopeRef.verifySourceUnchanged();
-                        videoPostEncodeVerified.set(true);
-                    };
-                    videoPkg = hybridPackagingCoordinator.ensureVideoOnlyPackagedOnce(
-                            lease.assetId(),
-                            lease.sourceVersionId(),
-                            lease.sourceVersionNumber(),
-                            videoScopeRef.sourceFile(),
-                            leaseToken,
-                            videoLeaseCheck,
-                            leaseGuard.uploadLifecycleObserver(),
-                            videoPublisher,
-                            videoStabilityCheck
-                    );
-                } else {
-                    videoPkg = hybridPackagingCoordinator.ensureVideoOnlyPackagedOnce(
-                            lease.assetId(),
-                            lease.sourceVersionId(),
-                            lease.sourceVersionNumber(),
-                            videoScopeRef.sourceFile(),
-                            leaseToken,
-                            videoLeaseCheck,
-                            leaseGuard.uploadLifecycleObserver(),
-                            videoPublisher
-                    );
-                }
+                HybridHlsPackagingCoordinator.SourceStabilityCheck videoStabilityCheck =
+                        videoScopeRef.requiresPostEncodeStabilityCheck()
+                                ? () -> {
+                                    videoScopeRef.verifySourceUnchanged();
+                                    videoPostEncodeVerified.set(true);
+                                }
+                                : HybridHlsPackagingCoordinator.SourceStabilityCheck.NO_OP;
+                videoPkg = hybridPackagingCoordinator.ensureVideoOnlyPackagedOnce(
+                        lease.assetId(),
+                        lease.sourceVersionId(),
+                        lease.sourceVersionNumber(),
+                        videoScopeRef.sourceFile(),
+                        leaseToken,
+                        videoLeaseCheck,
+                        leaseGuard.uploadLifecycleObserver(),
+                        videoPublisher,
+                        videoStabilityCheck,
+                        requestedRenditions,
+                        progressTracker
+                );
 
                 accumulatedCleanupFailure = combineFailures(
                         accumulatedCleanupFailure,
@@ -224,6 +231,7 @@ public class ProcessClaimedHybridHlsPackagingLeaseUseCase implements ClaimedHlsP
 
             // Stage 2: Discover authoritative non-archived audio track targets and ensure compatible AUDIO_ONLY packages
             leaseGuard.ensureActive();
+            progressTracker.markProcessingAudio();
             List<ResolvedAudioTarget> audioTargets = collectAuthoritativeAudioTargets(lease.assetId(), lease.jobId());
             int packagedOrReusedAudioCount = 0;
             boolean hasOptionalDub = false;
@@ -306,47 +314,30 @@ public class ProcessClaimedHybridHlsPackagingLeaseUseCase implements ClaimedHlsP
                         );
                     };
 
-                    TrackPackageRecord audioPkg;
-                    if (audioScopeRef.requiresPostEncodeStabilityCheck()) {
-                        HybridHlsPackagingCoordinator.SourceStabilityCheck audioStabilityCheck = () -> {
-                            audioScopeRef.verifySourceUnchanged();
-                            audioPostEncodeVerified.set(true);
-                        };
-                        audioPkg = hybridPackagingCoordinator.packageAudioOnlyTrack(
-                                audioSnapshot.assetId(),
-                                audioSnapshot.sourceVersionId(),
-                                audioSnapshot.sourceVersionNumber(),
-                                audioScopeRef.sourceFile(),
-                                target.destination(),
-                                targetVideoPackageId,
-                                0,
-                                referenceDuration,
-                                HlsLadderPlanner.DEFAULT_MAX_DURATION_DRIFT_SECONDS,
-                                lease.segmentDurationSeconds(),
-                                leaseToken,
-                                audioLeaseCheck,
-                                leaseGuard.uploadLifecycleObserver(),
-                                audioPublisher,
-                                audioStabilityCheck
-                        );
-                    } else {
-                        audioPkg = hybridPackagingCoordinator.packageAudioOnlyTrack(
-                                audioSnapshot.assetId(),
-                                audioSnapshot.sourceVersionId(),
-                                audioSnapshot.sourceVersionNumber(),
-                                audioScopeRef.sourceFile(),
-                                target.destination(),
-                                targetVideoPackageId,
-                                0,
-                                referenceDuration,
-                                HlsLadderPlanner.DEFAULT_MAX_DURATION_DRIFT_SECONDS,
-                                lease.segmentDurationSeconds(),
-                                leaseToken,
-                                audioLeaseCheck,
-                                leaseGuard.uploadLifecycleObserver(),
-                                audioPublisher
-                        );
-                    }
+                    HybridHlsPackagingCoordinator.SourceStabilityCheck audioStabilityCheck =
+                            audioScopeRef.requiresPostEncodeStabilityCheck()
+                                    ? () -> {
+                                        audioScopeRef.verifySourceUnchanged();
+                                        audioPostEncodeVerified.set(true);
+                                    }
+                                    : HybridHlsPackagingCoordinator.SourceStabilityCheck.NO_OP;
+                    TrackPackageRecord audioPkg = hybridPackagingCoordinator.packageAudioOnlyTrack(
+                            audioSnapshot.assetId(),
+                            audioSnapshot.sourceVersionId(),
+                            audioSnapshot.sourceVersionNumber(),
+                            audioScopeRef.sourceFile(),
+                            target.destination(),
+                            targetVideoPackageId,
+                            0,
+                            referenceDuration,
+                            HlsLadderPlanner.DEFAULT_MAX_DURATION_DRIFT_SECONDS,
+                            lease.segmentDurationSeconds(),
+                            leaseToken,
+                            audioLeaseCheck,
+                            leaseGuard.uploadLifecycleObserver(),
+                            audioPublisher,
+                            audioStabilityCheck
+                    );
 
                     if (!videoPkg.id().equals(audioPkg.targetVideoPackageId())) {
                         throw new IllegalStateException(
@@ -383,6 +374,7 @@ public class ProcessClaimedHybridHlsPackagingLeaseUseCase implements ClaimedHlsP
 
             // Stage 3: Fenced job completion
             leaseGuard.ensureActive();
+            progressTracker.markFinalizing();
             MediaVideoPackagingJob completedJob = completeHybridJobUseCase.completeVerifiedHybridJob(
                     lease.assetId(),
                     lease.jobId(),

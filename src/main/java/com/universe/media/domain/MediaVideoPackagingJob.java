@@ -18,6 +18,7 @@ public final class MediaVideoPackagingJob {
     private final UUID sourceVersionId;
     private final int sourceVersionNumber;
     private final MediaVideoPackagingMode packagingMode;
+    private final String requestedRenditions;
     private final Instant createdAt;
 
     private MediaVideoPackagingJobStatus status;
@@ -28,6 +29,9 @@ public final class MediaVideoPackagingJob {
     private String leaseOwner;
     private Instant leaseExpiresAt;
     private Instant heartbeatAt;
+    private HlsPackagingProgressPhase progressPhase;
+    private Integer progressPercent;
+    private String progressJson;
     private Instant nextAttemptAt;
     private String lastError;
     private Instant updatedAt;
@@ -40,6 +44,7 @@ public final class MediaVideoPackagingJob {
             UUID sourceVersionId,
             int sourceVersionNumber,
             MediaVideoPackagingMode packagingMode,
+            String requestedRenditions,
             MediaVideoPackagingJobStatus status,
             long leaseGeneration,
             UUID currentPackageId,
@@ -48,6 +53,9 @@ public final class MediaVideoPackagingJob {
             String leaseOwner,
             Instant leaseExpiresAt,
             Instant heartbeatAt,
+            HlsPackagingProgressPhase progressPhase,
+            Integer progressPercent,
+            String progressJson,
             Instant nextAttemptAt,
             String lastError,
             Instant createdAt,
@@ -63,6 +71,8 @@ public final class MediaVideoPackagingJob {
         }
         this.sourceVersionNumber = sourceVersionNumber;
         this.packagingMode = Objects.requireNonNull(packagingMode, "packagingMode cannot be null.");
+        HlsRequestedRenditions validatedRenditions = HlsRequestedRenditions.fromCanonicalCsvOrNull(requestedRenditions);
+        this.requestedRenditions = validatedRenditions != null ? validatedRenditions.toCanonicalCsv() : null;
         this.status = Objects.requireNonNull(status, "Job status cannot be null.");
         if (leaseGeneration < 0) {
             throw new IllegalArgumentException("leaseGeneration cannot be negative: " + leaseGeneration);
@@ -80,6 +90,17 @@ public final class MediaVideoPackagingJob {
         this.leaseOwner = leaseOwner;
         this.leaseExpiresAt = leaseExpiresAt;
         this.heartbeatAt = heartbeatAt;
+        this.progressPhase = progressPhase;
+        if (progressPercent != null && (progressPercent < 0 || progressPercent > 100)) {
+            throw new IllegalArgumentException("progressPercent must be in [0, 100]: " + progressPercent);
+        }
+        this.progressPercent = progressPercent;
+        if (progressJson != null && progressJson.length() > HlsPackagingProgressSnapshot.MAX_JSON_LENGTH) {
+            throw new IllegalArgumentException(
+                    "progressJson exceeds max length " + HlsPackagingProgressSnapshot.MAX_JSON_LENGTH
+            );
+        }
+        this.progressJson = progressJson;
         this.nextAttemptAt = Objects.requireNonNull(nextAttemptAt, "nextAttemptAt cannot be null.");
         this.lastError = truncateError(lastError);
         this.createdAt = Objects.requireNonNull(createdAt, "createdAt cannot be null.");
@@ -119,18 +140,44 @@ public final class MediaVideoPackagingJob {
             int maxAttempts,
             Instant now
     ) {
+        return createPending(
+                id,
+                assetId,
+                sourceVersionId,
+                sourceVersionNumber,
+                packagingMode,
+                null,
+                maxAttempts,
+                now
+        );
+    }
+
+    public static MediaVideoPackagingJob createPending(
+            UUID id,
+            UUID assetId,
+            UUID sourceVersionId,
+            int sourceVersionNumber,
+            MediaVideoPackagingMode packagingMode,
+            String requestedRenditions,
+            int maxAttempts,
+            Instant now
+    ) {
         return new MediaVideoPackagingJob(
                 id,
                 assetId,
                 sourceVersionId,
                 sourceVersionNumber,
                 packagingMode,
+                requestedRenditions,
                 MediaVideoPackagingJobStatus.PENDING,
                 0L,
                 null,
                 0,
                 maxAttempts,
                 null,
+                null,
+                null,
+                HlsPackagingProgressPhase.QUEUED,
                 null,
                 null,
                 now,
@@ -206,12 +253,13 @@ public final class MediaVideoPackagingJob {
             Instant completedAt,
             Long persistenceVersion
     ) {
-        return new MediaVideoPackagingJob(
+        return rehydrate(
                 id,
                 assetId,
                 sourceVersionId,
                 sourceVersionNumber,
                 packagingMode,
+                null,
                 status,
                 leaseGeneration,
                 currentPackageId,
@@ -220,6 +268,61 @@ public final class MediaVideoPackagingJob {
                 leaseOwner,
                 leaseExpiresAt,
                 heartbeatAt,
+                null,
+                null,
+                null,
+                nextAttemptAt,
+                lastError,
+                createdAt,
+                updatedAt,
+                completedAt,
+                persistenceVersion
+        );
+    }
+
+    public static MediaVideoPackagingJob rehydrate(
+            UUID id,
+            UUID assetId,
+            UUID sourceVersionId,
+            int sourceVersionNumber,
+            MediaVideoPackagingMode packagingMode,
+            String requestedRenditions,
+            MediaVideoPackagingJobStatus status,
+            long leaseGeneration,
+            UUID currentPackageId,
+            int attemptCount,
+            int maxAttempts,
+            String leaseOwner,
+            Instant leaseExpiresAt,
+            Instant heartbeatAt,
+            HlsPackagingProgressPhase progressPhase,
+            Integer progressPercent,
+            String progressJson,
+            Instant nextAttemptAt,
+            String lastError,
+            Instant createdAt,
+            Instant updatedAt,
+            Instant completedAt,
+            Long persistenceVersion
+    ) {
+        return new MediaVideoPackagingJob(
+                id,
+                assetId,
+                sourceVersionId,
+                sourceVersionNumber,
+                packagingMode,
+                requestedRenditions,
+                status,
+                leaseGeneration,
+                currentPackageId,
+                attemptCount,
+                maxAttempts,
+                leaseOwner,
+                leaseExpiresAt,
+                heartbeatAt,
+                progressPhase,
+                progressPercent,
+                progressJson,
                 nextAttemptAt,
                 lastError,
                 createdAt,
@@ -288,6 +391,10 @@ public final class MediaVideoPackagingJob {
         this.leaseExpiresAt = now.plus(leaseDuration);
         this.heartbeatAt = now;
         this.currentPackageId = attemptPackageId;
+        // Reset any stale progress telemetry from an earlier expired/failed attempt
+        this.progressPhase = HlsPackagingProgressPhase.PROBING_SOURCE;
+        this.progressPercent = null;
+        this.progressJson = null;
         touch(now);
         return this.leaseGeneration;
     }
@@ -306,6 +413,8 @@ public final class MediaVideoPackagingJob {
         this.status = MediaVideoPackagingJobStatus.FAILED;
         this.leaseOwner = null;
         this.leaseExpiresAt = null;
+        this.progressPhase = HlsPackagingProgressPhase.FAILED;
+        this.progressPercent = null;
         this.lastError = truncateError(error != null && !error.isBlank() ? error : "Exhausted max packaging attempts.");
         touch(now);
     }
@@ -327,8 +436,13 @@ public final class MediaVideoPackagingJob {
         if (this.attemptCount < this.maxAttempts) {
             this.status = MediaVideoPackagingJobStatus.PENDING;
             this.nextAttemptAt = now.plus(retryBackoff);
+            this.progressPhase = HlsPackagingProgressPhase.QUEUED;
+            this.progressPercent = null;
+            this.progressJson = null;
         } else {
             this.status = MediaVideoPackagingJobStatus.FAILED;
+            this.progressPhase = HlsPackagingProgressPhase.FAILED;
+            this.progressPercent = null;
         }
         touch(now);
     }
@@ -346,6 +460,8 @@ public final class MediaVideoPackagingJob {
         assertValidActiveLease(workerId, expectedLeaseGeneration, now);
         clearActiveLeaseAndSetError(error, "Permanent non-retryable packaging failure.");
         this.status = MediaVideoPackagingJobStatus.FAILED;
+        this.progressPhase = HlsPackagingProgressPhase.FAILED;
+        this.progressPercent = null;
         touch(now);
     }
 
@@ -374,6 +490,8 @@ public final class MediaVideoPackagingJob {
         this.leaseOwner = null;
         this.leaseExpiresAt = null;
         this.lastError = null;
+        this.progressPhase = HlsPackagingProgressPhase.COMPLETED;
+        this.progressPercent = 100;
         this.completedAt = now;
         touch(now);
     }
@@ -386,6 +504,8 @@ public final class MediaVideoPackagingJob {
         this.status = MediaVideoPackagingJobStatus.CANCELLED;
         this.leaseOwner = null;
         this.leaseExpiresAt = null;
+        this.progressPhase = HlsPackagingProgressPhase.CANCELLED;
+        this.progressPercent = null;
         if (reason != null && !reason.isBlank()) {
             this.lastError = truncateError(reason);
         }
@@ -439,6 +559,7 @@ public final class MediaVideoPackagingJob {
     public UUID getSourceVersionId() { return sourceVersionId; }
     public int getSourceVersionNumber() { return sourceVersionNumber; }
     public MediaVideoPackagingMode getPackagingMode() { return packagingMode; }
+    public String getRequestedRenditions() { return requestedRenditions; }
     public MediaVideoPackagingJobStatus getStatus() { return status; }
     public long getLeaseGeneration() { return leaseGeneration; }
     public UUID getCurrentPackageId() { return currentPackageId; }
@@ -447,6 +568,9 @@ public final class MediaVideoPackagingJob {
     public String getLeaseOwner() { return leaseOwner; }
     public Instant getLeaseExpiresAt() { return leaseExpiresAt; }
     public Instant getHeartbeatAt() { return heartbeatAt; }
+    public HlsPackagingProgressPhase getProgressPhase() { return progressPhase; }
+    public Integer getProgressPercent() { return progressPercent; }
+    public String getProgressJson() { return progressJson; }
     public Instant getNextAttemptAt() { return nextAttemptAt; }
     public String getLastError() { return lastError; }
     public Instant getCreatedAt() { return createdAt; }

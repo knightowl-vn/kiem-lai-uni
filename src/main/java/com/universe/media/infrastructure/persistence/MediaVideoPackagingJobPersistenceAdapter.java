@@ -3,6 +3,8 @@ package com.universe.media.infrastructure.persistence;
 import com.universe.media.application.hls.HlsWorkerSourceLocalityFilter;
 import com.universe.media.application.ports.MediaVideoPackagingJobCandidate;
 import com.universe.media.application.ports.MediaVideoPackagingJobRepositoryPort;
+import com.universe.media.domain.HlsPackagingProgressPhase;
+import com.universe.media.domain.HlsPackagingProgressSnapshot;
 import com.universe.media.domain.MediaVideoPackagingJob;
 import com.universe.media.domain.MediaVideoPackagingJobStatus;
 import com.universe.media.domain.MediaVideoPackagingMode;
@@ -38,6 +40,7 @@ public class MediaVideoPackagingJobPersistenceAdapter implements MediaVideoPacka
             entity.setSourceVersionId(job.getSourceVersionId().toString());
             entity.setSourceVersionNumber(job.getSourceVersionNumber());
             entity.setPackagingMode(job.getPackagingMode());
+            entity.setRequestedRenditions(job.getRequestedRenditions());
             entity.setMaxAttempts(job.getMaxAttempts());
             entity.setCreatedAt(job.getCreatedAt());
         } else {
@@ -47,6 +50,12 @@ public class MediaVideoPackagingJobPersistenceAdapter implements MediaVideoPacka
                 throw new IllegalStateException(
                         "Packaging mode is immutable on job [" + id + "]: persisted="
                                 + entity.getPackagingMode() + ", attempted=" + job.getPackagingMode()
+                );
+            }
+            if (!Objects.equals(entity.getRequestedRenditions(), job.getRequestedRenditions())) {
+                throw new IllegalStateException(
+                        "Requested renditions are immutable on job [" + id + "]: persisted="
+                                + entity.getRequestedRenditions() + ", attempted=" + job.getRequestedRenditions()
                 );
             }
             if (!Objects.equals(job.getPersistenceVersion(), entity.getPersistenceVersion())) {
@@ -64,6 +73,9 @@ public class MediaVideoPackagingJobPersistenceAdapter implements MediaVideoPacka
         entity.setLeaseOwner(job.getLeaseOwner());
         entity.setLeaseExpiresAt(job.getLeaseExpiresAt());
         entity.setHeartbeatAt(job.getHeartbeatAt());
+        entity.setProgressPhase(job.getProgressPhase());
+        entity.setProgressPercent(job.getProgressPercent());
+        entity.setProgressJson(job.getProgressJson());
         entity.setNextAttemptAt(job.getNextAttemptAt());
         entity.setLastError(job.getLastError());
         entity.setUpdatedAt(job.getUpdatedAt());
@@ -260,6 +272,50 @@ public class MediaVideoPackagingJobPersistenceAdapter implements MediaVideoPacka
     }
 
     @Override
+    public int updateHeartbeatAndProgressIfLeaseMatches(
+            UUID jobId,
+            MediaVideoPackagingMode packagingMode,
+            String leaseOwner,
+            long leaseGeneration,
+            Instant now,
+            Instant heartbeatAt,
+            Instant leaseExpiresAt,
+            HlsPackagingProgressPhase progressPhase,
+            Integer progressPercent,
+            String progressJson,
+            Instant updatedAt
+    ) {
+        Objects.requireNonNull(jobId, "Job ID cannot be null.");
+        Objects.requireNonNull(packagingMode, "MediaVideoPackagingMode cannot be null.");
+        Objects.requireNonNull(leaseOwner, "Lease owner cannot be null.");
+        Objects.requireNonNull(now, "Validation timestamp cannot be null.");
+        Objects.requireNonNull(heartbeatAt, "Heartbeat timestamp cannot be null.");
+        Objects.requireNonNull(leaseExpiresAt, "Lease expiry timestamp cannot be null.");
+        Objects.requireNonNull(updatedAt, "UpdatedAt timestamp cannot be null.");
+        if (progressPercent != null && (progressPercent < 0 || progressPercent > 100)) {
+            throw new IllegalArgumentException("progressPercent must be in [0, 100]: " + progressPercent);
+        }
+        if (progressJson != null && progressJson.length() > HlsPackagingProgressSnapshot.MAX_JSON_LENGTH) {
+            throw new IllegalArgumentException(
+                    "progressJson exceeds max length " + HlsPackagingProgressSnapshot.MAX_JSON_LENGTH
+            );
+        }
+        return repository.updateHeartbeatAndProgressIfLeaseAndModeMatch(
+                jobId.toString(),
+                packagingMode,
+                leaseOwner.trim(),
+                leaseGeneration,
+                now,
+                heartbeatAt,
+                leaseExpiresAt,
+                progressPhase,
+                progressPercent,
+                progressJson,
+                updatedAt
+        );
+    }
+
+    @Override
     public boolean existsByAssetId(UUID assetId) {
         Objects.requireNonNull(assetId, "Asset ID cannot be null.");
         return repository.existsByAssetId(assetId.toString());
@@ -272,6 +328,7 @@ public class MediaVideoPackagingJobPersistenceAdapter implements MediaVideoPacka
                 UUID.fromString(e.getSourceVersionId()),
                 e.getSourceVersionNumber(),
                 e.getPackagingMode() != null ? e.getPackagingMode() : MediaVideoPackagingMode.LEGACY,
+                e.getRequestedRenditions(),
                 e.getStatus(),
                 e.getLeaseGeneration(),
                 e.getCurrentPackageId() != null ? UUID.fromString(e.getCurrentPackageId()) : null,
@@ -280,6 +337,9 @@ public class MediaVideoPackagingJobPersistenceAdapter implements MediaVideoPacka
                 e.getLeaseOwner(),
                 e.getLeaseExpiresAt(),
                 e.getHeartbeatAt(),
+                e.getProgressPhase(),
+                e.getProgressPercent(),
+                e.getProgressJson(),
                 e.getNextAttemptAt(),
                 e.getLastError(),
                 e.getCreatedAt(),

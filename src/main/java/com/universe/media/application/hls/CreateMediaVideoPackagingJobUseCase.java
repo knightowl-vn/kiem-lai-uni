@@ -7,6 +7,7 @@ import com.universe.media.application.ports.MediaAssetVersionRepositoryPort;
 import com.universe.media.application.ports.MediaVideoHlsPackageRepositoryPort;
 import com.universe.media.application.ports.MediaVideoPackagingJobRepositoryPort;
 import com.universe.media.contracts.exceptions.MediaPackagingModeConflictException;
+import com.universe.media.domain.HlsRequestedRenditions;
 import com.universe.media.domain.MediaAsset;
 import com.universe.media.domain.MediaAssetStatus;
 import com.universe.media.domain.MediaAssetVersion;
@@ -104,7 +105,19 @@ public class CreateMediaVideoPackagingJobUseCase {
 
     @Transactional
     public MediaVideoPackagingJob execute(UUID assetId, MediaVideoPackagingMode packagingMode, int maxAttempts) {
-        return executeWithOptionalPreallocatedJobId(null, assetId, packagingMode, maxAttempts);
+        return executeWithOptionalPreallocatedJobId(null, assetId, packagingMode, null, maxAttempts);
+    }
+
+    @Transactional
+    public MediaVideoPackagingJob execute(
+            UUID assetId,
+            MediaVideoPackagingMode packagingMode,
+            String canonicalRequestedRenditions,
+            int maxAttempts
+    ) {
+        return executeWithOptionalPreallocatedJobId(
+                null, assetId, packagingMode, canonicalRequestedRenditions, maxAttempts
+        );
     }
 
     /**
@@ -113,7 +126,7 @@ public class CreateMediaVideoPackagingJobUseCase {
      * <p>Reconciles authoritatively by {@code preallocatedJobId} primary key across BOTH active
      * ({@code PENDING}/{@code LEASED}) and terminal ({@code SUCCEEDED}/{@code FAILED}/{@code CANCELLED})
      * job states, failing closed if the preexisting job row belongs to a different asset, source
-     * version, or packaging mode.
+     * version, packaging mode, or requested rendition selection.
      */
     @Transactional
     public MediaVideoPackagingJob executeWithPreallocatedJobId(
@@ -122,14 +135,28 @@ public class CreateMediaVideoPackagingJobUseCase {
             MediaVideoPackagingMode packagingMode,
             int maxAttempts
     ) {
+        return executeWithPreallocatedJobId(preallocatedJobId, assetId, packagingMode, null, maxAttempts);
+    }
+
+    @Transactional
+    public MediaVideoPackagingJob executeWithPreallocatedJobId(
+            UUID preallocatedJobId,
+            UUID assetId,
+            MediaVideoPackagingMode packagingMode,
+            String canonicalRequestedRenditions,
+            int maxAttempts
+    ) {
         Objects.requireNonNull(preallocatedJobId, "preallocatedJobId cannot be null.");
-        return executeWithOptionalPreallocatedJobId(preallocatedJobId, assetId, packagingMode, maxAttempts);
+        return executeWithOptionalPreallocatedJobId(
+                preallocatedJobId, assetId, packagingMode, canonicalRequestedRenditions, maxAttempts
+        );
     }
 
     private MediaVideoPackagingJob executeWithOptionalPreallocatedJobId(
             UUID preallocatedJobId,
             UUID assetId,
             MediaVideoPackagingMode packagingMode,
+            String canonicalRequestedRenditions,
             int maxAttempts
     ) {
         Objects.requireNonNull(assetId, "Asset ID cannot be null.");
@@ -137,6 +164,9 @@ public class CreateMediaVideoPackagingJobUseCase {
         if (maxAttempts < 1) {
             throw new IllegalArgumentException("maxAttempts must be >= 1: " + maxAttempts);
         }
+        HlsRequestedRenditions validatedRenditions =
+                HlsRequestedRenditions.fromCanonicalCsvOrNull(canonicalRequestedRenditions);
+        String effectiveRequestedRenditions = validatedRenditions != null ? validatedRenditions.toCanonicalCsv() : null;
 
         // STEP 1: MediaAsset lock FIRST
         MediaAsset asset = mediaAssetRepositoryPort.findByIdForUpdate(assetId)
@@ -179,12 +209,18 @@ public class CreateMediaVideoPackagingJobUseCase {
                                     + existing.getPackagingMode() + " (requested=" + packagingMode + ")."
                     );
                 }
+                if (!Objects.equals(existing.getRequestedRenditions(), effectiveRequestedRenditions)) {
+                    throw new IllegalStateException(
+                            "Preallocated packaging job [" + preallocatedJobId + "] already exists with conflicting requestedRenditions "
+                                    + existing.getRequestedRenditions() + " (requested=" + effectiveRequestedRenditions + ")."
+                    );
+                }
                 return existing;
             }
         }
 
-        // STEP 2B: Re-use existing active job idempotently ONLY when its persisted packagingMode matches.
-        // Fail closed on opposite-mode active job conflicts (preserves V100 uq_hls_job_one_active).
+        // STEP 2B: Re-use existing active job idempotently ONLY when its persisted packagingMode
+        // AND requestedRenditions match. Fail closed on conflicting active job parameters.
         Optional<MediaVideoPackagingJob> existingActive =
                 packagingJobRepositoryPort.findActiveBySourceVersionIdForUpdate(currentVersion.getId());
         if (existingActive.isPresent()) {
@@ -201,6 +237,19 @@ public class CreateMediaVideoPackagingJobUseCase {
                                 + " job [" + active.getId() + "] (" + active.getStatus() + ") already exists."
                 );
             }
+            if (!Objects.equals(active.getRequestedRenditions(), effectiveRequestedRenditions)) {
+                throw new MediaPackagingModeConflictException(
+                        assetId,
+                        currentVersion.getId(),
+                        packagingMode.name(),
+                        active.getPackagingMode().name(),
+                        active.getId(),
+                        "Cannot enqueue " + packagingMode + " HLS packaging job for asset [" + assetId
+                                + "] v" + currentVersionNumber + " with requestedRenditions=" + effectiveRequestedRenditions
+                                + ": active job [" + active.getId() + "] already running with requestedRenditions="
+                                + active.getRequestedRenditions() + "."
+                );
+            }
             return active;
         }
 
@@ -212,6 +261,7 @@ public class CreateMediaVideoPackagingJobUseCase {
                 currentVersion.getId(),
                 currentVersionNumber,
                 packagingMode,
+                effectiveRequestedRenditions,
                 maxAttempts,
                 now
         );

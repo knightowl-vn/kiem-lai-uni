@@ -193,15 +193,15 @@ class ScreenV106StagedReplacementMySQLAcceptanceTest {
         );
 
         // 2. Apply V106 migration & verify exact count (105 + 1 = 106), idempotency, V100 outbox retention, and legacy NULL provenance
-        Flyway latest = flywayFor(ds, null);
-        MigrateResult upgradeResult = latest.migrate();
+        Flyway v106 = flywayFor(ds, "106");
+        MigrateResult upgradeResult = v106.migrate();
         assertThat(upgradeResult.migrationsExecuted).isEqualTo(1);
-        latest.validate();
-        assertThat(latest.migrate().migrationsExecuted).isZero();
+        v106.validate();
+        assertThat(v106.migrate().migrationsExecuted).isZero();
 
-        MigrationInfo[] all = latest.info().all();
-        assertThat(all).hasSize(106);
-        assertThat(all).anySatisfy(mi -> {
+        MigrationInfo[] applied = v106.info().applied();
+        assertThat(applied).hasSize(106);
+        assertThat(applied).anySatisfy(mi -> {
             assertThat(mi.getVersion().getVersion()).isEqualTo("106");
             assertThat(mi.getState()).isEqualTo(MigrationState.SUCCESS);
         });

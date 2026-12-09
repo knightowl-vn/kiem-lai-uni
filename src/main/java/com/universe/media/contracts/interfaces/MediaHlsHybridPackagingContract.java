@@ -20,6 +20,19 @@ public interface MediaHlsHybridPackagingContract {
     );
 
     /**
+     * Requests asynchronous Hybrid HLS packaging with optional explicit canonical video renditions
+     * ({@code null} preserves legacy auto-ladder; non-null list must contain 1..3 valid tiers from
+     * {@code 2160p, 1080p, 720p}).
+     */
+    default HybridPackagingRequestResultDTO requestHybridPackaging(
+            UUID videoMediaAssetId,
+            List<ExpectedAudioTrackDTO> expectedAudioTracks,
+            List<String> requestedVideoRenditions
+    ) {
+        return requestHybridPackaging(videoMediaAssetId, expectedAudioTracks);
+    }
+
+    /**
      * Durable preallocated-job-ID Hybrid packaging admission and terminal-job reconciliation (CP04-B B4).
      * Reconciles cleanly by {@code preallocatedJobId} primary key even if the job already reached
      * {@code SUCCEEDED}, {@code FAILED}, or {@code CANCELLED}.
@@ -30,6 +43,18 @@ public interface MediaHlsHybridPackagingContract {
             List<ExpectedAudioTrackDTO> expectedAudioTracks
     ) {
         return requestHybridPackaging(videoMediaAssetId, expectedAudioTracks);
+    }
+
+    /**
+     * Durable preallocated-job-ID Hybrid packaging admission with optional explicit video renditions (CP06-A).
+     */
+    default HybridPackagingRequestResultDTO requestHybridPackagingWithJobId(
+            UUID preallocatedJobId,
+            UUID videoMediaAssetId,
+            List<ExpectedAudioTrackDTO> expectedAudioTracks,
+            List<String> requestedVideoRenditions
+    ) {
+        return requestHybridPackagingWithJobId(preallocatedJobId, videoMediaAssetId, expectedAudioTracks);
     }
 
     /**
@@ -62,6 +87,36 @@ public interface MediaHlsHybridPackagingContract {
         return getHybridPackagingStatus(videoMediaAssetId, expectedAudioTracks);
     }
 
+    record PackagingTierProgressDTO(
+            String id,
+            Integer completedSegments,
+            int uploadedSegments,
+            String state
+    ) {
+    }
+
+    record PackagingProgressDTO(
+            String phase,
+            Integer overallPercent,
+            Integer encodePercent,
+            Double encodedSeconds,
+            Double totalDurationSeconds,
+            Double encodeSpeed,
+            Double encodeFps,
+            Long etaSeconds,
+            List<String> requestedRenditions,
+            List<PackagingTierProgressDTO> tiers,
+            int uploadedFiles,
+            long uploadedBytes,
+            int spoolPendingFiles,
+            long spoolPendingBytes,
+            int inFlightUploads,
+            boolean sourceFenced,
+            Long updatedAtEpochMs,
+            Long encodeProgressUpdatedAtEpochMs
+    ) {
+    }
+
     record PackagingJobSnapshotDTO(
             UUID jobId,
             UUID videoMediaAssetId,
@@ -73,7 +128,11 @@ public interface MediaHlsHybridPackagingContract {
             String lastError,
             Instant createdAt,
             Instant updatedAt,
-            Instant completedAt
+            Instant completedAt,
+            List<String> requestedVideoRenditions,
+            Instant heartbeatAt,
+            Instant leaseExpiresAt,
+            PackagingProgressDTO progress
     ) {
     }
 
@@ -133,7 +192,48 @@ public interface MediaHlsHybridPackagingContract {
             String latestJobLastError,
             Instant latestJobUpdatedAt,
             List<AudioTrackPackagingStatusDTO> audioTracks,
-            boolean hybridPlaybackArtifactsReady
+            boolean hybridPlaybackArtifactsReady,
+            List<String> latestJobRequestedRenditions,
+            List<String> readyVideoRenditions,
+            String readyVideoBasePrefix,
+            Instant latestJobHeartbeatAt,
+            Instant latestJobLeaseExpiresAt,
+            PackagingProgressDTO latestJobProgress
     ) {
+        public HybridPackagingStatusDTO(
+                UUID videoMediaAssetId,
+                Integer currentVideoVersionNumber,
+                boolean videoOnlyReady,
+                UUID readyVideoPackageId,
+                UUID latestJobId,
+                String latestJobStatus,
+                int latestJobAttemptCount,
+                int latestJobMaxAttempts,
+                String latestJobLastError,
+                Instant latestJobUpdatedAt,
+                List<AudioTrackPackagingStatusDTO> audioTracks,
+                boolean hybridPlaybackArtifactsReady
+        ) {
+            this(
+                    videoMediaAssetId,
+                    currentVideoVersionNumber,
+                    videoOnlyReady,
+                    readyVideoPackageId,
+                    latestJobId,
+                    latestJobStatus,
+                    latestJobAttemptCount,
+                    latestJobMaxAttempts,
+                    latestJobLastError,
+                    latestJobUpdatedAt,
+                    audioTracks,
+                    hybridPlaybackArtifactsReady,
+                    null,
+                    List.of(),
+                    null,
+                    null,
+                    null,
+                    null
+            );
+        }
     }
 }
