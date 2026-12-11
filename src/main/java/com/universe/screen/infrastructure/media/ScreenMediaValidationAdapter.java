@@ -1,6 +1,5 @@
 package com.universe.screen.infrastructure.media;
 
-import com.universe.media.application.exceptions.MediaAssetNotFoundException;
 import com.universe.media.contracts.dto.MediaAssetDetailDTO;
 import com.universe.media.contracts.dto.MediaAssetInspectionDTO;
 import com.universe.media.contracts.dto.MediaAssetStatusDTO;
@@ -13,6 +12,7 @@ import com.universe.screen.application.dto.ScreenUploadSessionPageDTO;
 import com.universe.screen.application.exceptions.InvalidScreenMediaAssetTypeException;
 import com.universe.screen.application.exceptions.ScreenMediaAssetNotFoundException;
 import com.universe.screen.application.ports.ScreenMediaValidationPort;
+import com.universe.shared.exceptions.BaseApplicationException;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
@@ -80,8 +80,11 @@ public class ScreenMediaValidationAdapter implements ScreenMediaValidationPort {
         MediaAssetDetailDTO detail;
         try {
             detail = mediaContract.lockAndValidateActiveAsset(mediaAssetId, null);
-        } catch (MediaAssetNotFoundException e) {
-            throw new ScreenMediaAssetNotFoundException(mediaAssetId);
+        } catch (BaseApplicationException e) {
+            if ("MEDIA_ASSET_NOT_FOUND".equals(e.getErrorCode())) {
+                throw new ScreenMediaAssetNotFoundException(mediaAssetId);
+            }
+            throw e;
         }
 
         if (detail == null || detail.status() == MediaAssetStatusDTO.DELETED) {
@@ -121,8 +124,11 @@ public class ScreenMediaValidationAdapter implements ScreenMediaValidationPort {
         MediaAssetInspectionDTO inspection;
         try {
             inspection = mediaContract.lockAndInspectAsset(videoMediaAssetId, null);
-        } catch (MediaAssetNotFoundException e) {
-            throw new ScreenMediaAssetNotFoundException(videoMediaAssetId);
+        } catch (BaseApplicationException e) {
+            if ("MEDIA_ASSET_NOT_FOUND".equals(e.getErrorCode())) {
+                throw new ScreenMediaAssetNotFoundException(videoMediaAssetId);
+            }
+            throw e;
         }
 
         if (inspection == null) {

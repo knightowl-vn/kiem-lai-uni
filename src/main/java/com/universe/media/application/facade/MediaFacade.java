@@ -529,7 +529,7 @@ public class MediaFacade implements MediaContract {
                 request.clientTag()
         );
         UploadMediaAssetResult result = uploadMediaAssetUseCase.execute(command);
-        return new UploadMediaAssetResponseDTO(result.assetId());
+        return UploadMediaAssetResponseDTO.newlyAllocated(result.assetId());
     }
 
     @Override

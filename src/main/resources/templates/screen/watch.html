@@ -399,6 +399,69 @@
                                         </div>
                                         <div id="screenPlayerSubtitleOptions" class="screen-player-settings-speed-options screen-player-settings-track-options" role="group" aria-label="Chọn phụ đề"></div>
                                     </div>
+                                    <div id="screenPlayerSubtitleStyleSettings" class="screen-player-settings-section screen-player-substyle-section">
+                                        <div class="screen-player-settings-section-title">
+                                            <span>Kiểu phụ đề</span>
+                                        </div>
+                                        <div class="screen-player-substyle-group">
+                                            <span class="screen-player-substyle-label">Cỡ chữ</span>
+                                            <div class="screen-player-substyle-grid screen-player-substyle-grid--3" role="group" aria-label="Cỡ chữ phụ đề">
+                                                <button type="button" class="screen-player-substyle-chip" role="menuitemradio" aria-checked="false" data-sub-size="small">
+                                                    <span class="screen-player-substyle-aa screen-player-substyle-aa--sm" aria-hidden="true">Aa</span>
+                                                    <span>Nhỏ</span>
+                                                </button>
+                                                <button type="button" class="screen-player-substyle-chip is-active" role="menuitemradio" aria-checked="true" data-sub-size="medium">
+                                                    <span class="screen-player-substyle-aa screen-player-substyle-aa--md" aria-hidden="true">Aa</span>
+                                                    <span>Vừa</span>
+                                                </button>
+                                                <button type="button" class="screen-player-substyle-chip" role="menuitemradio" aria-checked="false" data-sub-size="large">
+                                                    <span class="screen-player-substyle-aa screen-player-substyle-aa--lg" aria-hidden="true">Aa</span>
+                                                    <span>Lớn</span>
+                                                </button>
+                                            </div>
+                                            <div id="screenPlayerSubtitleSizeUnsupportedNote"
+                                                 class="screen-player-substyle-note"
+                                                 role="note"
+                                                 hidden>
+                                                Trình duyệt hiện tại chưa hỗ trợ thay đổi cỡ chữ phụ đề.
+                                            </div>
+                                        </div>
+                                        <div class="screen-player-substyle-group">
+                                            <span class="screen-player-substyle-label">Phông chữ</span>
+                                            <div class="screen-player-substyle-grid screen-player-substyle-grid--3" role="group" aria-label="Phông chữ phụ đề">
+                                                <button type="button" class="screen-player-substyle-chip is-active" role="menuitemradio" aria-checked="true" data-sub-font="default">Mặc định phim</button>
+                                                <button type="button" class="screen-player-substyle-chip screen-player-substyle-font--sans" role="menuitemradio" aria-checked="false" data-sub-font="sans">Không chân</button>
+                                                <button type="button" class="screen-player-substyle-chip screen-player-substyle-font--serif" role="menuitemradio" aria-checked="false" data-sub-font="serif">Có chân</button>
+                                            </div>
+                                        </div>
+                                        <div class="screen-player-substyle-group">
+                                            <span class="screen-player-substyle-label">Hiển thị</span>
+                                            <div class="screen-player-substyle-grid screen-player-substyle-grid--2" role="group" aria-label="Kiểu hiển thị phụ đề">
+                                                <button type="button" class="screen-player-substyle-swatch is-active" role="menuitemradio" aria-checked="true" data-sub-appearance="default">
+                                                    <span class="screen-player-substyle-preview screen-player-substyle-preview--default" aria-hidden="true">Aa</span>
+                                                    <span>Mặc định phim</span>
+                                                </button>
+                                                <button type="button" class="screen-player-substyle-swatch" role="menuitemradio" aria-checked="false" data-sub-appearance="white-shadow">
+                                                    <span class="screen-player-substyle-preview screen-player-substyle-preview--white-shadow" aria-hidden="true">Aa</span>
+                                                    <span>Trắng viền bóng</span>
+                                                </button>
+                                                <button type="button" class="screen-player-substyle-swatch" role="menuitemradio" aria-checked="false" data-sub-appearance="white-dark-bg">
+                                                    <span class="screen-player-substyle-preview screen-player-substyle-preview--white-dark-bg" aria-hidden="true">Aa</span>
+                                                    <span>Trắng nền tối</span>
+                                                </button>
+                                                <button type="button" class="screen-player-substyle-swatch" role="menuitemradio" aria-checked="false" data-sub-appearance="yellow-dark-bg">
+                                                    <span class="screen-player-substyle-preview screen-player-substyle-preview--yellow-dark-bg" aria-hidden="true">Aa</span>
+                                                    <span>Vàng nền tối</span>
+                                                </button>
+                                            </div>
+                                        </div>
+                                        <button type="button"
+                                                id="screenPlayerSubtitleStyleResetBtn"
+                                                class="screen-player-substyle-reset-btn"
+                                                disabled>
+                                            Khôi phục mặc định phim
+                                        </button>
+                                    </div>
                                     <div id="screenPlayerHybridSettings" hidden>
                                         <div id="screenPlayerQualitySection" class="screen-player-settings-section">
                                             <div class="screen-player-settings-section-title">
@@ -415,6 +478,18 @@
                                     </div>
                                 </div>
                             </div>
+
+                            <button type="button"
+                                    class="screen-player-btn screen-player-mini-btn"
+                                    id="screenPlayerMiniBtn"
+                                    aria-label="Trình phát thu nhỏ"
+                                    aria-pressed="false"
+                                    title="Trình phát thu nhỏ (Phím I)">
+                                <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <rect x="2" y="4" width="20" height="16" rx="2"></rect>
+                                    <rect x="11" y="12" width="9" height="6" rx="1" fill="currentColor"></rect>
+                                </svg>
+                            </button>
 
                             <button type="button"
                                     class="screen-player-btn screen-player-pip-btn"
@@ -719,6 +794,8 @@
     <script th:src="@{/js/shared/interaction-reactions.js}" defer></script>
     <script th:src="@{/js/shared/comment-report-modal.js}"></script>
     <script th:src="@{/js/screen/screen-comments.js}"></script>
+    <script th:src="@{/js/screen/screen-video-subtitle-stage.js}"></script>
+    <script th:src="@{/js/screen/screen-subtitle-preferences.js}"></script>
     <script th:src="@{/js/screen/screen-player.js}"></script>
     <script th:src="@{/js/screen/screen-player-hls.js}"></script>
     <script>

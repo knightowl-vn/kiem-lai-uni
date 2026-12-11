@@ -341,7 +341,7 @@ public final class ScreenEntryAudioTrack {
         this.updatedAt = now.isAfter(this.updatedAt) ? now : this.updatedAt;
     }
 
-    static String normalizeLanguageCode(String raw) {
+    public static String normalizeLanguageCode(String raw) {
         if (raw == null || raw.isBlank()) {
             throw new IllegalArgumentException("Track languageCode cannot be blank.");
         }
@@ -352,7 +352,7 @@ public final class ScreenEntryAudioTrack {
         return normalized;
     }
 
-    static String normalizeDisplayLabel(String raw) {
+    public static String normalizeDisplayLabel(String raw) {
         if (raw == null || raw.isBlank()) {
             throw new IllegalArgumentException("Track displayLabel cannot be blank.");
         }

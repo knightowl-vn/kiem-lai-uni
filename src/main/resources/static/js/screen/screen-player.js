@@ -360,6 +360,18 @@
             || context.querySelector('.screen-player-settings-menu');
         var settingsSpeedBadge = context.querySelector('#screenPlayerSettingsSpeedBadge')
             || (settingsMenu && settingsMenu.querySelector ? settingsMenu.querySelector('.screen-player-settings-speed-badge') : null);
+        var subtitleStyleSection = context.querySelector('#screenPlayerSubtitleStyleSettings');
+        var subtitleStyleResetBtn = context.querySelector('#screenPlayerSubtitleStyleResetBtn');
+        var subtitleSizeUnsupportedNote = context.querySelector('#screenPlayerSubtitleSizeUnsupportedNote');
+        var subtitleSizeOptions = (subtitleStyleSection && typeof subtitleStyleSection.querySelectorAll === 'function')
+            ? subtitleStyleSection.querySelectorAll('[data-sub-size]')
+            : [];
+        var subtitleFontOptions = (subtitleStyleSection && typeof subtitleStyleSection.querySelectorAll === 'function')
+            ? subtitleStyleSection.querySelectorAll('[data-sub-font]')
+            : [];
+        var subtitleAppearanceOptions = (subtitleStyleSection && typeof subtitleStyleSection.querySelectorAll === 'function')
+            ? subtitleStyleSection.querySelectorAll('[data-sub-appearance]')
+            : [];
 
         function collectSpeedOptions() {
             var arr = [];
@@ -383,6 +395,7 @@
         }
         var speedOptions = collectSpeedOptions();
 
+        var miniBtn = context.querySelector('#screenPlayerMiniBtn');
         var pipBtn = context.querySelector('#screenPlayerPipBtn');
         var fullscreenBtn = context.querySelector('#screenPlayerFullscreenBtn');
         var expandIcon = fullscreenBtn && fullscreenBtn.querySelector ? fullscreenBtn.querySelector('.screen-player-icon--expand') : null;
@@ -1706,6 +1719,181 @@
         }
 
         // =====================================================================
+        // Viewer Subtitle Appearance Preferences (MS08-SUBTITLE-BOTTOM-ANCHOR-AND-VIEWER-PREFERENCES01)
+        // =====================================================================
+
+        var SubtitlePrefsApi = opts.subtitlePreferences
+            || (typeof self !== 'undefined' && self.ScreenSubtitlePreferences)
+            || (typeof window !== 'undefined' && window.ScreenSubtitlePreferences)
+            || (typeof globalThis !== 'undefined' && globalThis.ScreenSubtitlePreferences)
+            || null;
+        var relativeSizeSupported = (opts.relativeSizeSupported !== undefined)
+            ? Boolean(opts.relativeSizeSupported)
+            : (SubtitlePrefsApi && typeof SubtitlePrefsApi.supportsRelativeSizeScaling === 'function'
+                ? SubtitlePrefsApi.supportsRelativeSizeScaling(typeof window !== 'undefined' ? window : null)
+                : false);
+        var currentSubtitlePrefs = SubtitlePrefsApi && typeof SubtitlePrefsApi.createDefaultPreferences === 'function'
+            ? SubtitlePrefsApi.createDefaultPreferences()
+            : { size: 'medium', font: 'default', appearance: 'default' };
+
+        function syncSubtitleStyleUI(prefs) {
+            var clean = (SubtitlePrefsApi && typeof SubtitlePrefsApi.sanitizePreferences === 'function')
+                ? SubtitlePrefsApi.sanitizePreferences(prefs)
+                : (prefs || { size: 'medium', font: 'default', appearance: 'default' });
+            var i;
+            for (i = 0; i < subtitleSizeOptions.length; i++) {
+                var sizeBtn = subtitleSizeOptions[i];
+                var sizeMatch = relativeSizeSupported
+                    && ((sizeBtn.getAttribute && sizeBtn.getAttribute('data-sub-size')) === clean.size);
+                sizeBtn.disabled = !relativeSizeSupported;
+                if (sizeBtn.classList) sizeBtn.classList.toggle('is-active', sizeMatch);
+                if (typeof sizeBtn.setAttribute === 'function') {
+                    sizeBtn.setAttribute('aria-checked', sizeMatch ? 'true' : 'false');
+                    if (relativeSizeSupported) {
+                        if (typeof sizeBtn.removeAttribute === 'function') {
+                            sizeBtn.removeAttribute('aria-disabled');
+                            sizeBtn.removeAttribute('aria-describedby');
+                        }
+                    } else {
+                        sizeBtn.setAttribute('aria-disabled', 'true');
+                        if (subtitleSizeUnsupportedNote && subtitleSizeUnsupportedNote.id) {
+                            sizeBtn.setAttribute('aria-describedby', subtitleSizeUnsupportedNote.id);
+                        }
+                    }
+                }
+            }
+            if (subtitleSizeUnsupportedNote) {
+                if (!relativeSizeSupported && !subtitleSizeUnsupportedNote.textContent) {
+                    subtitleSizeUnsupportedNote.textContent = (SubtitlePrefsApi && SubtitlePrefsApi.SIZE_UNSUPPORTED_MESSAGE)
+                        || 'Trình duyệt hiện tại chưa hỗ trợ thay đổi cỡ chữ phụ đề.';
+                }
+                setElementHidden(subtitleSizeUnsupportedNote, relativeSizeSupported);
+            }
+            for (i = 0; i < subtitleFontOptions.length; i++) {
+                var fontBtn = subtitleFontOptions[i];
+                var fontMatch = (fontBtn.getAttribute && fontBtn.getAttribute('data-sub-font')) === clean.font;
+                if (fontBtn.classList) fontBtn.classList.toggle('is-active', fontMatch);
+                if (typeof fontBtn.setAttribute === 'function') fontBtn.setAttribute('aria-checked', fontMatch ? 'true' : 'false');
+            }
+            for (i = 0; i < subtitleAppearanceOptions.length; i++) {
+                var appBtn = subtitleAppearanceOptions[i];
+                var appMatch = (appBtn.getAttribute && appBtn.getAttribute('data-sub-appearance')) === clean.appearance;
+                if (appBtn.classList) appBtn.classList.toggle('is-active', appMatch);
+                if (typeof appBtn.setAttribute === 'function') appBtn.setAttribute('aria-checked', appMatch ? 'true' : 'false');
+            }
+            if (subtitleStyleResetBtn) {
+                var atDefault;
+                if (relativeSizeSupported) {
+                    atDefault = (SubtitlePrefsApi && typeof SubtitlePrefsApi.isDefaultPreferences === 'function')
+                        ? SubtitlePrefsApi.isDefaultPreferences(clean)
+                        : (clean.size === 'medium' && clean.font === 'default' && clean.appearance === 'default');
+                } else {
+                    atDefault = (clean.font === 'default' && clean.appearance === 'default');
+                }
+                subtitleStyleResetBtn.disabled = atDefault;
+            }
+        }
+
+        function applySubtitlePreferencesToActiveDocuments(prefs) {
+            if (!SubtitlePrefsApi || typeof SubtitlePrefsApi.applyPreferencesToDocument !== 'function') {
+                return '';
+            }
+            var applyOpts = { relativeSizeSupported: relativeSizeSupported };
+            var mainDoc = getOwnerDoc();
+            var cssText = SubtitlePrefsApi.applyPreferencesToDocument(mainDoc, prefs, applyOpts);
+            if (documentPipController && typeof documentPipController.getPipWindow === 'function') {
+                var pipWin = documentPipController.getPipWindow();
+                if (pipWin && pipWin.document && pipWin.document !== mainDoc) {
+                    SubtitlePrefsApi.applyPreferencesToDocument(pipWin.document, prefs, applyOpts);
+                }
+            }
+            return cssText;
+        }
+
+        function setSubtitlePreferences(partialOrNext, persist) {
+            var patch = partialOrNext ? Object.assign({}, partialOrNext) : {};
+            if (!relativeSizeSupported && Object.prototype.hasOwnProperty.call(patch, 'size')) {
+                delete patch.size;
+            }
+            var next = Object.assign({}, currentSubtitlePrefs, patch);
+            var clean = (SubtitlePrefsApi && typeof SubtitlePrefsApi.sanitizePreferences === 'function')
+                ? SubtitlePrefsApi.sanitizePreferences(next)
+                : next;
+            currentSubtitlePrefs = clean;
+            syncSubtitleStyleUI(clean);
+            applySubtitlePreferencesToActiveDocuments(clean);
+            if (persist !== false && SubtitlePrefsApi && typeof SubtitlePrefsApi.savePreferences === 'function') {
+                SubtitlePrefsApi.savePreferences(storage, clean);
+            }
+            return Object.assign({}, currentSubtitlePrefs);
+        }
+
+        function resetSubtitlePreferences() {
+            if (!relativeSizeSupported && currentSubtitlePrefs && currentSubtitlePrefs.size && currentSubtitlePrefs.size !== 'medium') {
+                // Preserve valid stored size preference while resetting supported font & appearance overrides
+                var preservedSizeNext = {
+                    size: currentSubtitlePrefs.size,
+                    font: 'default',
+                    appearance: 'default'
+                };
+                currentSubtitlePrefs = preservedSizeNext;
+                syncSubtitleStyleUI(preservedSizeNext);
+                applySubtitlePreferencesToActiveDocuments(preservedSizeNext);
+                if (SubtitlePrefsApi && typeof SubtitlePrefsApi.savePreferences === 'function') {
+                    SubtitlePrefsApi.savePreferences(storage, preservedSizeNext);
+                }
+                return Object.assign({}, currentSubtitlePrefs);
+            }
+            var defaults = (SubtitlePrefsApi && typeof SubtitlePrefsApi.clearPreferences === 'function')
+                ? SubtitlePrefsApi.clearPreferences(storage)
+                : { size: 'medium', font: 'default', appearance: 'default' };
+            currentSubtitlePrefs = defaults;
+            syncSubtitleStyleUI(defaults);
+            applySubtitlePreferencesToActiveDocuments(defaults);
+            return Object.assign({}, currentSubtitlePrefs);
+        }
+
+        function initSubtitlePreferences() {
+            var loaded = (SubtitlePrefsApi && typeof SubtitlePrefsApi.loadPreferences === 'function')
+                ? SubtitlePrefsApi.loadPreferences(storage)
+                : { size: 'medium', font: 'default', appearance: 'default' };
+            currentSubtitlePrefs = loaded;
+            syncSubtitleStyleUI(loaded);
+            applySubtitlePreferencesToActiveDocuments(loaded);
+        }
+
+        function onSubtitleSizeOptionClick(e) {
+            if (e && typeof e.preventDefault === 'function') e.preventDefault();
+            if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+            if (!relativeSizeSupported) return;
+            var btn = (e && (e.currentTarget || e.target)) || null;
+            var val = btn && typeof btn.getAttribute === 'function' ? btn.getAttribute('data-sub-size') : null;
+            if (val) setSubtitlePreferences({ size: val }, true);
+        }
+
+        function onSubtitleFontOptionClick(e) {
+            if (e && typeof e.preventDefault === 'function') e.preventDefault();
+            if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+            var btn = (e && (e.currentTarget || e.target)) || null;
+            var val = btn && typeof btn.getAttribute === 'function' ? btn.getAttribute('data-sub-font') : null;
+            if (val) setSubtitlePreferences({ font: val }, true);
+        }
+
+        function onSubtitleAppearanceOptionClick(e) {
+            if (e && typeof e.preventDefault === 'function') e.preventDefault();
+            if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+            var btn = (e && (e.currentTarget || e.target)) || null;
+            var val = btn && typeof btn.getAttribute === 'function' ? btn.getAttribute('data-sub-appearance') : null;
+            if (val) setSubtitlePreferences({ appearance: val }, true);
+        }
+
+        function onSubtitleStyleResetClick(e) {
+            if (e && typeof e.preventDefault === 'function') e.preventDefault();
+            if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+            resetSubtitlePreferences();
+        }
+
+        // =====================================================================
         // Fullscreen & Picture-in-Picture
         // =====================================================================
 
@@ -1727,8 +1915,79 @@
             );
         }
 
+        // Video-relative subtitle stage & Document/Native PiP support (MS08-VIDEO-RELATIVE-SUBTITLE-RENDERING01)
+        var StageApi = opts.videoSubtitleStage
+            || (typeof self !== 'undefined' && self.ScreenVideoSubtitleStage)
+            || (typeof window !== 'undefined' && window.ScreenVideoSubtitleStage)
+            || null;
+        var videoSubtitleStage = (StageApi && playerWrap && typeof StageApi.attachVideoSubtitleStage === 'function')
+            ? StageApi.attachVideoSubtitleStage({
+                containerEl: playerWrap,
+                videoEl: video,
+                win: typeof window !== 'undefined' ? window : null,
+                doc: getOwnerDoc()
+            })
+            : null;
+        var documentPipController = null;
+        var isMiniPlayer = false;
+        var miniPlaceholderEl = null;
+
+        function setMiniPlayerActive(active) {
+            var next = Boolean(active);
+            if (!playerWrap || isMiniPlayer === next) {
+                return;
+            }
+            if (next && (isFullscreenActive() || (documentPipController && documentPipController.isActive()))) {
+                return;
+            }
+            isMiniPlayer = next;
+            var doc = getOwnerDoc();
+            if (playerWrap.classList) {
+                if (next) {
+                    playerWrap.classList.add('is-mini-player');
+                } else {
+                    playerWrap.classList.remove('is-mini-player');
+                }
+            }
+            if (next) {
+                if (doc && typeof doc.createElement === 'function' && playerWrap.parentNode && !miniPlaceholderEl) {
+                    miniPlaceholderEl = doc.createElement('div');
+                    miniPlaceholderEl.className = 'screen-player-mini-placeholder';
+                    var miniLabel = doc.createElement('span');
+                    miniLabel.textContent = 'Video đang phát ở chế độ trình phát thu nhỏ.';
+                    var expandBtn = doc.createElement('button');
+                    expandBtn.type = 'button';
+                    expandBtn.className = 'screen-player-pip-return-btn';
+                    expandBtn.textContent = 'Mở rộng trình phát';
+                    expandBtn.addEventListener('click', function () {
+                        setMiniPlayerActive(false);
+                    });
+                    miniPlaceholderEl.appendChild(miniLabel);
+                    miniPlaceholderEl.appendChild(expandBtn);
+                    playerWrap.parentNode.insertBefore(miniPlaceholderEl, playerWrap);
+                }
+            } else if (miniPlaceholderEl && miniPlaceholderEl.parentNode) {
+                miniPlaceholderEl.parentNode.removeChild(miniPlaceholderEl);
+                miniPlaceholderEl = null;
+            }
+            if (miniBtn && typeof miniBtn.setAttribute === 'function') {
+                miniBtn.setAttribute('aria-pressed', next ? 'true' : 'false');
+                miniBtn.setAttribute('aria-label', next ? 'Mở rộng trình phát' : 'Trình phát thu nhỏ');
+            }
+            if (videoSubtitleStage && typeof videoSubtitleStage.scheduleUpdate === 'function') {
+                videoSubtitleStage.scheduleUpdate();
+            }
+        }
+
+        function toggleMiniPlayer() {
+            setMiniPlayerActive(!isMiniPlayer);
+        }
+
         function syncFullscreenUI() {
             var active = isFullscreenActive();
+            if (active && isMiniPlayer) {
+                setMiniPlayerActive(false);
+            }
             setSpeedMenuOpen(false);
             setSettingsMenuOpen(false);
             if (playerWrap && playerWrap.classList) {
@@ -1743,6 +2002,9 @@
             }
             setElementHidden(expandIcon, active);
             setElementHidden(compressIcon, !active);
+            if (videoSubtitleStage && typeof videoSubtitleStage.scheduleUpdate === 'function') {
+                videoSubtitleStage.scheduleUpdate();
+            }
         }
 
         function toggleFullscreen() {
@@ -1788,6 +2050,29 @@
                 return;
             }
             var doc = getOwnerDoc();
+            var win = typeof window !== 'undefined' ? window : null;
+            if (StageApi && typeof StageApi.createDocumentPipController === 'function' && playerWrap) {
+                documentPipController = StageApi.createDocumentPipController({
+                    stageHostEl: playerWrap,
+                    videoEl: video,
+                    stageController: videoSubtitleStage,
+                    win: win,
+                    doc: doc,
+                    onStateChange: function (st) {
+                        if (st && st.active && isMiniPlayer) {
+                            setMiniPlayerActive(false);
+                        }
+                        if (st && st.active && st.mode === 'DOCUMENT_PIP') {
+                            applySubtitlePreferencesToActiveDocuments(currentSubtitlePrefs);
+                        }
+                        if (pipBtn && typeof pipBtn.setAttribute === 'function') {
+                            pipBtn.setAttribute('aria-pressed', (st && st.active) ? 'true' : 'false');
+                        }
+                    }
+                });
+                setElementHidden(pipBtn, !documentPipController.isSupported());
+                return;
+            }
             var supported = Boolean(
                 doc
                 && doc.pictureInPictureEnabled
@@ -1798,6 +2083,13 @@
         }
 
         function togglePip() {
+            if (isMiniPlayer) {
+                setMiniPlayerActive(false);
+            }
+            if (documentPipController) {
+                documentPipController.toggle();
+                return;
+            }
             var doc = getOwnerDoc();
             if (!doc || typeof video.requestPictureInPicture !== 'function') {
                 return;
@@ -2529,7 +2821,18 @@
                 toggleMute();
                 return true;
             }
+            if (key === 'i' || key === 'I') {
+                if (typeof e.preventDefault === 'function') {
+                    e.preventDefault();
+                }
+                toggleMiniPlayer();
+                return true;
+            }
             if (key === 'Escape') {
+                if (isMiniPlayer) {
+                    setMiniPlayerActive(false);
+                    return true;
+                }
                 if (speedMenu && !speedMenu.hidden) {
                     setSpeedMenuOpen(false);
                     if (speedBtn && typeof speedBtn.focus === 'function') {
@@ -2942,6 +3245,13 @@
             toggleFullscreen();
         }
 
+        function onMiniBtnClick(e) {
+            if (e && typeof e.preventDefault === 'function') {
+                e.preventDefault();
+            }
+            toggleMiniPlayer();
+        }
+
         function onPipBtnClick(e) {
             if (e && typeof e.preventDefault === 'function') {
                 e.preventDefault();
@@ -3029,8 +3339,29 @@
                 speedOptions[k].addEventListener('click', onSpeedOptionClick);
             }
         }
+        for (var sIdx = 0; sIdx < subtitleSizeOptions.length; sIdx++) {
+            if (typeof subtitleSizeOptions[sIdx].addEventListener === 'function') {
+                subtitleSizeOptions[sIdx].addEventListener('click', onSubtitleSizeOptionClick);
+            }
+        }
+        for (var fIdx = 0; fIdx < subtitleFontOptions.length; fIdx++) {
+            if (typeof subtitleFontOptions[fIdx].addEventListener === 'function') {
+                subtitleFontOptions[fIdx].addEventListener('click', onSubtitleFontOptionClick);
+            }
+        }
+        for (var aIdx = 0; aIdx < subtitleAppearanceOptions.length; aIdx++) {
+            if (typeof subtitleAppearanceOptions[aIdx].addEventListener === 'function') {
+                subtitleAppearanceOptions[aIdx].addEventListener('click', onSubtitleAppearanceOptionClick);
+            }
+        }
+        if (subtitleStyleResetBtn && typeof subtitleStyleResetBtn.addEventListener === 'function') {
+            subtitleStyleResetBtn.addEventListener('click', onSubtitleStyleResetClick);
+        }
         if (fullscreenBtn && typeof fullscreenBtn.addEventListener === 'function') {
             fullscreenBtn.addEventListener('click', onFullscreenBtnClick);
+        }
+        if (miniBtn && typeof miniBtn.addEventListener === 'function') {
+            miniBtn.addEventListener('click', onMiniBtnClick);
         }
         if (pipBtn && typeof pipBtn.addEventListener === 'function') {
             pipBtn.addEventListener('click', onPipBtnClick);
@@ -3079,6 +3410,7 @@
         // Initialize UI State
         initSavedSpeed();
         initPipSupport();
+        initSubtitlePreferences();
         initAudioPreferences();
         updateTimeline();
         evaluateInitialResume();
@@ -3186,8 +3518,29 @@
                     speedOptions[m].removeEventListener('click', onSpeedOptionClick);
                 }
             }
+            for (var rsIdx = 0; rsIdx < subtitleSizeOptions.length; rsIdx++) {
+                if (typeof subtitleSizeOptions[rsIdx].removeEventListener === 'function') {
+                    subtitleSizeOptions[rsIdx].removeEventListener('click', onSubtitleSizeOptionClick);
+                }
+            }
+            for (var rfIdx = 0; rfIdx < subtitleFontOptions.length; rfIdx++) {
+                if (typeof subtitleFontOptions[rfIdx].removeEventListener === 'function') {
+                    subtitleFontOptions[rfIdx].removeEventListener('click', onSubtitleFontOptionClick);
+                }
+            }
+            for (var raIdx = 0; raIdx < subtitleAppearanceOptions.length; raIdx++) {
+                if (typeof subtitleAppearanceOptions[raIdx].removeEventListener === 'function') {
+                    subtitleAppearanceOptions[raIdx].removeEventListener('click', onSubtitleAppearanceOptionClick);
+                }
+            }
+            if (subtitleStyleResetBtn && typeof subtitleStyleResetBtn.removeEventListener === 'function') {
+                subtitleStyleResetBtn.removeEventListener('click', onSubtitleStyleResetClick);
+            }
             if (fullscreenBtn && typeof fullscreenBtn.removeEventListener === 'function') {
                 fullscreenBtn.removeEventListener('click', onFullscreenBtnClick);
+            }
+            if (miniBtn && typeof miniBtn.removeEventListener === 'function') {
+                miniBtn.removeEventListener('click', onMiniBtnClick);
             }
             if (pipBtn && typeof pipBtn.removeEventListener === 'function') {
                 pipBtn.removeEventListener('click', onPipBtnClick);
@@ -3233,6 +3586,21 @@
                 posterImgEl.removeEventListener('error', onPosterImgError);
                 posterImgEl.removeEventListener('load', onPosterImgLoad);
             }
+
+            if (isMiniPlayer) {
+                setMiniPlayerActive(false);
+            }
+            if (documentPipController && typeof documentPipController.destroy === 'function') {
+                try { documentPipController.destroy(); } catch (_) {}
+            }
+            documentPipController = null;
+            if (SubtitlePrefsApi && typeof SubtitlePrefsApi.removePreferencesFromDocument === 'function') {
+                try { SubtitlePrefsApi.removePreferencesFromDocument(ownerDoc); } catch (_) {}
+            }
+            if (videoSubtitleStage && typeof videoSubtitleStage.destroy === 'function') {
+                try { videoSubtitleStage.destroy(); } catch (_) {}
+            }
+            videoSubtitleStage = null;
 
             if (hlsBridge && typeof hlsBridge.destroy === 'function') {
                 try { hlsBridge.destroy(); } catch (bridgeDestroyErr) {}
@@ -3309,8 +3677,17 @@
             settingsMenu: settingsMenu,
             setSettingsMenuOpen: setSettingsMenuOpen,
             isSettingsMenuOpen: function () { return settingsMenu ? !settingsMenu.hidden : false; },
+            miniBtn: miniBtn,
             pipBtn: pipBtn,
             fullscreenBtn: fullscreenBtn,
+            toggleMiniPlayer: toggleMiniPlayer,
+            isMiniPlayerActive: function () { return isMiniPlayer; },
+            getPipMode: function () { return documentPipController ? documentPipController.getMode() : 'NONE'; },
+            getVideoSubtitleGeometry: function () { return videoSubtitleStage ? videoSubtitleStage.getGeometry() : null; },
+            getSubtitlePreferences: function () { return Object.assign({}, currentSubtitlePrefs); },
+            isSubtitleRelativeSizeSupported: function () { return relativeSizeSupported; },
+            setSubtitlePreferences: setSubtitlePreferences,
+            resetSubtitlePreferences: resetSubtitlePreferences,
             toggleMute: toggleMute,
             setVolume: setVolume,
             toggleFullscreen: toggleFullscreen,

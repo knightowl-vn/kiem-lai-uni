@@ -13,6 +13,8 @@ import com.universe.screen.application.exceptions.ScreenTrackConcurrentModificat
 import com.universe.screen.application.exceptions.ScreenTrackTransitionBlockedException;
 import com.universe.screen.application.ports.ScreenHybridPackagingPort.HybridPackagingRequestOutcomeView;
 import com.universe.screen.application.ports.ScreenHybridPackagingPort.HybridPackagingStatusView;
+import com.universe.screen.application.usecase.GetScreenHybridPlaybackUseCase;
+import com.universe.screen.application.usecase.GetScreenHybridPlaybackUseCase.AdminPreviewPlaybackView;
 import com.universe.screen.application.usecase.ManageScreenEntryHybridPackagingUseCase;
 import com.universe.screen.application.usecase.ManageScreenEntryTracksUseCase;
 import com.universe.screen.application.usecase.ManageScreenEntryTracksUseCase.EntryTracksSnapshot;
@@ -56,34 +58,37 @@ public class AdminScreenEntryTrackController {
     private final ManageScreenEntryTracksUseCase tracksUseCase;
     private final ManageScreenTrackVisibilityTransitionUseCase visibilityTransitionUseCase;
     private final ManageScreenEntryHybridPackagingUseCase hybridPackagingUseCase;
+    private final GetScreenHybridPlaybackUseCase hybridPlaybackUseCase;
 
     public AdminScreenEntryTrackController(
             ManageScreenEntryTracksUseCase tracksUseCase,
             ManageScreenTrackVisibilityTransitionUseCase visibilityTransitionUseCase
     ) {
-        this.tracksUseCase = Objects.requireNonNull(tracksUseCase, "tracksUseCase cannot be null.");
-        this.visibilityTransitionUseCase = Objects.requireNonNull(
-                visibilityTransitionUseCase,
-                "visibilityTransitionUseCase cannot be null."
-        );
-        this.hybridPackagingUseCase = null;
+        this(tracksUseCase, visibilityTransitionUseCase, null, null);
+    }
+
+    public AdminScreenEntryTrackController(
+            ManageScreenEntryTracksUseCase tracksUseCase,
+            ManageScreenTrackVisibilityTransitionUseCase visibilityTransitionUseCase,
+            ManageScreenEntryHybridPackagingUseCase hybridPackagingUseCase
+    ) {
+        this(tracksUseCase, visibilityTransitionUseCase, hybridPackagingUseCase, null);
     }
 
     @Autowired
     public AdminScreenEntryTrackController(
             ManageScreenEntryTracksUseCase tracksUseCase,
             ManageScreenTrackVisibilityTransitionUseCase visibilityTransitionUseCase,
-            ManageScreenEntryHybridPackagingUseCase hybridPackagingUseCase
+            @Autowired(required = false) ManageScreenEntryHybridPackagingUseCase hybridPackagingUseCase,
+            @Autowired(required = false) GetScreenHybridPlaybackUseCase hybridPlaybackUseCase
     ) {
         this.tracksUseCase = Objects.requireNonNull(tracksUseCase, "tracksUseCase cannot be null.");
         this.visibilityTransitionUseCase = Objects.requireNonNull(
                 visibilityTransitionUseCase,
                 "visibilityTransitionUseCase cannot be null."
         );
-        this.hybridPackagingUseCase = Objects.requireNonNull(
-                hybridPackagingUseCase,
-                "hybridPackagingUseCase cannot be null."
-        );
+        this.hybridPackagingUseCase = hybridPackagingUseCase;
+        this.hybridPlaybackUseCase = hybridPlaybackUseCase;
     }
 
     @GetMapping(produces = MediaType.APPLICATION_JSON_VALUE)
@@ -259,7 +264,8 @@ public class AdminScreenEntryTrackController {
             @PathVariable UUID titleId,
             @PathVariable UUID entryId,
             @PathVariable UUID subtitleId,
-            @RequestParam("file") MultipartFile file
+            @RequestParam("file") MultipartFile file,
+            @RequestParam(value = "expectedCurrentMediaAssetId", required = false) UUID expectedCurrentMediaAssetId
     ) {
         if (file == null || file.isEmpty()) {
             throw new IllegalArgumentException("Replacement WebVTT subtitle file cannot be empty.");
@@ -272,12 +278,89 @@ public class AdminScreenEntryTrackController {
                     content,
                     file.getSize(),
                     file.getContentType(),
-                    file.getOriginalFilename()
+                    file.getOriginalFilename(),
+                    expectedCurrentMediaAssetId
             );
             return ResponseEntity.ok(dto);
         } catch (IOException ex) {
             throw new IllegalArgumentException("Unable to read replacement WebVTT subtitle stream.", ex);
         }
+    }
+
+    @PostMapping(
+            value = "/subtitles/{subtitleId}/presentation",
+            consumes = MediaType.APPLICATION_JSON_VALUE,
+            produces = MediaType.APPLICATION_JSON_VALUE
+    )
+    public ResponseEntity<ScreenEntrySubtitleDTO> updateSubtitlePresentation(
+            @PathVariable UUID titleId,
+            @PathVariable UUID entryId,
+            @PathVariable UUID subtitleId,
+            @Valid @RequestBody UpdateSubtitlePresentationRequest request
+    ) {
+        return ResponseEntity.ok(tracksUseCase.updateSubtitlePresentation(
+                titleId,
+                entryId,
+                subtitleId,
+                request.displayLabel(),
+                request.isDefault(),
+                request.displayOrder()
+        ));
+    }
+
+    /**
+     * Authenticated Admin video preview status endpoint (IMP-01).
+     * Resolves HLS or historical MP4 preview availability for the entry's current active video asset
+     * without mutating publication state or exposing drafts publicly.
+     */
+    @GetMapping(value = "/preview-playback", produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<AdminPreviewPlaybackView> getAdminPreviewPlayback(
+            @PathVariable UUID titleId,
+            @PathVariable UUID entryId
+    ) {
+        if (hybridPlaybackUseCase == null) {
+            return ResponseEntity.ok()
+                    .header(HttpHeaders.CACHE_CONTROL, "private, no-cache, no-store, must-revalidate")
+                    .header(HttpHeaders.PRAGMA, "no-cache")
+                    .body(new AdminPreviewPlaybackView(
+                            false,
+                            "UNAVAILABLE",
+                            null,
+                            null,
+                            "Dịch vụ xem trước video chưa sẵn sàng."
+                    ));
+        }
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CACHE_CONTROL, "private, no-cache, no-store, must-revalidate")
+                .header(HttpHeaders.PRAGMA, "no-cache")
+                .body(hybridPlaybackUseCase.getAdminPreviewPlaybackStatus(titleId, entryId));
+    }
+
+    /**
+     * Authenticated Admin HLS master playlist endpoint for subtitle preview & WebVTT formatting (IMP-01).
+     * Served strictly with private/no-store headers under ADMIN RBAC.
+     */
+    @GetMapping(value = "/preview-manifest.m3u8", produces = "application/vnd.apple.mpegurl;charset=UTF-8")
+    public ResponseEntity<String> getAdminPreviewManifest(
+            @PathVariable UUID titleId,
+            @PathVariable UUID entryId
+    ) {
+        if (hybridPlaybackUseCase == null) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                    .header(HttpHeaders.CACHE_CONTROL, "private, no-cache, no-store, must-revalidate")
+                    .build();
+        }
+        return hybridPlaybackUseCase.getAdminPreviewMasterPlaylist(titleId, entryId)
+                .map(manifest -> ResponseEntity.ok()
+                        .header(HttpHeaders.CONTENT_TYPE, "application/vnd.apple.mpegurl; charset=utf-8")
+                        .header(HttpHeaders.CACHE_CONTROL, "private, no-cache, no-store, must-revalidate")
+                        .header(HttpHeaders.PRAGMA, "no-cache")
+                        .header("X-Content-Type-Options", "nosniff")
+                        .header("Referrer-Policy", "no-referrer")
+                        .body(manifest))
+                .orElseGet(() -> ResponseEntity.status(HttpStatus.NOT_FOUND)
+                        .header(HttpHeaders.CACHE_CONTROL, "private, no-cache, no-store, must-revalidate")
+                        .build());
     }
 
     @PostMapping(value = "/subtitles/{subtitleId}/publish", produces = MediaType.APPLICATION_JSON_VALUE)
@@ -433,6 +516,13 @@ public class AdminScreenEntryTrackController {
             @NotBlank String languageCode,
             @NotBlank String displayLabel,
             ScreenTrackAccessMode accessMode,
+            boolean isDefault,
+            int displayOrder
+    ) {
+    }
+
+    public record UpdateSubtitlePresentationRequest(
+            @NotBlank String displayLabel,
             boolean isDefault,
             int displayOrder
     ) {

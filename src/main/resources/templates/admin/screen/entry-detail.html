@@ -1097,7 +1097,7 @@
                                             <input type="text" id="hybridAudioDisplayLabel"
                                                    th:placeholder="${defaultOriginalAudioDisplayName}"
                                                    placeholder="Âm thanh gốc"
-                                                   maxlength="120" required>
+                                                   maxlength="100" required>
                                         </div>
                                         <div>
                                             <label for="hybridAudioAccessMode">Quyền truy cập</label>
@@ -1221,6 +1221,9 @@
                                     <button type="submit" id="hybridSubtitleSubmitBtn" class="admin-primary-button hls-btn-sm">
                                         Tải lên phụ đề
                                     </button>
+                                    <button type="button" id="openFormatterForNewSubtitleBtn" class="admin-secondary-button hls-btn-sm">
+                                        Định dạng &amp; xem trước (.vtt)
+                                    </button>
                                     <button type="button" id="cancelSubtitleUploadBtn" class="admin-secondary-button hls-btn-sm">
                                         Đóng
                                     </button>
@@ -1243,6 +1246,41 @@
                                 </thead>
                                 <tbody id="hybridSubtitlesBody"></tbody>
                             </table>
+                        </div>
+
+                        <!-- Inline Subtitle Presentation Edit Drawer (IMP-05: label, default, displayOrder) -->
+                        <div id="subtitleEditPresentationDrawer"
+                             th:if="${!isArchived}"
+                             class="screen-contextual-panel"
+                             style="display: none; margin-top: 12px;">
+                            <div class="screen-contextual-panel-head">
+                                <h4 class="screen-contextual-panel-title" id="subtitleEditPresentationTitle">Chỉnh sửa thông tin phụ đề</h4>
+                            </div>
+                            <form id="subtitleEditPresentationForm" class="screen-form-stack">
+                                <input type="hidden" id="subtitleEditIdInput">
+                                <div class="screen-form-row">
+                                    <div class="screen-field">
+                                        <label for="subtitleEditDisplayLabelInput">Tên hiển thị</label>
+                                        <input type="text" id="subtitleEditDisplayLabelInput" maxlength="100" required>
+                                    </div>
+                                    <div class="screen-field">
+                                        <label for="subtitleEditDisplayOrderInput">Thứ tự hiển thị</label>
+                                        <input type="number" id="subtitleEditDisplayOrderInput" value="0" min="0" max="999">
+                                    </div>
+                                </div>
+                                <label style="font-size: 13px; cursor: pointer;">
+                                    <input type="checkbox" id="subtitleEditIsDefaultCheckbox">
+                                    Đặt làm phụ đề mặc định (chỉ áp dụng cho phụ đề công khai)
+                                </label>
+                                <div class="screen-form-actions">
+                                    <button type="submit" id="subtitleEditSubmitBtn" class="admin-primary-button hls-btn-sm">
+                                        Lưu thông tin
+                                    </button>
+                                    <button type="button" id="subtitleEditCancelBtn" class="admin-secondary-button hls-btn-sm">
+                                        Hủy
+                                    </button>
+                                </div>
+                            </form>
                         </div>
                     </div>
                 </section>
@@ -1366,9 +1404,254 @@
     </main>
 </div>
 
+<!-- =========================================================================
+     LIGHTWEIGHT WEBVTT PRESENTATION FORMATTER & HLS PREVIEW MODAL
+     (MS08-HI-CLOSURE-AND-WEBVTT-FORMATTER01 — IMP-01, FMT-01..FMT-30)
+     ========================================================================= -->
+<div id="subtitleFormatterModal"
+     class="vtt-fmt-backdrop"
+     role="dialog"
+     aria-modal="true"
+     aria-labelledby="vttFmtTitle"
+     hidden
+     style="display: none;">
+    <div class="vtt-fmt-dialog">
+        <div class="vtt-fmt-header">
+            <div class="vtt-fmt-header-info">
+                <h3 id="vttFmtTitle">Định dạng phụ đề WebVTT</h3>
+                <div id="vttFmtBadges" class="vtt-fmt-badges"></div>
+            </div>
+            <button type="button" id="vttFmtCloseBtn" class="admin-secondary-button hls-btn-sm" aria-label="Đóng trình định dạng phụ đề">
+                Đóng (Esc)
+            </button>
+        </div>
+
+        <div id="vttFmtAlert" class="hls-alert" style="display: none; margin: 0;" role="status"></div>
+
+        <div id="vttFmtConflictBox" class="vtt-fmt-conflict" style="display: none;" role="alert">
+            <span>Phụ đề trên máy chủ đã thay đổi. Hãy <strong>Xuất .vtt</strong> để giữ bản chỉnh sửa hiện tại hoặc tải lại bản mới nhất.</span>
+            <button type="button" id="vttFmtConflictReloadBtn" class="admin-secondary-button hls-btn-sm">
+                Tải lại bản mới nhất
+            </button>
+        </div>
+
+        <!-- New-Subtitle Metadata Bar (Shown strictly in R1 create-before-upload mode) -->
+        <div id="vttFmtNewMetaBar" class="vtt-fmt-new-meta" style="display: none;">
+            <div class="vtt-fmt-new-meta-grid">
+                <div class="screen-field">
+                    <label for="vttFmtNewLangInput">Mã ngôn ngữ (vd: vi, en)</label>
+                    <input type="text" id="vttFmtNewLangInput" value="vi" maxlength="16">
+                </div>
+                <div class="screen-field">
+                    <label for="vttFmtNewLabelInput">Tên hiển thị</label>
+                    <input type="text" id="vttFmtNewLabelInput" placeholder="Tiếng Việt" maxlength="100">
+                </div>
+                <div class="screen-field">
+                    <label for="vttFmtNewAccessSelect">Quyền truy cập khi xuất bản</label>
+                    <select id="vttFmtNewAccessSelect">
+                        <option value="PUBLIC">Công khai (PUBLIC)</option>
+                        <option value="PRIVATE">Riêng tư (PRIVATE)</option>
+                    </select>
+                </div>
+                <div class="screen-field">
+                    <label for="vttFmtNewOrderInput">Thứ tự</label>
+                    <input type="number" id="vttFmtNewOrderInput" value="0" min="0" max="999">
+                </div>
+            </div>
+            <label style="font-size: 12px; cursor: pointer; margin-top: 6px; display: inline-flex; align-items: center; gap: 6px;">
+                <input type="checkbox" id="vttFmtNewDefaultCheckbox">
+                Đặt làm phụ đề mặc định (chỉ áp dụng cho phụ đề công khai)
+            </label>
+        </div>
+
+        <div class="vtt-fmt-body">
+            <!-- Left Column: Live HLS/MP4 Video Preview + Read-Only Cue List -->
+            <div class="vtt-fmt-preview-col">
+                <div class="vtt-fmt-video-stage">
+                    <div id="vttFmtPreviewStageBox" class="vtt-fmt-preview-stage-box">
+                        <div id="vttFmtVideoViewport" class="vtt-fmt-video-viewport">
+                            <video id="vttFmtPreviewVideo" controls playsinline preload="metadata" crossorigin="anonymous"></video>
+                        </div>
+                        <div id="vttFmtPreviewControls" class="vtt-fmt-preview-controls" aria-label="Điều khiển xem trước video">
+                            <button type="button" id="vttFmtPlayPauseBtn" class="vtt-fmt-ctrl-btn" aria-label="Phát hoặc tạm dừng">Phát</button>
+                            <input type="range" id="vttFmtSeekSlider" class="vtt-fmt-ctrl-slider" min="0" max="100" step="0.1" value="0" aria-label="Thanh thời gian xem trước">
+                            <span id="vttFmtTimeDisplay" class="vtt-fmt-ctrl-time">0:00 / 0:00</span>
+                            <button type="button" id="vttFmtMuteBtn" class="vtt-fmt-ctrl-btn" aria-label="Tắt hoặc bật tiếng">Âm</button>
+                            <button type="button" id="vttFmtPipBtn" class="vtt-fmt-ctrl-btn" aria-label="Hình trong hình" hidden>PiP</button>
+                            <button type="button" id="vttFmtFullscreenBtn" class="vtt-fmt-ctrl-btn" aria-label="Toàn màn hình">Toàn màn hình</button>
+                        </div>
+                    </div>
+                    <div id="vttFmtPreviewStatus" class="vtt-fmt-preview-status" style="display: none;"></div>
+                    <div class="vtt-fmt-seek-bar">
+                        <button type="button" id="vttFmtSeekBackBtn" class="admin-secondary-button hls-btn-sm">-5 giây</button>
+                        <button type="button" id="vttFmtSeekFwdBtn" class="admin-secondary-button hls-btn-sm">+5 giây</button>
+                        <button type="button" id="vttFmtSeekSelectedCueBtn" class="admin-secondary-button hls-btn-sm">Nhảy tới câu đang chọn</button>
+                    </div>
+                </div>
+
+                <div class="vtt-fmt-cues-card">
+                    <div class="vtt-fmt-cues-head">
+                        <strong>Danh sách câu phụ đề (chỉ đọc thời gian)</strong>
+                        <span id="vttFmtCueCount" class="hls-badge hls-badge-neutral">0 câu</span>
+                    </div>
+                    <div id="vttFmtCueList" class="vtt-fmt-cue-list" role="listbox" aria-label="Danh sách câu phụ đề WebVTT"></div>
+                </div>
+            </div>
+
+            <!-- Right Column: Presentation Controls (Hidden in Preview-Only Mode) -->
+            <div class="vtt-fmt-controls-col">
+                <div class="vtt-fmt-group">
+                    <div class="vtt-fmt-group-title">Phạm vi áp dụng</div>
+                    <div class="vtt-fmt-scope-row">
+                        <label class="vtt-fmt-radio-label">
+                            <input type="radio" id="vttFmtScopeTrack" name="vttFmtScope" value="track" checked>
+                            <span>Toàn bộ tệp phụ đề</span>
+                        </label>
+                        <label class="vtt-fmt-radio-label">
+                            <input type="radio" id="vttFmtScopeCue" name="vttFmtScope" value="cue">
+                            <span id="vttFmtScopeCueLabel">Riêng câu đang chọn</span>
+                        </label>
+                    </div>
+                </div>
+
+                <div class="vtt-fmt-group">
+                    <div class="vtt-fmt-group-title">Mẫu định dạng nhanh</div>
+                    <div id="vttFmtPresets" class="vtt-fmt-presets"></div>
+                </div>
+
+                <div class="vtt-fmt-group">
+                    <div class="vtt-fmt-group-title">Chữ &amp; Kiểu hiển thị</div>
+                    <div class="vtt-fmt-control-grid">
+                        <div class="screen-field">
+                            <label for="vttFmtFontFamily">Phông chữ (Việt / Hoa)</label>
+                            <select id="vttFmtFontFamily"></select>
+                        </div>
+                        <div class="screen-field">
+                            <label for="vttFmtFontSize">Cỡ chữ: <strong id="vttFmtFontSizeValue">100%</strong></label>
+                            <input type="range" id="vttFmtFontSize" min="70" max="160" step="2" value="100">
+                        </div>
+                    </div>
+                    <div class="vtt-fmt-toggle-row">
+                        <label><input type="checkbox" id="vttFmtBold"> Đậm (B)</label>
+                        <label><input type="checkbox" id="vttFmtItalic"> Nghiêng (I)</label>
+                        <label><input type="checkbox" id="vttFmtUnderline"> Gạch chân (U)</label>
+                    </div>
+                </div>
+
+                <div class="vtt-fmt-group">
+                    <div class="vtt-fmt-group-title">Màu sắc, Nền &amp; Viền chữ</div>
+                    <div class="vtt-fmt-control-grid">
+                        <div class="screen-field">
+                            <label for="vttFmtColor">Màu chữ</label>
+                            <input type="color" id="vttFmtColor" value="#ffffff">
+                        </div>
+                        <div class="screen-field">
+                            <label for="vttFmtBgColor">Màu hộp nền</label>
+                            <input type="color" id="vttFmtBgColor" value="#000000">
+                        </div>
+                        <div class="screen-field">
+                            <label for="vttFmtBgOpacity">Độ đậm nền: <strong id="vttFmtBgOpacityValue">55%</strong></label>
+                            <input type="range" id="vttFmtBgOpacity" min="0" max="100" step="5" value="55">
+                        </div>
+                        <div class="screen-field">
+                            <label for="vttFmtShadowMode">Viền / Bóng chữ</label>
+                            <select id="vttFmtShadowMode">
+                                <option value="none">Không viền / bóng</option>
+                                <option value="soft">Bóng đổ nhẹ</option>
+                                <option value="outline">Viền đen rõ nét</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="vtt-fmt-group">
+                    <div class="vtt-fmt-group-title">Vị trí hiển thị (tránh đè chữ gốc)</div>
+                    <div class="vtt-fmt-control-grid">
+                        <div class="screen-field">
+                            <label for="vttFmtPlacementPreset">Vị trí nhanh</label>
+                            <select id="vttFmtPlacementPreset">
+                                <option value="default">Mặc định trình phát</option>
+                                <option value="bottom">Đáy màn hình (88%)</option>
+                                <option value="aboveHardsub">Trên chữ cứng ở đáy (74%)</option>
+                                <option value="middle">Giữa khung hình (50%)</option>
+                                <option value="top">Phía trên cùng (12%)</option>
+                                <option value="custom">Tùy chỉnh</option>
+                            </select>
+                        </div>
+                        <div class="screen-field">
+                            <label for="vttFmtAlign">Căn lề</label>
+                            <select id="vttFmtAlign">
+                                <option value="center">Căn giữa</option>
+                                <option value="start">Căn trái</option>
+                                <option value="end">Căn phải</option>
+                            </select>
+                        </div>
+                        <div class="screen-field">
+                            <label for="vttFmtLine">Vị trí dọc (line): <strong id="vttFmtLineValue">Mặc định</strong></label>
+                            <input type="range" id="vttFmtLine" min="5" max="95" step="1" value="88">
+                        </div>
+                        <div class="screen-field">
+                            <label for="vttFmtLineAlign">Neo chiều dọc</label>
+                            <select id="vttFmtLineAlign">
+                                <option value="">Mặc định tệp gốc</option>
+                                <option value="end">Neo cạnh dưới (mọc lên — khuyên dùng)</option>
+                                <option value="center">Neo giữa</option>
+                                <option value="start">Neo cạnh trên (mọc xuống)</option>
+                            </select>
+                        </div>
+                        <div class="screen-field">
+                            <label for="vttFmtPosition">Vị trí ngang (position): <strong id="vttFmtPositionValue">Mặc định</strong></label>
+                            <input type="range" id="vttFmtPosition" min="10" max="90" step="2" value="50">
+                        </div>
+                        <div class="screen-field">
+                            <label for="vttFmtWidth">Độ rộng hộp (size): <strong id="vttFmtWidthValue">Mặc định</strong></label>
+                            <input type="range" id="vttFmtWidth" min="40" max="100" step="2" value="88">
+                        </div>
+                    </div>
+                </div>
+
+                <div class="vtt-fmt-group" id="vttFmtSelectedCueBox">
+                    <div class="vtt-fmt-group-title">Ngắt dòng cho câu đang chọn</div>
+                    <div id="vttFmtSelectedCueTiming" class="vtt-fmt-cue-timing-banner"></div>
+                    <label for="vttFmtCueLineBreakInput" class="vtt-fmt-small-label">Chỉ chỉnh dấu xuống dòng (không thay đổi lời thoại hoặc mốc thời gian):</label>
+                    <textarea id="vttFmtCueLineBreakInput" rows="3" class="vtt-fmt-textarea"></textarea>
+                    <div id="vttFmtCueLineBreakError" class="vtt-fmt-inline-error" style="display: none;" role="alert"></div>
+                    <div class="vtt-fmt-inline-actions">
+                        <button type="button" id="vttFmtApplyLineBreakBtn" class="admin-secondary-button hls-btn-sm">Áp dụng ngắt dòng</button>
+                        <button type="button" id="vttFmtSoftWrapBtn" class="admin-secondary-button hls-btn-sm">Tự ngắt dòng (42 ký tự)</button>
+                        <button type="button" id="vttFmtResetLineBreakBtn" class="admin-secondary-button hls-btn-sm">Ngắt dòng gốc</button>
+                        <button type="button" id="vttFmtClearCueOverrideBtn" class="admin-secondary-button hls-btn-sm">Xóa ghi đè câu này</button>
+                    </div>
+                </div>
+
+                <div class="vtt-fmt-browser-note">
+                    Lưu ý hiển thị trình duyệt: Vị trí (<code>line</code>/<code>position</code>/<code>size</code>/<code>align</code>) và tỷ lệ cỡ chữ phụ đề được neo theo đúng khung hình ảnh video thực tế (loại trừ viền đen letterbox/pillarbox của trình phát) trên cả bản xem trước, toàn màn hình và Document PiP. Viền đen được mã hóa sẵn trong tệp phim gốc hoặc thiết lập trợ năng phụ đề của hệ điều hành / PiP gốc trình duyệt có thể ảnh hưởng hiển thị thực tế.
+                </div>
+            </div>
+        </div>
+
+        <div class="vtt-fmt-footer">
+            <div class="vtt-fmt-footer-left">
+                <input type="file" id="vttFmtImportFileInput" accept=".vtt,text/vtt" style="display: none;">
+                <button type="button" id="vttFmtImportBtn" class="admin-secondary-button hls-btn-sm">Nhập .vtt</button>
+                <button type="button" id="vttFmtExportBtn" class="admin-secondary-button hls-btn-sm">Xuất .vtt</button>
+                <button type="button" id="vttFmtResetDefaultBtn" class="admin-secondary-button hls-btn-sm">Đặt lại mặc định</button>
+                <button type="button" id="vttFmtRestoreOriginalBtn" class="admin-secondary-button hls-btn-sm">Khôi phục bản gốc</button>
+            </div>
+            <div class="vtt-fmt-footer-right">
+                <button type="button" id="vttFmtCancelBtn" class="admin-secondary-button hls-btn-sm">Hủy</button>
+                <button type="button" id="vttFmtSaveBtn" class="admin-primary-button hls-btn-sm">Lưu &amp; thay thế phụ đề</button>
+            </div>
+        </div>
+    </div>
+</div>
+
 <script th:src="@{/js/screen/screen-admin-entry-tabs.js}"></script>
 <script th:src="@{/js/screen/screen-video-recovery.js}"></script>
 <script th:src="@{/js/screen/screen-admin-hls-progress.js}"></script>
+<script th:src="@{/js/screen/screen-webvtt-formatter-core.js}"></script>
+<script th:src="@{/js/screen/screen-video-subtitle-stage.js}"></script>
+<script th:src="@{/js/screen/screen-admin-subtitle-formatter.js}"></script>
 <script th:src="@{/js/screen/screen-admin-hybrid-hls.js}"></script>
 <script th:src="@{/js/screen/screen-admin-staged-replacement.js}"></script>
 <script>

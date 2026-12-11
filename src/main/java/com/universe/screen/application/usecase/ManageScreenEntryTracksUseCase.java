@@ -24,23 +24,29 @@ import com.universe.screen.domain.ScreenTitle;
 import com.universe.screen.domain.ScreenTrackAccessMode;
 import com.universe.screen.domain.ScreenTrackKind;
 import com.universe.screen.domain.ScreenTrackPublicationStatus;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.io.InputStream;
 import java.time.Instant;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.Supplier;
 
@@ -50,6 +56,8 @@ import java.util.function.Supplier;
  */
 @Service
 public class ManageScreenEntryTracksUseCase {
+
+    private static final Logger log = LoggerFactory.getLogger(ManageScreenEntryTracksUseCase.class);
 
     public static final int MAX_TX_CONCURRENCY_ATTEMPTS = 5;
 
@@ -606,12 +614,19 @@ public class ManageScreenEntryTracksUseCase {
         Objects.requireNonNull(titleId, "titleId cannot be null.");
         Objects.requireNonNull(entryId, "entryId cannot be null.");
         Objects.requireNonNull(subtitleContent, "subtitleContent cannot be null.");
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException(
+                    "uploadAndAttachSubtitle must execute outside an active database transaction so remote binary upload and rollback compensation never hold Screen DB locks."
+            );
+        }
         if (languageCode == null || languageCode.isBlank()) {
             throw new IllegalArgumentException("languageCode cannot be blank.");
         }
         if (displayLabel == null || displayLabel.isBlank()) {
             throw new IllegalArgumentException("displayLabel cannot be blank.");
         }
+        String normalizedLanguage = ScreenEntryAudioTrack.normalizeLanguageCode(languageCode);
+        String normalizedLabel = ScreenEntryAudioTrack.normalizeDisplayLabel(displayLabel);
         ScreenTrackAccessMode resolvedMode = accessMode != null ? accessMode : ScreenTrackAccessMode.PUBLIC;
         if (resolvedMode == ScreenTrackAccessMode.PRIVATE && isDefault) {
             throw new IllegalArgumentException("PRIVATE subtitle track cannot be marked as public default.");
@@ -622,22 +637,38 @@ public class ManageScreenEntryTracksUseCase {
         );
 
         requireMutableEntryBelongsToTitle(titleId, entryId, false);
+        List<ScreenEntrySubtitle> preExisting = subtitleRepository.findByScreenEntryId(entryId);
+        enforceActiveSubtitleLanguageUniqueness(entryId, preExisting, normalizedLanguage, null);
+        if (isDefault) {
+            enforceDraftDefaultCannotOverridePublishedDefault(entryId, preExisting, null);
+        }
+        Set<UUID> preExistingAssetIds = new HashSet<>();
+        if (preExisting != null) {
+            for (ScreenEntrySubtitle existingSub : preExisting) {
+                if (existingSub != null && existingSub.getSubtitleMediaAssetId() != null) {
+                    preExistingAssetIds.add(existingSub.getSubtitleMediaAssetId());
+                }
+            }
+        }
 
-        UUID uploadedAssetId = trackMediaContractPort.uploadWebVttSubtitleAsset(
-                validated.stream(),
-                validated.sizeBytes(),
-                validated.sanitizedFilename(),
-                resolvedMode,
-                entryId
-        );
+        ScreenTrackMediaContractPort.UploadedSubtitleAsset uploaded =
+                trackMediaContractPort.uploadWebVttSubtitleAssetWithOwnership(
+                        validated.stream(),
+                        validated.sizeBytes(),
+                        validated.sanitizedFilename(),
+                        resolvedMode,
+                        entryId
+                );
+        if (uploaded == null || uploaded.assetId() == null) {
+            throw new IllegalStateException("Media upload returned an empty subtitle asset result.");
+        }
+        UUID uploadedAssetId = uploaded.assetId();
+        boolean eligibleForCompensation = uploaded.newlyAllocated() && !preExistingAssetIds.contains(uploadedAssetId);
 
         Supplier<ScreenEntrySubtitleDTO> attachWork = () -> attachSubtitle(
-                titleId, entryId, uploadedAssetId, languageCode, displayLabel, resolvedMode, isDefault, displayOrder
+                titleId, entryId, uploadedAssetId, normalizedLanguage, normalizedLabel, resolvedMode, isDefault, displayOrder
         );
-        if (transactionTemplate != null && !TransactionSynchronizationManager.isActualTransactionActive()) {
-            return transactionTemplate.execute(status -> attachWork.get());
-        }
-        return attachWork.get();
+        return executeSubtitleWriteWithSafeCompensation(entryId, uploadedAssetId, eligibleForCompensation, attachWork);
     }
 
     /**
@@ -654,10 +685,35 @@ public class ManageScreenEntryTracksUseCase {
             String declaredMimeType,
             String originalFilename
     ) {
+        return replaceSubtitleFile(
+                titleId, entryId, subtitleId, subtitleContent, sizeBytes, declaredMimeType, originalFilename, null
+        );
+    }
+
+    /**
+     * Safely replaces an existing subtitle's WebVTT binary with authoritative concurrency fencing
+     * (verifying both optional {@code expectedCurrentMediaAssetId} and the preliminary locked asset
+     * snapshot) and definitive-rollback-only Media asset compensation outside any active DB transaction.
+     */
+    public ScreenEntrySubtitleDTO replaceSubtitleFile(
+            UUID titleId,
+            UUID entryId,
+            UUID subtitleId,
+            InputStream subtitleContent,
+            long sizeBytes,
+            String declaredMimeType,
+            String originalFilename,
+            UUID expectedCurrentMediaAssetId
+    ) {
         Objects.requireNonNull(titleId, "titleId cannot be null.");
         Objects.requireNonNull(entryId, "entryId cannot be null.");
         Objects.requireNonNull(subtitleId, "subtitleId cannot be null.");
         Objects.requireNonNull(subtitleContent, "subtitleContent cannot be null.");
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException(
+                    "replaceSubtitleFile must execute outside an active database transaction so remote binary upload and rollback compensation never hold Screen DB locks."
+            );
+        }
 
         ScreenWebVttUploadValidator.ValidatedWebVttUpload validated = ScreenWebVttUploadValidator.validateAndPrepare(
                 subtitleContent, sizeBytes, declaredMimeType, originalFilename
@@ -672,23 +728,93 @@ public class ManageScreenEntryTracksUseCase {
         if (existingSnapshot.getPublicationStatus() == ScreenTrackPublicationStatus.ARCHIVED) {
             throw new IllegalStateException("Không thể thay thế tệp cho phụ đề đã lưu trữ (ARCHIVED).");
         }
+        if (expectedCurrentMediaAssetId != null
+                && !expectedCurrentMediaAssetId.equals(existingSnapshot.getSubtitleMediaAssetId())) {
+            throw new ScreenTrackConcurrentModificationException(
+                    subtitleId,
+                    "Phụ đề đã được cập nhật bởi phiên làm việc khác. Vui lòng tải lại trước khi lưu."
+            );
+        }
         UUID preliminaryOldAssetId = existingSnapshot.getSubtitleMediaAssetId();
 
-        UUID uploadedAssetId = trackMediaContractPort.uploadWebVttSubtitleAsset(
-                validated.stream(),
-                validated.sizeBytes(),
-                validated.sanitizedFilename(),
-                existingSnapshot.getAccessMode(),
-                entryId
-        );
+        ScreenTrackMediaContractPort.UploadedSubtitleAsset uploaded =
+                trackMediaContractPort.uploadWebVttSubtitleAssetWithOwnership(
+                        validated.stream(),
+                        validated.sizeBytes(),
+                        validated.sanitizedFilename(),
+                        existingSnapshot.getAccessMode(),
+                        entryId
+                );
+        if (uploaded == null || uploaded.assetId() == null) {
+            throw new IllegalStateException("Media upload returned an empty replacement subtitle asset result.");
+        }
+        UUID uploadedAssetId = uploaded.assetId();
+        boolean eligibleForCompensation = uploaded.newlyAllocated() && !Objects.equals(preliminaryOldAssetId, uploadedAssetId);
 
         Supplier<ScreenEntrySubtitleDTO> swapWork = () -> swapSubtitleAssetInTx(
-                titleId, entryId, subtitleId, preliminaryOldAssetId, uploadedAssetId
+                titleId, entryId, subtitleId, preliminaryOldAssetId, uploadedAssetId, expectedCurrentMediaAssetId
         );
-        if (transactionTemplate != null && !TransactionSynchronizationManager.isActualTransactionActive()) {
-            return transactionTemplate.execute(status -> swapWork.get());
+        return executeSubtitleWriteWithSafeCompensation(entryId, uploadedAssetId, eligibleForCompensation, swapWork);
+    }
+
+    private ScreenEntrySubtitleDTO executeSubtitleWriteWithSafeCompensation(
+            UUID entryId,
+            UUID uploadedAssetId,
+            boolean eligibleForCompensation,
+            Supplier<ScreenEntrySubtitleDTO> txWork
+    ) {
+        AtomicBoolean committed = new AtomicBoolean(false);
+        AtomicBoolean definitivelyRolledBack = new AtomicBoolean(false);
+        try {
+            if (transactionTemplate != null) {
+                return transactionTemplate.execute(status -> {
+                    if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                            @Override
+                            public void afterCompletion(int completionStatus) {
+                                if (completionStatus == STATUS_COMMITTED) {
+                                    committed.set(true);
+                                } else if (completionStatus == STATUS_ROLLED_BACK) {
+                                    definitivelyRolledBack.set(true);
+                                }
+                                // STATUS_UNKNOWN leaves both false -> uncertain outcome -> preserve asset
+                            }
+                        });
+                    }
+                    return txWork.get();
+                });
+            }
+            ScreenEntrySubtitleDTO result = txWork.get();
+            committed.set(true);
+            return result;
+        } catch (RuntimeException primaryEx) {
+            if (transactionTemplate == null && !committed.get()) {
+                definitivelyRolledBack.set(true);
+            }
+            if (!eligibleForCompensation) {
+                log.warn("Skipping subtitle Media asset compensation for assetId={} on entryId={}: allocation ownership is reused or unknown; asset preserved as recoverable via Media lifecycle.",
+                        uploadedAssetId, entryId);
+            } else if (committed.get()) {
+                log.warn("Skipping subtitle Media asset compensation for assetId={} on entryId={}: transaction already committed.",
+                        uploadedAssetId, entryId);
+            } else if (!definitivelyRolledBack.get()) {
+                log.warn("Preserving subtitle Media assetId={} on entryId={}: transaction completion outcome is uncertain ({}).",
+                        uploadedAssetId, entryId, primaryEx.getClass().getSimpleName());
+            } else {
+                try {
+                    boolean compensated = trackMediaContractPort.tryCompensateUnreferencedSubtitleAsset(uploadedAssetId);
+                    if (!compensated) {
+                        log.warn("Subtitle Media asset compensation for rolled-back assetId={} on entryId={} did not delete asset (preserved safely; recoverable via Media lifecycle).",
+                                uploadedAssetId, entryId);
+                    }
+                } catch (RuntimeException compEx) {
+                    primaryEx.addSuppressed(compEx);
+                    log.warn("Subtitle Media asset compensation threw {} for rolled-back assetId={} on entryId={}; primary exception preserved.",
+                            compEx.getClass().getSimpleName(), uploadedAssetId, entryId);
+                }
+            }
+            throw primaryEx;
         }
-        return swapWork.get();
     }
 
     private ScreenEntrySubtitleDTO swapSubtitleAssetInTx(
@@ -696,7 +822,8 @@ public class ManageScreenEntryTracksUseCase {
             UUID entryId,
             UUID subtitleId,
             UUID preliminaryOldAssetId,
-            UUID newSubtitleMediaAssetId
+            UUID newSubtitleMediaAssetId,
+            UUID expectedCurrentMediaAssetId
     ) {
         // Strict Global Lock Protocol:
         // T1 MediaAssets ({old, new} in CHAR(36) UUID ASC) -> T3 ScreenTitle(S) -> T4 ScreenEntry(X) -> T6 Subtitle(X)
@@ -721,6 +848,22 @@ public class ManageScreenEntryTracksUseCase {
         ScreenEntrySubtitle subtitle = requireSubtitleForEntry(entryId, subtitleId);
         if (subtitle.getPublicationStatus() == ScreenTrackPublicationStatus.ARCHIVED) {
             throw new IllegalStateException("Không thể thay thế tệp cho phụ đề đã lưu trữ (ARCHIVED).");
+        }
+        if (expectedCurrentMediaAssetId != null
+                && !expectedCurrentMediaAssetId.equals(subtitle.getSubtitleMediaAssetId())) {
+            throw new ScreenTrackConcurrentModificationException(
+                    subtitleId,
+                    "Phụ đề đã được cập nhật bởi phiên làm việc khác. Vui lòng tải lại trước khi lưu."
+            );
+        }
+        // R3: Authoritatively fence against stale preliminary asset lock snapshots even when caller omits
+        // expectedCurrentMediaAssetId — guarantees visibility transitions touch strictly T1-locked assets
+        // and prevents silently overwriting a newer committed subtitle replacement.
+        if (!Objects.equals(preliminaryOldAssetId, subtitle.getSubtitleMediaAssetId())) {
+            throw new ScreenTrackConcurrentModificationException(
+                    subtitleId,
+                    "Phụ đề đã được cập nhật bởi phiên làm việc khác trong quá trình xử lý. Vui lòng tải lại trước khi lưu."
+            );
         }
         UUID actualOldAssetId = subtitle.getSubtitleMediaAssetId();
         subtitle.replaceMediaAsset(newSubtitleMediaAssetId, Instant.now());
@@ -755,8 +898,10 @@ public class ManageScreenEntryTracksUseCase {
         Objects.requireNonNull(titleId, "titleId cannot be null.");
         Objects.requireNonNull(entryId, "entryId cannot be null.");
         Objects.requireNonNull(subtitleMediaAssetId, "subtitleMediaAssetId cannot be null.");
+        String normalizedLanguage = ScreenEntryAudioTrack.normalizeLanguageCode(languageCode);
+        String normalizedLabel = ScreenEntryAudioTrack.normalizeDisplayLabel(displayLabel);
         // Fast-fail missing title check, then strict Global Lock Protocol:
-        // MediaAsset FOR UPDATE (1) -> ScreenTitle LOCK IN SHARE MODE (2) -> ScreenEntry FOR UPDATE (3).
+        // MediaAsset FOR UPDATE (1) -> ScreenTitle LOCK IN SHARE MODE (2) -> ScreenEntry FOR UPDATE (3) -> Subtitles FOR UPDATE (4).
         titleRepository.findById(titleId)
                 .orElseThrow(() -> new ScreenTitleNotFoundException(titleId));
         trackMediaContractPort.lockAndValidateWebVttSubtitleAsset(subtitleMediaAssetId);
@@ -770,28 +915,70 @@ public class ManageScreenEntryTracksUseCase {
             throw new IllegalArgumentException("PRIVATE subtitle track cannot be marked as public default.");
         }
 
+        // Locking read under InnoDB REPEATABLE READ guarantees visibility of concurrent commits for language & default invariants
+        List<ScreenEntrySubtitle> lockedSubtitles = subtitleRepository.findByScreenEntryIdForUpdate(entryId);
+        for (ScreenEntrySubtitle existing : lockedSubtitles) {
+            if (subtitleMediaAssetId.equals(existing.getSubtitleMediaAssetId())) {
+                return ScreenEntrySubtitleDTO.fromDomain(existing);
+            }
+        }
         Optional<ScreenEntrySubtitle> existingOpt =
                 subtitleRepository.findByScreenEntryIdAndSubtitleMediaAssetId(entryId, subtitleMediaAssetId);
         if (existingOpt.isPresent()) {
             return ScreenEntrySubtitleDTO.fromDomain(existingOpt.get());
         }
 
+        enforceActiveSubtitleLanguageUniqueness(entryId, lockedSubtitles, normalizedLanguage, null);
+
         UUID newId = UUID.randomUUID();
         if (isDefault) {
+            enforceDraftDefaultCannotOverridePublishedDefault(entryId, lockedSubtitles, null);
             subtitleRepository.clearDefaultForScreenEntry(entryId, newId);
         }
         ScreenEntrySubtitle created = ScreenEntrySubtitle.createDraft(
                 newId,
                 entryId,
                 subtitleMediaAssetId,
-                languageCode,
-                displayLabel,
+                normalizedLanguage,
+                normalizedLabel,
                 resolvedMode,
                 isDefault,
                 displayOrder,
                 Instant.now()
         );
         return ScreenEntrySubtitleDTO.fromDomain(subtitleRepository.save(created));
+    }
+
+    @Transactional
+    public ScreenEntrySubtitleDTO updateSubtitlePresentation(
+            UUID titleId,
+            UUID entryId,
+            UUID subtitleId,
+            String displayLabel,
+            boolean isDefault,
+            int displayOrder
+    ) {
+        Objects.requireNonNull(subtitleId, "subtitleId cannot be null.");
+        requireMutableEntryBelongsToTitle(titleId, entryId, true);
+        List<ScreenEntrySubtitle> lockedSubtitles = subtitleRepository.findByScreenEntryIdForUpdate(entryId);
+        ScreenEntrySubtitle subtitle = lockedSubtitles.stream()
+                .filter(s -> subtitleId.equals(s.getId()))
+                .findFirst()
+                .orElseGet(() -> requireSubtitleForEntry(entryId, subtitleId));
+        if (subtitle.getPublicationStatus() == ScreenTrackPublicationStatus.ARCHIVED) {
+            throw new IllegalStateException("Không thể chỉnh sửa thông tin của phụ đề đã lưu trữ (ARCHIVED).");
+        }
+        if (subtitle.getAccessMode() == ScreenTrackAccessMode.PRIVATE && isDefault) {
+            throw new IllegalArgumentException("PRIVATE subtitle track cannot be marked as public default.");
+        }
+        if (isDefault) {
+            if (subtitle.getPublicationStatus() == ScreenTrackPublicationStatus.DRAFT) {
+                enforceDraftDefaultCannotOverridePublishedDefault(subtitleId, lockedSubtitles, subtitleId);
+            }
+            subtitleRepository.clearDefaultForScreenEntry(entryId, subtitleId);
+        }
+        subtitle.updatePresentation(displayLabel, isDefault, displayOrder, Instant.now());
+        return ScreenEntrySubtitleDTO.fromDomain(subtitleRepository.save(subtitle));
     }
 
     @Transactional
@@ -806,7 +993,14 @@ public class ManageScreenEntryTracksUseCase {
         ScreenEntry entry = requireMutableEntryBelongsToTitle(titleId, entryId, true);
         ScreenPublicationStatus titleStatus = titleRepository.findStatusByIdForShare(titleId)
                 .orElseThrow(() -> new ScreenTitleNotFoundException(titleId));
+        subtitleRepository.findByScreenEntryIdForUpdate(entryId);
         ScreenEntrySubtitle subtitle = requireSubtitleForEntry(entryId, subtitleId);
+        if (preliminarySubAssetId != null && !preliminarySubAssetId.equals(subtitle.getSubtitleMediaAssetId())) {
+            throw new ScreenTrackConcurrentModificationException(
+                    subtitleId,
+                    "Tệp phụ đề vừa được thay đổi đồng thời. Vui lòng tải lại và thử lại."
+            );
+        }
         if (subtitle.isDefault() && subtitle.getAccessMode() == ScreenTrackAccessMode.PUBLIC) {
             subtitleRepository.clearDefaultForScreenEntry(entryId, subtitle.getId());
         }
@@ -825,6 +1019,55 @@ public class ManageScreenEntryTracksUseCase {
         return ScreenEntrySubtitleDTO.fromDomain(saved);
     }
 
+    private static void enforceActiveSubtitleLanguageUniqueness(
+            UUID contextId,
+            List<ScreenEntrySubtitle> existingSubtitles,
+            String normalizedLanguageCode,
+            UUID excludeSubtitleId
+    ) {
+        if (existingSubtitles == null || existingSubtitles.isEmpty()) {
+            return;
+        }
+        for (ScreenEntrySubtitle existing : existingSubtitles) {
+            if (existing == null || existing.getPublicationStatus() == ScreenTrackPublicationStatus.ARCHIVED) {
+                continue;
+            }
+            if (excludeSubtitleId != null && excludeSubtitleId.equals(existing.getId())) {
+                continue;
+            }
+            if (normalizedLanguageCode.equals(existing.getLanguageCode())) {
+                throw new ScreenTrackConcurrentModificationException(
+                        existing.getId() != null ? existing.getId() : contextId,
+                        "Tập phim đã có phụ đề cho ngôn ngữ này. Bạn có thể thay tệp phụ đề hiện tại."
+                );
+            }
+        }
+    }
+
+    private static void enforceDraftDefaultCannotOverridePublishedDefault(
+            UUID contextId,
+            List<ScreenEntrySubtitle> existingSubtitles,
+            UUID excludeSubtitleId
+    ) {
+        if (existingSubtitles == null || existingSubtitles.isEmpty()) {
+            return;
+        }
+        for (ScreenEntrySubtitle existing : existingSubtitles) {
+            if (existing == null || !existing.isDefault()) {
+                continue;
+            }
+            if (excludeSubtitleId != null && excludeSubtitleId.equals(existing.getId())) {
+                continue;
+            }
+            if (existing.getPublicationStatus() == ScreenTrackPublicationStatus.PUBLISHED) {
+                throw new ScreenTrackConcurrentModificationException(
+                        existing.getId() != null ? existing.getId() : contextId,
+                        "Tập phim đã có phụ đề mặc định đang xuất bản. Không thể đặt phụ đề nháp làm mặc định khi chưa xuất bản."
+                );
+            }
+        }
+    }
+
     @Transactional
     public ScreenEntrySubtitleDTO archiveSubtitle(UUID titleId, UUID entryId, UUID subtitleId) {
         // Pre-discover subtitle asset ID for T1 MediaAsset lock FIRST (Global Lock Order: T1 -> T3 -> T4 -> T6)
@@ -836,6 +1079,12 @@ public class ManageScreenEntryTracksUseCase {
         }
         requireEntryBelongsToTitle(titleId, entryId, true);
         ScreenEntrySubtitle subtitle = requireSubtitleForEntry(entryId, subtitleId);
+        if (preliminarySubAssetId != null && !preliminarySubAssetId.equals(subtitle.getSubtitleMediaAssetId())) {
+            throw new ScreenTrackConcurrentModificationException(
+                    subtitleId,
+                    "Tệp phụ đề vừa được thay đổi đồng thời. Vui lòng tải lại và thử lại."
+            );
+        }
         subtitle.archive(Instant.now());
         ScreenEntrySubtitle saved = subtitleRepository.save(subtitle);
         // AUD-26 Layer A: Reference-aware visibility demotion — demote to PRIVATE strictly when zero

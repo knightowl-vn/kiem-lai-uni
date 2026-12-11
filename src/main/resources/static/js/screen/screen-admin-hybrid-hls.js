@@ -786,6 +786,177 @@
         var HlsProgressUi = (typeof window !== 'undefined' && window.ScreenAdminHlsProgress)
             || (typeof globalThis !== 'undefined' && globalThis.ScreenAdminHlsProgress)
             || null;
+        var SubtitleFormatterUi = (typeof window !== 'undefined' && window.ScreenAdminSubtitleFormatter)
+            || (typeof globalThis !== 'undefined' && globalThis.ScreenAdminSubtitleFormatter)
+            || null;
+        var subtitleFormatterInstance = null;
+        if (SubtitleFormatterUi && typeof SubtitleFormatterUi.initSubtitleFormatterModal === 'function') {
+            subtitleFormatterInstance = SubtitleFormatterUi.initSubtitleFormatterModal({
+                doc: document,
+                win: typeof window !== 'undefined' ? window : globalThis,
+                tracksApi: tracksApi,
+                getCsrfHeaders: getCsrfHeaders,
+                onSaved: function (_data, meta) {
+                    if (meta && meta.created) {
+                        if (subtitleForm && typeof subtitleForm.reset === 'function') {
+                            subtitleForm.reset();
+                        }
+                        if (typeof syncSubtitlePrivateConstraint === 'function') {
+                            syncSubtitlePrivateConstraint();
+                        }
+                        if (typeof setSubtitleDrawerOpen === 'function') {
+                            setSubtitleDrawerOpen(false);
+                        }
+                    }
+                    refreshAll({ tracksOnly: true });
+                }
+            });
+        }
+
+        // R1 (FMT-31): Format local .vtt BEFORE initial server upload (zero upload until explicit Save DRAFT)
+        var openFormatterForNewSubtitleBtn = document.getElementById('openFormatterForNewSubtitleBtn');
+        if (openFormatterForNewSubtitleBtn) {
+            openFormatterForNewSubtitleBtn.addEventListener('click', function () {
+                if (!subtitleFormatterInstance || typeof subtitleFormatterInstance.openForNewSubtitle !== 'function') {
+                    showAlert('error', 'Trình định dạng phụ đề WebVTT chưa sẵn sàng trên trang này.');
+                    return;
+                }
+                var fileInput = document.getElementById('hybridSubtitleFileInput');
+                var file = fileInput && fileInput.files ? fileInput.files[0] : null;
+                var langInput = document.getElementById('hybridSubtitleLanguageCode');
+                var labelInput = document.getElementById('hybridSubtitleDisplayLabel');
+                var orderInput = document.getElementById('hybridSubtitleDisplayOrder');
+                var lang = langInput ? langInput.value.trim() : 'vi';
+                var label = labelInput ? labelInput.value.trim() : '';
+                var accessMode = subtitleAccessSelect ? subtitleAccessSelect.value : 'PUBLIC';
+                var isDefault = !!(subtitleDefaultCheckbox && subtitleDefaultCheckbox.checked && accessMode !== 'PRIVATE');
+                var order = parseInt((orderInput && orderInput.value) || '0', 10) || 0;
+
+                if (!file) {
+                    subtitleFormatterInstance.openForNewSubtitle({
+                        rawVtt: '',
+                        filename: '',
+                        languageCode: lang,
+                        displayLabel: label,
+                        accessMode: accessMode,
+                        isDefault: isDefault,
+                        displayOrder: order
+                    });
+                    return;
+                }
+                if (file.size > 2 * 1024 * 1024) {
+                    showAlert('error', 'Tệp phụ đề WebVTT vượt quá giới hạn 2 MiB.');
+                    return;
+                }
+                if (typeof FileReader === 'undefined') {
+                    showAlert('error', 'Trình duyệt không hỗ trợ đọc tệp cục bộ để định dạng trước khi tải lên.');
+                    return;
+                }
+                hideAlert();
+                var reader = new FileReader();
+                reader.onload = function () {
+                    subtitleFormatterInstance.openForNewSubtitle({
+                        rawVtt: String(reader.result || ''),
+                        filename: file.name || 'subtitle.vtt',
+                        languageCode: lang,
+                        displayLabel: label,
+                        accessMode: accessMode,
+                        isDefault: isDefault,
+                        displayOrder: order
+                    });
+                };
+                reader.onerror = function () {
+                    showAlert('error', 'Không thể đọc tệp phụ đề cục bộ.');
+                };
+                reader.readAsText(file, 'utf-8');
+            });
+        }
+
+        // Inline Subtitle Presentation Edit Drawer (IMP-05)
+        var subtitleEditDrawer = document.getElementById('subtitleEditPresentationDrawer');
+        var subtitleEditTitle = document.getElementById('subtitleEditPresentationTitle');
+        var subtitleEditForm = document.getElementById('subtitleEditPresentationForm');
+        var subtitleEditIdInput = document.getElementById('subtitleEditIdInput');
+        var subtitleEditLabelInput = document.getElementById('subtitleEditDisplayLabelInput');
+        var subtitleEditOrderInput = document.getElementById('subtitleEditDisplayOrderInput');
+        var subtitleEditDefaultCheckbox = document.getElementById('subtitleEditIsDefaultCheckbox');
+        var subtitleEditSubmitBtn = document.getElementById('subtitleEditSubmitBtn');
+        var subtitleEditCancelBtn = document.getElementById('subtitleEditCancelBtn');
+
+        function closeSubtitleEditDrawer() {
+            if (subtitleEditDrawer) subtitleEditDrawer.style.display = 'none';
+            if (subtitleEditIdInput) subtitleEditIdInput.value = '';
+        }
+
+        function openSubtitleEditDrawer(sub) {
+            if (!subtitleEditDrawer || !sub) return;
+            if (subtitleEditTitle) {
+                subtitleEditTitle.textContent = 'Chỉnh sửa thông tin phụ đề (' + formatLanguageLabel(sub.languageCode) + ')';
+            }
+            if (subtitleEditIdInput) subtitleEditIdInput.value = sub.id || '';
+            if (subtitleEditLabelInput) subtitleEditLabelInput.value = sub.displayLabel || '';
+            if (subtitleEditOrderInput) subtitleEditOrderInput.value = String(sub.displayOrder != null ? sub.displayOrder : 0);
+            if (subtitleEditDefaultCheckbox) {
+                var isPrivate = sub.accessMode === 'PRIVATE';
+                subtitleEditDefaultCheckbox.checked = !!sub.isDefault && !isPrivate;
+                subtitleEditDefaultCheckbox.disabled = isPrivate;
+            }
+            subtitleEditDrawer.style.display = 'block';
+            if (subtitleEditLabelInput && typeof subtitleEditLabelInput.focus === 'function') {
+                subtitleEditLabelInput.focus();
+            }
+        }
+
+        if (subtitleEditCancelBtn) {
+            subtitleEditCancelBtn.addEventListener('click', closeSubtitleEditDrawer);
+        }
+        if (subtitleEditForm) {
+            subtitleEditForm.addEventListener('submit', function (e) {
+                e.preventDefault();
+                if (state.mutating) return;
+                var subId = subtitleEditIdInput ? subtitleEditIdInput.value.trim() : '';
+                var label = subtitleEditLabelInput ? subtitleEditLabelInput.value.trim() : '';
+                var order = parseInt((subtitleEditOrderInput && subtitleEditOrderInput.value) || '0', 10) || 0;
+                var isDefault = !!(subtitleEditDefaultCheckbox && !subtitleEditDefaultCheckbox.disabled && subtitleEditDefaultCheckbox.checked);
+                if (!subId || !label) {
+                    showAlert('error', 'Vui lòng nhập tên hiển thị phụ đề hợp lệ.');
+                    return;
+                }
+                state.mutating = true;
+                if (subtitleEditSubmitBtn) subtitleEditSubmitBtn.disabled = true;
+                hideAlert();
+                var headers = getCsrfHeaders();
+                headers['Accept'] = 'application/json';
+                headers['Content-Type'] = 'application/json';
+                fetch(tracksApi + '/subtitles/' + encodeURIComponent(subId) + '/presentation', {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: headers,
+                    body: JSON.stringify({
+                        displayLabel: label,
+                        isDefault: isDefault,
+                        displayOrder: order
+                    })
+                }).then(function (resp) {
+                    return parseJsonSafely(resp).then(function (data) {
+                        if (!resp.ok) {
+                            var err = formatPackagingActionError(resp.status, data);
+                            showAlert(err.level, err.message);
+                            return;
+                        }
+                        closeSubtitleEditDrawer();
+                        showAlert('success', 'Đã cập nhật thông tin hiển thị phụ đề.');
+                        return refreshAll({ tracksOnly: true });
+                    });
+                }).catch(function () {
+                    showAlert('error', 'Lỗi mạng khi cập nhật thông tin phụ đề.');
+                }).finally(function () {
+                    state.mutating = false;
+                    if (subtitleEditSubmitBtn) subtitleEditSubmitBtn.disabled = false;
+                    renderSubtitles();
+                });
+            });
+        }
         var simpleProbeCache = {};
         var simpleProbeSeq = 0;
         var simpleRenditionController = null;
@@ -1542,8 +1713,32 @@
                 var actionWrap = document.createElement('div');
                 actionWrap.className = 'hls-row-actions';
 
-                // Safe replacement file input + button (hidden for ARCHIVED subtitles/entries)
+                // Safe replacement file input + button + formatter + metadata edit (hidden for ARCHIVED subtitles/entries)
                 if (sub.publicationStatus !== 'ARCHIVED' && !isArchivedReadOnly) {
+                    if (subtitleFormatterInstance && sub.id && sub.subtitleMediaAssetId) {
+                        var formatBtn = document.createElement('button');
+                        formatBtn.type = 'button';
+                        formatBtn.className = 'admin-secondary-button hls-btn-sm';
+                        formatBtn.textContent = 'Định dạng phụ đề';
+                        formatBtn.disabled = state.mutating;
+                        formatBtn.addEventListener('click', function () {
+                            subtitleFormatterInstance.openForSubtitle(sub, { mode: 'format' });
+                        });
+                        actionWrap.appendChild(formatBtn);
+                    }
+
+                    if (subtitleEditDrawer) {
+                        var editMetaBtn = document.createElement('button');
+                        editMetaBtn.type = 'button';
+                        editMetaBtn.className = 'admin-secondary-button hls-btn-sm';
+                        editMetaBtn.textContent = 'Chỉnh sửa';
+                        editMetaBtn.disabled = state.mutating;
+                        editMetaBtn.addEventListener('click', function () {
+                            openSubtitleEditDrawer(sub);
+                        });
+                        actionWrap.appendChild(editMetaBtn);
+                    }
+
                     var replaceInput = document.createElement('input');
                     replaceInput.type = 'file';
                     replaceInput.accept = '.vtt,text/vtt';
@@ -1556,7 +1751,7 @@
                             showAlert('error', 'Tệp phụ đề WebVTT vượt quá giới hạn 2 MiB.');
                             return;
                         }
-                        replaceSubtitleFile(sub.id, replacementFile);
+                        replaceSubtitleFile(sub.id, replacementFile, sub.subtitleMediaAssetId);
                     });
                     actionWrap.appendChild(replaceInput);
 
@@ -1589,12 +1784,19 @@
                             }
                             previewSubtitleOnAdminVideo(sub);
                         });
+                    } else if (subtitleFormatterInstance && hasVideo) {
+                        previewBtn.disabled = state.mutating;
+                        previewBtn.addEventListener('click', function () {
+                            subtitleFormatterInstance.openForSubtitle(sub, { mode: 'preview' });
+                        });
                     } else {
                         previewBtn.disabled = true;
                         previewBtn.setAttribute('aria-disabled', 'true');
-                        previewBtn.title = videoIsLocalFirst
-                            ? 'Tập phim dùng nguồn Local-First (không có trình phát MP4 quản trị trực tiếp để xem thử phụ đề).'
-                            : 'Chưa có trình phát video MP4 quản trị để xem thử phụ đề.';
+                        previewBtn.title = hasVideo
+                            ? (videoIsLocalFirst
+                                ? 'Tập phim dùng nguồn Local-First (hãy mở chế độ xem trước HLS khi đã đóng gói).'
+                                : 'Chưa có trình phát video quản trị để xem thử phụ đề.')
+                            : 'Tập phim chưa có video để xem thử phụ đề.';
                     }
                     actionWrap.appendChild(previewBtn);
                 }
@@ -1998,7 +2200,7 @@
             return true;
         }
 
-        function replaceSubtitleFile(subtitleId, file) {
+        function replaceSubtitleFile(subtitleId, file, expectedCurrentMediaAssetId) {
             if (state.mutating) return;
             state.mutating = true;
             hideAlert();
@@ -2008,6 +2210,9 @@
             headers['Accept'] = 'application/json';
             var formData = new FormData();
             formData.append('file', file);
+            if (expectedCurrentMediaAssetId) {
+                formData.append('expectedCurrentMediaAssetId', expectedCurrentMediaAssetId);
+            }
 
             fetch(tracksApi + '/subtitles/' + encodeURIComponent(subtitleId) + '/replace', {
                 method: 'POST',

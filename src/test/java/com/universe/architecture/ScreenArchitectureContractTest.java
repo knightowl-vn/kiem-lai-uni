@@ -141,6 +141,18 @@ public class ScreenArchitectureContractTest {
                     .allowEmptyShould(true);
 
     @ArchTest
+    public static final ArchRule screenMustNeverDependOnMediaInternals =
+            noClasses()
+                    .that().resideInAPackage("com.universe.screen..")
+                    .should().dependOnClassesThat().resideInAnyPackage(
+                            "com.universe.media.domain..",
+                            "com.universe.media.application..",
+                            "com.universe.media.infrastructure.."
+                    )
+                    .because("All Screen packages (including entry controllers and infrastructure adapters) must interact with Media strictly through com.universe.media.contracts.. and never depend on Media internals")
+                    .allowEmptyShould(true);
+
+    @ArchTest
     public static final ArchRule screenAdminControllersMustNotDependOnPersistenceImplementationOrJpa =
             noClasses()
                     .that().resideInAPackage("com.universe.screen.entry..")

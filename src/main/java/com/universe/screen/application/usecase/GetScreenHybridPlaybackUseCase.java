@@ -1,5 +1,7 @@
 package com.universe.screen.application.usecase;
 
+import com.universe.screen.application.exceptions.ScreenEntryNotFoundException;
+import com.universe.screen.application.exceptions.ScreenTitleNotFoundException;
 import com.universe.screen.application.ports.ScreenEntryAudioTrackRepositoryPort;
 import com.universe.screen.application.ports.ScreenEntryRepositoryPort;
 import com.universe.screen.application.ports.ScreenEntrySubtitleRepositoryPort;
@@ -78,6 +80,141 @@ public class GetScreenHybridPlaybackUseCase {
     public Optional<String> getAuthorizedMasterPlaylist(UUID entryId, UUID viewerUserId) {
         return getAuthorizedMasterPlaylistWithSourceIdentity(entryId, viewerUserId)
                 .map(AuthorizedMasterPlaylistView::playlist);
+    }
+
+    /**
+     * Resolves authenticated Admin video preview availability for a scoped {@code titleId -> entryId}
+     * without mutating publication state or exposing drafts publicly (IMP-01).
+     * Uses only the entry's current active {@code videoMediaAssetId} (never an un-cutover candidate).
+     */
+    public AdminPreviewPlaybackView getAdminPreviewPlaybackStatus(UUID titleId, UUID entryId) {
+        Objects.requireNonNull(titleId, "titleId cannot be null.");
+        Objects.requireNonNull(entryId, "entryId cannot be null.");
+        titleRepository.findById(titleId)
+                .orElseThrow(() -> new ScreenTitleNotFoundException(titleId));
+        ScreenEntry entry = entryRepository.findById(entryId)
+                .orElseThrow(() -> new ScreenEntryNotFoundException(entryId));
+        if (!titleId.equals(entry.getTitleId())) {
+            throw new ScreenEntryNotFoundException(entryId);
+        }
+        if (entry.getVideoMediaAssetId() == null) {
+            return new AdminPreviewPlaybackView(
+                    false,
+                    "UNAVAILABLE",
+                    null,
+                    null,
+                    "Tập phim chưa có video hoạt động để xem trước."
+            );
+        }
+
+        Optional<String> hlsManifest = composeAdminPreviewMasterPlaylist(entry);
+        if (hlsManifest.isPresent()) {
+            return new AdminPreviewPlaybackView(
+                    true,
+                    "HLS",
+                    "/admin/screen/titles/" + titleId + "/entries/" + entryId + "/tracks/preview-manifest.m3u8",
+                    null,
+                    null
+            );
+        }
+
+        if (trackMediaContractPort.isHistoricalDirectMp4Video(entry.getVideoMediaAssetId())) {
+            return new AdminPreviewPlaybackView(
+                    true,
+                    "MP4",
+                    null,
+                    "/admin/screen/titles/" + titleId + "/entries/" + entryId + "/video/content",
+                    null
+            );
+        }
+
+        return new AdminPreviewPlaybackView(
+                false,
+                "UNAVAILABLE",
+                null,
+                null,
+                "Video HLS của tập phim chưa hoàn tất đóng gói hoặc chưa có bản xem trước khả dụng."
+        );
+    }
+
+    /**
+     * Composes an authenticated Admin-only HLS master playlist for the entry's active verified video
+     * asset (supports both DRAFT and PUBLISHED entries without exposing drafts publicly; IMP-01).
+     */
+    public Optional<String> getAdminPreviewMasterPlaylist(UUID titleId, UUID entryId) {
+        Objects.requireNonNull(titleId, "titleId cannot be null.");
+        Objects.requireNonNull(entryId, "entryId cannot be null.");
+        titleRepository.findById(titleId)
+                .orElseThrow(() -> new ScreenTitleNotFoundException(titleId));
+        ScreenEntry entry = entryRepository.findById(entryId)
+                .orElseThrow(() -> new ScreenEntryNotFoundException(entryId));
+        if (!titleId.equals(entry.getTitleId())) {
+            throw new ScreenEntryNotFoundException(entryId);
+        }
+        return composeAdminPreviewMasterPlaylist(entry);
+    }
+
+    private Optional<String> composeAdminPreviewMasterPlaylist(ScreenEntry entry) {
+        if (entry == null || entry.getVideoMediaAssetId() == null || !hybridPlaybackPort.isHybridPlaybackEnabled()) {
+            return Optional.empty();
+        }
+        Optional<ActiveAssetVersionInfo> videoVersionOpt =
+                trackMediaContractPort.findActiveAssetVersion(entry.getVideoMediaAssetId(), "VIDEO");
+        if (videoVersionOpt.isEmpty()) {
+            return Optional.empty();
+        }
+        int videoSourceVersionNumber = videoVersionOpt.get().currentVersionNumber();
+
+        List<ScreenEntryAudioTrack> allAudioTracks = audioTrackRepository.findByScreenEntryId(entry.getId());
+        if (allAudioTracks == null || allAudioTracks.isEmpty()) {
+            return Optional.empty();
+        }
+        List<ScreenEntryAudioTrack> eligibleAdminPublicTracks = new ArrayList<>();
+        Set<UUID> audioAssetIds = new LinkedHashSet<>();
+        for (ScreenEntryAudioTrack track : allAudioTracks) {
+            if (track == null
+                    || track.getPublicationStatus() == ScreenTrackPublicationStatus.ARCHIVED
+                    || track.getAccessMode() != ScreenTrackAccessMode.PUBLIC
+                    || track.getAudioMediaAssetId() == null) {
+                continue;
+            }
+            eligibleAdminPublicTracks.add(track);
+            audioAssetIds.add(track.getAudioMediaAssetId());
+        }
+        if (eligibleAdminPublicTracks.isEmpty()) {
+            return Optional.empty();
+        }
+
+        Map<UUID, ActiveAssetVersionInfo> resolvedAudio = resolveActiveAssetVersions(audioAssetIds, "AUDIO");
+        List<EntitledAudioTrackInput> previewAudioInputs = new ArrayList<>(eligibleAdminPublicTracks.size());
+        for (ScreenEntryAudioTrack track : eligibleAdminPublicTracks) {
+            ActiveAssetVersionInfo audioVer = resolvedAudio.get(track.getAudioMediaAssetId());
+            if (audioVer == null) {
+                continue;
+            }
+            previewAudioInputs.add(new EntitledAudioTrackInput(
+                    track.getId(),
+                    track.getAudioMediaAssetId(),
+                    audioVer.currentVersionNumber(),
+                    track.getLanguageCode(),
+                    track.getDisplayLabel(),
+                    track.isDefault(),
+                    false,
+                    track.getRevocationEpoch()
+            ));
+        }
+        if (previewAudioInputs.isEmpty()) {
+            return Optional.empty();
+        }
+
+        return hybridPlaybackPort.composeAuthorizedMasterPlaylist(
+                entry.getId(),
+                entry.getVideoMediaAssetId(),
+                videoSourceVersionNumber,
+                null,
+                previewAudioInputs,
+                Instant.now()
+        );
     }
 
     /**
@@ -537,6 +674,15 @@ public class GetScreenHybridPlaybackUseCase {
     public record AuthorizedMasterPlaylistView(
             String playlist,
             String sourceIdentity
+    ) {
+    }
+
+    public record AdminPreviewPlaybackView(
+            boolean available,
+            String mode,
+            String manifestUrl,
+            String mp4Url,
+            String reason
     ) {
     }
 

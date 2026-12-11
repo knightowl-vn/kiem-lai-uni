@@ -789,6 +789,7 @@ class AdminScreenEntryViewRenderingTest {
                 .andExpect(content().string(containsString("id=\"entryPublishReadinessHint\"")))
                 .andExpect(content().string(containsString("id=\"entryDurationValue\"")))
                 .andExpect(content().string(containsString("id=\"simpleManualRefreshBtn\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtLineAlign\"")))
                 .andExpect(content().string(containsString("aria-expanded=\"false\"")))
                 .andExpect(content().string(containsString("data-title-status=\"DRAFT\"")));
     }

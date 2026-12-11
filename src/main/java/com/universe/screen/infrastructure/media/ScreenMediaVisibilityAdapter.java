@@ -1,6 +1,5 @@
 package com.universe.screen.infrastructure.media;
 
-import com.universe.media.application.exceptions.MediaAssetNotFoundException;
 import com.universe.media.contracts.dto.ChangeMediaVisibilityRequestDTO;
 import com.universe.media.contracts.dto.MediaAssetDetailDTO;
 import com.universe.media.contracts.dto.MediaAssetInspectionDTO;
@@ -25,6 +24,7 @@ import com.universe.screen.domain.ScreenEntry;
 import com.universe.screen.domain.ScreenEntryVideoReplacement;
 import com.universe.screen.domain.ScreenFranchiseMembership;
 import com.universe.screen.domain.ScreenVideoReplacementStatus;
+import com.universe.shared.exceptions.BaseApplicationException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -113,8 +113,11 @@ public class ScreenMediaVisibilityAdapter implements ScreenMediaVisibilityPort {
         MediaAssetDetailDTO detail;
         try {
             detail = mediaContract.lockAndValidateActiveAsset(videoMediaAssetId, MediaTypeDTO.VIDEO);
-        } catch (MediaAssetNotFoundException e) {
-            throw new ScreenMediaAssetNotFoundException(videoMediaAssetId);
+        } catch (BaseApplicationException e) {
+            if ("MEDIA_ASSET_NOT_FOUND".equals(e.getErrorCode())) {
+                throw new ScreenMediaAssetNotFoundException(videoMediaAssetId);
+            }
+            throw e;
         }
 
         if (detail == null || detail.status() != MediaAssetStatusDTO.ACTIVE) {
@@ -158,8 +161,11 @@ public class ScreenMediaVisibilityAdapter implements ScreenMediaVisibilityPort {
         MediaAssetDetailDTO detail;
         try {
             detail = mediaContract.lockAndValidateActiveAsset(audioMediaAssetId, MediaTypeDTO.AUDIO);
-        } catch (MediaAssetNotFoundException e) {
-            throw new ScreenMediaAssetNotFoundException(audioMediaAssetId);
+        } catch (BaseApplicationException e) {
+            if ("MEDIA_ASSET_NOT_FOUND".equals(e.getErrorCode())) {
+                throw new ScreenMediaAssetNotFoundException(audioMediaAssetId);
+            }
+            throw e;
         }
         if (detail == null || detail.status() != MediaAssetStatusDTO.ACTIVE) {
             throw new ScreenMediaAssetNotFoundException(audioMediaAssetId);
@@ -181,7 +187,10 @@ public class ScreenMediaVisibilityAdapter implements ScreenMediaVisibilityPort {
         }
         try {
             mediaContract.lockAndInspectAsset(subtitleMediaAssetId, MediaTypeDTO.DOCUMENT);
-        } catch (MediaAssetNotFoundException ignored) {
+        } catch (BaseApplicationException e) {
+            if (!"MEDIA_ASSET_NOT_FOUND".equals(e.getErrorCode())) {
+                throw e;
+            }
             // Asset already deleted or absent; caller handles fail-closed
         }
     }
@@ -203,8 +212,11 @@ public class ScreenMediaVisibilityAdapter implements ScreenMediaVisibilityPort {
         MediaAssetInspectionDTO inspection;
         try {
             inspection = mediaContract.lockAndInspectAsset(videoMediaAssetId, MediaTypeDTO.VIDEO);
-        } catch (MediaAssetNotFoundException e) {
-            throw new ScreenMediaAssetNotFoundException(videoMediaAssetId);
+        } catch (BaseApplicationException e) {
+            if ("MEDIA_ASSET_NOT_FOUND".equals(e.getErrorCode())) {
+                throw new ScreenMediaAssetNotFoundException(videoMediaAssetId);
+            }
+            throw e;
         }
 
         if (inspection == null) {

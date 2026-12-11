@@ -1078,7 +1078,7 @@ test('AUD-19 & AUD-26 prereq: Admin subtitle preview targets visible adminAttach
         assert.match(harness.alertBox.textContent, /Không thể tải tệp phụ đề/);
     });
 
-    // Local-First entry without visible admin MP4 video player disables preview truthfully
+    // Local-First entry without formatter/video disables preview truthfully
     const lfHarness = createFakeDomHarness();
     lfHarness.section.setAttribute('data-video-is-local-first', 'true');
     assert.equal(adminHls.findVisibleAdminVideoPlayer(lfHarness.doc), null);
@@ -1094,6 +1094,44 @@ test('AUD-19 & AUD-26 prereq: Admin subtitle preview targets visible adminAttach
         assert.equal(previewBtn.getAttribute('aria-disabled'), 'true');
         assert.match(previewBtn.title, /Local-First/);
     });
+
+    // IMP-01: Local-First entry WITH ScreenAdminSubtitleFormatter enables both "Xem thử" (HLS preview) and "Định dạng phụ đề"
+    const hlsPreviewHarness = createFakeDomHarness();
+    hlsPreviewHarness.section.setAttribute('data-has-video', 'true');
+    hlsPreviewHarness.section.setAttribute('data-video-is-local-first', 'true');
+    const openedCalls = [];
+    const origFormatter = globalThis.ScreenAdminSubtitleFormatter;
+    globalThis.ScreenAdminSubtitleFormatter = {
+        initSubtitleFormatterModal() {
+            return {
+                openForSubtitle(sub, opts) {
+                    openedCalls.push({ subId: sub.id, mode: opts.mode });
+                }
+            };
+        }
+    };
+    try {
+        await withDomEnvironment(hlsPreviewHarness, fetchImpl, async () => {
+            adminHls.initHybridHlsAdmin();
+            await hlsPreviewHarness.flushMicrotasks();
+            const tbody = hlsPreviewHarness.doc.getElementById('hybridSubtitlesBody');
+            const actionsWrap = tbody.children[0].children[3].children[0];
+            const previewBtn = actionsWrap.children.find((c) => c.textContent === 'Xem thử');
+            const formatBtn = actionsWrap.children.find((c) => c.textContent === 'Định dạng phụ đề');
+            assert.ok(previewBtn);
+            assert.ok(formatBtn);
+            assert.equal(previewBtn.disabled, false);
+            assert.equal(formatBtn.disabled, false);
+            previewBtn.dispatch('click');
+            formatBtn.dispatch('click');
+            assert.deepEqual(openedCalls, [
+                { subId: 'sub-draft-1', mode: 'preview' },
+                { subId: 'sub-draft-1', mode: 'format' }
+            ]);
+        });
+    } finally {
+        globalThis.ScreenAdminSubtitleFormatter = origFormatter;
+    }
 });
 
 test('AUD-20: ARCHIVED audio/subtitle rows never render Publish button and Advanced localFirstVideoForm uses unified ingest handler', async () => {

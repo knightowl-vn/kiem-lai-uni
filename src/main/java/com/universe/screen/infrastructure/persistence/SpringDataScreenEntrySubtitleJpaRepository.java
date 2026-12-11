@@ -18,8 +18,12 @@ public interface SpringDataScreenEntrySubtitleJpaRepository extends JpaRepositor
     @Query("SELECT s FROM ScreenEntrySubtitleJpaEntity s WHERE s.id = :id")
     Optional<ScreenEntrySubtitleJpaEntity> findByIdForUpdate(@Param("id") String id);
 
-    @Query("SELECT s FROM ScreenEntrySubtitleJpaEntity s WHERE s.screenEntryId = :entryId ORDER BY s.displayOrder ASC, s.createdAt ASC")
+    @Query("SELECT s FROM ScreenEntrySubtitleJpaEntity s WHERE s.screenEntryId = :entryId ORDER BY s.displayOrder ASC, s.createdAt ASC, s.id ASC")
     List<ScreenEntrySubtitleJpaEntity> findByScreenEntryId(@Param("entryId") String screenEntryId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT s FROM ScreenEntrySubtitleJpaEntity s WHERE s.screenEntryId = :entryId ORDER BY s.displayOrder ASC, s.createdAt ASC, s.id ASC")
+    List<ScreenEntrySubtitleJpaEntity> findByScreenEntryIdForUpdate(@Param("entryId") String screenEntryId);
 
     Optional<ScreenEntrySubtitleJpaEntity> findByScreenEntryIdAndSubtitleMediaAssetId(
             String screenEntryId,

@@ -48,6 +48,57 @@ public interface ScreenTrackMediaContractPort {
         throw new UnsupportedOperationException("WebVTT subtitle asset upload is not configured.");
     }
 
+    /**
+     * Uploads a WebVTT subtitle binary and explicitly reports whether the Media upload contract
+     * authoritatively confirmed that the returned asset ID was newly allocated by this call.
+     *
+     * <p>Conservative default: legacy {@link #uploadWebVttSubtitleAsset} does not carry allocation
+     * ownership evidence, so unknown ownership reports {@code newlyAllocated = false} and must never
+     * authorize rollback compensation.
+     */
+    default UploadedSubtitleAsset uploadWebVttSubtitleAssetWithOwnership(
+            InputStream content,
+            long sizeBytes,
+            String originalFilename,
+            ScreenTrackAccessMode accessMode,
+            UUID entryId
+    ) {
+        UUID assetId = uploadWebVttSubtitleAsset(content, sizeBytes, originalFilename, accessMode, entryId);
+        return UploadedSubtitleAsset.reusedOrUnknown(assetId);
+    }
+
+    /**
+     * Best-effort compensation invoked strictly after a definitive Screen transaction rollback when a
+     * Media upload contract explicitly confirmed the asset was newly allocated by this call and it was
+     * never attached. Implementations must verify the asset is inspectable as an unreferenced,
+     * single-version PRIVATE DOCUMENT asset via Media-owned lifecycle contracts (never deleting
+     * referenced, reused, unknown-ownership, or committed assets, and never throwing to mask the primary failure).
+     */
+    default boolean tryCompensateUnreferencedSubtitleAsset(UUID subtitleMediaAssetId) {
+        return false;
+    }
+
+    record UploadedSubtitleAsset(
+            UUID assetId,
+            boolean newlyAllocated
+    ) {
+        public static UploadedSubtitleAsset newlyAllocated(UUID assetId) {
+            return new UploadedSubtitleAsset(assetId, true);
+        }
+
+        public static UploadedSubtitleAsset reusedOrUnknown(UUID assetId) {
+            return new UploadedSubtitleAsset(assetId, false);
+        }
+    }
+
+    /**
+     * Returns {@code true} strictly when the given VIDEO asset is an active historical direct-MP4
+     * cloud asset (not a Local-First source placeholder) that can be streamed via Admin MP4 preview.
+     */
+    default boolean isHistoricalDirectMp4Video(UUID videoMediaAssetId) {
+        return false;
+    }
+
     default Optional<ActiveAssetVersionInfo> findActiveAssetVersion(UUID mediaAssetId, String expectedMediaType) {
         return Optional.empty();
     }

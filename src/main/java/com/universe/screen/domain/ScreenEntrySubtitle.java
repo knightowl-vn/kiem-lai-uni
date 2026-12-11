@@ -136,7 +136,24 @@ public final class ScreenEntrySubtitle {
     public void replaceMediaAsset(UUID newSubtitleMediaAssetId, Instant now) {
         Objects.requireNonNull(newSubtitleMediaAssetId, "newSubtitleMediaAssetId cannot be null.");
         Objects.requireNonNull(now, "now cannot be null.");
+        if (publicationStatus == ScreenTrackPublicationStatus.ARCHIVED) {
+            throw new IllegalStateException("Archived subtitle track cannot replace its media asset.");
+        }
         this.subtitleMediaAssetId = newSubtitleMediaAssetId;
+        touch(now);
+    }
+
+    public void updatePresentation(String displayLabel, boolean isDefault, int displayOrder, Instant now) {
+        Objects.requireNonNull(now, "now cannot be null.");
+        if (publicationStatus == ScreenTrackPublicationStatus.ARCHIVED) {
+            throw new IllegalStateException("Archived subtitle track cannot be updated.");
+        }
+        if (this.accessMode == ScreenTrackAccessMode.PRIVATE && isDefault) {
+            throw new IllegalArgumentException("PRIVATE subtitle track cannot be marked as public default.");
+        }
+        this.displayLabel = ScreenEntryAudioTrack.normalizeDisplayLabel(displayLabel);
+        this.isDefault = isDefault;
+        this.displayOrder = displayOrder;
         touch(now);
     }
 

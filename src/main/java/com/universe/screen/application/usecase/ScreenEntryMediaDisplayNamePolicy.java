@@ -25,7 +25,7 @@ public final class ScreenEntryMediaDisplayNamePolicy {
     public static final String DEFAULT_DUBBED_AUDIO_LANGUAGE = "vi";
 
     private static final int MAX_PREFIX_LENGTH = 80;
-    private static final int MAX_TRACK_LABEL_LENGTH = 120;
+    private static final int MAX_TRACK_LABEL_LENGTH = 100;
 
     private ScreenEntryMediaDisplayNamePolicy() {
     }

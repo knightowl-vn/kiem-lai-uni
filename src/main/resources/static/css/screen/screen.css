@@ -2241,6 +2241,9 @@ a.screen-comment-origin-badge:focus-visible {
 
 .screen-watch-player-wrap {
     position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
     width: 100%;
     aspect-ratio: 16 / 9;
     max-height: 75vh;
@@ -2256,9 +2259,18 @@ a.screen-comment-origin-badge:focus-visible {
 .screen-watch-video {
     width: 100%;
     height: 100%;
+    max-width: 100%;
+    max-height: 100%;
+    flex-shrink: 0;
     object-fit: contain;
     display: block;
     background: #000;
+}
+
+/* Restore W3C WebVTT pre-line wrapping on percentage-positioned cues so long single-line
+   subtitles wrap cleanly upward inside their box instead of clipping horizontally in Blink. */
+video.screen-watch-video::cue {
+    white-space: pre-line;
 }
 
 /* Compact Native HTML5 Playback Runtime Error Overlay (MS-08G2) */
@@ -2762,9 +2774,75 @@ a.screen-comment-origin-badge:focus-visible {
     width: 100vw !important;
     height: 100vh !important;
     max-height: none !important;
+    aspect-ratio: auto !important;
     border-radius: 0 !important;
     border: none !important;
     background: #000000;
+}
+
+/* In-page Mini-Player & Document Picture-in-Picture (VRS-16, VRS-17) */
+.screen-watch-player-wrap.is-mini-player {
+    position: fixed;
+    right: 16px;
+    bottom: 16px;
+    width: min(380px, calc(100vw - 24px));
+    max-height: 45vh;
+    z-index: 950;
+    border-radius: 12px;
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+}
+
+.screen-watch-player-wrap.is-mini-player .screen-player-controls {
+    padding: 8px 10px 6px;
+}
+
+.screen-watch-player-wrap.is-mini-player .screen-player-volume-slider,
+.screen-watch-player-wrap.is-mini-player .screen-player-next-ep-label,
+.screen-watch-player-wrap.is-mini-player .screen-player-speed-wrap {
+    display: none;
+}
+
+.screen-player-mini-placeholder,
+.screen-player-pip-placeholder {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    max-height: 75vh;
+    padding: 20px;
+    border-radius: 12px;
+    background: #0f172a;
+    color: #e2e8f0;
+    border: 1px solid var(--border-color, #334155);
+    text-align: center;
+    font-size: 14px;
+}
+
+.screen-player-pip-return-btn {
+    padding: 7px 14px;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    background: rgba(255, 255, 255, 0.12);
+    color: #ffffff;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.screen-player-pip-return-btn:hover {
+    background: rgba(255, 255, 255, 0.22);
+}
+
+.screen-watch-player-wrap.is-doc-pip {
+    width: 100% !important;
+    height: 100% !important;
+    max-height: none !important;
+    aspect-ratio: auto !important;
+    border-radius: 0 !important;
+    border: none !important;
 }
 
 .screen-watch-player-wrap.is-fullscreen .screen-player-controls,
@@ -3369,6 +3447,185 @@ a.screen-comment-origin-badge:focus-visible {
     outline-offset: 1px;
 }
 
+/* Simplified Netflix-Inspired Viewer Subtitle Style Settings (MS08-SUBTITLE-BOTTOM-ANCHOR-AND-VIEWER-PREFERENCES01) */
+.screen-player-substyle-section {
+    gap: 8px;
+}
+
+.screen-player-substyle-group {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.screen-player-substyle-label {
+    font-size: 11px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.68);
+}
+
+.screen-player-substyle-grid {
+    display: grid;
+    gap: 4px;
+}
+
+.screen-player-substyle-grid--3 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.screen-player-substyle-grid--2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.screen-player-substyle-chip,
+.screen-player-substyle-swatch {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    min-height: 34px;
+    padding: 5px 4px;
+    border-radius: 5px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.04);
+    color: rgba(255, 255, 255, 0.88);
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.2;
+    text-align: center;
+    cursor: pointer;
+    transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.screen-player-substyle-chip:hover,
+.screen-player-substyle-swatch:hover {
+    background: rgba(255, 255, 255, 0.12);
+    color: #ffffff;
+}
+
+.screen-player-substyle-chip.is-active,
+.screen-player-substyle-swatch.is-active {
+    border-color: rgba(96, 165, 250, 0.7);
+    background: rgba(59, 130, 246, 0.25);
+    color: #ffffff;
+    font-weight: 700;
+}
+
+.screen-player-substyle-chip:disabled {
+    opacity: 0.42;
+    cursor: not-allowed;
+    background: rgba(255, 255, 255, 0.03);
+    border-color: rgba(255, 255, 255, 0.1);
+    color: rgba(255, 255, 255, 0.55);
+}
+
+.screen-player-substyle-chip:disabled:hover {
+    background: rgba(255, 255, 255, 0.03);
+    color: rgba(255, 255, 255, 0.55);
+}
+
+.screen-player-substyle-note {
+    margin-top: 2px;
+    font-size: 10.5px;
+    line-height: 1.35;
+    color: rgba(251, 191, 36, 0.88);
+}
+
+.screen-player-substyle-note[hidden] {
+    display: none !important;
+}
+
+.screen-player-substyle-chip:focus-visible,
+.screen-player-substyle-swatch:focus-visible,
+.screen-player-substyle-reset-btn:focus-visible {
+    outline: 2px solid #93c5fd;
+    outline-offset: 1px;
+}
+
+.screen-player-substyle-aa {
+    font-weight: 700;
+    line-height: 1;
+}
+
+.screen-player-substyle-aa--sm {
+    font-size: 10.5px;
+}
+
+.screen-player-substyle-aa--md {
+    font-size: 13px;
+}
+
+.screen-player-substyle-aa--lg {
+    font-size: 16px;
+}
+
+.screen-player-substyle-font--sans {
+    font-family: "Be Vietnam Pro", "Noto Sans", "Segoe UI", Arial, sans-serif;
+}
+
+.screen-player-substyle-font--serif {
+    font-family: "Noto Serif", Georgia, "Times New Roman", serif;
+}
+
+.screen-player-substyle-preview {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 34px;
+    padding: 2px 7px;
+    border-radius: 4px;
+    font-size: 12.5px;
+    font-weight: 700;
+    line-height: 1.2;
+}
+
+.screen-player-substyle-preview--default {
+    color: #e2e8f0;
+    background: rgba(255, 255, 255, 0.1);
+    border: 1px dashed rgba(255, 255, 255, 0.28);
+}
+
+.screen-player-substyle-preview--white-shadow {
+    color: #ffffff;
+    background: linear-gradient(135deg, #475569 0%, #1e293b 100%);
+    text-shadow: -1px -1px 0 #000000, 1px -1px 0 #000000, -1px 1px 0 #000000, 1px 1px 0 #000000, 0 1px 3px rgba(0, 0, 0, 0.9);
+}
+
+.screen-player-substyle-preview--white-dark-bg {
+    color: #ffffff;
+    background: rgba(0, 0, 0, 0.85);
+}
+
+.screen-player-substyle-preview--yellow-dark-bg {
+    color: #fde047;
+    background: rgba(0, 0, 0, 0.88);
+}
+
+.screen-player-substyle-reset-btn {
+    width: 100%;
+    min-height: 30px;
+    padding: 5px 8px;
+    border-radius: 5px;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    background: rgba(255, 255, 255, 0.06);
+    color: rgba(255, 255, 255, 0.9);
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.12s ease, opacity 0.12s ease;
+}
+
+.screen-player-substyle-reset-btn:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.14);
+    color: #ffffff;
+}
+
+.screen-player-substyle-reset-btn:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
 /* Resume Watching Dialog Overlay */
 .screen-player-resume-modal {
     position: absolute;
@@ -3756,6 +4013,18 @@ a.screen-comment-origin-badge:focus-visible {
         font-size: 11.5px;
         min-height: 36px;
         line-height: 1.2;
+    }
+
+    .screen-player-substyle-chip,
+    .screen-player-substyle-swatch {
+        padding: 4px 3px;
+        font-size: 10.5px;
+        min-height: 32px;
+    }
+
+    .screen-player-substyle-reset-btn {
+        font-size: 10.5px;
+        min-height: 28px;
     }
 }
 

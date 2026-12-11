@@ -44,7 +44,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
-import com.universe.media.application.exceptions.MediaAssetNotFoundException;
 import com.universe.media.contracts.dto.MediaAssetDetailDTO;
 import com.universe.media.contracts.dto.MediaAssetStatusDTO;
 import com.universe.media.contracts.dto.MediaAssetStreamDTO;
@@ -699,12 +698,6 @@ public class AdminScreenEntryVideoController {
         }
     }
 
-    @ExceptionHandler(MediaAssetNotFoundException.class)
-    public ResponseEntity<Void> handleMediaAssetNotFound(MediaAssetNotFoundException ex) {
-        log.warn("Media asset not found during video streaming: {}", ex.getMessage());
-        return ResponseEntity.status(HttpStatus.NOT_FOUND).build();
-    }
-
     @ExceptionHandler(AccessDeniedException.class)
     public void handleAccessDenied(AccessDeniedException ex) {
         throw ex;
@@ -748,6 +741,10 @@ public class AdminScreenEntryVideoController {
 
     @ExceptionHandler(BaseApplicationException.class)
     public ResponseEntity<ScreenVideoErrorResponse> handleBaseApplicationException(BaseApplicationException ex) {
+        if ("MEDIA_ASSET_NOT_FOUND".equals(ex.getErrorCode())) {
+            log.warn("Media asset not found during video streaming: {}", ex.getMessage());
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).build();
+        }
         if (ex instanceof ScreenEntryNotFoundException
                 || ex instanceof ScreenTitleNotFoundException
                 || ex instanceof ScreenUploadSessionNotFoundException

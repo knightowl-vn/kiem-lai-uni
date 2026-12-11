@@ -16,6 +16,10 @@ public interface ScreenEntrySubtitleRepositoryPort {
 
     List<ScreenEntrySubtitle> findByScreenEntryId(UUID screenEntryId);
 
+    default List<ScreenEntrySubtitle> findByScreenEntryIdForUpdate(UUID screenEntryId) {
+        return findByScreenEntryId(screenEntryId);
+    }
+
     Optional<ScreenEntrySubtitle> findByScreenEntryIdAndSubtitleMediaAssetId(UUID screenEntryId, UUID subtitleMediaAssetId);
 
     void clearDefaultForScreenEntry(UUID screenEntryId, UUID excludeSubtitleId);

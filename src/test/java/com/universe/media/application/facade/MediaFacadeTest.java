@@ -457,6 +457,7 @@ class MediaFacadeTest {
 
         assertThat(response).isNotNull();
         assertThat(response.assetId()).isEqualTo(ASSET_ID);
+        assertThat(response.isConfirmedNewlyAllocated()).isTrue();
 
         ArgumentCaptor<UploadMediaAssetCommand> captor =
                 ArgumentCaptor.forClass(UploadMediaAssetCommand.class);
@@ -694,6 +695,7 @@ class MediaFacadeTest {
 
         assertThat(response).isNotNull();
         assertThat(response.assetId()).isEqualTo(ASSET_ID);
+        assertThat(response.isConfirmedNewlyAllocated()).isTrue();
 
         ArgumentCaptor<UploadMediaAssetCommand> captor =
                 ArgumentCaptor.forClass(UploadMediaAssetCommand.class);

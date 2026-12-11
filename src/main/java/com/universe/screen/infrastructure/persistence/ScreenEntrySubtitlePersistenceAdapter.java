@@ -62,6 +62,17 @@ public class ScreenEntrySubtitlePersistenceAdapter implements ScreenEntrySubtitl
     }
 
     @Override
+    @Transactional
+    public List<ScreenEntrySubtitle> findByScreenEntryIdForUpdate(UUID screenEntryId) {
+        if (screenEntryId == null) {
+            return List.of();
+        }
+        return repository.findByScreenEntryIdForUpdate(screenEntryId.toString()).stream()
+                .map(ScreenEntrySubtitlePersistenceMapper::toDomain)
+                .toList();
+    }
+
+    @Override
     public Optional<ScreenEntrySubtitle> findByScreenEntryIdAndSubtitleMediaAssetId(UUID screenEntryId, UUID subtitleMediaAssetId) {
         if (screenEntryId == null || subtitleMediaAssetId == null) {
             return Optional.empty();

@@ -6,6 +6,7 @@ import com.universe.identity.infrastructure.security.AccountStatusFilter;
 import com.universe.identity.infrastructure.security.CustomAuthenticationFailureHandler;
 import com.universe.identity.infrastructure.security.GoogleOAuthSuccessHandler;
 import com.universe.screen.application.dto.PublicScreenEntryDTO;
+import com.universe.screen.application.dto.PublicScreenSubtitleDTO;
 import com.universe.screen.application.dto.PublicScreenWatchDTO;
 import com.universe.screen.application.usecase.GetPublicScreenCatalogUseCase;
 import com.universe.screen.application.usecase.GetPublicScreenTitleDetailUseCase;
@@ -509,5 +510,92 @@ class PublicScreenWatchViewRenderingTest {
                 .andExpect(content().string(containsString("Video chưa sẵn sàng")))
                 .andExpect(content().string(containsString("Nội dung này hiện chưa có video phát lại")))
                 .andExpect(content().string(not(containsString("Tập phim này hiện chưa có video phát lại"))));
+    }
+
+    @Test
+    @WithAnonymousUser
+    @DisplayName("VER-04 SSR: Watch page renders multiple published public WebVTT <track> elements with escaping, default attribute, and empty-track safety across entry types")
+    void shouldRenderWebVttTrackElementsProperlyAcrossEntryTypes() throws Exception {
+        UUID titleId = UUID.randomUUID();
+        UUID entryId = UUID.randomUUID();
+        UUID videoAssetId = UUID.randomUUID();
+        UUID viSubId = UUID.randomUUID();
+        UUID enSubId = UUID.randomUUID();
+
+        PublicScreenSubtitleDTO viSub = new PublicScreenSubtitleDTO(
+                viSubId, "vi", "Tiếng Việt <Chính thức> & \"HD\"", true, "/media/assets/" + viSubId + "/content"
+        );
+        PublicScreenSubtitleDTO enSub = new PublicScreenSubtitleDTO(
+                enSubId, "en", "English", false, "/media/assets/" + enSubId + "/content"
+        );
+
+        PublicScreenEntryDTO ep = new PublicScreenEntryDTO(
+                entryId, "tap-1", ScreenEntryType.EPISODE, 1, "Tập 1", null, 1500L, null, true
+        );
+        PublicScreenWatchDTO seriesWatch = new PublicScreenWatchDTO(
+                titleId, "kiem-lai-1", "Kiếm Lai Phần 1",
+                ScreenStructure.SERIES, ScreenPresentation.ANIMATION_3D,
+                null, null, entryId, "tap-1", ScreenEntryType.EPISODE, 1,
+                "Tập 1", null, 1500L, null,
+                true, "/media/assets/" + videoAssetId + "/content", "video/mp4",
+                null, null, List.of(ep),
+                null, null, false, null, null, false,
+                null, List.of(viSub, enSub), "hls:" + videoAssetId + ":v1",
+                "/screen/playback/entries/" + entryId + "/master.m3u8"
+        );
+        when(getPublicScreenWatchUseCase.execute("kiem-lai-1", "tap-1")).thenReturn(seriesWatch);
+
+        mockMvc.perform(get("/screen/kiem-lai-1/watch/tap-1"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("kind=\"subtitles\"")))
+                .andExpect(content().string(containsString("srclang=\"vi\"")))
+                .andExpect(content().string(containsString("label=\"Tiếng Việt &lt;Chính thức&gt; &amp; &quot;HD&quot;\"")))
+                .andExpect(content().string(containsString("src=\"/media/assets/" + viSubId + "/content\"")))
+                .andExpect(content().string(containsString("default=\"default\"")))
+                .andExpect(content().string(containsString("srclang=\"en\"")))
+                .andExpect(content().string(containsString("label=\"English\"")))
+                .andExpect(content().string(containsString("src=\"/media/assets/" + enSubId + "/content\"")))
+                .andExpect(content().string(not(containsString("<Chính thức>"))));
+
+        // FEATURE with 0 subtitles emits zero <track> tags cleanly
+        PublicScreenWatchDTO featureNoSubs = new PublicScreenWatchDTO(
+                titleId, "kiem-lai-movie", "Kiếm Lai Điện Ảnh",
+                ScreenStructure.FEATURE, ScreenPresentation.ANIMATION_3D,
+                null, null, entryId, "ban-chieu-chinh", ScreenEntryType.FEATURE, null,
+                "Bản Chiếu Rạp", null, 7200L, null,
+                true, "/media/assets/" + videoAssetId + "/content", "video/mp4",
+                null, null, List.of(),
+                null, null, false, null, null, false,
+                null, List.of(), null, null
+        );
+        when(getPublicScreenWatchUseCase.execute("kiem-lai-movie", "ban-chieu-chinh")).thenReturn(featureNoSubs);
+
+        mockMvc.perform(get("/screen/kiem-lai-movie/watch/ban-chieu-chinh"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(not(containsString("<track"))));
+
+        // SPECIAL & TRAILER also render their published public subtitle <track> cleanly
+        for (ScreenEntryType type : List.of(ScreenEntryType.SPECIAL, ScreenEntryType.TRAILER)) {
+            String slug = type == ScreenEntryType.SPECIAL ? "special-1" : "trailer-1";
+            PublicScreenWatchDTO typedWatch = new PublicScreenWatchDTO(
+                    titleId, "kiem-lai-1", "Kiếm Lai Phần 1",
+                    ScreenStructure.SERIES, ScreenPresentation.ANIMATION_3D,
+                    null, null, entryId, slug, type, 1,
+                    type.name(), null, 180L, null,
+                    true, "/media/assets/" + videoAssetId + "/content", "video/mp4",
+                    null, null, List.of(),
+                    null, null, false, null, null, false,
+                    null, List.of(enSub), null, null
+            );
+            when(getPublicScreenWatchUseCase.execute("kiem-lai-1", slug)).thenReturn(typedWatch);
+
+            mockMvc.perform(get("/screen/kiem-lai-1/watch/" + slug))
+                    .andExpect(status().isOk())
+                    .andExpect(content().string(containsString("kind=\"subtitles\"")))
+                    .andExpect(content().string(containsString("srclang=\"en\"")))
+                    .andExpect(content().string(containsString("id=\"screenPlayerSubtitleStyleSettings\"")))
+                    .andExpect(content().string(containsString("id=\"screenPlayerSubtitleStyleResetBtn\"")))
+                    .andExpect(content().string(containsString("/js/screen/screen-subtitle-preferences.js")));
+        }
     }
 }

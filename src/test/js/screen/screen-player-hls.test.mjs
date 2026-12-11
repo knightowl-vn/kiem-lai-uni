@@ -1194,3 +1194,53 @@ test('CP03-R2: Safari native HLS stale SSR bootstrap refreshes authoritative con
     assert.equal(elements.screenPlayerWrap.getAttribute('data-progress-source-key'), 'hls:asset-safari:v2');
     assert.match(elements.screenWatchVideo.src, /expectedSource=hls%3Aasset-safari%3Av2/);
 });
+
+test('IMP-07: MP4_FALLBACK binds textTracks addtrack/change listeners so late subtitle tracks render and destroy cleans up', async () => {
+    const { doc, elements } = makeDoc();
+    const subSection = makeNode('div', 'screenPlayerSubtitleSettings');
+    subSection.hidden = true;
+    const subOptions = makeNode('div', 'screenPlayerSubtitleOptions');
+    const origGetById = doc.getElementById;
+    doc.getElementById = (id) => {
+        if (id === 'screenPlayerSubtitleSettings') return subSection;
+        if (id === 'screenPlayerSubtitleOptions') return subOptions;
+        return origGetById(id);
+    };
+    elements.screenPlayerWrap.setAttribute('data-video-src', '/media/assets/mp4-1/content');
+
+    const textTrackListeners = { addtrack: [], change: [] };
+    const trackList = [];
+    trackList.addEventListener = (ev, fn) => {
+        if (textTrackListeners[ev]) textTrackListeners[ev].push(fn);
+    };
+    trackList.removeEventListener = (ev, fn) => {
+        if (!textTrackListeners[ev]) return;
+        const idx = textTrackListeners[ev].indexOf(fn);
+        if (idx >= 0) textTrackListeners[ev].splice(idx, 1);
+    };
+    elements.screenWatchVideo.textTracks = trackList;
+
+    const initRes = await ScreenPlayerHls.init(doc, {
+        fetch: async () => ({
+            ok: true,
+            status: 200,
+            json: async () => ({ enabled: false })
+        }),
+        Hls: null
+    });
+
+    assert.equal(initRes.mode, 'MP4_FALLBACK');
+    assert.equal(textTrackListeners.addtrack.length, 1);
+    assert.equal(textTrackListeners.change.length, 1);
+
+    // Late <track> added after MP4_FALLBACK initialized -> addtrack updates subtitle options UI
+    trackList.push({ kind: 'subtitles', label: 'Tiếng Việt', language: 'vi', mode: 'showing' });
+    textTrackListeners.addtrack[0]();
+    assert.equal(subSection.hidden, false);
+    assert.ok(subOptions.children.length >= 2);
+
+    // Destroy removes both textTrack listeners cleanly
+    initRes.destroy();
+    assert.equal(textTrackListeners.addtrack.length, 0);
+    assert.equal(textTrackListeners.change.length, 0);
+});

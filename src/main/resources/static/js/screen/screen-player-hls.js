@@ -991,11 +991,17 @@
             if (playerController && typeof playerController.setPlaybackMode === 'function') {
                 playerController.setPlaybackMode(currentMode);
             }
+            attachTextTrackListener();
+            renderSubtitleOptions(doc, subtitleSection, subtitleContainer, video);
             return { mode: currentMode, destroy: destroy, retry: retryPlayback };
         }
 
         function attachTextTrackListener() {
             if (video.textTracks && typeof video.textTracks.addEventListener === 'function') {
+                if (textTrackChangeHandler && typeof video.textTracks.removeEventListener === 'function') {
+                    video.textTracks.removeEventListener('addtrack', textTrackChangeHandler);
+                    video.textTracks.removeEventListener('change', textTrackChangeHandler);
+                }
                 textTrackChangeHandler = function () {
                     renderSubtitleOptions(doc, subtitleSection, subtitleContainer, video);
                 };
@@ -1278,6 +1284,9 @@
                             return;
                         }
                         renderQualityOptions(doc, qualityContainer, hls, qualityState, qualitySection);
+                        if (video && video._screenVideoSubtitleStage && typeof video._screenVideoSubtitleStage.scheduleUpdate === 'function') {
+                            video._screenVideoSubtitleStage.scheduleUpdate();
+                        }
                     });
 
                     hls.on(evAudioUpdated, function () {

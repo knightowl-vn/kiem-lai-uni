@@ -21,6 +21,8 @@ import com.universe.screen.domain.ScreenEntryVideoReplacement;
 import com.universe.screen.domain.ScreenTrackAccessMode;
 import com.universe.screen.domain.ScreenVideoReplacementStatus;
 import com.universe.shared.exceptions.BaseApplicationException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -43,6 +45,8 @@ import java.util.UUID;
  */
 @Component
 public class ScreenTrackMediaContractAdapter implements ScreenTrackMediaContractPort {
+
+    private static final Logger log = LoggerFactory.getLogger(ScreenTrackMediaContractAdapter.class);
 
     private final MediaContract mediaContract;
     private final ScreenEntryVideoReplacementRepositoryPort replacementRepository;
@@ -133,6 +137,35 @@ public class ScreenTrackMediaContractAdapter implements ScreenTrackMediaContract
             ScreenTrackAccessMode accessMode,
             UUID entryId
     ) {
+        return uploadWebVttSubtitleMedia(content, sizeBytes, originalFilename, entryId).assetId();
+    }
+
+    @Override
+    public UploadedSubtitleAsset uploadWebVttSubtitleAssetWithOwnership(
+            InputStream content,
+            long sizeBytes,
+            String originalFilename,
+            ScreenTrackAccessMode accessMode,
+            UUID entryId
+    ) {
+        UploadMediaAssetResponseDTO created = uploadWebVttSubtitleMedia(content, sizeBytes, originalFilename, entryId);
+        // Use the Media upload contract response as the sole authority for allocation ownership.
+        // Never infer ownership from asset attributes (PRIVATE/ACTIVE/DOCUMENT/v1) or absent detail lookups;
+        // when allocation ownership is reused or unknown, report newlyAllocated=false so rollback preserves the asset.
+        boolean newlyAllocated = created.isConfirmedNewlyAllocated();
+        if (!newlyAllocated) {
+            log.info("Media upload contract did not confirm new allocation ownership for subtitle assetId={} (newlyAllocated={}); preserving asset as recoverable on rollback.",
+                    created.assetId(), created.newlyAllocated());
+        }
+        return new UploadedSubtitleAsset(created.assetId(), newlyAllocated);
+    }
+
+    private UploadMediaAssetResponseDTO uploadWebVttSubtitleMedia(
+            InputStream content,
+            long sizeBytes,
+            String originalFilename,
+            UUID entryId
+    ) {
         Objects.requireNonNull(content, "WebVTT content InputStream cannot be null.");
         Objects.requireNonNull(entryId, "entryId cannot be null.");
         // AUD-26 Layer A: Newly uploaded / replacement Screen WebVTT subtitles ALWAYS start as PRIVATE
@@ -152,7 +185,67 @@ public class ScreenTrackMediaContractAdapter implements ScreenTrackMediaContract
         if (created == null || created.assetId() == null) {
             throw new IllegalStateException("Media upload returned an empty subtitle asset result.");
         }
-        return created.assetId();
+        return created;
+    }
+
+    @Override
+    public boolean tryCompensateUnreferencedSubtitleAsset(UUID subtitleMediaAssetId) {
+        if (subtitleMediaAssetId == null) {
+            return false;
+        }
+        try {
+            // Defense-in-depth precondition (allocation ownership was already confirmed by the upload contract):
+            // require inspectable detail showing the asset is still an ACTIVE, PRIVATE, v1 DOCUMENT before deleting.
+            Optional<MediaAssetDetailDTO> detailOpt = mediaContract.getAssetDetail(subtitleMediaAssetId);
+            if (detailOpt.isEmpty()) {
+                log.warn("Refusing subtitle Media asset compensation for assetId={}: asset detail is unavailable; preserving asset as recoverable via Media lifecycle.",
+                        subtitleMediaAssetId);
+                return false;
+            }
+            MediaAssetDetailDTO detail = detailOpt.get();
+            if (!subtitleMediaAssetId.equals(detail.id())
+                    || detail.mediaType() != MediaTypeDTO.DOCUMENT
+                    || detail.status() != MediaAssetStatusDTO.ACTIVE
+                    || detail.currentVersionNumber() != 1
+                    || detail.visibility() != MediaVisibilityDTO.PRIVATE) {
+                log.warn("Refusing subtitle Media asset compensation for assetId={}: asset state is not an unreferenced newly allocated PRIVATE v1 DOCUMENT (type={}, status={}, version={}, visibility={}).",
+                        subtitleMediaAssetId, detail.mediaType(), detail.status(), detail.currentVersionNumber(), detail.visibility());
+                return false;
+            }
+            // Delegates strictly to Media-owned DeleteMediaAssetUseCase which locks media_assets FOR UPDATE
+            // and runs mandatory DOCUMENT MediaAssetReferenceCheckPort (ScreenSubtitleMediaAssetReferenceCheckAdapter).
+            mediaContract.delete(subtitleMediaAssetId);
+            return true;
+        } catch (RuntimeException ex) {
+            // Never delete referenced assets and never mask the primary persistence exception.
+            log.warn("Best-effort subtitle Media asset compensation did not delete assetId={} ({}): {}",
+                    subtitleMediaAssetId, ex.getClass().getSimpleName(), ex.getMessage());
+            return false;
+        }
+    }
+
+    @Override
+    public boolean isHistoricalDirectMp4Video(UUID videoMediaAssetId) {
+        if (videoMediaAssetId == null) {
+            return false;
+        }
+        if (mediaContract.supportsBatchCurrentMetadataLookup()) {
+            Map<UUID, MediaContract.MediaAssetCurrentPlaybackMetadataDTO> batch =
+                    mediaContract.getAssetsCurrentPlaybackMetadata(Set.of(videoMediaAssetId));
+            MediaContract.MediaAssetCurrentPlaybackMetadataDTO meta = batch != null ? batch.get(videoMediaAssetId) : null;
+            return meta != null
+                    && videoMediaAssetId.equals(meta.id())
+                    && meta.status() == MediaAssetStatusDTO.ACTIVE
+                    && meta.mediaType() == MediaTypeDTO.VIDEO
+                    && meta.currentVersionNumber() >= 1
+                    && !meta.localFirstSource();
+        }
+        return mediaContract.getAssetDetail(videoMediaAssetId)
+                .filter(d -> videoMediaAssetId.equals(d.id())
+                        && d.status() == MediaAssetStatusDTO.ACTIVE
+                        && d.mediaType() == MediaTypeDTO.VIDEO
+                        && d.currentVersion() != null)
+                .isPresent();
     }
 
     @Override

@@ -448,13 +448,16 @@ class HybridHlsMySQLPersistenceAndConcurrencyAcceptanceTest {
         UUID s1Asset = UUID.randomUUID();
         UUID s2Asset = UUID.randomUUID();
 
-        var s1 = manageEntryTracksUseCase.attachSubtitle(seeded.titleId(), seeded.entryId(), s1Asset, "vi", "Tieng Viet 1", ScreenTrackAccessMode.PUBLIC, true, 0);
-        var s2 = manageEntryTracksUseCase.attachSubtitle(seeded.titleId(), seeded.entryId(), s2Asset, "vi", "Tieng Viet 2", ScreenTrackAccessMode.PUBLIC, false, 1);
+        var s1 = manageEntryTracksUseCase.attachSubtitle(seeded.titleId(), seeded.entryId(), s1Asset, "vi", "Tieng Viet", ScreenTrackAccessMode.PUBLIC, true, 0);
+        var s2 = manageEntryTracksUseCase.attachSubtitle(seeded.titleId(), seeded.entryId(), s2Asset, "en", "English", ScreenTrackAccessMode.PUBLIC, false, 1);
         trackedSubtitleIds.addAll(List.of(s1.id(), s2.id()));
         manageEntryTracksUseCase.publishSubtitle(seeded.titleId(), seeded.entryId(), s1.id());
         manageEntryTracksUseCase.publishSubtitle(seeded.titleId(), seeded.entryId(), s2.id());
 
-        // Same language_code is permitted at DB level (no language uniqueness constraint in V101)
+        // IMP-03: Application layer enforces 1 active (DRAFT/PUBLISHED) subtitle per canonical language per entry
+        assertThatThrownBy(() -> manageEntryTracksUseCase.attachSubtitle(
+                seeded.titleId(), seeded.entryId(), UUID.randomUUID(), "VI", "Tieng Viet Trung", ScreenTrackAccessMode.PUBLIC, false, 2
+        )).isInstanceOf(ScreenTrackConcurrentModificationException.class);
         assertThat(subtitleRepository.findByScreenEntryId(seeded.entryId())).hasSize(2);
 
         // Invalid format != WEBVTT rejected by chk_screen_subtitle_format
