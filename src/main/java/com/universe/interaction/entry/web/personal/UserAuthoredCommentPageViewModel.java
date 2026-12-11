@@ -5,6 +5,7 @@ import com.universe.interaction.contracts.dto.authored.AuthoredCommentItemDTO;
 import com.universe.interaction.contracts.dto.authored.AuthoredCommentPageDTO;
 import com.universe.interaction.domain.CommentTargetType;
 import com.universe.novel.contracts.dto.ChapterListItemDTO;
+import com.universe.screen.contracts.dto.ScreenTitleNotificationTargetDTO;
 import com.universe.wiki.contracts.dto.WikiArticleListItemDTO;
 import com.universe.wiki.domain.article.ArticleType;
 import com.universe.wiki.contracts.path.ArticleTypePathMapper;
@@ -46,12 +47,24 @@ public record UserAuthoredCommentPageViewModel(
             Map<UUID, WikiArticleListItemDTO> liveArticlesMap,
             ArticleTypePathMapper articleTypePathMapper
     ) {
+        return from(pageDto, filter, liveChaptersMap, liveArticlesMap, Map.of(), articleTypePathMapper);
+    }
+
+    public static UserAuthoredCommentPageViewModel from(
+            AuthoredCommentPageDTO pageDto,
+            UserCommentContextFilter filter,
+            Map<UUID, ChapterListItemDTO> liveChaptersMap,
+            Map<UUID, WikiArticleListItemDTO> liveArticlesMap,
+            Map<UUID, ScreenTitleNotificationTargetDTO> liveScreenTitlesMap,
+            ArticleTypePathMapper articleTypePathMapper
+    ) {
         Objects.requireNonNull(pageDto, "pageDto cannot be null.");
         Map<UUID, ChapterListItemDTO> safeChapters = liveChaptersMap != null ? liveChaptersMap : Map.of();
         Map<UUID, WikiArticleListItemDTO> safeArticles = liveArticlesMap != null ? liveArticlesMap : Map.of();
+        Map<UUID, ScreenTitleNotificationTargetDTO> safeScreenTitles = liveScreenTitlesMap != null ? liveScreenTitlesMap : Map.of();
 
         List<UserAuthoredCommentViewItem> viewItems = pageDto.items().stream()
-                .map(item -> toViewItem(item, safeChapters, safeArticles, articleTypePathMapper))
+                .map(item -> toViewItem(item, safeChapters, safeArticles, safeScreenTitles, articleTypePathMapper))
                 .toList();
 
         return new UserAuthoredCommentPageViewModel(
@@ -70,6 +83,7 @@ public record UserAuthoredCommentPageViewModel(
             AuthoredCommentItemDTO item,
             Map<UUID, ChapterListItemDTO> liveChaptersMap,
             Map<UUID, WikiArticleListItemDTO> liveArticlesMap,
+            Map<UUID, ScreenTitleNotificationTargetDTO> liveScreenTitlesMap,
             ArticleTypePathMapper articleTypePathMapper
     ) {
         boolean isReply = item.isReply();
@@ -147,6 +161,45 @@ public record UserAuthoredCommentPageViewModel(
                         + "?commentId=" + item.commentId()
                         + "&threadId=" + threadId
                         + "#wikiDiscussion";
+            }
+
+            return new UserAuthoredCommentViewItem(
+                    item.commentId(),
+                    item.targetType(),
+                    item.targetId(),
+                    item.body(),
+                    item.createdAt(),
+                    item.updatedAt(),
+                    isReply,
+                    contextLabel,
+                    typeLabel,
+                    isAvailable,
+                    targetTitle,
+                    targetUnavailableLabel,
+                    contextUrl,
+                    item.threadRootCommentId()
+            );
+        }
+
+        if (item.targetType() == CommentTargetType.SCREEN_TITLE) {
+            String contextLabel = "Phim";
+            String targetUnavailableLabel = "Tác phẩm phim không còn khả dụng";
+            ScreenTitleNotificationTargetDTO title = liveScreenTitlesMap.get(item.targetId());
+
+            boolean isAvailable = title != null
+                    && title.slug() != null
+                    && !title.slug().isBlank();
+
+            String targetTitle = null;
+            String contextUrl = null;
+
+            if (isAvailable) {
+                targetTitle = title.title() != null ? title.title().trim() : "";
+                UUID threadId = item.threadRootCommentId() != null ? item.threadRootCommentId() : item.commentId();
+                contextUrl = "/screen/" + title.slug().trim()
+                        + "?commentId=" + item.commentId()
+                        + "&threadId=" + threadId
+                        + "#screenDiscussion";
             }
 
             return new UserAuthoredCommentViewItem(

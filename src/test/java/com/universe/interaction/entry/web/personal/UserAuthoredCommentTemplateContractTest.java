@@ -29,9 +29,11 @@ class UserAuthoredCommentTemplateContractTest {
         assertThat(template).contains("th:href=\"@{/comments/my(context='all')}\"");
         assertThat(template).contains("th:href=\"@{/comments/my(context='novel')}\"");
         assertThat(template).contains("th:href=\"@{/comments/my(context='wiki')}\"");
+        assertThat(template).contains("th:href=\"@{/comments/my(context='screen')}\"");
         assertThat(template).contains("th:attr=\"aria-current=${activeFilter == 'all'} ? 'page' : null\"");
         assertThat(template).contains("th:attr=\"aria-current=${activeFilter == 'novel'} ? 'page' : null\"");
         assertThat(template).contains("th:attr=\"aria-current=${activeFilter == 'wiki'} ? 'page' : null\"");
+        assertThat(template).contains("th:attr=\"aria-current=${activeFilter == 'screen'} ? 'page' : null\"");
 
         // 4. List iteration & card structure
         assertThat(template).contains("th:if=\"${!commentsPage.isEmpty()}\"");
@@ -70,6 +72,8 @@ class UserAuthoredCommentTemplateContractTest {
         assertThat(template).contains("Bạn chưa có bình luận trong Novel.");
         assertThat(template).contains("th:if=\"${activeFilter == 'wiki'}\"");
         assertThat(template).contains("Bạn chưa có bình luận trong Wiki.");
+        assertThat(template).contains("th:if=\"${activeFilter == 'screen'}\"");
+        assertThat(template).contains("Bạn chưa có bình luận trong Phim.");
 
         // 10. Pagination preserving context filter
         assertThat(template).contains("th:if=\"${commentsPage.totalPages > 1}\"");
