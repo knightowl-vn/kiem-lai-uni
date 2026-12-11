@@ -312,4 +312,129 @@ class MediaV107RenditionAndProgressContractTest {
                 .isInstanceOf(MediaPackagingModeConflictException.class);
         verify(createJobUseCase, never()).execute(eq(videoAssetId), any(), eq("1080p"), anyInt());
     }
+
+    @Test
+    void terminalJobProgressPreservesNullEncodePercentOnCancelledAndFailedAndReports100OnSucceeded() {
+        MediaAssetRepositoryPort assetRepo = mock(MediaAssetRepositoryPort.class);
+        MediaAssetVersionRepositoryPort versionRepo = mock(MediaAssetVersionRepositoryPort.class);
+        MediaVideoPackagingJobRepositoryPort jobRepo = mock(MediaVideoPackagingJobRepositoryPort.class);
+        MediaHlsTrackPackagePort trackPkgPort = mock(MediaHlsTrackPackagePort.class);
+        CreateMediaVideoPackagingJobUseCase createJobUseCase = mock(CreateMediaVideoPackagingJobUseCase.class);
+
+        MediaHlsHybridPackagingContractService service = new MediaHlsHybridPackagingContractService(
+                assetRepo, versionRepo, jobRepo, trackPkgPort, createJobUseCase, true
+        );
+
+        UUID assetId = UUID.randomUUID();
+        UUID versionId = UUID.randomUUID();
+        UUID cancelledJobId = UUID.randomUUID();
+        UUID failedNoSnapshotJobId = UUID.randomUUID();
+        UUID failedWarmupSnapshotJobId = UUID.randomUUID();
+        UUID succeededJobId = UUID.randomUUID();
+
+        MediaVideoPackagingJob cancelledJob = rehydrateTerminalJob(
+                cancelledJobId, assetId, versionId,
+                MediaVideoPackagingJobStatus.CANCELLED,
+                HlsPackagingProgressPhase.CANCELLED,
+                null,
+                null,
+                "cancelled before encode"
+        );
+        MediaVideoPackagingJob failedNoSnapshotJob = rehydrateTerminalJob(
+                failedNoSnapshotJobId, assetId, versionId,
+                MediaVideoPackagingJobStatus.FAILED,
+                HlsPackagingProgressPhase.FAILED,
+                null,
+                null,
+                "ffprobe failed before encode"
+        );
+        String warmupProgressJson = HlsPackagingProgressSnapshot.phaseOnly(
+                HlsPackagingProgressPhase.PROBING_SOURCE,
+                null,
+                List.of("1080p"),
+                T0.toEpochMilli()
+        ).toBoundedJson();
+        MediaVideoPackagingJob failedWarmupSnapshotJob = rehydrateTerminalJob(
+                failedWarmupSnapshotJobId, assetId, versionId,
+                MediaVideoPackagingJobStatus.FAILED,
+                HlsPackagingProgressPhase.FAILED,
+                null,
+                warmupProgressJson,
+                "failed during source probe"
+        );
+        MediaVideoPackagingJob succeededJob = rehydrateTerminalJob(
+                succeededJobId, assetId, versionId,
+                MediaVideoPackagingJobStatus.SUCCEEDED,
+                HlsPackagingProgressPhase.COMPLETED,
+                100,
+                null,
+                null
+        );
+
+        when(jobRepo.findById(cancelledJobId)).thenReturn(Optional.of(cancelledJob));
+        when(jobRepo.findById(failedNoSnapshotJobId)).thenReturn(Optional.of(failedNoSnapshotJob));
+        when(jobRepo.findById(failedWarmupSnapshotJobId)).thenReturn(Optional.of(failedWarmupSnapshotJob));
+        when(jobRepo.findById(succeededJobId)).thenReturn(Optional.of(succeededJob));
+
+        MediaHlsHybridPackagingContract.PackagingProgressDTO cancelledProgress =
+                service.findPackagingJobById(cancelledJobId).orElseThrow().progress();
+        assertThat(cancelledProgress.phase()).isEqualTo("CANCELLED");
+        assertThat(cancelledProgress.overallPercent()).isNull();
+        assertThat(cancelledProgress.encodePercent()).isNull();
+
+        MediaHlsHybridPackagingContract.PackagingProgressDTO failedNoSnapProgress =
+                service.findPackagingJobById(failedNoSnapshotJobId).orElseThrow().progress();
+        assertThat(failedNoSnapProgress.phase()).isEqualTo("FAILED");
+        assertThat(failedNoSnapProgress.overallPercent()).isNull();
+        assertThat(failedNoSnapProgress.encodePercent()).isNull();
+
+        MediaHlsHybridPackagingContract.PackagingProgressDTO failedWarmupProgress =
+                service.findPackagingJobById(failedWarmupSnapshotJobId).orElseThrow().progress();
+        assertThat(failedWarmupProgress.phase()).isEqualTo("FAILED");
+        assertThat(failedWarmupProgress.overallPercent()).isNull();
+        assertThat(failedWarmupProgress.encodePercent()).isNull();
+
+        MediaHlsHybridPackagingContract.PackagingProgressDTO succeededProgress =
+                service.findPackagingJobById(succeededJobId).orElseThrow().progress();
+        assertThat(succeededProgress.phase()).isEqualTo("COMPLETED");
+        assertThat(succeededProgress.overallPercent()).isEqualTo(100);
+        assertThat(succeededProgress.encodePercent()).isEqualTo(100);
+    }
+
+    private static MediaVideoPackagingJob rehydrateTerminalJob(
+            UUID jobId,
+            UUID assetId,
+            UUID versionId,
+            MediaVideoPackagingJobStatus status,
+            HlsPackagingProgressPhase progressPhase,
+            Integer progressPercent,
+            String progressJson,
+            String lastError
+    ) {
+        return MediaVideoPackagingJob.rehydrate(
+                jobId,
+                assetId,
+                versionId,
+                1,
+                MediaVideoPackagingMode.HYBRID,
+                "1080p",
+                status,
+                1L,
+                null,
+                1,
+                3,
+                null,
+                null,
+                null,
+                progressPhase,
+                progressPercent,
+                progressJson,
+                T0,
+                lastError,
+                T0,
+                T0.plusSeconds(10),
+                T0.plusSeconds(10),
+                1L
+        );
+    }
 }

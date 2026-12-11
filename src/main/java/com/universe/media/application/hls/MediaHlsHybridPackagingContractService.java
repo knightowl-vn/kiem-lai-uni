@@ -749,7 +749,7 @@ public class MediaHlsHybridPackagingContractService implements MediaHlsHybridPac
             };
             Integer terminalOverallPct = status == MediaVideoPackagingJobStatus.SUCCEEDED ? 100 : null;
             Integer terminalEncodePct = status == MediaVideoPackagingJobStatus.SUCCEEDED
-                    ? 100
+                    ? Integer.valueOf(100)
                     : (snap != null ? snap.encodePercent() : null);
             Long terminalUpdatedMs = job.getCompletedAt() != null
                     ? job.getCompletedAt().toEpochMilli()
