@@ -304,6 +304,24 @@
         };
     }
 
+    function formatTimestampMs(ms) {
+        if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) {
+            throw new Error('Mốc thời gian mili-giây không hợp lệ.');
+        }
+        var totalMs = Math.round(ms);
+        var millis = totalMs % 1000;
+        var totalSec = Math.floor(totalMs / 1000);
+        var secs = totalSec % 60;
+        var totalMin = Math.floor(totalSec / 60);
+        var mins = totalMin % 60;
+        var hours = Math.floor(totalMin / 60);
+        var hStr = hours < 10 ? '0' + hours : String(hours);
+        var mStr = mins < 10 ? '0' + mins : String(mins);
+        var sStr = secs < 10 ? '0' + secs : String(secs);
+        var msStr = millis < 10 ? '00' + millis : (millis < 100 ? '0' + millis : String(millis));
+        return hStr + ':' + mStr + ':' + sStr + '.' + msStr;
+    }
+
     function parseTimestampMs(ts, lineNumber) {
         var dot = ts.indexOf('.');
         var hms = ts.slice(0, dot);
@@ -351,22 +369,30 @@
 
     function stripManagedCueWrapper(rawLines, cueIndex) {
         var joined = rawLines.join('\n');
-        var classTag = 'kl-c' + cueIndex;
-        var re = new RegExp('^<c\\.' + classTag + '>([\\s\\S]*)<\\/c>$');
-        var match = re.exec(joined);
-        if (match) {
-            return match[1].split('\n');
+        var exactClassTag = 'kl-c' + cueIndex;
+        var exactRe = new RegExp('^<c\\.' + exactClassTag + '>([\\s\\S]*)<\\/c>$');
+        var exactMatch = exactRe.exec(joined);
+        if (exactMatch) {
+            return { lines: exactMatch[1].split('\n'), managedClassIndex: cueIndex };
         }
-        return rawLines.slice();
+        var anyManagedRe = /^<c\.kl-c(\d+)>([\s\S]*)<\/c>$/;
+        var anyMatch = anyManagedRe.exec(joined);
+        if (anyMatch) {
+            return { lines: anyMatch[2].split('\n'), managedClassIndex: parseInt(anyMatch[1], 10) };
+        }
+        return { lines: rawLines.slice(), managedClassIndex: null };
     }
 
     function stripStyleTagsForDialogueComparison(text) {
-        // Removes ONLY our managed per-cue wrapper (<c.kl-cN>...</c>) and normalizes whitespace.
+        // Removes ONLY our managed outer per-cue wrapper (<c.kl-cN>...</c>) and normalizes whitespace.
         // Preserves supported inline WebVTT tags (<b>, <i>, <u>, <c.foreign>) verbatim so neither
         // dialogue words nor existing inline markup can be silently lost or altered.
-        return String(text || '')
-            .replace(/<c\.kl-c\d+>/g, '')
-            .replace(/<\/c>/g, '')
+        var str = String(text || '');
+        var outerManaged = /^<c\.kl-c\d+>([\s\S]*)<\/c>$/.exec(str.trim());
+        if (outerManaged) {
+            str = outerManaged[1];
+        }
+        return str
             .replace(/\s+/g, ' ')
             .trim();
     }
@@ -604,17 +630,21 @@
             }
 
             var cueIndex = cues.length;
-            var plainLines = stripManagedCueWrapper(rawPayloadLines, cueIndex);
+            var cueKey = 'cue-k-' + (cueIndex + 1);
+            var stripped = stripManagedCueWrapper(rawPayloadLines, cueIndex);
+            var plainLines = stripped.lines;
             var payloadJoined = plainLines.join('\n');
             if (UNSUPPORTED_INLINE_TAG_RE.test(payloadJoined)) {
                 unsupportedConstructs.push({
                     cueIndex: cueIndex,
+                    cueKey: cueKey,
                     startText: startText,
                     reason: 'Câu #' + (cueIndex + 1) + ' chứa thẻ nâng cao WebVTT (như <v>, <ruby>, <lang> hoặc mốc karaoke nội tuyến).'
                 });
             }
 
             var cue = {
+                cueKey: cueKey,
                 index: cueIndex,
                 id: cueId,
                 startText: startText,
@@ -624,10 +654,11 @@
                 originalSettingsRaw: settingsRaw,
                 settingsMap: settingsMap,
                 rawPayloadLines: rawPayloadLines,
-                originalPlainLines: plainLines
+                originalPlainLines: plainLines,
+                managedClassIndex: stripped.managedClassIndex
             };
             cues.push(cue);
-            blocks.push({ kind: 'CUE', cueIndex: cueIndex });
+            blocks.push({ kind: 'CUE', cueIndex: cueIndex, cueKey: cueKey });
         }
 
         return {
@@ -637,6 +668,7 @@
             headerMetaLines: headerMetaLines,
             blocks: blocks,
             cues: cues,
+            nextCueKeySeq: cues.length + 1,
             unsupportedConstructs: unsupportedConstructs,
             hasUnsupportedConstructs: unsupportedConstructs.length > 0,
             parsedManagedStyle: parsedManagedStyle,
@@ -655,9 +687,20 @@
                 state.presetId = 'custom';
             }
             var cueStyles = parsedDoc.parsedManagedStyle.cueStyles || {};
+            var cues = Array.isArray(parsedDoc.cues) ? parsedDoc.cues : [];
+            var assignedIndices = {};
+            for (var i = 0; i < cues.length; i++) {
+                var cue = cues[i];
+                var classIdx = cue.managedClassIndex != null ? cue.managedClassIndex : cue.index;
+                if (cueStyles[classIdx] && Object.keys(cueStyles[classIdx]).length > 0) {
+                    state.cueOverrides[cue.index] = state.cueOverrides[cue.index] || {};
+                    state.cueOverrides[cue.index].style = clonePlain(cueStyles[classIdx]);
+                    assignedIndices[classIdx] = true;
+                }
+            }
             Object.keys(cueStyles).forEach(function (k) {
                 var idx = parseInt(k, 10);
-                if (!Number.isNaN(idx) && cueStyles[k] && Object.keys(cueStyles[k]).length > 0) {
+                if (!Number.isNaN(idx) && !assignedIndices[idx] && cueStyles[k] && Object.keys(cueStyles[k]).length > 0) {
                     state.cueOverrides[idx] = state.cueOverrides[idx] || {};
                     state.cueOverrides[idx].style = clonePlain(cueStyles[k]);
                 }
@@ -719,16 +762,46 @@
         return lines;
     }
 
-    function buildManagedStyleBlockLines(formattingState, cueCount) {
+    function resolveCueOverride(formattingState, cue, outIndex) {
+        if (!formattingState || !cue) return null;
+        if (formattingState.cueOverridesByKey && typeof formattingState.cueOverridesByKey === 'object') {
+            return (cue.cueKey && formattingState.cueOverridesByKey[cue.cueKey]) || null;
+        }
+        var overrides = formattingState.cueOverrides || {};
+        if (cue.cueKey && overrides[cue.cueKey]) {
+            return overrides[cue.cueKey];
+        }
+        if (cue.index !== undefined && overrides[cue.index]) {
+            return overrides[cue.index];
+        }
+        if (outIndex !== undefined && overrides[outIndex]) {
+            return overrides[outIndex];
+        }
+        return null;
+    }
+
+    function buildManagedStyleBlockLines(formattingState, cuesOrCount) {
         var emitTrack = !!(formattingState && formattingState.trackStyleActive);
         var cueRules = [];
-        var overrides = (formattingState && formattingState.cueOverrides) || {};
-        for (var idx = 0; idx < cueCount; idx++) {
-            var ov = overrides[idx];
-            if (ov && ov.style && Object.keys(ov.style).length > 0) {
-                var ovDecls = buildPartialCssDeclarationLines(ov.style);
-                if (ovDecls.length > 0) {
-                    cueRules.push({ idx: idx, decls: ovDecls });
+        if (Array.isArray(cuesOrCount)) {
+            for (var idx = 0; idx < cuesOrCount.length; idx++) {
+                var ov = resolveCueOverride(formattingState, cuesOrCount[idx], idx);
+                if (ov && ov.style && Object.keys(ov.style).length > 0) {
+                    var ovDecls = buildPartialCssDeclarationLines(ov.style);
+                    if (ovDecls.length > 0) {
+                        cueRules.push({ idx: idx, decls: ovDecls });
+                    }
+                }
+            }
+        } else {
+            var overrides = (formattingState && formattingState.cueOverrides) || {};
+            for (var i2 = 0; i2 < cuesOrCount; i2++) {
+                var ov2 = overrides[i2];
+                if (ov2 && ov2.style && Object.keys(ov2.style).length > 0) {
+                    var ovDecls2 = buildPartialCssDeclarationLines(ov2.style);
+                    if (ovDecls2.length > 0) {
+                        cueRules.push({ idx: i2, decls: ovDecls2 });
+                    }
                 }
             }
         }
@@ -912,19 +985,57 @@
         return unescape(encodeURIComponent(str)).length;
     }
 
-    function verifySemanticPreservation(originalDoc, formattedText) {
-        if (!originalDoc || !Array.isArray(originalDoc.cues)) {
-            throw new Error('SEMANTIC_DRIFT_BLOCKED: Tài liệu phụ đề gốc không hợp lệ.');
+    function collectNonCueBlockTexts(blocks, kind, excludeManagedStyle) {
+        var out = [];
+        var list = Array.isArray(blocks) ? blocks : [];
+        for (var i = 0; i < list.length; i++) {
+            var blk = list[i];
+            if (!blk || blk.kind !== kind) continue;
+            if (excludeManagedStyle && blk.managed) continue;
+            out.push((blk.lines || []).join('\n'));
+        }
+        return out;
+    }
+
+    function verifySemanticPreservation(expectedDoc, formattedText) {
+        if (!expectedDoc || !Array.isArray(expectedDoc.cues)) {
+            throw new Error('SEMANTIC_DRIFT_BLOCKED: Tài liệu phụ đề đích không hợp lệ.');
         }
         var reparsed = parseWebVtt(formattedText);
-        if (reparsed.cues.length !== originalDoc.cues.length) {
+        if (expectedDoc.headerLine && reparsed.headerLine !== expectedDoc.headerLine) {
+            throw new Error('SEMANTIC_DRIFT_BLOCKED: Dòng tiêu đề WEBVTT bị thay đổi.');
+        }
+        if (Array.isArray(expectedDoc.headerMetaLines)) {
+            if (reparsed.headerMetaLines.length !== expectedDoc.headerMetaLines.length
+                || reparsed.headerMetaLines.join('\n') !== expectedDoc.headerMetaLines.join('\n')) {
+                throw new Error('SEMANTIC_DRIFT_BLOCKED: Siêu dữ liệu phần đầu WEBVTT bị thay đổi.');
+            }
+        }
+        if (Array.isArray(expectedDoc.blocks)) {
+            var origRegions = collectNonCueBlockTexts(expectedDoc.blocks, 'REGION', false);
+            var nextRegions = collectNonCueBlockTexts(reparsed.blocks, 'REGION', false);
+            if (origRegions.join('\n\n') !== nextRegions.join('\n\n')) {
+                throw new Error('SEMANTIC_DRIFT_BLOCKED: Khối REGION bị mất hoặc thay đổi.');
+            }
+            var origForeignStyles = collectNonCueBlockTexts(expectedDoc.blocks, 'STYLE', true);
+            var nextForeignStyles = collectNonCueBlockTexts(reparsed.blocks, 'STYLE', true);
+            if (origForeignStyles.join('\n\n') !== nextForeignStyles.join('\n\n')) {
+                throw new Error('SEMANTIC_DRIFT_BLOCKED: Khối STYLE ngoài bị mất hoặc thay đổi.');
+            }
+            var origNotes = collectNonCueBlockTexts(expectedDoc.blocks, 'NOTE', false);
+            var nextNotes = collectNonCueBlockTexts(reparsed.blocks, 'NOTE', false);
+            if (origNotes.join('\n\n') !== nextNotes.join('\n\n')) {
+                throw new Error('SEMANTIC_DRIFT_BLOCKED: Khối NOTE bị mất hoặc thay đổi.');
+            }
+        }
+        if (reparsed.cues.length !== expectedDoc.cues.length) {
             throw new Error(
                 'SEMANTIC_DRIFT_BLOCKED: Số lượng câu phụ đề bị thay đổi ('
-                + originalDoc.cues.length + ' -> ' + reparsed.cues.length + ').'
+                + expectedDoc.cues.length + ' -> ' + reparsed.cues.length + ').'
             );
         }
-        for (var i = 0; i < originalDoc.cues.length; i++) {
-            var orig = originalDoc.cues[i];
+        for (var i = 0; i < expectedDoc.cues.length; i++) {
+            var orig = expectedDoc.cues[i];
             var next = reparsed.cues[i];
             if ((orig.id || '') !== (next.id || '')) {
                 throw new Error('SEMANTIC_DRIFT_BLOCKED: Mã định danh câu #' + (i + 1) + ' bị thay đổi.');
@@ -959,6 +1070,26 @@
         var nl = '\n';
         var sections = [];
 
+        // Build lookup map by stable cueKey for resilient key-addressed serialization
+        var cueByKey = {};
+        for (var ck = 0; ck < parsedDoc.cues.length; ck++) {
+            var cItem = parsedDoc.cues[ck];
+            if (cItem && cItem.cueKey) {
+                cueByKey[cItem.cueKey] = cItem;
+            }
+        }
+
+        // Resolve ordered cue list matching actual serialized block output order
+        var orderedCues = [];
+        for (var ob = 0; ob < parsedDoc.blocks.length; ob++) {
+            var blk0 = parsedDoc.blocks[ob];
+            if (blk0.kind !== 'CUE') continue;
+            var resolvedCue = (blk0.cueKey && cueByKey[blk0.cueKey]) || parsedDoc.cues[blk0.cueIndex];
+            if (resolvedCue) {
+                orderedCues.push(resolvedCue);
+            }
+        }
+
         // 1. Header + metadata
         var headerLines = [parsedDoc.headerLine];
         for (var h = 0; h < parsedDoc.headerMetaLines.length; h++) {
@@ -975,14 +1106,14 @@
         }
 
         // 3. Managed STYLE block (emitted ONLY when track-wide style or per-cue style overrides are active)
-        var managedStyleLines = buildManagedStyleBlockLines(state, parsedDoc.cues.length);
+        var managedStyleLines = buildManagedStyleBlockLines(state, orderedCues);
         if (managedStyleLines && managedStyleLines.length > 0) {
             sections.push(managedStyleLines.join(nl));
         }
 
-        // 4. Preserved NOTE blocks & CUE blocks in exact original order
+        // 4. Preserved NOTE blocks & CUE blocks in exact document order
         var overriddenCueCount = 0;
-        var cueOverrides = state.cueOverrides || {};
+        var outCueIndex = 0;
         for (var j = 0; j < parsedDoc.blocks.length; j++) {
             var block = parsedDoc.blocks[j];
             if (block.kind === 'NOTE') {
@@ -993,8 +1124,12 @@
                 continue;
             }
 
-            var cue = parsedDoc.cues[block.cueIndex];
-            var ov = cueOverrides[cue.index] || null;
+            var cue = (block.cueKey && cueByKey[block.cueKey]) || parsedDoc.cues[block.cueIndex];
+            if (!cue) {
+                continue;
+            }
+            var currentOutIdx = outCueIndex++;
+            var ov = resolveCueOverride(state, cue, currentOutIdx);
             if (ov && (ov.style || ov.placement || ov.lines)) {
                 overriddenCueCount++;
             }
@@ -1017,7 +1152,7 @@
                 : cue.originalPlainLines;
 
             if (ov && ov.style && Object.keys(ov.style).length > 0 && payloadLines.length > 0) {
-                var wrapped = '<c.kl-c' + cue.index + '>' + payloadLines.join(nl) + '</c>';
+                var wrapped = '<c.kl-c' + currentOutIdx + '>' + payloadLines.join(nl) + '</c>';
                 cueLines.push(wrapped);
             } else {
                 for (var p = 0; p < payloadLines.length; p++) {
@@ -1034,13 +1169,13 @@
             throw new Error('Tệp WebVTT sau khi định dạng vượt quá giới hạn tối đa 2 MiB.');
         }
 
-        // Mandatory semantic & timing preservation gate before returning output
+        // Mandatory semantic & timing preservation gate against the intended document before returning output
         verifySemanticPreservation(parsedDoc, vttText);
 
         return {
             vttText: vttText,
             byteLength: byteLength,
-            cueCount: parsedDoc.cues.length,
+            cueCount: orderedCues.length,
             overriddenCueCount: overriddenCueCount
         };
     }
@@ -1087,6 +1222,10 @@
         createDefaultPlacement: createDefaultPlacement,
         createDefaultFormattingState: createDefaultFormattingState,
         parseCueLineSetting: parseCueLineSetting,
+        formatTimestampMs: formatTimestampMs,
+        stripStyleTagsForDialogueComparison: stripStyleTagsForDialogueComparison,
+        UNSAFE_PAYLOAD_RE: UNSAFE_PAYLOAD_RE,
+        UNSUPPORTED_INLINE_TAG_RE: UNSUPPORTED_INLINE_TAG_RE,
         parseWebVtt: parseWebVtt,
         deriveInitialFormattingState: deriveInitialFormattingState,
         serializeWebVtt: serializeWebVtt,

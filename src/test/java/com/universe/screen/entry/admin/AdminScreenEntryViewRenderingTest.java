@@ -793,4 +793,32 @@ class AdminScreenEntryViewRenderingTest {
                 .andExpect(content().string(containsString("aria-expanded=\"false\"")))
                 .andExpect(content().string(containsString("data-title-status=\"DRAFT\"")));
     }
+
+    @Test
+    @WithMockUser(username = ADMIN_EMAIL, roles = {"ADMIN"})
+    @DisplayName("MS08-H4 Rendering: entry-detail renders Subtitle Studio cue editing, timing, overlap, long-document navigation, and undo/redo controls")
+    void shouldRenderSubtitleStudioH4EditingAndHistoryControls() throws Exception {
+        when(getScreenTitleDetailUseCase.execute(TITLE_ID)).thenReturn(sampleTitle);
+        when(getScreenEntryDetailUseCase.execute(TITLE_ID, ENTRY_ID)).thenReturn(sampleEntry);
+
+        mockMvc.perform(get("/admin/screen/titles/{titleId}/entries/{entryId}", TITLE_ID, ENTRY_ID))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("/js/screen/screen-webvtt-editing-core.js")))
+                .andExpect(content().string(containsString("id=\"vttFmtUndoBtn\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtRedoBtn\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtAddCueBeforeBtn\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtAddCueAfterBtn\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtAddCueAtPlayheadBtn\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtDeleteCueBtn\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtCueNavBar\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtCueJumpInput\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtCueStartInput\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtCueEndInput\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtSetStartFromPlayheadBtn\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtSetEndFromPlayheadBtn\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtApplyTimingBtn\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtApplyCueTextBtn\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtOverlapSummaryBadge\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtSelectedCueOverlapWarn\"")));
+    }
 }

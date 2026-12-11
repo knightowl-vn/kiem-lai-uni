@@ -1418,12 +1418,22 @@
     <div class="vtt-fmt-dialog">
         <div class="vtt-fmt-header">
             <div class="vtt-fmt-header-info">
-                <h3 id="vttFmtTitle">Định dạng phụ đề WebVTT</h3>
+                <h3 id="vttFmtTitle">Biên tập &amp; Định dạng phụ đề WebVTT</h3>
                 <div id="vttFmtBadges" class="vtt-fmt-badges"></div>
             </div>
-            <button type="button" id="vttFmtCloseBtn" class="admin-secondary-button hls-btn-sm" aria-label="Đóng trình định dạng phụ đề">
-                Đóng (Esc)
-            </button>
+            <div class="vtt-fmt-header-actions">
+                <div class="vtt-fmt-history-controls" role="group" aria-label="Lịch sử chỉnh sửa phụ đề">
+                    <button type="button" id="vttFmtUndoBtn" class="admin-secondary-button hls-btn-sm" title="Hoàn tác (Ctrl+Z)" aria-label="Hoàn tác" disabled>
+                        ↶ Hoàn tác
+                    </button>
+                    <button type="button" id="vttFmtRedoBtn" class="admin-secondary-button hls-btn-sm" title="Làm lại (Ctrl+Y hoặc Ctrl+Shift+Z)" aria-label="Làm lại" disabled>
+                        ↷ Làm lại
+                    </button>
+                </div>
+                <button type="button" id="vttFmtCloseBtn" class="admin-secondary-button hls-btn-sm" aria-label="Đóng trình định dạng phụ đề">
+                    Đóng (Esc)
+                </button>
+            </div>
         </div>
 
         <div id="vttFmtAlert" class="hls-alert" style="display: none; margin: 0;" role="status"></div>
@@ -1491,15 +1501,76 @@
 
                 <div class="vtt-fmt-cues-card">
                     <div class="vtt-fmt-cues-head">
-                        <strong>Danh sách câu phụ đề (chỉ đọc thời gian)</strong>
-                        <span id="vttFmtCueCount" class="hls-badge hls-badge-neutral">0 câu</span>
+                        <strong>Danh sách câu phụ đề</strong>
+                        <div class="vtt-fmt-cues-head-meta">
+                            <span id="vttFmtOverlapSummaryBadge" class="hls-badge hls-badge-warning" style="display: none;" title="Các câu phụ đề có khoảng thời gian trùng nhau (vẫn hợp lệ cho chú thích song song)"></span>
+                            <span id="vttFmtCueCount" class="hls-badge hls-badge-neutral">0 câu</span>
+                        </div>
+                    </div>
+                    <div class="vtt-fmt-cue-toolbar" role="toolbar" aria-label="Thao tác thêm hoặc xóa câu phụ đề">
+                        <button type="button" id="vttFmtAddCueBeforeBtn" class="admin-secondary-button hls-btn-sm" title="Thêm một câu mới trước câu đang chọn">+ Thêm trước</button>
+                        <button type="button" id="vttFmtAddCueAfterBtn" class="admin-secondary-button hls-btn-sm" title="Thêm một câu mới sau câu đang chọn">+ Thêm sau</button>
+                        <button type="button" id="vttFmtAddCueAtPlayheadBtn" class="admin-secondary-button hls-btn-sm" title="Thêm câu mới tại thời điểm hiện tại của video">+ Thêm tại mốc video</button>
+                        <button type="button" id="vttFmtDeleteCueBtn" class="admin-danger-button hls-btn-sm" title="Xóa câu phụ đề đang chọn (có thể hoàn tác)">Xóa câu</button>
+                    </div>
+                    <div id="vttFmtCueNavBar" class="vtt-fmt-cue-nav" style="display: none;" aria-label="Điều hướng danh sách câu dài">
+                        <button type="button" id="vttFmtCuePagePrevBtn" class="admin-secondary-button hls-btn-sm" aria-label="Trang câu trước">« Trước</button>
+                        <span id="vttFmtCueWindowInfo" class="vtt-fmt-cue-window-info">1–150 / 0</span>
+                        <button type="button" id="vttFmtCuePageNextBtn" class="admin-secondary-button hls-btn-sm" aria-label="Trang câu sau">Sau »</button>
+                        <div class="vtt-fmt-cue-jump">
+                            <label for="vttFmtCueJumpInput" class="vtt-fmt-small-label">Câu #</label>
+                            <input type="number" id="vttFmtCueJumpInput" class="vtt-fmt-cue-jump-input" min="1" placeholder="#" aria-label="Nhập số thứ tự câu cần nhảy tới">
+                            <button type="button" id="vttFmtCueJumpBtn" class="admin-secondary-button hls-btn-sm">Đi</button>
+                        </div>
                     </div>
                     <div id="vttFmtCueList" class="vtt-fmt-cue-list" role="listbox" aria-label="Danh sách câu phụ đề WebVTT"></div>
                 </div>
             </div>
 
-            <!-- Right Column: Presentation Controls (Hidden in Preview-Only Mode) -->
+            <!-- Right Column: Cue Editor & Presentation Controls (Hidden in Preview-Only Mode) -->
             <div class="vtt-fmt-controls-col">
+                <div class="vtt-fmt-group" id="vttFmtSelectedCueBox">
+                    <div class="vtt-fmt-group-title">Chỉnh sửa câu đang chọn</div>
+                    <div id="vttFmtSelectedCueTiming" class="vtt-fmt-cue-timing-banner"></div>
+                    <div id="vttFmtSelectedCueOverlapWarn" class="vtt-fmt-inline-warning" style="display: none;" role="status"></div>
+                    <div class="vtt-fmt-timing-editor">
+                        <div class="vtt-fmt-timing-row">
+                            <div class="screen-field">
+                                <label for="vttFmtCueStartInput">Bắt đầu (HH:MM:SS.mmm)</label>
+                                <input type="text" id="vttFmtCueStartInput" class="vtt-fmt-time-input" placeholder="00:00:00.000" spellcheck="false" autocomplete="off">
+                                <div class="vtt-fmt-time-nudge-row">
+                                    <button type="button" id="vttFmtCueStartMinusBtn" class="admin-secondary-button hls-btn-sm vtt-fmt-btn-xs" title="Lùi mốc bắt đầu 100 mili-giây">-100ms</button>
+                                    <button type="button" id="vttFmtCueStartPlusBtn" class="admin-secondary-button hls-btn-sm vtt-fmt-btn-xs" title="Tăng mốc bắt đầu 100 mili-giây">+100ms</button>
+                                    <button type="button" id="vttFmtSetStartFromPlayheadBtn" class="admin-secondary-button hls-btn-sm vtt-fmt-btn-xs" title="Đặt mốc bắt đầu theo thời điểm hiện tại của video">Lấy từ video</button>
+                                </div>
+                            </div>
+                            <div class="screen-field">
+                                <label for="vttFmtCueEndInput">Kết thúc (HH:MM:SS.mmm)</label>
+                                <input type="text" id="vttFmtCueEndInput" class="vtt-fmt-time-input" placeholder="00:00:02.000" spellcheck="false" autocomplete="off">
+                                <div class="vtt-fmt-time-nudge-row">
+                                    <button type="button" id="vttFmtCueEndMinusBtn" class="admin-secondary-button hls-btn-sm vtt-fmt-btn-xs" title="Lùi mốc kết thúc 100 mili-giây">-100ms</button>
+                                    <button type="button" id="vttFmtCueEndPlusBtn" class="admin-secondary-button hls-btn-sm vtt-fmt-btn-xs" title="Tăng mốc kết thúc 100 mili-giây">+100ms</button>
+                                    <button type="button" id="vttFmtSetEndFromPlayheadBtn" class="admin-secondary-button hls-btn-sm vtt-fmt-btn-xs" title="Đặt mốc kết thúc theo thời điểm hiện tại của video">Lấy từ video</button>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="vtt-fmt-inline-actions">
+                            <button type="button" id="vttFmtApplyTimingBtn" class="admin-secondary-button hls-btn-sm">Áp dụng mốc thời gian</button>
+                        </div>
+                        <div id="vttFmtCueTimingError" class="vtt-fmt-inline-error" style="display: none;" role="alert"></div>
+                    </div>
+                    <label for="vttFmtCueLineBreakInput" class="vtt-fmt-small-label">Lời thoại &amp; ngắt dòng (hỗ trợ tiếng Việt nhiều dòng; không chứa dòng trống):</label>
+                    <textarea id="vttFmtCueLineBreakInput" rows="3" class="vtt-fmt-textarea"></textarea>
+                    <div id="vttFmtCueLineBreakError" class="vtt-fmt-inline-error" style="display: none;" role="alert"></div>
+                    <div class="vtt-fmt-inline-actions">
+                        <button type="button" id="vttFmtApplyCueTextBtn" class="admin-secondary-button hls-btn-sm">Áp dụng lời thoại</button>
+                        <button type="button" id="vttFmtApplyLineBreakBtn" class="admin-secondary-button hls-btn-sm">Chỉ áp dụng ngắt dòng</button>
+                        <button type="button" id="vttFmtSoftWrapBtn" class="admin-secondary-button hls-btn-sm">Tự ngắt dòng (42 ký tự)</button>
+                        <button type="button" id="vttFmtResetLineBreakBtn" class="admin-secondary-button hls-btn-sm">Ngắt dòng gốc</button>
+                        <button type="button" id="vttFmtClearCueOverrideBtn" class="admin-secondary-button hls-btn-sm">Xóa ghi đè câu này</button>
+                    </div>
+                </div>
+
                 <div class="vtt-fmt-group">
                     <div class="vtt-fmt-group-title">Phạm vi áp dụng</div>
                     <div class="vtt-fmt-scope-row">
@@ -1610,20 +1681,6 @@
                     </div>
                 </div>
 
-                <div class="vtt-fmt-group" id="vttFmtSelectedCueBox">
-                    <div class="vtt-fmt-group-title">Ngắt dòng cho câu đang chọn</div>
-                    <div id="vttFmtSelectedCueTiming" class="vtt-fmt-cue-timing-banner"></div>
-                    <label for="vttFmtCueLineBreakInput" class="vtt-fmt-small-label">Chỉ chỉnh dấu xuống dòng (không thay đổi lời thoại hoặc mốc thời gian):</label>
-                    <textarea id="vttFmtCueLineBreakInput" rows="3" class="vtt-fmt-textarea"></textarea>
-                    <div id="vttFmtCueLineBreakError" class="vtt-fmt-inline-error" style="display: none;" role="alert"></div>
-                    <div class="vtt-fmt-inline-actions">
-                        <button type="button" id="vttFmtApplyLineBreakBtn" class="admin-secondary-button hls-btn-sm">Áp dụng ngắt dòng</button>
-                        <button type="button" id="vttFmtSoftWrapBtn" class="admin-secondary-button hls-btn-sm">Tự ngắt dòng (42 ký tự)</button>
-                        <button type="button" id="vttFmtResetLineBreakBtn" class="admin-secondary-button hls-btn-sm">Ngắt dòng gốc</button>
-                        <button type="button" id="vttFmtClearCueOverrideBtn" class="admin-secondary-button hls-btn-sm">Xóa ghi đè câu này</button>
-                    </div>
-                </div>
-
                 <div class="vtt-fmt-browser-note">
                     Lưu ý hiển thị trình duyệt: Vị trí (<code>line</code>/<code>position</code>/<code>size</code>/<code>align</code>) và tỷ lệ cỡ chữ phụ đề được neo theo đúng khung hình ảnh video thực tế (loại trừ viền đen letterbox/pillarbox của trình phát) trên cả bản xem trước, toàn màn hình và Document PiP. Viền đen được mã hóa sẵn trong tệp phim gốc hoặc thiết lập trợ năng phụ đề của hệ điều hành / PiP gốc trình duyệt có thể ảnh hưởng hiển thị thực tế.
                 </div>
@@ -1650,6 +1707,7 @@
 <script th:src="@{/js/screen/screen-video-recovery.js}"></script>
 <script th:src="@{/js/screen/screen-admin-hls-progress.js}"></script>
 <script th:src="@{/js/screen/screen-webvtt-formatter-core.js}"></script>
+<script th:src="@{/js/screen/screen-webvtt-editing-core.js}"></script>
 <script th:src="@{/js/screen/screen-video-subtitle-stage.js}"></script>
 <script th:src="@{/js/screen/screen-admin-subtitle-formatter.js}"></script>
 <script th:src="@{/js/screen/screen-admin-hybrid-hls.js}"></script>

@@ -21,15 +21,17 @@
     if (typeof module === 'object' && module.exports) {
         module.exports = factory(
             require('./screen-webvtt-formatter-core.js'),
-            require('./screen-video-subtitle-stage.js')
+            require('./screen-video-subtitle-stage.js'),
+            require('./screen-webvtt-editing-core.js')
         );
     } else {
         root.ScreenAdminSubtitleFormatter = factory(
             root.ScreenWebVttFormatterCore,
-            root.ScreenVideoSubtitleStage
+            root.ScreenVideoSubtitleStage,
+            root.ScreenWebVttEditingCore
         );
     }
-}(typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : this), function (Core, StageApi) {
+}(typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : this), function (Core, StageApi, EditingCore) {
     'use strict';
 
     var HLS_VENDOR_SCRIPT_URL = '/js/vendor/hls.js-1.5.18/hls.min.js';
@@ -571,6 +573,8 @@
         var newDefaultCheckbox = doc.getElementById('vttFmtNewDefaultCheckbox');
         var closeBtn = doc.getElementById('vttFmtCloseBtn');
         var cancelBtn = doc.getElementById('vttFmtCancelBtn');
+        var undoBtn = doc.getElementById('vttFmtUndoBtn');
+        var redoBtn = doc.getElementById('vttFmtRedoBtn');
         var previewStageBox = doc.getElementById('vttFmtPreviewStageBox');
         var previewViewport = doc.getElementById('vttFmtVideoViewport');
         var previewControls = doc.getElementById('vttFmtPreviewControls');
@@ -586,6 +590,17 @@
         var seekFwdBtn = doc.getElementById('vttFmtSeekFwdBtn');
         var seekActiveCueBtn = doc.getElementById('vttFmtSeekSelectedCueBtn');
         var cueCountLabel = doc.getElementById('vttFmtCueCount');
+        var overlapSummaryBadge = doc.getElementById('vttFmtOverlapSummaryBadge');
+        var addCueBeforeBtn = doc.getElementById('vttFmtAddCueBeforeBtn');
+        var addCueAfterBtn = doc.getElementById('vttFmtAddCueAfterBtn');
+        var addCueAtPlayheadBtn = doc.getElementById('vttFmtAddCueAtPlayheadBtn');
+        var deleteCueBtn = doc.getElementById('vttFmtDeleteCueBtn');
+        var cueNavBar = doc.getElementById('vttFmtCueNavBar');
+        var cuePagePrevBtn = doc.getElementById('vttFmtCuePagePrevBtn');
+        var cuePageNextBtn = doc.getElementById('vttFmtCuePageNextBtn');
+        var cueWindowInfo = doc.getElementById('vttFmtCueWindowInfo');
+        var cueJumpInput = doc.getElementById('vttFmtCueJumpInput');
+        var cueJumpBtn = doc.getElementById('vttFmtCueJumpBtn');
         var cueListEl = doc.getElementById('vttFmtCueList');
         var scopeTrackRadio = doc.getElementById('vttFmtScopeTrack');
         var scopeCueRadio = doc.getElementById('vttFmtScopeCue');
@@ -613,8 +628,20 @@
         var alignSelect = doc.getElementById('vttFmtAlign');
         var cueBox = doc.getElementById('vttFmtSelectedCueBox');
         var cueTimestampEl = doc.getElementById('vttFmtSelectedCueTiming');
+        var cueOverlapWarnEl = doc.getElementById('vttFmtSelectedCueOverlapWarn');
+        var cueStartInput = doc.getElementById('vttFmtCueStartInput');
+        var cueEndInput = doc.getElementById('vttFmtCueEndInput');
+        var cueStartMinusBtn = doc.getElementById('vttFmtCueStartMinusBtn');
+        var cueStartPlusBtn = doc.getElementById('vttFmtCueStartPlusBtn');
+        var cueEndMinusBtn = doc.getElementById('vttFmtCueEndMinusBtn');
+        var cueEndPlusBtn = doc.getElementById('vttFmtCueEndPlusBtn');
+        var setStartFromPlayheadBtn = doc.getElementById('vttFmtSetStartFromPlayheadBtn');
+        var setEndFromPlayheadBtn = doc.getElementById('vttFmtSetEndFromPlayheadBtn');
+        var applyTimingBtn = doc.getElementById('vttFmtApplyTimingBtn');
+        var cueTimingErrorEl = doc.getElementById('vttFmtCueTimingError');
         var cueLineBreakTextarea = doc.getElementById('vttFmtCueLineBreakInput');
         var cueLineBreakErrorEl = doc.getElementById('vttFmtCueLineBreakError');
+        var cueApplyTextBtn = doc.getElementById('vttFmtApplyCueTextBtn');
         var cueApplyBreakBtn = doc.getElementById('vttFmtApplyLineBreakBtn');
         var cueSoftWrapBtn = doc.getElementById('vttFmtSoftWrapBtn');
         var cueResetBreakBtn = doc.getElementById('vttFmtResetLineBreakBtn');
@@ -626,6 +653,8 @@
         var restoreOrigBtn = doc.getElementById('vttFmtRestoreOriginalBtn');
         var saveBtn = doc.getElementById('vttFmtSaveBtn');
 
+        var CUE_WINDOW_SIZE = (EditingCore && EditingCore.CUE_LIST_WINDOW_SIZE) || 150;
+
         var session = {
             sessionId: 0,
             editRevision: 0,
@@ -636,11 +665,20 @@
             newDraftMeta: null,
             loadedMediaAssetId: null,
             originalRawVtt: '',
+            sourceDoc: null,
+            studio: null,
             parsedDoc: null,
             formattingState: Core.createDefaultFormattingState(),
             scope: 'track',
-            selectedCueIndex: 0,
+            selectedCueKey: null,
+            selectedCueIndex: -1,
             activePlaybackCueIndex: -1,
+            cueListWindowStart: 0,
+            isComposingText: false,
+            pendingTextDirty: false,
+            pendingTimingDirty: false,
+            hasInvalidTextDraft: false,
+            hasInvalidTimingDraft: false,
             dirty: false,
             saving: false,
             abortController: null,
@@ -687,6 +725,296 @@
             });
         }
 
+        function setTimingError(msg) {
+            if (!cueTimingErrorEl) return;
+            if (!msg) {
+                cueTimingErrorEl.style.display = 'none';
+                cueTimingErrorEl.textContent = '';
+            } else {
+                cueTimingErrorEl.style.display = 'block';
+                cueTimingErrorEl.textContent = msg;
+            }
+        }
+
+        function setTextError(msg) {
+            if (!cueLineBreakErrorEl) return;
+            if (!msg) {
+                cueLineBreakErrorEl.style.display = 'none';
+                cueLineBreakErrorEl.textContent = '';
+            } else {
+                cueLineBreakErrorEl.style.display = 'block';
+                cueLineBreakErrorEl.textContent = msg;
+            }
+        }
+
+        function clearDraftFlags() {
+            session.pendingTextDirty = false;
+            session.pendingTimingDirty = false;
+            session.hasInvalidTextDraft = false;
+            session.hasInvalidTimingDraft = false;
+            setTimingError('');
+            setTextError('');
+        }
+
+        function syncFromStudio() {
+            if (!session.studio) {
+                session.parsedDoc = null;
+                session.formattingState = Core.createDefaultFormattingState();
+                session.selectedCueKey = null;
+                session.selectedCueIndex = -1;
+                session.scope = 'track';
+                session.dirty = false;
+                return null;
+            }
+            var st = session.studio.getState();
+            session.parsedDoc = session.studio.getIntendedDoc();
+            session.formattingState = st.formattingState;
+            session.selectedCueKey = st.selectedCueKey;
+            session.selectedCueIndex = st.selectedCueIndex;
+            session.scope = st.scope;
+            session.dirty = st.dirty;
+            return st;
+        }
+
+        function attachStudioFromParsed(rawVtt, parsed, startDirty) {
+            session.originalRawVtt = rawVtt;
+            session.sourceDoc = parsed;
+            session.studio = EditingCore.createStudioDocumentController(parsed, { startDirty: !!startDirty });
+            session.cueListWindowStart = 0;
+            clearDraftFlags();
+            syncFromStudio();
+            ensureSelectedCueInWindow();
+        }
+
+        function ensureCreateEmptyStudioIfNeeded() {
+            if (session.studio || session.mode !== 'create') return !!session.studio;
+            var emptyRaw = 'WEBVTT\n\n';
+            var parsed = Core.parseWebVtt(emptyRaw);
+            attachStudioFromParsed(emptyRaw, parsed, true);
+            return true;
+        }
+
+        function ensureSelectedCueInWindow() {
+            var count = session.parsedDoc ? session.parsedDoc.cues.length : 0;
+            if (count <= CUE_WINDOW_SIZE) {
+                session.cueListWindowStart = 0;
+                return;
+            }
+            var maxStart = Math.max(0, count - CUE_WINDOW_SIZE);
+            if (session.cueListWindowStart > maxStart) {
+                session.cueListWindowStart = maxStart;
+            }
+            if (session.selectedCueIndex >= 0) {
+                if (session.selectedCueIndex < session.cueListWindowStart
+                    || session.selectedCueIndex >= session.cueListWindowStart + CUE_WINDOW_SIZE) {
+                    session.cueListWindowStart = Math.floor(session.selectedCueIndex / CUE_WINDOW_SIZE) * CUE_WINDOW_SIZE;
+                }
+            }
+        }
+
+        function seekPreviewToCue(cue) {
+            if (!session.previewController || !cue) return;
+            var durationSec = Math.max(0.001, (cue.endMs - cue.startMs) / 1000);
+            var offset = Math.min(0.05, durationSec / 2);
+            session.previewController.seekToSeconds((cue.startMs / 1000) + offset);
+        }
+
+        function syncEditorInputsFromSelectedCue(options) {
+            if (!session.studio || !session.parsedDoc) return;
+            var st = session.studio.getState();
+            var cue = st.selectedCue;
+            if (!cue) return;
+            var ov = st.formattingState.cueOverridesByKey[cue.cueKey] || null;
+            var forceTiming = options === true || !!(options && options.timing);
+            var forceText = options === true || !!(options && options.text);
+            var preserveTiming = session.pendingTimingDirty || session.hasInvalidTimingDraft;
+            var preserveText = session.pendingTextDirty || session.hasInvalidTextDraft;
+
+            if (cueStartInput && (forceTiming || (!preserveTiming && doc.activeElement !== cueStartInput))) {
+                cueStartInput.value = cue.startText;
+            }
+            if (cueEndInput && (forceTiming || (!preserveTiming && doc.activeElement !== cueEndInput))) {
+                cueEndInput.value = cue.endText;
+            }
+            if (cueLineBreakTextarea && !session.isComposingText && (forceText || (!preserveText && doc.activeElement !== cueLineBreakTextarea))) {
+                var activeLines = (ov && Array.isArray(ov.lines)) ? ov.lines : cue.originalPlainLines;
+                cueLineBreakTextarea.value = activeLines.join('\n');
+            }
+        }
+
+        function commitPendingTimingInput(opts) {
+            opts = opts || {};
+            if (!session.studio || !session.selectedCueKey || !cueStartInput || !cueEndInput) {
+                return { ok: true, changed: false };
+            }
+            var st = session.studio.getState();
+            var cue = st.selectedCue;
+            if (!cue) return { ok: true, changed: false };
+
+            var rawStart = cueStartInput.value;
+            var rawEnd = cueEndInput.value;
+            if (!session.pendingTimingDirty && !session.hasInvalidTimingDraft && rawStart === cue.startText && rawEnd === cue.endText) {
+                setTimingError('');
+                session.hasInvalidTimingDraft = false;
+                return { ok: true, changed: false };
+            }
+
+            var res = session.studio.editCueTiming(cue.cueKey, rawStart, rawEnd);
+            if (!res.ok) {
+                if (opts.discardInvalid) {
+                    session.pendingTimingDirty = false;
+                    session.hasInvalidTimingDraft = false;
+                    setTimingError('');
+                    syncEditorInputsFromSelectedCue({ timing: true });
+                    return { ok: true, changed: false, discardedInvalid: true, error: res.error };
+                }
+                session.pendingTimingDirty = true;
+                session.hasInvalidTimingDraft = true;
+                setTimingError(res.error);
+                syncControlsFromState();
+                return { ok: false, error: res.error, field: 'timing' };
+            }
+
+            session.pendingTimingDirty = false;
+            session.hasInvalidTimingDraft = false;
+            setTimingError('');
+            if (res.changed) {
+                session.editRevision++;
+                syncFromStudio();
+                ensureSelectedCueInWindow();
+                syncControlsFromState();
+                syncEditorInputsFromSelectedCue({ timing: true });
+                refreshPreviewAndMeta(true);
+            } else {
+                syncControlsFromState();
+                syncEditorInputsFromSelectedCue({ timing: true });
+            }
+            return res;
+        }
+
+        function commitPendingTextInput(opts) {
+            opts = opts || {};
+            if (!session.studio || !session.selectedCueKey || !cueLineBreakTextarea) {
+                return { ok: true, changed: false };
+            }
+            if (session.isComposingText && !opts.forceDuringComposition) {
+                if (session.hasInvalidTextDraft) {
+                    return {
+                        ok: false,
+                        error: (cueLineBreakErrorEl && cueLineBreakErrorEl.textContent) || 'Nội dung lời thoại chưa hợp lệ.',
+                        field: 'text'
+                    };
+                }
+                return { ok: true, changed: false };
+            }
+            var st = session.studio.getState();
+            var cue = st.selectedCue;
+            if (!cue) return { ok: true, changed: false };
+            var ov = st.formattingState.cueOverridesByKey[cue.cueKey];
+            var curDisplayed = (ov && Array.isArray(ov.lines)) ? ov.lines : cue.originalPlainLines;
+            var rawText = cueLineBreakTextarea.value;
+
+            if (!session.pendingTextDirty && !session.hasInvalidTextDraft && rawText === curDisplayed.join('\n') && !opts.lineBreakOnly) {
+                setTextError('');
+                session.hasInvalidTextDraft = false;
+                return { ok: true, changed: false };
+            }
+
+            var res = session.studio.editCueText(cue.cueKey, rawText, { lineBreakOnly: !!opts.lineBreakOnly });
+            if (!res.ok) {
+                if (opts.discardInvalid) {
+                    session.pendingTextDirty = false;
+                    session.hasInvalidTextDraft = false;
+                    setTextError('');
+                    syncEditorInputsFromSelectedCue({ text: true });
+                    return { ok: true, changed: false, discardedInvalid: true, error: res.error };
+                }
+                session.pendingTextDirty = true;
+                session.hasInvalidTextDraft = true;
+                setTextError(res.error);
+                syncControlsFromState();
+                return { ok: false, error: res.error, field: 'text' };
+            }
+
+            session.pendingTextDirty = false;
+            session.hasInvalidTextDraft = false;
+            setTextError('');
+            if (res.changed) {
+                session.editRevision++;
+                syncFromStudio();
+                syncControlsFromState();
+                syncEditorInputsFromSelectedCue({ text: true });
+                refreshPreviewAndMeta(true);
+            } else {
+                syncControlsFromState();
+                syncEditorInputsFromSelectedCue({ text: true });
+            }
+            return res;
+        }
+
+        function flushPendingEditorInputs(opts) {
+            opts = opts || {};
+            if (!session.studio || session.mode === 'preview') {
+                return { ok: true };
+            }
+            var timingRes = commitPendingTimingInput({ discardInvalid: !!opts.discardInvalid });
+            if (!timingRes.ok) return timingRes;
+            var textRes = commitPendingTextInput({ discardInvalid: !!opts.discardInvalid });
+            if (!textRes.ok) return textRes;
+            if (session.studio) {
+                session.studio.commitPendingGesture();
+            }
+            return {
+                ok: true,
+                discardedInvalid: !!(timingRes.discardedInvalid || textRes.discardedInvalid)
+            };
+        }
+
+        function performUndo() {
+            if (!session.studio || session.sourceDoc.hasUnsupportedConstructs || session.saving || session.mode === 'preview') return;
+            if (session.hasInvalidTimingDraft || session.hasInvalidTextDraft) {
+                clearDraftFlags();
+                syncEditorInputsFromSelectedCue(true);
+                showBanner('info', 'Đã hủy nhập liệu chưa hợp lệ và giữ nguyên bản hợp lệ gần nhất.');
+                syncControlsFromState();
+                return;
+            }
+            var flushRes = flushPendingEditorInputs();
+            if (!flushRes.ok) {
+                clearDraftFlags();
+                syncEditorInputsFromSelectedCue(true);
+                showBanner('info', 'Đã hủy nhập liệu chưa hợp lệ và giữ nguyên bản hợp lệ gần nhất.');
+                syncControlsFromState();
+                return;
+            }
+            var res = session.studio.undo();
+            if (!res.ok) return;
+            session.editRevision++;
+            clearDraftFlags();
+            syncFromStudio();
+            ensureSelectedCueInWindow();
+            syncControlsFromState();
+            syncEditorInputsFromSelectedCue(true);
+            refreshPreviewAndMeta(true);
+        }
+
+        function performRedo() {
+            if (!session.studio || session.sourceDoc.hasUnsupportedConstructs || session.saving || session.mode === 'preview') return;
+            if (session.hasInvalidTimingDraft || session.hasInvalidTextDraft) {
+                clearDraftFlags();
+                syncEditorInputsFromSelectedCue(true);
+            }
+            var res = session.studio.redo();
+            if (!res.ok) return;
+            session.editRevision++;
+            clearDraftFlags();
+            syncFromStudio();
+            ensureSelectedCueInWindow();
+            syncControlsFromState();
+            syncEditorInputsFromSelectedCue(true);
+            refreshPreviewAndMeta(true);
+        }
+
         if (presetButtonsWrap) {
             presetButtonsWrap.replaceChildren();
             Core.BUILT_IN_PRESETS.forEach(function (preset) {
@@ -697,11 +1025,13 @@
                 btn.title = preset.description;
                 btn.textContent = preset.label;
                 btn.addEventListener('click', function () {
-                    if (!session.parsedDoc || session.parsedDoc.hasUnsupportedConstructs) return;
-                    session.formattingState = Core.applyPresetToState(session.formattingState, preset.id);
-                    session.scope = 'track';
-                    session.dirty = true;
+                    if (!session.studio || session.sourceDoc.hasUnsupportedConstructs) return;
+                    var flushRes = flushPendingEditorInputs();
+                    if (!flushRes.ok) return;
+                    var res = session.studio.applyPreset(preset.id);
+                    if (!res.ok) return;
                     session.editRevision++;
+                    syncFromStudio();
                     syncControlsFromState();
                     refreshPreviewAndMeta(true);
                 });
@@ -729,8 +1059,8 @@
 
         function getEditableStyleTarget() {
             var base = session.formattingState.trackStyle || Core.createDefaultStyle();
-            if (session.scope === 'cue' && session.parsedDoc && session.parsedDoc.cues[session.selectedCueIndex]) {
-                var ov = session.formattingState.cueOverrides[session.selectedCueIndex];
+            if (session.scope === 'cue' && session.selectedCueKey && session.formattingState.cueOverridesByKey) {
+                var ov = session.formattingState.cueOverridesByKey[session.selectedCueKey];
                 if (ov && ov.style) {
                     return Object.assign({}, base, ov.style);
                 }
@@ -740,8 +1070,8 @@
 
         function getEditablePlacementTarget() {
             var base = session.formattingState.trackPlacement || Core.createDefaultPlacement();
-            if (session.scope === 'cue' && session.parsedDoc && session.parsedDoc.cues[session.selectedCueIndex]) {
-                var ov = session.formattingState.cueOverrides[session.selectedCueIndex];
+            if (session.scope === 'cue' && session.selectedCueKey && session.formattingState.cueOverridesByKey) {
+                var ov = session.formattingState.cueOverridesByKey[session.selectedCueKey];
                 if (ov && ov.placement) {
                     return Object.assign({}, base, ov.placement);
                 }
@@ -749,49 +1079,39 @@
             return base;
         }
 
-        function ensureCueOverrideBucket(cueIndex) {
-            if (!session.formattingState.cueOverrides[cueIndex]) {
-                session.formattingState.cueOverrides[cueIndex] = {};
+        function mutateStyleField(field, value, transient) {
+            if (!session.studio || session.sourceDoc.hasUnsupportedConstructs) return;
+            var res = session.studio.updateStyleField(session.scope, session.selectedCueKey, field, value, { transient: !!transient });
+            if (!res.ok) return;
+            if (res.changed) {
+                session.editRevision++;
+                syncFromStudio();
+                syncControlsFromState();
+                refreshPreviewAndMeta(false);
             }
-            return session.formattingState.cueOverrides[cueIndex];
         }
 
-        function mutateStyleField(field, value) {
-            if (!session.parsedDoc || session.parsedDoc.hasUnsupportedConstructs) return;
-            if (session.scope === 'cue' && session.parsedDoc.cues[session.selectedCueIndex]) {
-                var bucket = ensureCueOverrideBucket(session.selectedCueIndex);
-                if (!bucket.style) bucket.style = {};
-                bucket.style[field] = value;
-                if (field === 'backgroundOpacity' && bucket.style.backgroundColor === undefined) {
-                    bucket.style.backgroundColor = session.formattingState.trackStyle.backgroundColor;
-                } else if (field === 'backgroundColor' && bucket.style.backgroundOpacity === undefined) {
-                    bucket.style.backgroundOpacity = session.formattingState.trackStyle.backgroundOpacity;
-                }
-            } else {
-                session.formattingState.presetId = 'custom';
-                session.formattingState.trackStyleActive = true;
-                session.formattingState.trackStyle[field] = value;
+        function mutatePlacement(mutator, transient, gestureKey) {
+            if (!session.studio || session.sourceDoc.hasUnsupportedConstructs) return;
+            var res = session.studio.updatePlacement(session.scope, session.selectedCueKey, mutator, {
+                transient: !!transient,
+                gestureKey: gestureKey
+            });
+            if (!res.ok) return;
+            if (res.changed) {
+                session.editRevision++;
+                syncFromStudio();
+                syncControlsFromState();
+                refreshPreviewAndMeta(false);
             }
-            session.dirty = true;
-            session.editRevision++;
-            syncControlsFromState();
-            refreshPreviewAndMeta(false);
         }
 
-        function mutatePlacement(mutator) {
-            if (!session.parsedDoc || session.parsedDoc.hasUnsupportedConstructs) return;
-            if (session.scope === 'cue' && session.parsedDoc.cues[session.selectedCueIndex]) {
-                var bucket = ensureCueOverrideBucket(session.selectedCueIndex);
-                if (!bucket.placement) bucket.placement = {};
-                mutator(bucket.placement);
-            } else {
-                session.formattingState.presetId = 'custom';
-                mutator(session.formattingState.trackPlacement);
+        function commitSliderGesture() {
+            if (!session.studio) return;
+            if (session.studio.commitPendingGesture()) {
+                syncFromStudio();
+                syncControlsFromState();
             }
-            session.dirty = true;
-            session.editRevision++;
-            syncControlsFromState();
-            refreshPreviewAndMeta(false);
         }
 
         function syncNewMetaPrivateConstraint() {
@@ -805,11 +1125,47 @@
         }
 
         function syncControlsFromState() {
-            var hasCues = !!(session.parsedDoc && session.parsedDoc.cues.length > 0);
-            var blocked = !session.parsedDoc || session.parsedDoc.hasUnsupportedConstructs || session.saving;
+            var studioState = session.studio ? session.studio.getState() : null;
+            var cues = studioState ? studioState.cues : [];
+            var hasCues = cues.length > 0;
+            var selectedCue = studioState ? studioState.selectedCue : null;
+            var selectedIdx = studioState ? studioState.selectedCueIndex : -1;
+            var overlaps = studioState ? studioState.overlaps : null;
+            var blocked = !session.studio || (session.sourceDoc && session.sourceDoc.hasUnsupportedConstructs) || session.saving;
             var isCreate = session.mode === 'create';
+            var isPreview = session.mode === 'preview';
             var style = getEditableStyleTarget();
             var placement = getEditablePlacementTarget();
+
+            if (undoBtn) {
+                undoBtn.disabled = blocked || isPreview || !(studioState && studioState.canUndo || session.hasInvalidTimingDraft || session.hasInvalidTextDraft);
+            }
+            if (redoBtn) {
+                redoBtn.disabled = blocked || isPreview || !(studioState && studioState.canRedo);
+            }
+
+            if (addCueBeforeBtn) {
+                addCueBeforeBtn.disabled = isPreview || session.saving || (session.sourceDoc && session.sourceDoc.hasUnsupportedConstructs) || (!session.studio && !isCreate);
+            }
+            if (addCueAfterBtn) {
+                addCueAfterBtn.disabled = isPreview || session.saving || (session.sourceDoc && session.sourceDoc.hasUnsupportedConstructs) || (!session.studio && !isCreate);
+            }
+            if (addCueAtPlayheadBtn) {
+                addCueAtPlayheadBtn.disabled = isPreview || session.saving || (session.sourceDoc && session.sourceDoc.hasUnsupportedConstructs) || (!session.studio && !isCreate);
+            }
+            if (deleteCueBtn) {
+                deleteCueBtn.disabled = blocked || isPreview || !selectedCue;
+            }
+
+            if (overlapSummaryBadge) {
+                if (overlaps && overlaps.hasOverlaps) {
+                    overlapSummaryBadge.style.display = 'inline-flex';
+                    overlapSummaryBadge.textContent = overlaps.overlappingCueCount + ' câu trùng giờ';
+                } else {
+                    overlapSummaryBadge.style.display = 'none';
+                    overlapSummaryBadge.textContent = '';
+                }
+            }
 
             if (newMetaBar) {
                 newMetaBar.style.display = isCreate ? 'block' : 'none';
@@ -833,8 +1189,8 @@
                 scopeCueRadio.disabled = !hasCues || blocked;
             }
             if (scopeCueLabel) {
-                scopeCueLabel.textContent = hasCues
-                    ? ('Riêng câu #' + (session.selectedCueIndex + 1))
+                scopeCueLabel.textContent = hasCues && selectedIdx >= 0
+                    ? ('Riêng câu #' + (selectedIdx + 1))
                     : 'Riêng câu đang chọn';
             }
 
@@ -888,23 +1244,45 @@
             if (alignSelect) { alignSelect.value = effAlign; alignSelect.disabled = blocked; }
 
             if (cueBox) {
-                if (!hasCues) {
+                if (!hasCues || !selectedCue) {
                     cueBox.style.display = 'none';
                 } else {
                     cueBox.style.display = 'block';
-                    var cue = session.parsedDoc.cues[session.selectedCueIndex];
-                    var ov = session.formattingState.cueOverrides[session.selectedCueIndex];
+                    var ov = (session.formattingState.cueOverridesByKey && session.formattingState.cueOverridesByKey[selectedCue.cueKey]) || null;
                     if (cueTimestampEl) {
-                        cueTimestampEl.textContent = '#' + (cue.index + 1) + '  •  ' + cue.startText + ' --> ' + cue.endText + ' (Khóa thời gian)';
+                        var idPart = selectedCue.id ? ('  •  ID: ' + selectedCue.id) : '';
+                        cueTimestampEl.textContent = '#' + (selectedIdx + 1) + '  •  ' + selectedCue.startText + ' --> ' + selectedCue.endText + idPart;
                     }
-                    if (cueLineBreakTextarea && doc.activeElement !== cueLineBreakTextarea) {
-                        var activeLines = (ov && Array.isArray(ov.lines)) ? ov.lines : cue.originalPlainLines;
-                        cueLineBreakTextarea.value = activeLines.join('\n');
+                    if (cueOverlapWarnEl) {
+                        var cueOverlaps = overlaps && overlaps.overlapsByKey ? overlaps.overlapsByKey[selectedCue.cueKey] : null;
+                        if (cueOverlaps && cueOverlaps.length > 0) {
+                            var summaryList = cueOverlaps.slice(0, 3).map(function (o) {
+                                return '#' + o.displayNumber + ' (' + o.startText + ' → ' + o.endText + ')';
+                            }).join(', ');
+                            cueOverlapWarnEl.style.display = 'block';
+                            cueOverlapWarnEl.textContent = 'Cảnh báo trùng thời gian với câu ' + summaryList
+                                + (cueOverlaps.length > 3 ? ' và ' + (cueOverlaps.length - 3) + ' câu khác' : '')
+                                + '. Hợp lệ nếu hiển thị lời thoại và chú thích song song.';
+                        } else {
+                            cueOverlapWarnEl.style.display = 'none';
+                            cueOverlapWarnEl.textContent = '';
+                        }
                     }
+                    syncEditorInputsFromSelectedCue(false);
+                    if (cueStartInput) cueStartInput.disabled = blocked;
+                    if (cueEndInput) cueEndInput.disabled = blocked;
+                    if (cueStartMinusBtn) cueStartMinusBtn.disabled = blocked;
+                    if (cueStartPlusBtn) cueStartPlusBtn.disabled = blocked;
+                    if (cueEndMinusBtn) cueEndMinusBtn.disabled = blocked;
+                    if (cueEndPlusBtn) cueEndPlusBtn.disabled = blocked;
+                    if (setStartFromPlayheadBtn) setStartFromPlayheadBtn.disabled = blocked;
+                    if (setEndFromPlayheadBtn) setEndFromPlayheadBtn.disabled = blocked;
+                    if (applyTimingBtn) applyTimingBtn.disabled = blocked;
                     if (cueLineBreakTextarea) cueLineBreakTextarea.disabled = blocked;
+                    if (cueApplyTextBtn) cueApplyTextBtn.disabled = blocked;
                     if (cueApplyBreakBtn) cueApplyBreakBtn.disabled = blocked;
                     if (cueSoftWrapBtn) cueSoftWrapBtn.disabled = blocked;
-                    if (cueResetBreakBtn) cueResetBreakBtn.disabled = blocked;
+                    if (cueResetBreakBtn) cueResetBreakBtn.disabled = blocked || !(ov && Array.isArray(ov.lines));
                     if (cueClearOverrideBtn) {
                         cueClearOverrideBtn.disabled = blocked || !ov;
                     }
@@ -913,8 +1291,8 @@
 
             if (saveBtn) {
                 var isArchived = session.subtitle && session.subtitle.publicationStatus === 'ARCHIVED';
-                saveBtn.disabled = blocked || isArchived || session.mode === 'preview';
-                saveBtn.style.display = session.mode === 'preview' ? 'none' : '';
+                saveBtn.disabled = blocked || isArchived || isPreview;
+                saveBtn.style.display = isPreview ? 'none' : '';
                 saveBtn.textContent = isCreate
                     ? 'Lưu thành phụ đề Bản nháp'
                     : 'Lưu & thay thế phụ đề';
@@ -923,55 +1301,95 @@
                 exportBtn.disabled = !session.parsedDoc || session.saving;
             }
             if (resetDefaultBtn) resetDefaultBtn.disabled = blocked;
-            if (restoreOrigBtn) restoreOrigBtn.disabled = !session.originalRawVtt || session.saving;
+            if (restoreOrigBtn) restoreOrigBtn.disabled = !session.originalRawVtt || session.saving || (session.sourceDoc && session.sourceDoc.hasUnsupportedConstructs);
         }
 
         function renderCueList() {
             if (!cueListEl) return;
             cueListEl.replaceChildren();
-            if (!session.parsedDoc || session.parsedDoc.cues.length === 0) {
+            var studioState = session.studio ? session.studio.getState() : null;
+            var cues = studioState ? studioState.cues : [];
+            var overlaps = studioState ? studioState.overlaps : null;
+
+            if (!session.studio || cues.length === 0) {
                 if (cueCountLabel) cueCountLabel.textContent = '0 câu';
+                if (cueNavBar) cueNavBar.style.display = 'none';
                 var emptyDiv = doc.createElement('div');
                 emptyDiv.className = 'hls-subtext';
                 emptyDiv.style.padding = '10px';
-                emptyDiv.textContent = 'Tệp phụ đề chỉ có phần đầu WEBVTT (chưa có câu thoại).';
+                emptyDiv.textContent = session.studio
+                    ? 'Tệp phụ đề chỉ có phần đầu WEBVTT (chưa có câu thoại). Nhấn "+ Thêm tại mốc video" hoặc "+ Thêm sau" để tạo câu đầu tiên.'
+                    : 'Chưa nạp tệp phụ đề. Nhấn "Nhập .vtt" hoặc "+ Thêm tại mốc video" để bắt đầu.';
                 cueListEl.appendChild(emptyDiv);
                 return;
             }
 
-            var cues = session.parsedDoc.cues;
             if (cueCountLabel) cueCountLabel.textContent = cues.length + ' câu';
 
-            var maxVisible = 300;
             var startIdx = 0;
             var endIdx = cues.length;
-            if (cues.length > maxVisible) {
-                startIdx = Math.max(0, session.selectedCueIndex - 100);
-                endIdx = Math.min(cues.length, startIdx + maxVisible);
+            if (cues.length > CUE_WINDOW_SIZE) {
+                var maxStart = Math.max(0, cues.length - CUE_WINDOW_SIZE);
+                if (session.cueListWindowStart < 0) session.cueListWindowStart = 0;
+                if (session.cueListWindowStart > maxStart) session.cueListWindowStart = maxStart;
+                startIdx = session.cueListWindowStart;
+                endIdx = Math.min(cues.length, startIdx + CUE_WINDOW_SIZE);
+                if (cueNavBar) {
+                    cueNavBar.style.display = 'flex';
+                }
+                if (cueWindowInfo) {
+                    cueWindowInfo.textContent = (startIdx + 1) + '–' + endIdx + ' / ' + cues.length;
+                }
+                if (cuePagePrevBtn) cuePagePrevBtn.disabled = startIdx <= 0;
+                if (cuePageNextBtn) cuePageNextBtn.disabled = endIdx >= cues.length;
+                if (cueJumpInput) {
+                    cueJumpInput.max = String(cues.length);
+                }
+            } else if (cueNavBar) {
+                cueNavBar.style.display = 'none';
             }
 
+            var currentVideoMs = (videoEl && Number.isFinite(videoEl.currentTime)) ? (videoEl.currentTime * 1000) : -1;
+
             for (var i = startIdx; i < endIdx; i++) {
-                (function (cue) {
-                    var ov = session.formattingState.cueOverrides[cue.index];
+                (function (cue, displayIdx) {
+                    var ov = (session.formattingState.cueOverridesByKey && session.formattingState.cueOverridesByKey[cue.cueKey]) || null;
                     var item = doc.createElement('button');
                     item.type = 'button';
                     item.className = 'vtt-fmt-cue-item';
-                    if (cue.index === session.selectedCueIndex) item.classList.add('is-selected');
-                    if (cue.index === session.activePlaybackCueIndex) item.classList.add('is-playing');
-                    item.setAttribute('data-cue-index', String(cue.index));
+                    item.setAttribute('role', 'option');
+                    var isSelected = cue.cueKey === session.selectedCueKey;
+                    if (isSelected) item.classList.add('is-selected');
+                    item.setAttribute('aria-selected', isSelected ? 'true' : 'false');
+                    if (currentVideoMs >= 0 && currentVideoMs >= cue.startMs && currentVideoMs <= cue.endMs) {
+                        item.classList.add('is-playing');
+                    }
+                    item.setAttribute('data-cue-index', String(displayIdx));
+                    item.setAttribute('data-cue-key', cue.cueKey);
 
                     var head = doc.createElement('div');
                     head.className = 'vtt-fmt-cue-head';
                     var timeSpan = doc.createElement('span');
                     timeSpan.className = 'vtt-fmt-cue-time';
-                    timeSpan.textContent = '#' + (cue.index + 1) + '  ' + cue.startText + ' → ' + cue.endText;
+                    timeSpan.textContent = '#' + (displayIdx + 1) + '  ' + cue.startText + ' → ' + cue.endText;
                     head.appendChild(timeSpan);
 
+                    var badgesWrap = doc.createElement('span');
+                    badgesWrap.className = 'vtt-fmt-cue-badges';
+                    if (overlaps && overlaps.overlappingKeys && overlaps.overlappingKeys[cue.cueKey]) {
+                        var ovlBadge = doc.createElement('span');
+                        ovlBadge.className = 'hls-badge hls-badge-warning';
+                        ovlBadge.textContent = 'Trùng giờ';
+                        badgesWrap.appendChild(ovlBadge);
+                    }
                     if (ov && ((ov.style && Object.keys(ov.style).length > 0) || ov.placement || ov.lines)) {
                         var badge = doc.createElement('span');
                         badge.className = 'hls-badge hls-badge-info';
                         badge.textContent = 'Ghi đè';
-                        head.appendChild(badge);
+                        badgesWrap.appendChild(badge);
+                    }
+                    if (badgesWrap.children.length > 0) {
+                        head.appendChild(badgesWrap);
                     }
                     item.appendChild(head);
 
@@ -982,20 +1400,27 @@
                     item.appendChild(textDiv);
 
                     item.addEventListener('click', function () {
-                        session.selectedCueIndex = cue.index;
-                        if (cueLineBreakErrorEl) {
-                            cueLineBreakErrorEl.style.display = 'none';
-                            cueLineBreakErrorEl.textContent = '';
+                        if (!session.studio) return;
+                        if (cue.cueKey !== session.selectedCueKey) {
+                            var flushRes = flushPendingEditorInputs({ discardInvalid: true });
+                            if (flushRes.discardedInvalid) {
+                                showBanner('warning', 'Chỉnh sửa không hợp lệ ở câu trước chưa được áp dụng; dữ liệu hợp lệ trước đó vẫn được giữ nguyên.');
+                            }
+                            session.studio.selectCueByKey(cue.cueKey);
+                            clearDraftFlags();
+                            syncFromStudio();
                         }
-                        if (session.previewController) {
-                            session.previewController.seekToSeconds((cue.startMs / 1000) + 0.05);
-                        }
+                        seekPreviewToCue(cue);
                         syncControlsFromState();
+                        syncEditorInputsFromSelectedCue(true);
                         renderCueList();
                     });
 
                     cueListEl.appendChild(item);
-                })(cues[i]);
+                    if (isSelected && typeof item.scrollIntoView === 'function') {
+                        try { item.scrollIntoView({ block: 'nearest' }); } catch (_) {}
+                    }
+                })(cues[i], i);
             }
         }
 
@@ -1010,7 +1435,7 @@
         }
 
         function refreshPreviewAndMeta(immediate) {
-            if (!session.parsedDoc) return;
+            if (!session.studio || !session.parsedDoc) return;
             var vttText = session.originalRawVtt;
             if (!session.parsedDoc.hasUnsupportedConstructs) {
                 try {
@@ -1052,10 +1477,10 @@
             }
             statusBadges.appendChild(pubBadge);
 
-            var lockBadge = doc.createElement('span');
-            lockBadge.className = 'hls-badge hls-badge-info';
-            lockBadge.textContent = 'Giữ nguyên mốc thời gian';
-            statusBadges.appendChild(lockBadge);
+            var modeBadge = doc.createElement('span');
+            modeBadge.className = 'hls-badge hls-badge-info';
+            modeBadge.textContent = session.mode === 'preview' ? 'Chỉ xem trước' : 'Biên tập & Định dạng WebVTT';
+            statusBadges.appendChild(modeBadge);
         }
 
         function startPreviewController(capturedSessionId) {
@@ -1110,31 +1535,29 @@
                 .then(function (rawVtt) {
                     if (rawVtt === null || !isCurrentSession(capturedSessionId)) return;
                     var parsed = Core.parseWebVtt(rawVtt);
-                    session.originalRawVtt = rawVtt;
-                    session.parsedDoc = parsed;
-                    session.formattingState = Core.deriveInitialFormattingState(parsed);
-                    session.selectedCueIndex = 0;
-                    session.scope = 'track';
-                    session.dirty = false;
+                    attachStudioFromParsed(rawVtt, parsed, false);
                     session.editRevision++;
 
                     if (parsed.hasUnsupportedConstructs) {
                         showBanner(
                             'warning',
                             'Tệp phụ đề chứa thẻ nâng cao (' + parsed.unsupportedConstructs[0].reason
-                            + '). Trình định dạng đã khóa lưu ghi đè để bảo vệ tệp gốc; bạn vẫn có thể xem trước hoặc xuất bản gốc.'
+                            + '). Trình biên tập đã khóa chỉnh sửa để bảo vệ tệp gốc; bạn vẫn có thể xem trước hoặc xuất bản gốc.'
                         );
                     } else {
                         showBanner('', '');
                     }
 
                     syncControlsFromState();
+                    syncEditorInputsFromSelectedCue(true);
                     refreshPreviewAndMeta(true);
                 })
                 .catch(function (err) {
                     if (!isCurrentSession(capturedSessionId)) return;
                     if (err && err.name === 'AbortError') return;
-                    session.parsedDoc = null;
+                    session.studio = null;
+                    session.sourceDoc = null;
+                    syncFromStudio();
                     showBanner('error', (err && err.message) || 'Không thể phân tích tệp phụ đề WebVTT.');
                     syncControlsFromState();
                 });
@@ -1162,17 +1585,16 @@
             session.newDraftMeta = null;
             session.loadedMediaAssetId = sub.subtitleMediaAssetId || null;
             session.originalRawVtt = '';
-            session.parsedDoc = null;
-            session.formattingState = Core.createDefaultFormattingState();
-            session.scope = 'track';
-            session.selectedCueIndex = 0;
-            session.dirty = false;
+            session.sourceDoc = null;
+            session.studio = null;
+            clearDraftFlags();
+            syncFromStudio();
             session.saving = false;
             session.editRevision++;
             session.returnFocusEl = doc.activeElement || null;
 
             if (titleHeading) {
-                titleHeading.textContent = (session.mode === 'preview' ? 'Xem thử phụ đề: ' : 'Định dạng phụ đề: ')
+                titleHeading.textContent = (session.mode === 'preview' ? 'Xem thử phụ đề: ' : 'Biên tập & Định dạng phụ đề: ')
                     + (sub.displayLabel || sub.languageCode || 'WebVTT');
             }
             renderHeaderBadges();
@@ -1202,17 +1624,16 @@
                 displayOrder: Number.isFinite(Number(draftInput.displayOrder)) ? Number(draftInput.displayOrder) : 0
             };
             session.originalRawVtt = '';
-            session.parsedDoc = null;
-            session.formattingState = Core.createDefaultFormattingState();
-            session.scope = 'track';
-            session.selectedCueIndex = 0;
-            session.dirty = false;
+            session.sourceDoc = null;
+            session.studio = null;
+            clearDraftFlags();
+            syncFromStudio();
             session.saving = false;
             session.editRevision++;
             session.returnFocusEl = doc.activeElement || null;
 
             if (titleHeading) {
-                titleHeading.textContent = 'Định dạng phụ đề mới trước khi tải lên'
+                titleHeading.textContent = 'Biên tập & Định dạng phụ đề mới trước khi tải lên'
                     + (session.newDraftMeta.filename ? ': ' + session.newDraftMeta.filename : '');
             }
             showConflictBox(false);
@@ -1221,30 +1642,30 @@
             if (typeof draftInput.rawVtt === 'string' && draftInput.rawVtt.length > 0) {
                 try {
                     var parsed = Core.parseWebVtt(draftInput.rawVtt);
-                    session.originalRawVtt = draftInput.rawVtt;
-                    session.parsedDoc = parsed;
-                    session.formattingState = Core.deriveInitialFormattingState(parsed);
-                    session.dirty = true;
+                    attachStudioFromParsed(draftInput.rawVtt, parsed, true);
                     if (parsed.hasUnsupportedConstructs) {
                         showBanner(
                             'warning',
                             'Tệp phụ đề chứa thẻ nâng cao (' + parsed.unsupportedConstructs[0].reason
-                            + '). Trình định dạng đã khóa lưu ghi đè; bạn vẫn có thể xem trước hoặc xuất bản gốc.'
+                            + '). Trình biên tập đã khóa chỉnh sửa; bạn vẫn có thể xem trước hoặc xuất bản gốc.'
                         );
                     } else {
-                        showBanner('info', 'Đã nạp "' + session.newDraftMeta.filename + '" (' + parsed.cues.length + ' câu). Chưa tải lên máy chủ — hãy xem trước, định dạng và nhấn "Lưu thành phụ đề Bản nháp".');
+                        showBanner('info', 'Đã nạp "' + session.newDraftMeta.filename + '" (' + parsed.cues.length + ' câu). Chưa tải lên máy chủ — hãy xem trước, biên tập, định dạng và nhấn "Lưu thành phụ đề Bản nháp".');
                     }
                 } catch (err) {
                     showBanner('error', 'Tệp .vtt không hợp lệ: ' + ((err && err.message) || 'Lỗi WebVTT.'));
                 }
             } else {
-                showBanner('info', 'Nhấn "Nhập .vtt" để nạp tệp phụ đề cục bộ, xem trước với video và định dạng trước khi lưu.');
+                showBanner('info', 'Nhấn "Nhập .vtt" để nạp tệp phụ đề cục bộ hoặc nhấn "+ Thêm tại mốc video" để bắt đầu tạo câu phụ đề mới.');
             }
 
             syncControlsFromState();
+            syncEditorInputsFromSelectedCue(true);
             openModalShell(capturedSessionId);
             if (session.parsedDoc) {
                 refreshPreviewAndMeta(true);
+            } else {
+                renderCueList();
             }
         }
 
@@ -1254,16 +1675,20 @@
                 if (!win.confirm('Đang lưu phụ đề lên máy chủ. Đóng cửa sổ sẽ bỏ qua kết quả hiển thị của phiên lưu này. Tiếp tục đóng?')) {
                     return;
                 }
-            } else if (!force && session.dirty) {
-                if (!win.confirm('Bạn có thay đổi định dạng phụ đề chưa lưu. Đóng trình định dạng và bỏ các thay đổi này?')) {
+            } else if (!force && (session.dirty || session.pendingTextDirty || session.pendingTimingDirty)) {
+                if (!win.confirm('Bạn có thay đổi phụ đề chưa lưu. Đóng trình biên tập và bỏ các thay đổi này?')) {
                     return;
                 }
             }
             session.sessionId++; // Invalidates any late in-flight async callbacks belonging to this closed session (R4)
             cancelSessionAsyncWork();
             session.open = false;
+            session.studio = null;
+            session.sourceDoc = null;
+            session.parsedDoc = null;
             session.dirty = false;
             session.saving = false;
+            clearDraftFlags();
             if (session.previewController) {
                 session.previewController.destroy();
                 session.previewController = null;
@@ -1301,31 +1726,59 @@
             if (session.newDraftMeta) session.newDraftMeta.isDefault = !!newDefaultCheckbox.checked;
         });
 
-        // Modal close & keyboard Escape
+        // Modal close, Undo/Redo buttons, and keyboard shortcuts (Escape, Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z)
         if (closeBtn) closeBtn.addEventListener('click', function () { requestClose(false); });
         if (cancelBtn) cancelBtn.addEventListener('click', function () { requestClose(false); });
+        if (undoBtn) undoBtn.addEventListener('click', function () { performUndo(); });
+        if (redoBtn) redoBtn.addEventListener('click', function () { performRedo(); });
         modal.addEventListener('click', function (e) {
             if (e.target === modal) requestClose(false);
         });
         doc.addEventListener('keydown', function (e) {
-            if (e.key === 'Escape' && session.open) {
+            if (!session.open) return;
+            if (e.key === 'Escape') {
                 e.preventDefault();
                 requestClose(false);
+                return;
+            }
+            if (session.mode === 'preview' || session.saving || !session.studio || (session.sourceDoc && session.sourceDoc.hasUnsupportedConstructs)) {
+                return;
+            }
+            if (session.isComposingText) {
+                return;
+            }
+            var action = EditingCore.classifyHistoryShortcut(e, doc.activeElement);
+            if (action === 'undo') {
+                e.preventDefault();
+                performUndo();
+            } else if (action === 'redo') {
+                e.preventDefault();
+                performRedo();
             }
         });
 
         if (videoEl) {
             videoEl.addEventListener('timeupdate', function () {
                 if (!session.open || !session.parsedDoc) return;
-                var activeIdx = Core.findActiveCueIndexAtTime(session.parsedDoc.cues, videoEl.currentTime);
-                if (activeIdx !== session.activePlaybackCueIndex) {
-                    session.activePlaybackCueIndex = activeIdx;
-                    if (cueListEl) {
-                        var buttons = cueListEl.querySelectorAll('.vtt-fmt-cue-item');
-                        for (var i = 0; i < buttons.length; i++) {
-                            var idx = parseInt(buttons[i].getAttribute('data-cue-index'), 10);
-                            buttons[i].classList.toggle('is-playing', idx === activeIdx);
+                var cues = session.parsedDoc.cues || [];
+                var tMs = (typeof videoEl.currentTime === 'number' && Number.isFinite(videoEl.currentTime))
+                    ? videoEl.currentTime * 1000
+                    : -1;
+                var activeIdx = Core.findActiveCueIndexAtTime(cues, videoEl.currentTime);
+                session.activePlaybackCueIndex = activeIdx;
+                if (cueListEl) {
+                    var activeKeyMap = {};
+                    if (tMs >= 0) {
+                        for (var c = 0; c < cues.length; c++) {
+                            if (tMs >= cues[c].startMs && tMs <= cues[c].endMs) {
+                                activeKeyMap[cues[c].cueKey] = true;
+                            }
                         }
+                    }
+                    var buttons = cueListEl.querySelectorAll('.vtt-fmt-cue-item');
+                    for (var i = 0; i < buttons.length; i++) {
+                        var ck = buttons[i].getAttribute('data-cue-key');
+                        buttons[i].classList.toggle('is-playing', !!(ck && activeKeyMap[ck]));
                     }
                 }
             });
@@ -1338,27 +1791,290 @@
             if (session.previewController && videoEl) session.previewController.seekToSeconds((videoEl.currentTime || 0) + 5);
         });
         if (seekActiveCueBtn) seekActiveCueBtn.addEventListener('click', function () {
-            if (session.previewController && session.parsedDoc && session.parsedDoc.cues[session.selectedCueIndex]) {
-                session.previewController.seekToSeconds((session.parsedDoc.cues[session.selectedCueIndex].startMs / 1000) + 0.05);
+            if (session.previewController && session.studio) {
+                var st = session.studio.getState();
+                if (st.selectedCue) {
+                    seekPreviewToCue(st.selectedCue);
+                }
             }
         });
 
-        if (scopeTrackRadio) scopeTrackRadio.addEventListener('change', function () {
-            if (scopeTrackRadio.checked) { session.scope = 'track'; syncControlsFromState(); }
-        });
-        if (scopeCueRadio) scopeCueRadio.addEventListener('change', function () {
-            if (scopeCueRadio.checked) { session.scope = 'cue'; syncControlsFromState(); }
+        // Cue creation & deletion controls
+        function handleCueAdded(res, feedbackMsg) {
+            if (!res || !res.ok) {
+                if (res && res.error) showBanner('error', res.error);
+                return;
+            }
+            session.editRevision++;
+            clearDraftFlags();
+            syncFromStudio();
+            ensureSelectedCueInWindow();
+            if (feedbackMsg) showBanner('info', feedbackMsg);
+            syncControlsFromState();
+            syncEditorInputsFromSelectedCue(true);
+            refreshPreviewAndMeta(true);
+            if (res.cue) {
+                seekPreviewToCue(res.cue);
+            }
+        }
+
+        if (addCueBeforeBtn) addCueBeforeBtn.addEventListener('click', function () {
+            if (session.mode === 'preview' || session.saving) return;
+            if (!ensureCreateEmptyStudioIfNeeded()) return;
+            if (!flushPendingEditorInputs().ok) return;
+            var res = session.studio.addCueBefore(session.selectedCueKey);
+            handleCueAdded(res, 'Đã thêm câu phụ đề mới phía trước câu đang chọn.');
         });
 
-        if (fontSelect) fontSelect.addEventListener('change', function () { mutateStyleField('fontFamilyId', fontSelect.value); });
-        if (sizeRange) sizeRange.addEventListener('input', function () { mutateStyleField('fontSizePercent', parseInt(sizeRange.value, 10) || 100); });
-        if (boldCheckbox) boldCheckbox.addEventListener('change', function () { mutateStyleField('bold', !!boldCheckbox.checked); });
-        if (italicCheckbox) italicCheckbox.addEventListener('change', function () { mutateStyleField('italic', !!italicCheckbox.checked); });
-        if (underlineCheckbox) underlineCheckbox.addEventListener('change', function () { mutateStyleField('underline', !!underlineCheckbox.checked); });
-        if (colorInput) colorInput.addEventListener('input', function () { mutateStyleField('color', colorInput.value); });
-        if (bgColorInput) bgColorInput.addEventListener('input', function () { mutateStyleField('backgroundColor', bgColorInput.value); });
-        if (bgOpacityRange) bgOpacityRange.addEventListener('input', function () { mutateStyleField('backgroundOpacity', parseInt(bgOpacityRange.value, 10)); });
-        if (shadowSelect) shadowSelect.addEventListener('change', function () { mutateStyleField('shadowMode', shadowSelect.value); });
+        if (addCueAfterBtn) addCueAfterBtn.addEventListener('click', function () {
+            if (session.mode === 'preview' || session.saving) return;
+            if (!ensureCreateEmptyStudioIfNeeded()) return;
+            if (!flushPendingEditorInputs().ok) return;
+            var res = session.studio.addCueAfter(session.selectedCueKey);
+            handleCueAdded(res, 'Đã thêm câu phụ đề mới phía sau câu đang chọn.');
+        });
+
+        if (addCueAtPlayheadBtn) addCueAtPlayheadBtn.addEventListener('click', function () {
+            if (session.mode === 'preview' || session.saving) return;
+            if (!ensureCreateEmptyStudioIfNeeded()) return;
+            if (!flushPendingEditorInputs().ok) return;
+            var currentSec = (videoEl && Number.isFinite(videoEl.currentTime) && videoEl.currentTime >= 0)
+                ? videoEl.currentTime
+                : 0;
+            var res = session.studio.addCueAtTime(currentSec);
+            handleCueAdded(res, 'Đã thêm câu phụ đề mới tại mốc video ' + EditingCore.formatTimestampMs(Math.round(currentSec * 1000)) + '.');
+        });
+
+        if (deleteCueBtn) deleteCueBtn.addEventListener('click', function () {
+            if (!session.studio || !session.selectedCueKey || session.mode === 'preview' || session.saving) return;
+            var deletedDisplayNum = session.selectedCueIndex + 1;
+            clearDraftFlags();
+            var res = session.studio.deleteCue(session.selectedCueKey);
+            if (!res.ok) {
+                showBanner('error', res.error || 'Không thể xóa câu phụ đề đang chọn.');
+                return;
+            }
+            session.editRevision++;
+            syncFromStudio();
+            ensureSelectedCueInWindow();
+            showBanner('info', 'Đã xóa câu phụ đề #' + deletedDisplayNum + '. Bạn có thể nhấn Hoàn tác (Ctrl+Z) để khôi phục.');
+            syncControlsFromState();
+            syncEditorInputsFromSelectedCue(true);
+            refreshPreviewAndMeta(true);
+        });
+
+        // Long-document cue list pagination & direct jump
+        if (cuePagePrevBtn) cuePagePrevBtn.addEventListener('click', function () {
+            session.cueListWindowStart = Math.max(0, session.cueListWindowStart - CUE_WINDOW_SIZE);
+            renderCueList();
+        });
+        if (cuePageNextBtn) cuePageNextBtn.addEventListener('click', function () {
+            var count = session.parsedDoc ? session.parsedDoc.cues.length : 0;
+            var maxStart = Math.max(0, count - CUE_WINDOW_SIZE);
+            session.cueListWindowStart = Math.min(maxStart, session.cueListWindowStart + CUE_WINDOW_SIZE);
+            renderCueList();
+        });
+        function jumpToCueNumber() {
+            if (!session.studio || !cueJumpInput) return;
+            var count = session.parsedDoc ? session.parsedDoc.cues.length : 0;
+            if (count === 0) return;
+            var rawNum = parseInt(cueJumpInput.value, 10);
+            if (!Number.isFinite(rawNum) || rawNum < 1 || rawNum > count) {
+                showBanner('error', 'Vui lòng nhập số thứ tự câu hợp lệ từ 1 đến ' + count + '.');
+                return;
+            }
+            var flushRes = flushPendingEditorInputs({ discardInvalid: true });
+            if (flushRes.discardedInvalid) {
+                showBanner('warning', 'Chỉnh sửa không hợp lệ ở câu trước chưa được áp dụng.');
+            }
+            session.studio.selectCueByIndex(rawNum - 1);
+            clearDraftFlags();
+            syncFromStudio();
+            ensureSelectedCueInWindow();
+            var st = session.studio.getState();
+            if (st.selectedCue) seekPreviewToCue(st.selectedCue);
+            syncControlsFromState();
+            syncEditorInputsFromSelectedCue(true);
+            renderCueList();
+        }
+        if (cueJumpBtn) cueJumpBtn.addEventListener('click', jumpToCueNumber);
+        if (cueJumpInput) cueJumpInput.addEventListener('keydown', function (e) {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                jumpToCueNumber();
+            }
+        });
+
+        // Selected cue timestamp editing controls
+        if (cueStartInput) {
+            cueStartInput.addEventListener('input', function () {
+                session.pendingTimingDirty = true;
+            });
+            cueStartInput.addEventListener('blur', function () {
+                commitPendingTimingInput();
+            });
+            cueStartInput.addEventListener('keydown', function (e) {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    commitPendingTimingInput();
+                }
+            });
+        }
+        if (cueEndInput) {
+            cueEndInput.addEventListener('input', function () {
+                session.pendingTimingDirty = true;
+            });
+            cueEndInput.addEventListener('blur', function () {
+                commitPendingTimingInput();
+            });
+            cueEndInput.addEventListener('keydown', function (e) {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    commitPendingTimingInput();
+                }
+            });
+        }
+        if (applyTimingBtn) {
+            applyTimingBtn.addEventListener('click', function () {
+                session.pendingTimingDirty = true;
+                commitPendingTimingInput();
+            });
+        }
+
+        function handleNudgeTiming(edge, deltaMs) {
+            if (!session.studio || !session.selectedCueKey || session.saving) return;
+            var timingFlush = commitPendingTimingInput();
+            if (!timingFlush.ok) {
+                return;
+            }
+            var res = session.studio.nudgeCueTiming(session.selectedCueKey, edge, deltaMs);
+            if (!res.ok) {
+                setTimingError(res.error);
+                return;
+            }
+            setTimingError('');
+            session.pendingTimingDirty = false;
+            session.hasInvalidTimingDraft = false;
+            if (res.changed) {
+                session.editRevision++;
+                syncFromStudio();
+                ensureSelectedCueInWindow();
+                syncControlsFromState();
+                syncEditorInputsFromSelectedCue({ timing: true });
+                refreshPreviewAndMeta(true);
+            } else {
+                syncControlsFromState();
+                syncEditorInputsFromSelectedCue({ timing: true });
+            }
+        }
+        if (cueStartMinusBtn) cueStartMinusBtn.addEventListener('click', function () { handleNudgeTiming('start', -100); });
+        if (cueStartPlusBtn) cueStartPlusBtn.addEventListener('click', function () { handleNudgeTiming('start', 100); });
+        if (cueEndMinusBtn) cueEndMinusBtn.addEventListener('click', function () { handleNudgeTiming('end', -100); });
+        if (cueEndPlusBtn) cueEndPlusBtn.addEventListener('click', function () { handleNudgeTiming('end', 100); });
+
+        function handleSetEdgeFromPlayhead(edge) {
+            if (!session.studio || !session.selectedCueKey || session.saving) return;
+            var timingFlush = commitPendingTimingInput();
+            if (!timingFlush.ok) {
+                return;
+            }
+            var playheadSec = (videoEl && Number.isFinite(videoEl.currentTime) && videoEl.currentTime >= 0)
+                ? videoEl.currentTime
+                : 0;
+            var playheadMs = Math.round(playheadSec * 1000);
+            var res = session.studio.setCueEdgeFromPlayhead(session.selectedCueKey, edge, playheadSec);
+            if (!res.ok) {
+                // Populate the targeted input so the operator sees the playhead timestamp without corrupting the last valid document
+                var formatted = EditingCore.formatTimestampMs(playheadMs);
+                if (edge === 'start' && cueStartInput) cueStartInput.value = formatted;
+                if (edge === 'end' && cueEndInput) cueEndInput.value = formatted;
+                session.pendingTimingDirty = true;
+                session.hasInvalidTimingDraft = true;
+                setTimingError(res.error);
+                syncControlsFromState();
+                return;
+            }
+            setTimingError('');
+            session.pendingTimingDirty = false;
+            session.hasInvalidTimingDraft = false;
+            if (res.changed) {
+                session.editRevision++;
+                syncFromStudio();
+                ensureSelectedCueInWindow();
+                syncControlsFromState();
+                syncEditorInputsFromSelectedCue({ timing: true });
+                refreshPreviewAndMeta(true);
+            } else {
+                syncControlsFromState();
+                syncEditorInputsFromSelectedCue({ timing: true });
+            }
+        }
+        if (setStartFromPlayheadBtn) setStartFromPlayheadBtn.addEventListener('click', function () { handleSetEdgeFromPlayhead('start'); });
+        if (setEndFromPlayheadBtn) setEndFromPlayheadBtn.addEventListener('click', function () { handleSetEdgeFromPlayhead('end'); });
+
+        // Selected cue dialogue textarea (supports IME composition & blur commit)
+        if (cueLineBreakTextarea) {
+            cueLineBreakTextarea.addEventListener('compositionstart', function () {
+                session.isComposingText = true;
+            });
+            cueLineBreakTextarea.addEventListener('compositionend', function () {
+                session.isComposingText = false;
+                session.pendingTextDirty = true;
+            });
+            cueLineBreakTextarea.addEventListener('input', function () {
+                if (!session.isComposingText) {
+                    session.pendingTextDirty = true;
+                }
+            });
+            cueLineBreakTextarea.addEventListener('blur', function () {
+                if (!session.isComposingText) {
+                    commitPendingTextInput();
+                }
+            });
+        }
+        if (cueApplyTextBtn) {
+            cueApplyTextBtn.addEventListener('click', function () {
+                session.pendingTextDirty = true;
+                commitPendingTextInput({ forceDuringComposition: true });
+            });
+        }
+
+        if (scopeTrackRadio) scopeTrackRadio.addEventListener('change', function () {
+            if (scopeTrackRadio.checked && session.studio) {
+                session.studio.setScope('track');
+                syncFromStudio();
+                syncControlsFromState();
+            }
+        });
+        if (scopeCueRadio) scopeCueRadio.addEventListener('change', function () {
+            if (scopeCueRadio.checked && session.studio) {
+                session.studio.setScope('cue');
+                syncFromStudio();
+                syncControlsFromState();
+            }
+        });
+
+        if (fontSelect) fontSelect.addEventListener('change', function () { mutateStyleField('fontFamilyId', fontSelect.value, false); });
+        if (sizeRange) {
+            sizeRange.addEventListener('input', function () { mutateStyleField('fontSizePercent', parseInt(sizeRange.value, 10) || 100, true); });
+            sizeRange.addEventListener('change', commitSliderGesture);
+        }
+        if (boldCheckbox) boldCheckbox.addEventListener('change', function () { mutateStyleField('bold', !!boldCheckbox.checked, false); });
+        if (italicCheckbox) italicCheckbox.addEventListener('change', function () { mutateStyleField('italic', !!italicCheckbox.checked, false); });
+        if (underlineCheckbox) underlineCheckbox.addEventListener('change', function () { mutateStyleField('underline', !!underlineCheckbox.checked, false); });
+        if (colorInput) {
+            colorInput.addEventListener('input', function () { mutateStyleField('color', colorInput.value, true); });
+            colorInput.addEventListener('change', commitSliderGesture);
+        }
+        if (bgColorInput) {
+            bgColorInput.addEventListener('input', function () { mutateStyleField('backgroundColor', bgColorInput.value, true); });
+            bgColorInput.addEventListener('change', commitSliderGesture);
+        }
+        if (bgOpacityRange) {
+            bgOpacityRange.addEventListener('input', function () { mutateStyleField('backgroundOpacity', parseInt(bgOpacityRange.value, 10), true); });
+            bgOpacityRange.addEventListener('change', commitSliderGesture);
+        }
+        if (shadowSelect) shadowSelect.addEventListener('change', function () { mutateStyleField('shadowMode', shadowSelect.value, false); });
 
         if (placementPresetSelect) placementPresetSelect.addEventListener('change', function () {
             var presetKey = placementPresetSelect.value;
@@ -1374,136 +2090,165 @@
                 } else {
                     p.preset = 'custom';
                 }
-            });
+            }, false);
         });
-        if (lineRange) lineRange.addEventListener('input', function () {
-            var nextLine = parseInt(lineRange.value, 10);
-            mutatePlacement(function (p) {
-                var prevPreset = p.preset;
-                p.preset = 'custom';
-                p.line = nextLine;
-                if (!p.lineAlign || prevPreset === 'top' || prevPreset === 'middle') {
-                    p.lineAlign = nextLine <= 25 ? 'start' : 'end';
-                }
+        if (lineRange) {
+            lineRange.addEventListener('input', function () {
+                var nextLine = parseInt(lineRange.value, 10);
+                mutatePlacement(function (p) {
+                    var prevPreset = p.preset;
+                    p.preset = 'custom';
+                    p.line = nextLine;
+                    if (!p.lineAlign || prevPreset === 'top' || prevPreset === 'middle') {
+                        p.lineAlign = nextLine <= 25 ? 'start' : 'end';
+                    }
+                }, true, 'placement:line:' + session.scope + ':' + (session.selectedCueKey || 'track'));
             });
-        });
+            lineRange.addEventListener('change', commitSliderGesture);
+        }
         if (lineAlignSelect) lineAlignSelect.addEventListener('change', function () {
             var selectedAlign = lineAlignSelect.value || null;
-            mutatePlacement(function (p) {
+            mutatePlacement(function (p, draft) {
                 p.preset = 'custom';
                 p.lineAlign = selectedAlign;
                 if (selectedAlign && p.line == null) {
                     var hasExistingLineSetting = false;
-                    if (session.parsedDoc && Array.isArray(session.parsedDoc.cues)) {
-                        if (session.scope === 'cue' && session.parsedDoc.cues[session.selectedCueIndex]) {
-                            var selCue = session.parsedDoc.cues[session.selectedCueIndex];
-                            hasExistingLineSetting = Boolean(selCue.settingsMap && selCue.settingsMap.line && selCue.settingsMap.line !== 'auto');
-                        } else {
-                            hasExistingLineSetting = session.parsedDoc.cues.some(function (c) {
-                                return Boolean(c.settingsMap && c.settingsMap.line && c.settingsMap.line !== 'auto');
-                            });
-                        }
+                    var cuesArr = (draft && Array.isArray(draft.cues)) ? draft.cues : [];
+                    if (session.scope === 'cue' && session.selectedCueKey) {
+                        var selCue = cuesArr.find(function (c) { return c.cueKey === session.selectedCueKey; });
+                        hasExistingLineSetting = Boolean(selCue && selCue.settingsMap && selCue.settingsMap.line && selCue.settingsMap.line !== 'auto');
+                    } else {
+                        hasExistingLineSetting = cuesArr.some(function (c) {
+                            return Boolean(c.settingsMap && c.settingsMap.line && c.settingsMap.line !== 'auto');
+                        });
                     }
                     if (!hasExistingLineSetting) {
                         p.line = selectedAlign === 'start' ? 12 : (selectedAlign === 'center' ? 50 : 88);
                     }
                 }
+            }, false);
+        });
+        if (positionRange) {
+            positionRange.addEventListener('input', function () {
+                mutatePlacement(function (p) { p.preset = 'custom'; p.position = parseInt(positionRange.value, 10); }, true, 'placement:position:' + session.scope + ':' + (session.selectedCueKey || 'track'));
             });
-        });
-        if (positionRange) positionRange.addEventListener('input', function () {
-            mutatePlacement(function (p) { p.preset = 'custom'; p.position = parseInt(positionRange.value, 10); });
-        });
-        if (widthRange) widthRange.addEventListener('input', function () {
-            mutatePlacement(function (p) { p.preset = 'custom'; p.size = parseInt(widthRange.value, 10); });
-        });
+            positionRange.addEventListener('change', commitSliderGesture);
+        }
+        if (widthRange) {
+            widthRange.addEventListener('input', function () {
+                mutatePlacement(function (p) { p.preset = 'custom'; p.size = parseInt(widthRange.value, 10); }, true, 'placement:size:' + session.scope + ':' + (session.selectedCueKey || 'track'));
+            });
+            widthRange.addEventListener('change', commitSliderGesture);
+        }
         if (alignSelect) alignSelect.addEventListener('change', function () {
-            mutatePlacement(function (p) { p.preset = 'custom'; p.align = alignSelect.value; });
+            mutatePlacement(function (p) { p.preset = 'custom'; p.align = alignSelect.value; }, false);
         });
 
         if (cueApplyBreakBtn) cueApplyBreakBtn.addEventListener('click', function () {
-            if (!session.parsedDoc || !session.parsedDoc.cues[session.selectedCueIndex] || !cueLineBreakTextarea) return;
-            var cue = session.parsedDoc.cues[session.selectedCueIndex];
-            var check = Core.validateManualLineBreakEdit(cue.originalPlainLines, cueLineBreakTextarea.value);
-            if (!check.valid) {
-                if (cueLineBreakErrorEl) {
-                    cueLineBreakErrorEl.style.display = 'block';
-                    cueLineBreakErrorEl.textContent = check.error;
-                }
-                return;
-            }
-            if (cueLineBreakErrorEl) {
-                cueLineBreakErrorEl.style.display = 'none';
-                cueLineBreakErrorEl.textContent = '';
-            }
-            var bucket = ensureCueOverrideBucket(cue.index);
-            bucket.lines = check.lines;
-            session.dirty = true;
-            session.editRevision++;
-            syncControlsFromState();
-            refreshPreviewAndMeta(true);
+            if (!session.studio || !session.selectedCueKey || !cueLineBreakTextarea) return;
+            session.pendingTextDirty = true;
+            commitPendingTextInput({ lineBreakOnly: true, forceDuringComposition: true });
         });
 
         if (cueSoftWrapBtn) cueSoftWrapBtn.addEventListener('click', function () {
-            if (!session.parsedDoc || !session.parsedDoc.cues[session.selectedCueIndex]) return;
-            var cue = session.parsedDoc.cues[session.selectedCueIndex];
-            var wrapped = Core.applyReversibleSoftWrap(cue.originalPlainLines, 42);
-            var bucket = ensureCueOverrideBucket(cue.index);
-            bucket.lines = wrapped;
-            if (cueLineBreakTextarea) cueLineBreakTextarea.value = wrapped.join('\n');
-            if (cueLineBreakErrorEl) cueLineBreakErrorEl.style.display = 'none';
-            session.dirty = true;
-            session.editRevision++;
-            syncControlsFromState();
-            refreshPreviewAndMeta(true);
+            if (!session.studio || !session.selectedCueKey) return;
+            var textFlush = commitPendingTextInput();
+            if (!textFlush.ok) {
+                return;
+            }
+            var res = session.studio.applySoftWrap(session.selectedCueKey, 42);
+            if (!res.ok) {
+                setTextError(res.error);
+                return;
+            }
+            setTextError('');
+            session.pendingTextDirty = false;
+            session.hasInvalidTextDraft = false;
+            if (res.changed) {
+                session.editRevision++;
+                syncFromStudio();
+                syncControlsFromState();
+                syncEditorInputsFromSelectedCue({ text: true });
+                refreshPreviewAndMeta(true);
+            } else {
+                syncControlsFromState();
+                syncEditorInputsFromSelectedCue({ text: true });
+            }
         });
 
         if (cueResetBreakBtn) cueResetBreakBtn.addEventListener('click', function () {
-            if (!session.parsedDoc || !session.parsedDoc.cues[session.selectedCueIndex]) return;
-            var cue = session.parsedDoc.cues[session.selectedCueIndex];
-            var ov = session.formattingState.cueOverrides[cue.index];
-            if (ov) {
-                delete ov.lines;
-                if (!ov.style && !ov.placement) delete session.formattingState.cueOverrides[cue.index];
+            if (!session.studio || !session.selectedCueKey) return;
+            var textFlush = commitPendingTextInput();
+            if (!textFlush.ok) {
+                return;
             }
-            if (cueLineBreakTextarea) cueLineBreakTextarea.value = cue.originalPlainLines.join('\n');
-            if (cueLineBreakErrorEl) cueLineBreakErrorEl.style.display = 'none';
-            session.dirty = true;
-            session.editRevision++;
-            syncControlsFromState();
-            refreshPreviewAndMeta(true);
+            var res = session.studio.resetCueLineBreaks(session.selectedCueKey);
+            if (!res.ok) return;
+            setTextError('');
+            session.pendingTextDirty = false;
+            session.hasInvalidTextDraft = false;
+            if (res.changed) {
+                session.editRevision++;
+                syncFromStudio();
+                syncControlsFromState();
+                syncEditorInputsFromSelectedCue({ text: true });
+                refreshPreviewAndMeta(true);
+            } else {
+                syncControlsFromState();
+                syncEditorInputsFromSelectedCue({ text: true });
+            }
         });
 
         if (cueClearOverrideBtn) cueClearOverrideBtn.addEventListener('click', function () {
-            if (!session.parsedDoc) return;
-            delete session.formattingState.cueOverrides[session.selectedCueIndex];
-            session.dirty = true;
-            session.editRevision++;
-            syncControlsFromState();
-            refreshPreviewAndMeta(true);
+            if (!session.studio || !session.selectedCueKey) return;
+            var prevOv = session.formattingState.cueOverridesByKey && session.formattingState.cueOverridesByKey[session.selectedCueKey];
+            var hadLineOverride = !!(prevOv && Array.isArray(prevOv.lines));
+            if (hadLineOverride) {
+                var textFlush = commitPendingTextInput();
+                if (!textFlush.ok) {
+                    return;
+                }
+            }
+            var res = session.studio.clearCueOverride(session.selectedCueKey);
+            if (!res.ok) return;
+            if (res.changed) {
+                if (hadLineOverride) {
+                    setTextError('');
+                    session.pendingTextDirty = false;
+                    session.hasInvalidTextDraft = false;
+                }
+                session.editRevision++;
+                syncFromStudio();
+                syncControlsFromState();
+                syncEditorInputsFromSelectedCue(hadLineOverride ? { text: true } : false);
+                refreshPreviewAndMeta(true);
+            }
         });
 
         if (resetDefaultBtn) resetDefaultBtn.addEventListener('click', function () {
-            if (!session.parsedDoc || session.parsedDoc.hasUnsupportedConstructs) return;
-            // Reset clears managed styling & overrides cleanly back to unstyled native defaults
-            session.formattingState = Core.createDefaultFormattingState();
-            session.scope = 'track';
-            session.dirty = true;
+            if (!session.studio || session.sourceDoc.hasUnsupportedConstructs) return;
+            if (!flushPendingEditorInputs().ok) return;
+            var res = session.studio.resetFormattingDefaults();
+            if (!res.ok) return;
             session.editRevision++;
-            showBanner('info', 'Đã đặt lại về kiểu hiển thị mặc định (xóa các ghi đè định dạng của trình soạn).');
+            syncFromStudio();
+            showBanner('info', 'Đã đặt lại kiểu hiển thị mặc định (giữ nguyên các câu phụ đề đã chỉnh sửa; có thể Hoàn tác).');
             syncControlsFromState();
+            syncEditorInputsFromSelectedCue(true);
             refreshPreviewAndMeta(true);
         });
 
         if (restoreOrigBtn) restoreOrigBtn.addEventListener('click', function () {
-            if (!session.originalRawVtt) return;
-            var parsed = Core.parseWebVtt(session.originalRawVtt);
-            session.parsedDoc = parsed;
-            session.formattingState = Core.deriveInitialFormattingState(parsed);
-            session.scope = 'track';
-            session.dirty = (session.mode === 'create');
+            if (!session.studio || !session.originalRawVtt) return;
+            clearDraftFlags();
+            var res = session.studio.restoreOriginalSource();
+            if (!res.ok) return;
             session.editRevision++;
-            showBanner('info', 'Đã khôi phục về nguyên bản tệp phụ đề vừa nạp.');
+            syncFromStudio();
+            ensureSelectedCueInWindow();
+            showBanner('info', 'Đã khôi phục về nguyên bản tệp phụ đề vừa nạp (nhấn Hoàn tác nếu muốn quay lại bản vừa sửa).');
             syncControlsFromState();
+            syncEditorInputsFromSelectedCue(true);
             refreshPreviewAndMeta(true);
         });
 
@@ -1530,12 +2275,7 @@
                 try {
                     var raw = String(reader.result || '');
                     var parsed = Core.parseWebVtt(raw);
-                    session.originalRawVtt = raw;
-                    session.parsedDoc = parsed;
-                    session.formattingState = Core.deriveInitialFormattingState(parsed);
-                    session.selectedCueIndex = 0;
-                    session.scope = 'track';
-                    session.dirty = true;
+                    attachStudioFromParsed(raw, parsed, true);
                     session.editRevision++;
                     if (session.mode === 'create' && session.newDraftMeta) {
                         session.newDraftMeta.filename = file.name || session.newDraftMeta.filename;
@@ -1546,6 +2286,7 @@
                         showBanner('success', 'Đã nhập tệp "' + file.name + '" (' + parsed.cues.length + ' câu). Chưa ghi lên máy chủ cho tới khi nhấn Lưu.');
                     }
                     syncControlsFromState();
+                    syncEditorInputsFromSelectedCue(true);
                     refreshPreviewAndMeta(true);
                 } catch (err) {
                     showBanner('error', 'Tệp nhập không hợp lệ (bản đang mở được giữ nguyên): ' + ((err && err.message) || 'Lỗi WebVTT.'));
@@ -1576,11 +2317,18 @@
 
         if (exportBtn) {
             exportBtn.addEventListener('click', function () {
-                if (!session.parsedDoc) return;
+                if (!session.studio || !session.parsedDoc) return;
+                if (!session.parsedDoc.hasUnsupportedConstructs) {
+                    var flushRes = flushPendingEditorInputs();
+                    if (!flushRes.ok) {
+                        showBanner('error', 'Vui lòng sửa hoặc hoàn tác dữ liệu không hợp lệ ở câu đang chọn trước khi xuất tệp .vtt.');
+                        return;
+                    }
+                }
                 var textToExport = session.originalRawVtt;
                 if (!session.parsedDoc.hasUnsupportedConstructs) {
                     try {
-                        textToExport = Core.serializeWebVtt(session.parsedDoc, session.formattingState).vttText;
+                        textToExport = session.studio.serialize().vttText;
                     } catch (err) {
                         showBanner('error', err.message || 'Không thể xuất tệp WebVTT.');
                         return;
@@ -1639,11 +2387,17 @@
 
         if (saveBtn) {
             saveBtn.addEventListener('click', function () {
-                if (!session.parsedDoc || session.parsedDoc.hasUnsupportedConstructs || session.saving) return;
+                if (!session.studio || !session.parsedDoc || session.parsedDoc.hasUnsupportedConstructs || session.saving) return;
+
+                var flushRes = flushPendingEditorInputs();
+                if (!flushRes.ok) {
+                    showBanner('error', 'Vui lòng sửa hoặc hoàn tác dữ liệu không hợp lệ ở câu đang chọn trước khi lưu.');
+                    return;
+                }
 
                 var serialized;
                 try {
-                    serialized = Core.serializeWebVtt(session.parsedDoc, session.formattingState);
+                    serialized = session.studio.serialize();
                 } catch (err) {
                     showBanner('error', err.message || 'Kiểm tra bảo toàn phụ đề thất bại.');
                     return;
@@ -1672,9 +2426,8 @@
                     });
                 } else if (session.subtitle.publicationStatus === 'PUBLISHED') {
                     var confirmed = win.confirm(
-                        'Cập nhật định dạng phụ đề đang xuất bản?\n\n'
-                        + 'Tệp WebVTT mới sẽ thay thế bản đang phát cho người xem ngay sau khi lưu. '
-                        + 'Toàn bộ ' + serialized.cueCount + ' câu và mốc thời gian được giữ nguyên.'
+                        'Cập nhật phụ đề đang xuất bản?\n\n'
+                        + 'Tệp WebVTT mới (' + serialized.cueCount + ' câu) sẽ thay thế bản đang phát cho người xem ngay sau khi lưu.'
                     );
                     if (!confirmed) return;
                 }
@@ -1744,20 +2497,20 @@
                             session.newDraftMeta = null;
                         }
                         session.originalRawVtt = serialized.vttText;
-                        // R4: Only clear dirty & re-sync working doc if user made zero newer edits while save was in flight!
-                        if (session.editRevision === capturedEditRevision) {
-                            session.parsedDoc = Core.parseWebVtt(serialized.vttText);
-                            session.dirty = false;
+                        // R4: Only clear dirty & mark saved baseline if user made zero newer edits while save was in flight!
+                        if (session.editRevision === capturedEditRevision && session.studio) {
+                            session.studio.markSaved();
+                            syncFromStudio();
                         }
                         if (titleHeading && session.subtitle) {
-                            titleHeading.textContent = 'Định dạng phụ đề: ' + (session.subtitle.displayLabel || session.subtitle.languageCode || 'WebVTT');
+                            titleHeading.textContent = 'Biên tập & Định dạng phụ đề: ' + (session.subtitle.displayLabel || session.subtitle.languageCode || 'WebVTT');
                         }
                         renderHeaderBadges();
                         showBanner(
                             'success',
                             isCreate
-                                ? 'Đã lưu phụ đề mới ở trạng thái Bản nháp (giữ nguyên toàn bộ ' + serialized.cueCount + ' mốc thời gian). Bạn có thể nhấn "Xuất bản" trong danh sách phụ đề khi sẵn sàng.'
-                                : 'Đã lưu và thay thế định dạng phụ đề thành công (giữ nguyên toàn bộ ' + serialized.cueCount + ' mốc thời gian).'
+                                ? 'Đã lưu phụ đề mới (' + serialized.cueCount + ' câu) ở trạng thái Bản nháp. Bạn có thể nhấn "Xuất bản" trong danh sách phụ đề khi sẵn sàng.'
+                                : 'Đã lưu và thay thế tệp phụ đề thành công (' + serialized.cueCount + ' câu).'
                         );
                         onSaved(data, { created: isCreate });
                     });
