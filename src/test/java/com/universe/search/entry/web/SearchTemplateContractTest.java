@@ -93,7 +93,7 @@ class SearchTemplateContractTest {
     }
 
     @Test
-    @DisplayName("Scope navigation tabs định nghĩa 4 scope (all, wiki, novel, community), bảo toàn normalized query và aria-current")
+    @DisplayName("Scope navigation tabs định nghĩa 5 scope (all, wiki, novel, screen, community), bảo toàn normalized query và aria-current")
     void scopeNavigationContract() throws Exception {
         String template = read("src/main/resources/templates/search/index.html");
 

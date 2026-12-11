@@ -596,6 +596,49 @@ class SearchAggregationUseCaseTest {
                     .isInstanceOf(NullPointerException.class)
                     .hasMessageContaining("community must not be null");
         }
+
+        @Test
+        @DisplayName("VER-02: 4-arg SearchAggregationUseCase dispatches Screen on ALL & null scope, skips Screen on blank query, and fails fast on null Screen result")
+        void aggregate_fourArgConstructor_integratesScreenInAllNullBlankAndFailFast() {
+            ScreenPublicSearchContract screenContract = org.mockito.Mockito.mock(ScreenPublicSearchContract.class);
+            SearchAggregationUseCase fourArgUseCase = new SearchAggregationUseCase(
+                    wikiNavigationalSearchContract,
+                    novelChapterLocatorContract,
+                    userIdentityContract,
+                    screenContract
+            );
+
+            // Blank query skips all 4 contracts including Screen
+            SearchAggregationResultDTO blankRes = fourArgUseCase.aggregate("   ", SearchScope.ALL, 20);
+            assertThat(blankRes.screen().items()).isEmpty();
+            verifyNoInteractions(screenContract);
+
+            // ALL & null scope invoke all 4 contracts exactly once with bounded limit
+            ScreenTitleSearchItemDTO item = new ScreenTitleSearchItemDTO(
+                    UUID.randomUUID(), "Kiếm Lai Phần 1", "剑来", "kiem-lai-phan-1",
+                    "/screen/kiem-lai-phan-1", "SERIES", "ANIMATION_3D", 2026, null, null
+            );
+            when(wikiNavigationalSearchContract.search("kiếm lai", 10))
+                    .thenReturn(new WikiNavigationalSearchResultDTO("kiếm lai", List.of()));
+            when(novelChapterLocatorContract.locateChapters("kiếm lai", 10))
+                    .thenReturn(new NovelChapterLocatorResultDTO("kiếm lai", null, List.of()));
+            when(userIdentityContract.searchPublicUsers("kiếm lai", 10)).thenReturn(List.of());
+            when(screenContract.searchPublishedTitles("kiếm lai", 10))
+                    .thenReturn(new ScreenTitleSearchResultDTO("kiếm lai", List.of(item)));
+
+            SearchAggregationResultDTO allRes = fourArgUseCase.aggregate("kiếm lai", SearchScope.ALL, 10);
+            assertThat(allRes.screen().items()).containsExactly(item);
+            SearchAggregationResultDTO nullScopeRes = fourArgUseCase.aggregate("kiếm lai", null, 10);
+            assertThat(nullScopeRes.scope()).isEqualTo(SearchScope.ALL);
+            assertThat(nullScopeRes.screen().items()).containsExactly(item);
+            verify(screenContract, times(2)).searchPublishedTitles("kiếm lai", 10);
+
+            // Fail-fast when Screen contract returns null
+            when(screenContract.searchPublishedTitles("broken", 20)).thenReturn(null);
+            assertThatThrownBy(() -> fourArgUseCase.aggregate("broken", SearchScope.SCREEN, 20))
+                    .isInstanceOf(NullPointerException.class)
+                    .hasMessageContaining("screen must not be null");
+        }
     }
 
     private WikiNavigationalSearchItemDTO createWikiItem(String title, String slug) {
