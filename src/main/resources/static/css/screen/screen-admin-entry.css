@@ -1273,8 +1273,127 @@ body.vtt-fmt-modal-open {
 
 .vtt-fmt-backdrop.is-preview-only .vtt-fmt-controls-col,
 .vtt-fmt-backdrop.is-preview-only .vtt-fmt-history-controls,
-.vtt-fmt-backdrop.is-preview-only .vtt-fmt-cue-toolbar {
+.vtt-fmt-backdrop.is-preview-only .vtt-fmt-cue-toolbar,
+.vtt-fmt-backdrop.is-preview-only .vtt-fmt-draft-status,
+.vtt-fmt-backdrop.is-preview-only .vtt-fmt-draft-recovery {
     display: none;
+}
+
+.vtt-fmt-draft-status {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    border: 1px solid #d1d5db;
+    background: #f3f4f6;
+    color: #374151;
+    max-width: 100%;
+}
+
+.vtt-fmt-draft-status--saving {
+    border-color: #bfdbfe;
+    background: #eff6ff;
+    color: #1d4ed8;
+}
+
+.vtt-fmt-draft-status--saved {
+    border-color: #a7f3d0;
+    background: #ecfdf5;
+    color: #065f46;
+}
+
+.vtt-fmt-draft-status--unsaved,
+.vtt-fmt-draft-status--warning {
+    border-color: #fcd34d;
+    background: #fffbeb;
+    color: #92400e;
+}
+
+.vtt-fmt-draft-status--error {
+    border-color: #fca5a5;
+    background: #fef2f2;
+    color: #b91c1c;
+}
+
+.vtt-fmt-draft-recovery {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 10px 12px;
+    border: 1px solid #93c5fd;
+    border-radius: 10px;
+    background: #eff6ff;
+    color: #1e3a8a;
+    font-size: 13px;
+}
+
+.vtt-fmt-draft-recovery.is-warning {
+    border-color: #f59e0b;
+    background: #fffbeb;
+    color: #92400e;
+}
+
+.vtt-fmt-draft-recovery.is-conflict {
+    border-color: #ef4444;
+    background: #fef2f2;
+    color: #991b1b;
+}
+
+.vtt-fmt-draft-recovery-main {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    flex: 1 1 280px;
+    min-width: 0;
+}
+
+.vtt-fmt-draft-recovery-msg {
+    font-size: 12px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+.vtt-fmt-draft-select-wrap {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin-top: 4px;
+}
+
+.vtt-fmt-draft-select {
+    max-width: 100%;
+    padding: 4px 8px;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    background: #ffffff;
+    font-size: 12px;
+}
+
+.vtt-fmt-draft-recovery-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.vtt-fmt-local-entry-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+    padding: 9px 12px;
+    border: 1px solid #93c5fd;
+    border-radius: 10px;
+    background: #eff6ff;
+    color: #1e3a8a;
+    font-size: 13px;
 }
 
 .vtt-fmt-header-actions {

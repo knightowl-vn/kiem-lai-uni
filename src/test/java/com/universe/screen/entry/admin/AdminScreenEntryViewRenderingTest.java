@@ -821,4 +821,36 @@ class AdminScreenEntryViewRenderingTest {
                 .andExpect(content().string(containsString("id=\"vttFmtOverlapSummaryBadge\"")))
                 .andExpect(content().string(containsString("id=\"vttFmtSelectedCueOverlapWarn\"")));
     }
+
+    @Test
+    @WithMockUser(username = ADMIN_EMAIL, roles = {"ADMIN"})
+    @DisplayName("MS08-H5 Rendering: entry-detail renders account/entry scoping attributes, draft-store script, local recovery/conflict controls, and JSON backup actions")
+    void shouldRenderSubtitleStudioH5DraftRecoveryAndBackupControls() throws Exception {
+        when(getScreenTitleDetailUseCase.execute(TITLE_ID)).thenReturn(sampleTitle);
+        when(getScreenEntryDetailUseCase.execute(TITLE_ID, ENTRY_ID)).thenReturn(sampleEntry);
+
+        mockMvc.perform(get("/admin/screen/titles/{titleId}/entries/{entryId}", TITLE_ID, ENTRY_ID))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("data-title-id=\"" + TITLE_ID + "\"")))
+                .andExpect(content().string(containsString("data-entry-id=\"" + ENTRY_ID + "\"")))
+                .andExpect(content().string(containsString("data-account-id=\"")))
+                .andExpect(content().string(containsString("/js/screen/screen-webvtt-draft-store.js")))
+                .andExpect(content().string(containsString("id=\"hybridLocalDraftBanner\"")))
+                .andExpect(content().string(containsString("id=\"openRecoverableLocalDraftBtn\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtDraftStatus\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtDraftRecoveryBox\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtDraftRestoreBtn\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtDraftDiscardBtn\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtDraftForkBtn\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtDraftTakeoverBtn\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtDraftBackupStoredBtn\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtBackupExportBtn\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtBackupImportBtn\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtBackupImportInput\"")))
+                .andExpect(content().string(containsString("Khôi phục bản nháp")))
+                .andExpect(content().string(containsString("Xóa bản nháp")))
+                .andExpect(content().string(containsString("Xuất bản sao lưu")))
+                .andExpect(content().string(containsString("Nhập bản sao lưu")))
+                .andExpect(content().string(containsString("không tự đồng bộ sang thiết bị khác")));
+    }
 }

@@ -22,20 +22,24 @@
         module.exports = factory(
             require('./screen-webvtt-formatter-core.js'),
             require('./screen-video-subtitle-stage.js'),
-            require('./screen-webvtt-editing-core.js')
+            require('./screen-webvtt-editing-core.js'),
+            require('./screen-webvtt-draft-store.js')
         );
     } else {
         root.ScreenAdminSubtitleFormatter = factory(
             root.ScreenWebVttFormatterCore,
             root.ScreenVideoSubtitleStage,
-            root.ScreenWebVttEditingCore
+            root.ScreenWebVttEditingCore,
+            root.ScreenWebVttDraftStore
         );
     }
-}(typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : this), function (Core, StageApi, EditingCore) {
+}(typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : this), function (Core, StageApi, EditingCore, DraftStore) {
     'use strict';
 
     var HLS_VENDOR_SCRIPT_URL = '/js/vendor/hls.js-1.5.18/hls.min.js';
     var PREVIEW_DEBOUNCE_MS = 140;
+    var DEFAULT_AUTOSAVE_DEBOUNCE_MS = 700;
+    var DEFAULT_AUTOSAVE_MAX_WAIT_MS = 2500;
     var hlsLoadPromise = null;
 
     function ensureHlsJsLoaded(doc, win) {
@@ -558,13 +562,49 @@
         var FileReaderCtor = config.FileReaderCtor || (typeof FileReader !== 'undefined' ? FileReader : null);
         var urlApi = config.urlApi || (typeof URL !== 'undefined' ? URL : null);
         var hlsLoader = config.hlsLoader || ensureHlsJsLoaded;
+        var sectionRoot = doc.getElementById('hybridTracksSection');
+        var scopeTitleId = config.titleId || (sectionRoot && sectionRoot.getAttribute('data-title-id')) || '';
+        var scopeEntryId = config.entryId || (sectionRoot && sectionRoot.getAttribute('data-entry-id')) || '';
+        var scopeAccountId = config.accountId || (sectionRoot && sectionRoot.getAttribute('data-account-id')) || '';
+        var onLocalDraftsChanged = typeof config.onLocalDraftsChanged === 'function' ? config.onLocalDraftsChanged : function () {};
+        var autosaveDebounceMs = (typeof config.autosaveDebounceMs === 'number' && config.autosaveDebounceMs >= 0)
+            ? config.autosaveDebounceMs
+            : DEFAULT_AUTOSAVE_DEBOUNCE_MS;
+        var autosaveMaxWaitMs = (typeof config.autosaveMaxWaitMs === 'number' && config.autosaveMaxWaitMs >= 0)
+            ? config.autosaveMaxWaitMs
+            : DEFAULT_AUTOSAVE_MAX_WAIT_MS;
+        var hasExplicitWin = Boolean(config && config.win);
+        var ownsDraftStore = !config.draftStore;
+        var draftStore = config.draftStore
+            || (DraftStore && typeof DraftStore.createDraftStore === 'function'
+                ? DraftStore.createDraftStore({
+                    indexedDB: hasExplicitWin
+                        ? (win.indexedDB || null)
+                        : ((win && win.indexedDB) || (typeof indexedDB !== 'undefined' ? indexedDB : null)),
+                    BroadcastChannel: hasExplicitWin
+                        ? (win.BroadcastChannel || null)
+                        : ((win && win.BroadcastChannel) || (typeof BroadcastChannel !== 'undefined' ? BroadcastChannel : null))
+                })
+                : null);
 
         // DOM references inside modal
         var titleHeading = doc.getElementById('vttFmtTitle');
         var statusBadges = doc.getElementById('vttFmtBadges');
+        var draftStatusEl = doc.getElementById('vttFmtDraftStatus');
         var alertBanner = doc.getElementById('vttFmtAlert');
         var conflictBanner = doc.getElementById('vttFmtConflictBox');
         var conflictReloadBtn = doc.getElementById('vttFmtConflictReloadBtn');
+        var draftRecoveryBox = doc.getElementById('vttFmtDraftRecoveryBox');
+        var draftRecoveryTitle = doc.getElementById('vttFmtDraftRecoveryTitle');
+        var draftRecoveryMsg = doc.getElementById('vttFmtDraftRecoveryMsg');
+        var draftSelectWrap = doc.getElementById('vttFmtDraftSelectWrap');
+        var draftSelectEl = doc.getElementById('vttFmtDraftSelect');
+        var draftRestoreBtn = doc.getElementById('vttFmtDraftRestoreBtn');
+        var draftForkBtn = doc.getElementById('vttFmtDraftForkBtn');
+        var draftTakeoverBtn = doc.getElementById('vttFmtDraftTakeoverBtn');
+        var draftBackupStoredBtn = doc.getElementById('vttFmtDraftBackupStoredBtn');
+        var draftDiscardBtn = doc.getElementById('vttFmtDraftDiscardBtn');
+        var draftDismissBtn = doc.getElementById('vttFmtDraftDismissBtn');
         var newMetaBar = doc.getElementById('vttFmtNewMetaBar');
         var newLangInput = doc.getElementById('vttFmtNewLangInput');
         var newLabelInput = doc.getElementById('vttFmtNewLabelInput');
@@ -649,11 +689,17 @@
         var importBtn = doc.getElementById('vttFmtImportBtn');
         var importFileInput = doc.getElementById('vttFmtImportFileInput');
         var exportBtn = doc.getElementById('vttFmtExportBtn');
+        var backupExportBtn = doc.getElementById('vttFmtBackupExportBtn');
+        var backupImportBtn = doc.getElementById('vttFmtBackupImportBtn');
+        var backupImportInput = doc.getElementById('vttFmtBackupImportInput');
         var resetDefaultBtn = doc.getElementById('vttFmtResetDefaultBtn');
         var restoreOrigBtn = doc.getElementById('vttFmtRestoreOriginalBtn');
         var saveBtn = doc.getElementById('vttFmtSaveBtn');
 
         var CUE_WINDOW_SIZE = (EditingCore && EditingCore.CUE_LIST_WINDOW_SIZE) || 150;
+        var tabId = (DraftStore && typeof DraftStore.generateTabId === 'function')
+            ? DraftStore.generateTabId()
+            : ('tab_' + Date.now());
 
         var session = {
             sessionId: 0,
@@ -684,8 +730,37 @@
             abortController: null,
             activeFileReader: null,
             previewController: null,
-            returnFocusEl: null
+            returnFocusEl: null,
+            draft: {
+                tabId: tabId,
+                draftEpoch: 0,
+                draftKey: null,
+                localDraftId: null,
+                sourceContentHash: null,
+                sourceUpdatedAt: null,
+                savedRevision: 0,
+                lastSavedAt: null,
+                lastPayloadBytes: 0,
+                writeCount: 0,
+                dirtySinceLastDraftSave: false,
+                autosavePausedByConflict: false,
+                autosaveBlockedByPendingRecovery: false,
+                restoredFromStaleSource: false,
+                status: 'idle',
+                statusText: '',
+                lastError: '',
+                recoveryMode: 'none', // 'none' | 'recovery' | 'stale-source' | 'concurrent-conflict' | 'corrupted'
+                pendingRecoveryList: [],
+                selectedRecoveryKey: null,
+                conflictRecord: null
+            }
         };
+
+        var draftDebounceTimer = null;
+        var draftMaxWaitTimer = null;
+        var draftOpChain = Promise.resolve();
+        var draftWriteQueued = false;
+        var tabSyncChannel = null;
 
         function isCurrentSession(capturedSessionId) {
             return session.open && capturedSessionId === session.sessionId;
@@ -754,6 +829,776 @@
             session.hasInvalidTimingDraft = false;
             setTimingError('');
             setTextError('');
+        }
+
+        // =====================================================================
+        // H5: Local Draft Autosave, Recovery, Conflict Control & JSON Backup
+        // =====================================================================
+
+        function hasAuthenticatedDraftScope() {
+            if (!DraftStore || !draftStore) return false;
+            return Boolean(
+                DraftStore.normalizeScopeToken(scopeAccountId)
+                && DraftStore.normalizeScopeToken(scopeTitleId)
+                && DraftStore.normalizeScopeToken(scopeEntryId)
+            );
+        }
+
+        function computeDraftKeyForSession() {
+            if (!hasAuthenticatedDraftScope()) return null;
+            if (session.mode === 'format' && session.subtitle && session.subtitle.id) {
+                return DraftStore.buildExistingDraftKey({
+                    accountId: scopeAccountId,
+                    titleId: scopeTitleId,
+                    entryId: scopeEntryId,
+                    subtitleId: session.subtitle.id
+                });
+            }
+            if (session.mode === 'create' && session.draft.localDraftId) {
+                return DraftStore.buildCreateDraftKey({
+                    accountId: scopeAccountId,
+                    titleId: scopeTitleId,
+                    entryId: scopeEntryId,
+                    localDraftId: session.draft.localDraftId
+                });
+            }
+            return null;
+        }
+
+        function clearDraftTimers() {
+            if (draftDebounceTimer) {
+                clearTimeout(draftDebounceTimer);
+                draftDebounceTimer = null;
+            }
+            if (draftMaxWaitTimer) {
+                clearTimeout(draftMaxWaitTimer);
+                draftMaxWaitTimer = null;
+            }
+        }
+
+        function setDraftStatus(status, text, errorMsg) {
+            session.draft.status = status || 'idle';
+            session.draft.statusText = text || '';
+            session.draft.lastError = errorMsg || '';
+            if (!draftStatusEl) return;
+            if (!text || session.mode === 'preview') {
+                draftStatusEl.style.display = 'none';
+                draftStatusEl.textContent = '';
+                draftStatusEl.className = 'vtt-fmt-draft-status';
+                return;
+            }
+            draftStatusEl.style.display = 'inline-flex';
+            draftStatusEl.textContent = text;
+            draftStatusEl.className = 'vtt-fmt-draft-status vtt-fmt-draft-status--' + session.draft.status;
+            draftStatusEl.title = errorMsg || text;
+        }
+
+        function formatDraftSavedTime(epochMs) {
+            if (typeof epochMs !== 'number' || !Number.isFinite(epochMs)) return '';
+            try {
+                return new Date(epochMs).toLocaleString('vi-VN');
+            } catch (_) {
+                return '';
+            }
+        }
+
+        function getSelectedPendingRecoveryDraft() {
+            var list = session.draft.pendingRecoveryList || [];
+            if (list.length === 0) return null;
+            if (session.draft.selectedRecoveryKey) {
+                for (var i = 0; i < list.length; i++) {
+                    if (list[i].draftKey === session.draft.selectedRecoveryKey) return list[i];
+                }
+            }
+            return list[0];
+        }
+
+        function hideRecoveryBanner(opts) {
+            opts = opts || {};
+            session.draft.recoveryMode = 'none';
+            session.draft.pendingRecoveryList = [];
+            session.draft.selectedRecoveryKey = null;
+            if (!opts.keepConflictRecord) {
+                session.draft.conflictRecord = null;
+            }
+            session.draft.autosaveBlockedByPendingRecovery = false;
+            if (draftRecoveryBox) {
+                draftRecoveryBox.style.display = 'none';
+                draftRecoveryBox.className = 'vtt-fmt-draft-recovery';
+            }
+            if (draftSelectWrap) draftSelectWrap.style.display = 'none';
+        }
+
+        function renderRecoveryBanner() {
+            if (!draftRecoveryBox) return;
+            var mode = session.draft.recoveryMode;
+            if (mode === 'none' || session.mode === 'preview') {
+                draftRecoveryBox.style.display = 'none';
+                return;
+            }
+
+            draftRecoveryBox.style.display = 'flex';
+            draftRecoveryBox.className = 'vtt-fmt-draft-recovery'
+                + (mode === 'stale-source' || mode === 'corrupted' ? ' is-warning' : '')
+                + (mode === 'concurrent-conflict' ? ' is-conflict' : '');
+
+            var list = session.draft.pendingRecoveryList || [];
+            var activeRec = mode === 'concurrent-conflict'
+                ? session.draft.conflictRecord
+                : getSelectedPendingRecoveryDraft();
+
+            if (draftSelectWrap && draftSelectEl) {
+                if ((mode === 'recovery' || mode === 'stale-source') && list.length > 1) {
+                    draftSelectWrap.style.display = 'flex';
+                    draftSelectEl.replaceChildren();
+                    for (var i = 0; i < list.length; i++) {
+                        var rec = list[i];
+                        var opt = doc.createElement('option');
+                        opt.value = rec.draftKey;
+                        var labelPart = rec.displayLabel || (rec.createMeta && rec.createMeta.label) || (rec.sourceContext && rec.sourceContext.sourceFilename) || 'Bản nháp mới';
+                        var langPart = (rec.language || (rec.createMeta && rec.createMeta.language) || '').toUpperCase();
+                        var cuePart = rec.snapshot && Array.isArray(rec.snapshot.cues) ? (rec.snapshot.cues.length + ' câu') : '0 câu';
+                        var timePart = formatDraftSavedTime(rec.savedAt);
+                        opt.textContent = (langPart ? '[' + langPart + '] ' : '') + labelPart + ' — ' + cuePart + (timePart ? (' (' + timePart + ')') : '');
+                        if (activeRec && rec.draftKey === activeRec.draftKey) {
+                            opt.selected = true;
+                        }
+                        draftSelectEl.appendChild(opt);
+                    }
+                } else {
+                    draftSelectWrap.style.display = 'none';
+                }
+            }
+
+            var timeLabel = activeRec && activeRec.savedAt ? formatDraftSavedTime(activeRec.savedAt) : '';
+            var cueCountLabelTxt = activeRec && activeRec.snapshot && Array.isArray(activeRec.snapshot.cues)
+                ? (activeRec.snapshot.cues.length + ' câu')
+                : '';
+
+            if (mode === 'recovery') {
+                if (draftRecoveryTitle) draftRecoveryTitle.textContent = 'Phát hiện bản nháp chưa hoàn tất';
+                if (draftRecoveryMsg) {
+                    draftRecoveryMsg.textContent = 'Có bản nháp cục bộ trên thiết bị này'
+                        + (cueCountLabelTxt ? (' (' + cueCountLabelTxt + ')') : '')
+                        + (timeLabel ? (' lưu lúc ' + timeLabel) : '')
+                        + '. Nội dung từ máy chủ chưa bị ghi đè — hãy chọn Khôi phục bản nháp, Xuất bản sao lưu hoặc Xóa bản nháp.';
+                }
+            } else if (mode === 'stale-source') {
+                if (draftRecoveryTitle) draftRecoveryTitle.textContent = 'Bản nháp cục bộ cũ — nguồn trên máy chủ đã thay đổi';
+                if (draftRecoveryMsg) {
+                    draftRecoveryMsg.textContent = 'Phụ đề trên máy chủ đã được cập nhật kể từ khi bản nháp này được lưu'
+                        + (timeLabel ? (' (' + timeLabel + ')') : '')
+                        + '. Hệ thống KHÔNG tự động ghi đè bản mới. Bạn có thể Xuất bản sao lưu, Xóa bản nháp, hoặc Khôi phục bản nháp để kiểm tra/xuất .vtt (lưu đè lên máy chủ vẫn bị chặn xung đột phiên bản).';
+                }
+            } else if (mode === 'concurrent-conflict') {
+                if (draftRecoveryTitle) draftRecoveryTitle.textContent = 'Xung đột chỉnh sửa giữa các tab trình duyệt';
+                if (draftRecoveryMsg) {
+                    draftRecoveryMsg.textContent = 'Một tab khác vừa cập nhật bản nháp này'
+                        + (timeLabel ? (' lúc ' + timeLabel) : '')
+                        + '. Tự động lưu đã tạm dừng để tránh ghi đè ngầm. Hãy chọn Khôi phục bản nháp từ tab kia, Lưu bản sao tách biệt, Tiếp quản trên tab này hoặc Xuất bản sao lưu.';
+                }
+            } else if (mode === 'corrupted') {
+                if (draftRecoveryTitle) draftRecoveryTitle.textContent = 'Bản nháp cục bộ không thể đọc';
+                if (draftRecoveryMsg) {
+                    draftRecoveryMsg.textContent = 'Bản nháp lưu trên trình duyệt bị hỏng hoặc không tương thích phiên bản. Tài liệu hiện tại vẫn an toàn; bạn có thể xóa bản nháp hỏng.';
+                }
+            }
+
+            if (draftRestoreBtn) {
+                draftRestoreBtn.style.display = (mode === 'recovery' || mode === 'stale-source' || (mode === 'concurrent-conflict' && !!activeRec)) ? '' : 'none';
+            }
+            if (draftForkBtn) {
+                draftForkBtn.style.display = (mode === 'concurrent-conflict') ? '' : 'none';
+            }
+            if (draftTakeoverBtn) {
+                draftTakeoverBtn.style.display = (mode === 'concurrent-conflict') ? '' : 'none';
+            }
+            if (draftBackupStoredBtn) {
+                draftBackupStoredBtn.style.display = (mode !== 'corrupted' && (!!activeRec || !!session.studio)) ? '' : 'none';
+            }
+            if (draftDiscardBtn) {
+                draftDiscardBtn.style.display = (mode !== 'concurrent-conflict') ? '' : 'none';
+            }
+            if (draftDismissBtn) {
+                draftDismissBtn.style.display = '';
+            }
+        }
+
+        function capturePendingInputsState() {
+            if (!session.pendingTextDirty && !session.hasInvalidTextDraft
+                && !session.pendingTimingDirty && !session.hasInvalidTimingDraft) {
+                return null;
+            }
+            return {
+                cueKey: session.selectedCueKey || null,
+                textDirty: !!session.pendingTextDirty,
+                textValue: cueLineBreakTextarea ? String(cueLineBreakTextarea.value || '') : '',
+                hasInvalidTextDraft: !!session.hasInvalidTextDraft,
+                textError: (cueLineBreakErrorEl && cueLineBreakErrorEl.textContent) ? String(cueLineBreakErrorEl.textContent) : '',
+                timingDirty: !!session.pendingTimingDirty,
+                startValue: cueStartInput ? String(cueStartInput.value || '') : '',
+                endValue: cueEndInput ? String(cueEndInput.value || '') : '',
+                hasInvalidTimingDraft: !!session.hasInvalidTimingDraft,
+                timingError: (cueTimingErrorEl && cueTimingErrorEl.textContent) ? String(cueTimingErrorEl.textContent) : ''
+            };
+        }
+
+        function computePendingSignature() {
+            var p = capturePendingInputsState();
+            return p ? JSON.stringify(p) : '';
+        }
+
+        function buildCurrentDraftRecord(buildOpts) {
+            buildOpts = buildOpts || {};
+            var forBackup = !!buildOpts.forBackup;
+            if (!DraftStore || !session.studio || typeof session.studio.captureSnapshot !== 'function') {
+                return null;
+            }
+            // Side-effect-free capture: NEVER commits pending gestures, blurs, or mutates history!
+            var snapshot = session.studio.captureSnapshot();
+            var pendingInputs = capturePendingInputsState();
+            var isCreate = session.mode === 'create';
+            var draftKey = forBackup ? null : (buildOpts.overrideDraftKey || session.draft.draftKey || computeDraftKeyForSession());
+            var acct = DraftStore.normalizeScopeToken(scopeAccountId);
+            var tId = DraftStore.normalizeScopeToken(scopeTitleId);
+            var eId = DraftStore.normalizeScopeToken(scopeEntryId);
+            var entryScope = (!forBackup && acct && tId && eId) ? DraftStore.buildEntryAccountScope(acct, tId, eId) : null;
+
+            var createMeta = null;
+            if (isCreate && session.newDraftMeta) {
+                var resolvedAccessMode = session.newDraftMeta.accessMode === 'PRIVATE' ? 'PRIVATE' : 'PUBLIC';
+                var rawDisplayOrder = Number(session.newDraftMeta.displayOrder);
+                var resolvedDisplayOrder = (Number.isInteger(rawDisplayOrder) && rawDisplayOrder >= 0 && rawDisplayOrder <= 999)
+                    ? rawDisplayOrder
+                    : 0;
+                createMeta = {
+                    language: String(session.newDraftMeta.languageCode || 'vi').trim() || 'vi',
+                    label: String(session.newDraftMeta.displayLabel || '').trim(),
+                    accessMode: resolvedAccessMode,
+                    isDefault: resolvedAccessMode === 'PUBLIC' && !!session.newDraftMeta.isDefault,
+                    displayOrder: resolvedDisplayOrder,
+                    filename: String(session.newDraftMeta.filename || 'subtitle.vtt').trim() || 'subtitle.vtt'
+                };
+            }
+
+            var langCode = isCreate
+                ? (createMeta ? createMeta.language : 'vi')
+                : ((session.subtitle && session.subtitle.languageCode) || '');
+            var dispLabel = isCreate
+                ? ((createMeta && (createMeta.label || createMeta.filename)) || 'Phụ đề mới')
+                : ((session.subtitle && (session.subtitle.displayLabel || session.subtitle.languageCode)) || '');
+
+            var sourceHash = session.draft.sourceContentHash
+                || (session.originalRawVtt ? DraftStore.computeContentFingerprint(session.originalRawVtt) : null);
+
+            return {
+                schemaVersion: DraftStore.DRAFT_SCHEMA_VERSION,
+                draftKey: draftKey,
+                entryAccountScope: entryScope,
+                accountId: forBackup ? null : acct,
+                titleId: tId,
+                entryId: eId,
+                mode: isCreate ? 'create' : 'format',
+                subtitleId: isCreate ? null : ((session.subtitle && session.subtitle.id) || null),
+                localDraftId: isCreate ? (buildOpts.overrideLocalDraftId || session.draft.localDraftId) : null,
+                language: langCode,
+                displayLabel: dispLabel,
+                draftRevision: session.draft.savedRevision || 0,
+                savedAt: Date.now(),
+                writerTabId: forBackup ? null : session.draft.tabId,
+                sourceContext: {
+                    sourceMediaAssetId: isCreate ? null : (session.loadedMediaAssetId || null),
+                    sourceUpdatedAt: isCreate ? null : (session.draft.sourceUpdatedAt || null),
+                    sourceContentHash: sourceHash,
+                    sourceFilename: isCreate && createMeta ? createMeta.filename : null,
+                    originalRawVtt: isCreate ? (session.originalRawVtt || 'WEBVTT\n\n') : null
+                },
+                createMeta: createMeta,
+                snapshot: snapshot,
+                pendingInputs: pendingInputs
+            };
+        }
+
+        function triggerJsonFileDownload(jsonText, filename) {
+            var blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
+            if (urlApi && typeof urlApi.createObjectURL === 'function') {
+                var url = urlApi.createObjectURL(blob);
+                var a = doc.createElement('a');
+                a.href = url;
+                a.download = filename;
+                doc.body.appendChild(a);
+                a.click();
+                doc.body.removeChild(a);
+                setTimeout(function () {
+                    if (typeof urlApi.revokeObjectURL === 'function') urlApi.revokeObjectURL(url);
+                }, 1000);
+            }
+        }
+
+        function enqueueDraftDelete(draftKey, deleteOpts) {
+            if (!draftStore || !draftKey) return Promise.resolve({ ok: true, deleted: false });
+            var op = draftOpChain.then(function () {
+                return draftStore.deleteDraft(draftKey, deleteOpts);
+            }).then(function (res) {
+                if (res && res.ok && res.deleted) {
+                    if (tabSyncChannel) {
+                        tabSyncChannel.postMessage({
+                            type: 'DRAFT_DELETED',
+                            draftKey: draftKey,
+                            tabId: session.draft.tabId
+                        });
+                    }
+                    onLocalDraftsChanged();
+                }
+                return res || { ok: false, code: 'TRANSACTION_ERROR', deleted: false, error: 'Không thể xóa bản nháp cục bộ khỏi trình duyệt.' };
+            }).catch(function (err) {
+                return {
+                    ok: false,
+                    code: 'TRANSACTION_ERROR',
+                    deleted: false,
+                    error: (err && err.message) ? err.message : 'Không thể xóa bản nháp cục bộ khỏi trình duyệt.'
+                };
+            });
+            draftOpChain = op.then(function () {}, function () {});
+            return op;
+        }
+
+        function flushDraftAutosaveNow(flushOpts) {
+            flushOpts = flushOpts || {};
+            clearDraftTimers();
+            draftWriteQueued = false;
+
+            if (!session.studio || session.mode === 'preview'
+                || (session.sourceDoc && session.sourceDoc.hasUnsupportedConstructs)) {
+                return Promise.resolve({ ok: false, skipped: true });
+            }
+
+            if (!hasAuthenticatedDraftScope()) {
+                if (DraftStore && (scopeTitleId || scopeEntryId)) {
+                    setDraftStatus(
+                        'error',
+                        'Không thể lưu bản nháp',
+                        'Thiếu mã tài khoản xác thực nên bản nháp tự động bị tắt. Hãy dùng "Xuất bản sao lưu".'
+                    );
+                }
+                return Promise.resolve({ ok: false, code: 'NO_AUTHENTICATED_SCOPE' });
+            }
+
+            if (session.draft.autosavePausedByConflict && !flushOpts.allowTakeover) {
+                return Promise.resolve({ ok: false, code: 'CONFLICT_PAUSED' });
+            }
+            if (session.draft.autosaveBlockedByPendingRecovery && !flushOpts.allowTakeover) {
+                return Promise.resolve({ ok: false, code: 'RECOVERY_PENDING' });
+            }
+
+            if (!session.draft.draftKey) {
+                session.draft.draftKey = computeDraftKeyForSession();
+            }
+            var record = buildCurrentDraftRecord({ forBackup: false });
+            if (!record || !record.draftKey) {
+                return Promise.resolve({ ok: false, code: 'INVALID_SCOPE' });
+            }
+
+            var capturedSessionId = session.sessionId;
+            var capturedEpoch = session.draft.draftEpoch;
+            var capturedDraftKey = record.draftKey;
+            var capturedEditRev = session.editRevision;
+            var capturedPendingSig = computePendingSignature();
+            var allowAfterClose = !!flushOpts.allowAfterClose;
+            var allowTakeover = !!flushOpts.allowTakeover;
+
+            if (!allowAfterClose) {
+                setDraftStatus('saving', 'Đang lưu bản nháp...');
+            }
+
+            var op = draftOpChain.then(function () {
+                if (!allowAfterClose && (!isCurrentSession(capturedSessionId) || capturedEpoch !== session.draft.draftEpoch)) {
+                    return { ok: false, skipped: true, code: 'STALE_EPOCH' };
+                }
+                if (capturedDraftKey !== record.draftKey) {
+                    return { ok: false, skipped: true, code: 'KEY_CHANGED' };
+                }
+                var expectedRev = allowAfterClose
+                    ? record.draftRevision
+                    : session.draft.savedRevision;
+                return draftStore.saveDraftAtomic(record, {
+                    expectedRevision: expectedRev,
+                    allowTakeover: allowTakeover
+                }).then(function (res) {
+                    if (!res) {
+                        return { ok: false, code: 'TRANSACTION_ERROR', error: 'Lỗi lưu bản nháp cục bộ.' };
+                    }
+                    if (!allowAfterClose && (!isCurrentSession(capturedSessionId) || capturedEpoch !== session.draft.draftEpoch)) {
+                        return Object.assign({}, res, { staleSession: true });
+                    }
+                    if (res.ok) {
+                        if (isCurrentSession(capturedSessionId) && capturedEpoch === session.draft.draftEpoch
+                            && session.draft.draftKey === capturedDraftKey) {
+                            session.draft.savedRevision = res.draftRevision;
+                            session.draft.lastSavedAt = res.savedAt;
+                            session.draft.lastPayloadBytes = res.payloadBytes || 0;
+                            session.draft.writeCount++;
+                            session.draft.autosavePausedByConflict = false;
+                            if (session.draft.recoveryMode === 'concurrent-conflict') {
+                                hideRecoveryBanner();
+                            }
+                            if (session.editRevision === capturedEditRev
+                                && computePendingSignature() === capturedPendingSig
+                                && !draftWriteQueued) {
+                                session.draft.dirtySinceLastDraftSave = false;
+                                setDraftStatus('saved', 'Đã lưu bản nháp trên thiết bị');
+                            } else {
+                                setDraftStatus('unsaved', 'Có thay đổi chưa được lưu');
+                            }
+                        }
+                        if (tabSyncChannel) {
+                            tabSyncChannel.postMessage({
+                                type: 'DRAFT_SAVED',
+                                draftKey: capturedDraftKey,
+                                draftRevision: res.draftRevision,
+                                savedAt: res.savedAt,
+                                tabId: session.draft.tabId
+                            });
+                        }
+                        onLocalDraftsChanged();
+                        return res;
+                    }
+
+                    if (res.code === 'CONCURRENT_TAB_CONFLICT') {
+                        session.draft.autosavePausedByConflict = true;
+                        session.draft.conflictRecord = res.existingRecord || null;
+                        session.draft.recoveryMode = 'concurrent-conflict';
+                        setDraftStatus('warning', 'Không thể lưu bản nháp', res.error);
+                        renderRecoveryBanner();
+                        return res;
+                    }
+
+                    setDraftStatus('error', 'Không thể lưu bản nháp', res.error);
+                    showBanner('warning', res.error || 'Không thể lưu bản nháp cục bộ. Hãy dùng "Xuất bản sao lưu" để giữ lại công việc.');
+                    return res;
+                });
+            });
+
+            draftOpChain = op.then(function () {}, function () {});
+            return op;
+        }
+
+        function scheduleDraftAutosave() {
+            if (!session.open || session.mode === 'preview' || !session.studio
+                || (session.sourceDoc && session.sourceDoc.hasUnsupportedConstructs)) {
+                return;
+            }
+            if (!hasAuthenticatedDraftScope()) {
+                if (DraftStore && (scopeTitleId || scopeEntryId)) {
+                    setDraftStatus(
+                        'error',
+                        'Không thể lưu bản nháp',
+                        'Thiếu mã tài khoản xác thực nên bản nháp tự động bị tắt. Hãy dùng "Xuất bản sao lưu".'
+                    );
+                }
+                return;
+            }
+            if (session.draft.autosavePausedByConflict || session.draft.autosaveBlockedByPendingRecovery) {
+                return;
+            }
+
+            session.draft.dirtySinceLastDraftSave = true;
+            draftWriteQueued = true;
+            setDraftStatus('unsaved', 'Có thay đổi chưa được lưu');
+
+            if (draftDebounceTimer) {
+                clearTimeout(draftDebounceTimer);
+            }
+            draftDebounceTimer = setTimeout(function () {
+                draftDebounceTimer = null;
+                if (draftMaxWaitTimer) {
+                    clearTimeout(draftMaxWaitTimer);
+                    draftMaxWaitTimer = null;
+                }
+                flushDraftAutosaveNow();
+            }, autosaveDebounceMs);
+
+            if (!draftMaxWaitTimer && autosaveMaxWaitMs > 0) {
+                draftMaxWaitTimer = setTimeout(function () {
+                    draftMaxWaitTimer = null;
+                    if (draftDebounceTimer) {
+                        clearTimeout(draftDebounceTimer);
+                        draftDebounceTimer = null;
+                    }
+                    flushDraftAutosaveNow();
+                }, autosaveMaxWaitMs);
+            }
+        }
+
+        function restoreDraftRecordIntoSession(draftRecord, restoreOpts) {
+            restoreOpts = restoreOpts || {};
+            if (!draftRecord || !draftRecord.snapshot || !EditingCore) {
+                showBanner('error', 'Dữ liệu bản nháp không hợp lệ để khôi phục.');
+                return false;
+            }
+
+            var restoredUnknownAccessMode = false;
+            if (session.mode === 'create') {
+                // In create mode, preserve original source separately from the restored edited snapshot!
+                var origVtt = (draftRecord.sourceContext && typeof draftRecord.sourceContext.originalRawVtt === 'string')
+                    ? draftRecord.sourceContext.originalRawVtt
+                    : (session.originalRawVtt || 'WEBVTT\n\n');
+                var parsedOrig;
+                try {
+                    parsedOrig = Core.parseWebVtt(origVtt);
+                } catch (err) {
+                    showBanner('error', 'Không thể phân tích WebVTT gốc của bản nháp: ' + ((err && err.message) || 'lỗi WebVTT.'));
+                    return false;
+                }
+                var snapPreCheck = EditingCore.validateStudioSnapshot(draftRecord.snapshot);
+                if (!snapPreCheck.valid) {
+                    showBanner('error', 'Từ chối khôi phục bản nháp không hợp lệ: ' + snapPreCheck.error);
+                    return false;
+                }
+                attachStudioFromParsed(origVtt, parsedOrig, true);
+                if (DraftStore) {
+                    session.draft.sourceContentHash = DraftStore.computeContentFingerprint(origVtt);
+                }
+                if (draftRecord.createMeta) {
+                    var cm = draftRecord.createMeta;
+                    var existingMeta = session.newDraftMeta || {};
+                    var nextAccessMode;
+                    if (cm.accessMode === 'PUBLIC' || cm.accessMode === 'PRIVATE') {
+                        nextAccessMode = cm.accessMode;
+                    } else {
+                        // Privacy-safe fail-closed handling for older payloads missing accessMode:
+                        // NEVER silently infer PUBLIC!
+                        nextAccessMode = 'PRIVATE';
+                        restoredUnknownAccessMode = true;
+                    }
+                    var nextDisplayOrder;
+                    if (Number.isInteger(cm.displayOrder) && cm.displayOrder >= 0 && cm.displayOrder <= 999) {
+                        nextDisplayOrder = cm.displayOrder;
+                    } else if (Number.isInteger(existingMeta.displayOrder) && existingMeta.displayOrder >= 0 && existingMeta.displayOrder <= 999) {
+                        nextDisplayOrder = existingMeta.displayOrder;
+                    } else {
+                        nextDisplayOrder = 0;
+                    }
+                    session.newDraftMeta = Object.assign({}, existingMeta, {
+                        languageCode: cm.language || 'vi',
+                        displayLabel: cm.label || '',
+                        accessMode: nextAccessMode,
+                        isDefault: nextAccessMode === 'PUBLIC' && !!cm.isDefault,
+                        displayOrder: nextDisplayOrder,
+                        filename: cm.filename || 'subtitle.vtt'
+                    });
+                    // Force-sync create-mode DOM controls immediately so restored metadata reaches explicit Save FormData
+                    if (newLangInput) newLangInput.value = session.newDraftMeta.languageCode;
+                    if (newLabelInput) newLabelInput.value = session.newDraftMeta.displayLabel;
+                    if (newAccessSelect) newAccessSelect.value = session.newDraftMeta.accessMode;
+                    if (newOrderInput) newOrderInput.value = String(session.newDraftMeta.displayOrder);
+                    if (newDefaultCheckbox) newDefaultCheckbox.checked = !!session.newDraftMeta.isDefault;
+                    syncNewMetaPrivateConstraint();
+                }
+                if (!restoreOpts.fromBackup && draftRecord.localDraftId) {
+                    session.draft.localDraftId = draftRecord.localDraftId;
+                    session.draft.draftKey = computeDraftKeyForSession();
+                }
+            } else if (!session.studio) {
+                showBanner('error', 'Chưa nạp tài liệu phụ đề để khôi phục bản nháp.');
+                return false;
+            }
+
+            var res = session.studio.restoreFromSnapshot(draftRecord.snapshot, {
+                resetHistory: true,
+                markDirty: true
+            });
+            if (!res || !res.ok) {
+                showBanner('error', (res && res.error) || 'Không thể khôi phục bản chụp biên tập.');
+                return false;
+            }
+
+            clearDraftFlags();
+            session.editRevision++;
+            syncFromStudio();
+            ensureSelectedCueInWindow();
+
+            // Stale-source optimistic-concurrency safety (H5 Section 4.6):
+            // NEVER rewrite expectedCurrentMediaAssetId to the newer server asset when restoring a stale draft!
+            if (restoreOpts.isStaleSource) {
+                session.draft.restoredFromStaleSource = true;
+                if (draftRecord.sourceContext && draftRecord.sourceContext.sourceMediaAssetId) {
+                    session.loadedMediaAssetId = draftRecord.sourceContext.sourceMediaAssetId;
+                }
+                showConflictBox(true);
+            } else {
+                session.draft.restoredFromStaleSource = false;
+            }
+
+            if (!restoreOpts.fromBackup && Number.isInteger(draftRecord.draftRevision)) {
+                session.draft.savedRevision = draftRecord.draftRevision;
+                session.draft.lastSavedAt = draftRecord.savedAt || null;
+            }
+            session.draft.autosavePausedByConflict = false;
+            hideRecoveryBanner();
+
+            syncControlsFromState();
+            syncEditorInputsFromSelectedCue(true);
+
+            // Restore pending & invalid editor inputs verbatim (H5 Section 4.3)!
+            var pending = draftRecord.pendingInputs;
+            if (pending && (!pending.cueKey || pending.cueKey === session.selectedCueKey)) {
+                if (pending.textDirty || pending.hasInvalidTextDraft) {
+                    if (cueLineBreakTextarea) {
+                        cueLineBreakTextarea.value = pending.textValue;
+                    }
+                    var textCheck = EditingCore.validateCueTextEdit(pending.textValue);
+                    session.pendingTextDirty = true;
+                    if (!textCheck.valid) {
+                        session.hasInvalidTextDraft = true;
+                        setTextError(textCheck.error || pending.textError || 'Nội dung lời thoại chưa hợp lệ.');
+                    } else {
+                        session.hasInvalidTextDraft = false;
+                        setTextError('');
+                    }
+                }
+                if (pending.timingDirty || pending.hasInvalidTimingDraft) {
+                    if (cueStartInput) cueStartInput.value = pending.startValue;
+                    if (cueEndInput) cueEndInput.value = pending.endValue;
+                    var rangeCheck = EditingCore.validateTimestampRange(pending.startValue, pending.endValue);
+                    session.pendingTimingDirty = true;
+                    if (!rangeCheck.valid) {
+                        session.hasInvalidTimingDraft = true;
+                        setTimingError(rangeCheck.error || pending.timingError || 'Mốc thời gian chưa hợp lệ.');
+                    } else {
+                        session.hasInvalidTimingDraft = false;
+                        setTimingError('');
+                    }
+                }
+            }
+
+            renderHeaderBadges();
+            syncControlsFromState();
+            refreshPreviewAndMeta(true);
+
+            var hasPendingInvalid = session.hasInvalidTextDraft || session.hasInvalidTimingDraft;
+            if (restoreOpts.isStaleSource) {
+                showBanner(
+                    'warning',
+                    'Đã khôi phục bản nháp cũ để kiểm tra/xuất .vtt. Vì bản trên máy chủ đã thay đổi, lưu đè trực tiếp sẽ bị từ chối để bảo vệ phiên bản mới nhất.'
+                );
+            } else if (restoredUnknownAccessMode) {
+                showBanner(
+                    'warning',
+                    'Đã khôi phục bản nháp cũ chưa lưu quyền truy cập. Để an toàn riêng tư, quyền truy cập đã đặt về Riêng tư (PRIVATE) — vui lòng kiểm tra lại trước khi lưu lên máy chủ.'
+                );
+            } else if (hasPendingInvalid) {
+                showBanner(
+                    'warning',
+                    'Đã khôi phục bản nháp cùng dữ liệu đang nhập chưa hợp lệ. Hãy chỉnh sửa hoặc hoàn tác trước khi Xuất .vtt hoặc Lưu lên máy chủ.'
+                );
+            } else if (restoreOpts.fromBackup) {
+                showBanner('success', 'Đã nhập và khôi phục bản sao lưu thành công (chưa lưu lên máy chủ).');
+            } else {
+                showBanner('success', 'Đã khôi phục bản nháp cục bộ (chưa lưu lên máy chủ).');
+            }
+
+            if (restoreOpts.fromBackup) {
+                scheduleDraftAutosave();
+            } else {
+                setDraftStatus('saved', 'Đã lưu bản nháp trên thiết bị');
+            }
+            return true;
+        }
+
+        function discoverDraftsForCurrentSession(capturedSessionId, capturedEpoch) {
+            if (!hasAuthenticatedDraftScope() || session.mode === 'preview') {
+                return Promise.resolve();
+            }
+            if (session.mode === 'format') {
+                var key = session.draft.draftKey;
+                if (!key) return Promise.resolve();
+                return draftStore.getDraft(key).then(function (res) {
+                    if (!isCurrentSession(capturedSessionId) || capturedEpoch !== session.draft.draftEpoch) return;
+                    if (!res) return;
+                    if (!res.ok && res.code === 'CORRUPTED_DRAFT') {
+                        session.draft.recoveryMode = 'corrupted';
+                        session.draft.autosaveBlockedByPendingRecovery = false;
+                        setDraftStatus('warning', 'Không thể lưu bản nháp', res.error);
+                        renderRecoveryBanner();
+                        return;
+                    }
+                    if (!res.ok || !res.found || !res.record) return;
+
+                    var stale = DraftStore.compareSourceVersion(res.record, {
+                        sourceMediaAssetId: session.loadedMediaAssetId,
+                        sourceContentHash: session.draft.sourceContentHash
+                    });
+                    session.draft.pendingRecoveryList = [res.record];
+                    session.draft.selectedRecoveryKey = res.record.draftKey;
+                    session.draft.recoveryMode = stale.isStale ? 'stale-source' : 'recovery';
+                    session.draft.autosaveBlockedByPendingRecovery = true;
+                    setDraftStatus('warning', 'Phát hiện bản nháp chưa hoàn tất');
+                    renderRecoveryBanner();
+                }).catch(function () { /* non-fatal */ });
+            }
+
+            if (session.mode === 'create') {
+                return draftStore.listEntryDrafts(scopeAccountId, scopeTitleId, scopeEntryId).then(function (res) {
+                    if (!isCurrentSession(capturedSessionId) || capturedEpoch !== session.draft.draftEpoch) return;
+                    if (!res || !res.ok) return;
+                    var createDrafts = (res.drafts || []).filter(function (d) { return d.mode === 'create'; });
+                    if (createDrafts.length === 0) return;
+                    session.draft.pendingRecoveryList = createDrafts;
+                    session.draft.selectedRecoveryKey = createDrafts[0].draftKey;
+                    session.draft.recoveryMode = 'recovery';
+                    // In create mode, each new session has a distinct localDraftId so recovery never blocks new work
+                    session.draft.autosaveBlockedByPendingRecovery = false;
+                    setDraftStatus('warning', 'Phát hiện bản nháp chưa hoàn tất');
+                    renderRecoveryBanner();
+                }).catch(function () { /* non-fatal */ });
+            }
+
+            return Promise.resolve();
+        }
+
+        function closeTabSyncChannel() {
+            if (tabSyncChannel) {
+                try { tabSyncChannel.close(); } catch (_) {}
+                tabSyncChannel = null;
+            }
+        }
+
+        function openTabSyncChannelIfNeeded() {
+            closeTabSyncChannel();
+            if (!session.open || session.mode === 'preview' || !hasAuthenticatedDraftScope()) {
+                return;
+            }
+            if (!draftStore || typeof draftStore.createTabSyncChannel !== 'function') return;
+            tabSyncChannel = draftStore.createTabSyncChannel(function (msg) {
+                if (!msg || !session.open || session.mode === 'preview') return;
+                if (msg.tabId && msg.tabId === session.draft.tabId) return;
+                if (!session.draft.draftKey || msg.draftKey !== session.draft.draftKey) return;
+
+                var capturedSessionId = session.sessionId;
+                var capturedEpoch = session.draft.draftEpoch;
+
+                if (msg.type === 'DRAFT_SAVED' && Number.isInteger(msg.draftRevision)
+                    && msg.draftRevision > session.draft.savedRevision) {
+                    session.draft.autosavePausedByConflict = true;
+                    clearDraftTimers();
+                    draftStore.getDraft(msg.draftKey).then(function (res) {
+                        if (!isCurrentSession(capturedSessionId) || capturedEpoch !== session.draft.draftEpoch) return;
+                        session.draft.conflictRecord = (res && res.ok && res.found) ? res.record : null;
+                        session.draft.recoveryMode = 'concurrent-conflict';
+                        setDraftStatus('warning', 'Không thể lưu bản nháp', 'Phát hiện tab khác vừa cập nhật bản nháp này.');
+                        renderRecoveryBanner();
+                    });
+                } else if (msg.type === 'DRAFT_DELETED') {
+                    if (session.draft.savedRevision > 0) {
+                        session.draft.savedRevision = 0;
+                    }
+                    if (session.draft.recoveryMode === 'recovery' || session.draft.recoveryMode === 'stale-source') {
+                        hideRecoveryBanner();
+                        setDraftStatus('idle', '');
+                    }
+                }
+            });
         }
 
         function syncFromStudio() {
@@ -872,6 +1717,7 @@
                 session.hasInvalidTimingDraft = true;
                 setTimingError(res.error);
                 syncControlsFromState();
+                scheduleDraftAutosave();
                 return { ok: false, error: res.error, field: 'timing' };
             }
 
@@ -885,6 +1731,7 @@
                 syncControlsFromState();
                 syncEditorInputsFromSelectedCue({ timing: true });
                 refreshPreviewAndMeta(true);
+                scheduleDraftAutosave();
             } else {
                 syncControlsFromState();
                 syncEditorInputsFromSelectedCue({ timing: true });
@@ -933,6 +1780,7 @@
                 session.hasInvalidTextDraft = true;
                 setTextError(res.error);
                 syncControlsFromState();
+                scheduleDraftAutosave();
                 return { ok: false, error: res.error, field: 'text' };
             }
 
@@ -945,6 +1793,7 @@
                 syncControlsFromState();
                 syncEditorInputsFromSelectedCue({ text: true });
                 refreshPreviewAndMeta(true);
+                scheduleDraftAutosave();
             } else {
                 syncControlsFromState();
                 syncEditorInputsFromSelectedCue({ text: true });
@@ -977,6 +1826,7 @@
                 syncEditorInputsFromSelectedCue(true);
                 showBanner('info', 'Đã hủy nhập liệu chưa hợp lệ và giữ nguyên bản hợp lệ gần nhất.');
                 syncControlsFromState();
+                scheduleDraftAutosave();
                 return;
             }
             var flushRes = flushPendingEditorInputs();
@@ -985,6 +1835,7 @@
                 syncEditorInputsFromSelectedCue(true);
                 showBanner('info', 'Đã hủy nhập liệu chưa hợp lệ và giữ nguyên bản hợp lệ gần nhất.');
                 syncControlsFromState();
+                scheduleDraftAutosave();
                 return;
             }
             var res = session.studio.undo();
@@ -996,6 +1847,7 @@
             syncControlsFromState();
             syncEditorInputsFromSelectedCue(true);
             refreshPreviewAndMeta(true);
+            scheduleDraftAutosave();
         }
 
         function performRedo() {
@@ -1013,6 +1865,7 @@
             syncControlsFromState();
             syncEditorInputsFromSelectedCue(true);
             refreshPreviewAndMeta(true);
+            scheduleDraftAutosave();
         }
 
         if (presetButtonsWrap) {
@@ -1034,6 +1887,7 @@
                     syncFromStudio();
                     syncControlsFromState();
                     refreshPreviewAndMeta(true);
+                    scheduleDraftAutosave();
                 });
                 presetButtonsWrap.appendChild(btn);
             });
@@ -1088,6 +1942,7 @@
                 syncFromStudio();
                 syncControlsFromState();
                 refreshPreviewAndMeta(false);
+                scheduleDraftAutosave();
             }
         }
 
@@ -1103,6 +1958,7 @@
                 syncFromStudio();
                 syncControlsFromState();
                 refreshPreviewAndMeta(false);
+                scheduleDraftAutosave();
             }
         }
 
@@ -1299,6 +2155,14 @@
             }
             if (exportBtn) {
                 exportBtn.disabled = !session.parsedDoc || session.saving;
+            }
+            if (backupExportBtn) {
+                backupExportBtn.style.display = isPreview ? 'none' : '';
+                backupExportBtn.disabled = !session.studio || session.saving || (session.sourceDoc && session.sourceDoc.hasUnsupportedConstructs);
+            }
+            if (backupImportBtn) {
+                backupImportBtn.style.display = isPreview ? 'none' : '';
+                backupImportBtn.disabled = session.saving || (session.sourceDoc && session.sourceDoc.hasUnsupportedConstructs);
             }
             if (resetDefaultBtn) resetDefaultBtn.disabled = blocked;
             if (restoreOrigBtn) restoreOrigBtn.disabled = !session.originalRawVtt || session.saving || (session.sourceDoc && session.sourceDoc.hasUnsupportedConstructs);
@@ -1537,6 +2401,9 @@
                     var parsed = Core.parseWebVtt(rawVtt);
                     attachStudioFromParsed(rawVtt, parsed, false);
                     session.editRevision++;
+                    if (DraftStore) {
+                        session.draft.sourceContentHash = DraftStore.computeContentFingerprint(rawVtt);
+                    }
 
                     if (parsed.hasUnsupportedConstructs) {
                         showBanner(
@@ -1551,6 +2418,10 @@
                     syncControlsFromState();
                     syncEditorInputsFromSelectedCue(true);
                     refreshPreviewAndMeta(true);
+
+                    if (!parsed.hasUnsupportedConstructs && session.mode === 'format') {
+                        return discoverDraftsForCurrentSession(capturedSessionId, session.draft.draftEpoch);
+                    }
                 })
                 .catch(function (err) {
                     if (!isCurrentSession(capturedSessionId)) return;
@@ -1593,6 +2464,26 @@
             session.editRevision++;
             session.returnFocusEl = doc.activeElement || null;
 
+            clearDraftTimers();
+            draftWriteQueued = false;
+            session.draft.draftEpoch++;
+            session.draft.localDraftId = null;
+            session.draft.sourceContentHash = null;
+            session.draft.sourceUpdatedAt = sub.updatedAt || null;
+            session.draft.savedRevision = 0;
+            session.draft.lastSavedAt = null;
+            session.draft.dirtySinceLastDraftSave = false;
+            session.draft.autosavePausedByConflict = false;
+            session.draft.restoredFromStaleSource = false;
+            hideRecoveryBanner();
+            session.draft.draftKey = session.mode === 'format' ? computeDraftKeyForSession() : null;
+            openTabSyncChannelIfNeeded();
+            if (session.mode === 'format' && !hasAuthenticatedDraftScope() && DraftStore && (scopeTitleId || scopeEntryId)) {
+                setDraftStatus('error', 'Không thể lưu bản nháp', 'Thiếu mã tài khoản xác thực nên bản nháp tự động bị tắt. Hãy dùng "Xuất bản sao lưu".');
+            } else {
+                setDraftStatus('idle', '');
+            }
+
             if (titleHeading) {
                 titleHeading.textContent = (session.mode === 'preview' ? 'Xem thử phụ đề: ' : 'Biên tập & Định dạng phụ đề: ')
                     + (sub.displayLabel || sub.languageCode || 'WebVTT');
@@ -1632,6 +2523,28 @@
             session.editRevision++;
             session.returnFocusEl = doc.activeElement || null;
 
+            clearDraftTimers();
+            draftWriteQueued = false;
+            session.draft.draftEpoch++;
+            session.draft.localDraftId = (DraftStore && typeof DraftStore.generateLocalDraftId === 'function')
+                ? DraftStore.generateLocalDraftId()
+                : ('ld_' + Date.now());
+            session.draft.sourceContentHash = null;
+            session.draft.sourceUpdatedAt = null;
+            session.draft.savedRevision = 0;
+            session.draft.lastSavedAt = null;
+            session.draft.dirtySinceLastDraftSave = false;
+            session.draft.autosavePausedByConflict = false;
+            session.draft.restoredFromStaleSource = false;
+            hideRecoveryBanner();
+            session.draft.draftKey = computeDraftKeyForSession();
+            openTabSyncChannelIfNeeded();
+            if (!hasAuthenticatedDraftScope() && DraftStore && (scopeTitleId || scopeEntryId)) {
+                setDraftStatus('error', 'Không thể lưu bản nháp', 'Thiếu mã tài khoản xác thực nên bản nháp tự động bị tắt. Hãy dùng "Xuất bản sao lưu".');
+            } else {
+                setDraftStatus('idle', '');
+            }
+
             if (titleHeading) {
                 titleHeading.textContent = 'Biên tập & Định dạng phụ đề mới trước khi tải lên'
                     + (session.newDraftMeta.filename ? ': ' + session.newDraftMeta.filename : '');
@@ -1643,6 +2556,9 @@
                 try {
                     var parsed = Core.parseWebVtt(draftInput.rawVtt);
                     attachStudioFromParsed(draftInput.rawVtt, parsed, true);
+                    if (DraftStore) {
+                        session.draft.sourceContentHash = DraftStore.computeContentFingerprint(draftInput.rawVtt);
+                    }
                     if (parsed.hasUnsupportedConstructs) {
                         showBanner(
                             'warning',
@@ -1651,6 +2567,7 @@
                         );
                     } else {
                         showBanner('info', 'Đã nạp "' + session.newDraftMeta.filename + '" (' + parsed.cues.length + ' câu). Chưa tải lên máy chủ — hãy xem trước, biên tập, định dạng và nhấn "Lưu thành phụ đề Bản nháp".');
+                        scheduleDraftAutosave();
                     }
                 } catch (err) {
                     showBanner('error', 'Tệp .vtt không hợp lệ: ' + ((err && err.message) || 'Lỗi WebVTT.'));
@@ -1667,6 +2584,7 @@
             } else {
                 renderCueList();
             }
+            return discoverDraftsForCurrentSession(capturedSessionId, session.draft.draftEpoch);
         }
 
         function requestClose(force) {
@@ -1680,6 +2598,18 @@
                     return;
                 }
             }
+            // Best-effort flush of unsaved local draft before tearing down the editing session
+            if (!force && session.studio && session.mode !== 'preview'
+                && session.draft.dirtySinceLastDraftSave
+                && !session.draft.autosavePausedByConflict
+                && !session.draft.autosaveBlockedByPendingRecovery
+                && hasAuthenticatedDraftScope()) {
+                flushDraftAutosaveNow({ allowAfterClose: true });
+            }
+            clearDraftTimers();
+            draftWriteQueued = false;
+            closeTabSyncChannel();
+            session.draft.draftEpoch++;
             session.sessionId++; // Invalidates any late in-flight async callbacks belonging to this closed session (R4)
             cancelSessionAsyncWork();
             session.open = false;
@@ -1689,6 +2619,8 @@
             session.dirty = false;
             session.saving = false;
             clearDraftFlags();
+            hideRecoveryBanner();
+            setDraftStatus('idle', '');
             if (session.previewController) {
                 session.previewController.destroy();
                 session.previewController = null;
@@ -1702,28 +2634,68 @@
             session.returnFocusEl = null;
         }
 
+        // Best-effort local draft flush on tab backgrounding / pagehide (recovery guarantees extend to last completed durable transaction)
+        function handleLifecycleFlush() {
+            if (!session.open || session.mode === 'preview' || !session.studio) return;
+            if (session.draft.dirtySinceLastDraftSave
+                && !session.draft.autosavePausedByConflict
+                && !session.draft.autosaveBlockedByPendingRecovery
+                && hasAuthenticatedDraftScope()) {
+                flushDraftAutosaveNow();
+            }
+        }
+        function onVisibilityChange() {
+            if (doc.hidden) {
+                handleLifecycleFlush();
+            }
+        }
+        function onPageHide() {
+            handleLifecycleFlush();
+            closeTabSyncChannel();
+        }
+        if (doc && typeof doc.addEventListener === 'function') {
+            doc.addEventListener('visibilitychange', onVisibilityChange);
+        }
+        if (win && typeof win.addEventListener === 'function') {
+            win.addEventListener('pagehide', onPageHide);
+        }
+
         // Bind new-subtitle metadata bar events (create mode)
         if (newLangInput) newLangInput.addEventListener('input', function () {
             if (session.newDraftMeta) {
                 session.newDraftMeta.languageCode = newLangInput.value.trim();
                 renderHeaderBadges();
+                scheduleDraftAutosave();
             }
         });
         if (newLabelInput) newLabelInput.addEventListener('input', function () {
-            if (session.newDraftMeta) session.newDraftMeta.displayLabel = newLabelInput.value.trim();
+            if (session.newDraftMeta) {
+                session.newDraftMeta.displayLabel = newLabelInput.value.trim();
+                scheduleDraftAutosave();
+            }
         });
         if (newAccessSelect) newAccessSelect.addEventListener('change', function () {
             if (session.newDraftMeta) {
                 session.newDraftMeta.accessMode = newAccessSelect.value;
                 if (newAccessSelect.value === 'PRIVATE') session.newDraftMeta.isDefault = false;
                 syncNewMetaPrivateConstraint();
+                scheduleDraftAutosave();
             }
         });
         if (newOrderInput) newOrderInput.addEventListener('input', function () {
-            if (session.newDraftMeta) session.newDraftMeta.displayOrder = parseInt(newOrderInput.value || '0', 10) || 0;
+            if (session.newDraftMeta) {
+                var parsedOrder = parseInt(newOrderInput.value || '0', 10);
+                session.newDraftMeta.displayOrder = (Number.isFinite(parsedOrder) && parsedOrder >= 0)
+                    ? Math.min(999, parsedOrder)
+                    : 0;
+                scheduleDraftAutosave();
+            }
         });
         if (newDefaultCheckbox) newDefaultCheckbox.addEventListener('change', function () {
-            if (session.newDraftMeta) session.newDraftMeta.isDefault = !!newDefaultCheckbox.checked;
+            if (session.newDraftMeta) {
+                session.newDraftMeta.isDefault = !!newDefaultCheckbox.checked;
+                scheduleDraftAutosave();
+            }
         });
 
         // Modal close, Undo/Redo buttons, and keyboard shortcuts (Escape, Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z)
@@ -1813,6 +2785,7 @@
             syncControlsFromState();
             syncEditorInputsFromSelectedCue(true);
             refreshPreviewAndMeta(true);
+            scheduleDraftAutosave();
             if (res.cue) {
                 seekPreviewToCue(res.cue);
             }
@@ -1861,6 +2834,7 @@
             syncControlsFromState();
             syncEditorInputsFromSelectedCue(true);
             refreshPreviewAndMeta(true);
+            scheduleDraftAutosave();
         });
 
         // Long-document cue list pagination & direct jump
@@ -1909,6 +2883,7 @@
         if (cueStartInput) {
             cueStartInput.addEventListener('input', function () {
                 session.pendingTimingDirty = true;
+                scheduleDraftAutosave();
             });
             cueStartInput.addEventListener('blur', function () {
                 commitPendingTimingInput();
@@ -1923,6 +2898,7 @@
         if (cueEndInput) {
             cueEndInput.addEventListener('input', function () {
                 session.pendingTimingDirty = true;
+                scheduleDraftAutosave();
             });
             cueEndInput.addEventListener('blur', function () {
                 commitPendingTimingInput();
@@ -1962,6 +2938,7 @@
                 syncControlsFromState();
                 syncEditorInputsFromSelectedCue({ timing: true });
                 refreshPreviewAndMeta(true);
+                scheduleDraftAutosave();
             } else {
                 syncControlsFromState();
                 syncEditorInputsFromSelectedCue({ timing: true });
@@ -1992,6 +2969,7 @@
                 session.hasInvalidTimingDraft = true;
                 setTimingError(res.error);
                 syncControlsFromState();
+                scheduleDraftAutosave();
                 return;
             }
             setTimingError('');
@@ -2004,6 +2982,7 @@
                 syncControlsFromState();
                 syncEditorInputsFromSelectedCue({ timing: true });
                 refreshPreviewAndMeta(true);
+                scheduleDraftAutosave();
             } else {
                 syncControlsFromState();
                 syncEditorInputsFromSelectedCue({ timing: true });
@@ -2020,10 +2999,12 @@
             cueLineBreakTextarea.addEventListener('compositionend', function () {
                 session.isComposingText = false;
                 session.pendingTextDirty = true;
+                scheduleDraftAutosave();
             });
             cueLineBreakTextarea.addEventListener('input', function () {
                 if (!session.isComposingText) {
                     session.pendingTextDirty = true;
+                    scheduleDraftAutosave();
                 }
             });
             cueLineBreakTextarea.addEventListener('blur', function () {
@@ -2170,6 +3151,7 @@
                 syncControlsFromState();
                 syncEditorInputsFromSelectedCue({ text: true });
                 refreshPreviewAndMeta(true);
+                scheduleDraftAutosave();
             } else {
                 syncControlsFromState();
                 syncEditorInputsFromSelectedCue({ text: true });
@@ -2193,6 +3175,7 @@
                 syncControlsFromState();
                 syncEditorInputsFromSelectedCue({ text: true });
                 refreshPreviewAndMeta(true);
+                scheduleDraftAutosave();
             } else {
                 syncControlsFromState();
                 syncEditorInputsFromSelectedCue({ text: true });
@@ -2222,6 +3205,7 @@
                 syncControlsFromState();
                 syncEditorInputsFromSelectedCue(hadLineOverride ? { text: true } : false);
                 refreshPreviewAndMeta(true);
+                scheduleDraftAutosave();
             }
         });
 
@@ -2236,6 +3220,7 @@
             syncControlsFromState();
             syncEditorInputsFromSelectedCue(true);
             refreshPreviewAndMeta(true);
+            scheduleDraftAutosave();
         });
 
         if (restoreOrigBtn) restoreOrigBtn.addEventListener('click', function () {
@@ -2250,6 +3235,7 @@
             syncControlsFromState();
             syncEditorInputsFromSelectedCue(true);
             refreshPreviewAndMeta(true);
+            scheduleDraftAutosave();
         });
 
         function handleLocalImportFile(file) {
@@ -2277,6 +3263,10 @@
                     var parsed = Core.parseWebVtt(raw);
                     attachStudioFromParsed(raw, parsed, true);
                     session.editRevision++;
+                    if (DraftStore) {
+                        session.draft.sourceContentHash = DraftStore.computeContentFingerprint(raw);
+                    }
+                    session.draft.restoredFromStaleSource = false;
                     if (session.mode === 'create' && session.newDraftMeta) {
                         session.newDraftMeta.filename = file.name || session.newDraftMeta.filename;
                     }
@@ -2284,6 +3274,7 @@
                         showBanner('warning', 'Đã nạp "' + file.name + '" nhưng tệp chứa thẻ nâng cao. Lưu ghi đè bị khóa để bảo vệ bản gốc.');
                     } else {
                         showBanner('success', 'Đã nhập tệp "' + file.name + '" (' + parsed.cues.length + ' câu). Chưa ghi lên máy chủ cho tới khi nhấn Lưu.');
+                        scheduleDraftAutosave();
                     }
                     syncControlsFromState();
                     syncEditorInputsFromSelectedCue(true);
@@ -2353,11 +3344,304 @@
             });
         }
 
+        // H5: JSON Draft Backup Export & Import (remains available even when IndexedDB fails or pending inputs are invalid)
+        function handleBackupExport(explicitDraftRecord) {
+            if (!DraftStore) {
+                showBanner('error', 'Mô-đun sao lưu bản nháp chưa sẵn sàng.');
+                return false;
+            }
+            var record = explicitDraftRecord || buildCurrentDraftRecord({ forBackup: true });
+            if (!record) {
+                showBanner('error', 'Chưa có tài liệu phụ đề để xuất bản sao lưu.');
+                return false;
+            }
+            var built = DraftStore.buildBackupEnvelope(record);
+            if (!built || !built.ok) {
+                showBanner('error', (built && built.error) || 'Không thể tạo tệp sao lưu bản nháp.');
+                return false;
+            }
+            triggerJsonFileDownload(built.jsonText, built.filename);
+            showBanner('info', 'Đã xuất bản sao lưu bản nháp (' + Math.ceil(built.byteLength / 1024) + ' KiB). Tệp này lưu toàn bộ bản chỉnh sửa cùng dữ liệu đang nhập.');
+            return true;
+        }
+
+        function handleBackupImportText(rawJsonText, filename) {
+            if (!DraftStore) {
+                showBanner('error', 'Mô-đun sao lưu bản nháp chưa sẵn sàng.');
+                return false;
+            }
+            var currentCtx = {
+                titleId: scopeTitleId,
+                entryId: scopeEntryId,
+                mode: session.mode,
+                subtitleId: session.subtitle ? session.subtitle.id : null,
+                sourceMediaAssetId: session.loadedMediaAssetId,
+                sourceContentHash: session.draft.sourceContentHash
+            };
+            var parsed = DraftStore.parseAndValidateBackupJson(rawJsonText, currentCtx);
+            if (!parsed || !parsed.ok) {
+                showBanner('error', 'Từ chối nhập bản sao lưu (dữ liệu đang mở được giữ nguyên): ' + ((parsed && parsed.error) || 'Tệp không hợp lệ.'));
+                return false;
+            }
+            var analysis = parsed.analysis || { hasMismatch: false, warnings: [], sourceStale: false };
+            var hasUnsavedCurrent = Boolean(session.dirty || session.pendingTextDirty || session.pendingTimingDirty);
+            if (analysis.hasMismatch || hasUnsavedCurrent) {
+                var lines = ['Xác nhận nhập bản sao lưu' + (filename ? (' "' + filename + '"') : '') + '?'];
+                if (hasUnsavedCurrent) {
+                    lines.push('- Thao tác này sẽ thay thế các thay đổi chưa lưu hiện tại trong khung biên tập.');
+                }
+                for (var wi = 0; wi < analysis.warnings.length; wi++) {
+                    lines.push('- Cảnh báo: ' + analysis.warnings[wi]);
+                }
+                if (!win.confirm(lines.join('\n'))) {
+                    return false;
+                }
+            }
+            return restoreDraftRecordIntoSession(parsed.draft, {
+                fromBackup: true,
+                isStaleSource: !!analysis.sourceStale,
+                analysis: analysis
+            });
+        }
+
+        function handleBackupImportFile(file) {
+            if (!file || !DraftStore) return;
+            if (file.size > DraftStore.MAX_DRAFT_PAYLOAD_BYTES) {
+                showBanner('error', 'Tệp sao lưu vượt quá giới hạn dung lượng cho phép (' + Math.floor(DraftStore.MAX_DRAFT_PAYLOAD_BYTES / 1024) + ' KiB). Dữ liệu đang mở được giữ nguyên.');
+                return;
+            }
+            if (!FileReaderCtor) {
+                showBanner('error', 'Trình duyệt không hỗ trợ đọc tệp sao lưu cục bộ.');
+                return;
+            }
+            var capturedSessionId = session.sessionId;
+            var capturedImportSeq = ++session.importSeq;
+            var reader = new FileReaderCtor();
+            session.activeFileReader = reader;
+            reader.onload = function () {
+                if (session.activeFileReader === reader) session.activeFileReader = null;
+                if (!isCurrentSession(capturedSessionId) || capturedImportSeq !== session.importSeq) return;
+                handleBackupImportText(String(reader.result || ''), file.name || '');
+            };
+            reader.onerror = function () {
+                if (session.activeFileReader === reader) session.activeFileReader = null;
+                if (!isCurrentSession(capturedSessionId) || capturedImportSeq !== session.importSeq) return;
+                showBanner('error', 'Không thể đọc tệp sao lưu JSON. Dữ liệu đang mở được giữ nguyên.');
+            };
+            reader.readAsText(file, 'utf-8');
+        }
+
+        if (backupExportBtn) {
+            backupExportBtn.addEventListener('click', function () {
+                handleBackupExport(null);
+            });
+        }
+        if (backupImportBtn && backupImportInput) {
+            backupImportBtn.addEventListener('click', function () {
+                backupImportInput.value = '';
+                backupImportInput.click();
+            });
+            backupImportInput.addEventListener('change', function () {
+                var file = backupImportInput.files && backupImportInput.files[0];
+                backupImportInput.value = '';
+                handleBackupImportFile(file);
+            });
+        }
+
+        // H5: Recovery & Concurrent-Tab Conflict Banner Actions
+        if (draftSelectEl) {
+            draftSelectEl.addEventListener('change', function () {
+                session.draft.selectedRecoveryKey = draftSelectEl.value || null;
+                renderRecoveryBanner();
+            });
+        }
+        if (draftRestoreBtn) {
+            draftRestoreBtn.addEventListener('click', function () {
+                var mode = session.draft.recoveryMode;
+                if (mode === 'concurrent-conflict') {
+                    var rec = session.draft.conflictRecord;
+                    if (!rec) return;
+                    restoreDraftRecordIntoSession(rec, {
+                        fromBackup: false,
+                        isStaleSource: false
+                    });
+                    return;
+                }
+                var selected = getSelectedPendingRecoveryDraft();
+                if (!selected) return;
+                restoreDraftRecordIntoSession(selected, {
+                    fromBackup: false,
+                    isStaleSource: mode === 'stale-source'
+                });
+            });
+        }
+        if (draftBackupStoredBtn) {
+            draftBackupStoredBtn.addEventListener('click', function () {
+                var mode = session.draft.recoveryMode;
+                if (mode === 'concurrent-conflict') {
+                    // Export THIS tab's live working copy so user never loses current unsaved edits
+                    handleBackupExport(null);
+                    return;
+                }
+                var selected = getSelectedPendingRecoveryDraft();
+                handleBackupExport(selected || null);
+            });
+        }
+        if (draftDiscardBtn) {
+            draftDiscardBtn.addEventListener('click', function () {
+                var mode = session.draft.recoveryMode;
+                var isCorruptedDiscard = (mode === 'corrupted');
+                var selected = isCorruptedDiscard ? null : getSelectedPendingRecoveryDraft();
+                var targetKey = isCorruptedDiscard
+                    ? session.draft.draftKey
+                    : (selected ? selected.draftKey : session.draft.draftKey);
+                if (!targetKey) {
+                    hideRecoveryBanner();
+                    setDraftStatus('idle', '');
+                    return;
+                }
+                var expectedMaxRevision = null;
+                if (!isCorruptedDiscard) {
+                    if (selected && Number.isInteger(selected.draftRevision)) {
+                        expectedMaxRevision = selected.draftRevision;
+                    } else if (targetKey === session.draft.draftKey && Number.isInteger(session.draft.savedRevision)) {
+                        expectedMaxRevision = session.draft.savedRevision;
+                    }
+                }
+                clearDraftTimers();
+                draftWriteQueued = false;
+                var capturedSessionId = session.sessionId;
+                var capturedEpoch = ++session.draft.draftEpoch;
+                var deleteOpts = isCorruptedDiscard
+                    ? { corruptedOnly: true }
+                    : {
+                        maxRevision: expectedMaxRevision,
+                        allowOwnTabId: session.draft.tabId,
+                        conflictOnNewer: true
+                    };
+                enqueueDraftDelete(targetKey, deleteOpts).then(function (delRes) {
+                    if (!isCurrentSession(capturedSessionId) || capturedEpoch !== session.draft.draftEpoch) {
+                        return;
+                    }
+                    if (delRes && delRes.code === 'CONCURRENT_TAB_CONFLICT') {
+                        session.draft.conflictRecord = delRes.existingRecord || null;
+                        session.draft.autosavePausedByConflict = true;
+                        session.draft.recoveryMode = 'concurrent-conflict';
+                        setDraftStatus('warning', 'Không thể xóa bản nháp', delRes.error);
+                        renderRecoveryBanner();
+                        showBanner(
+                            'warning',
+                            delRes.error || 'Không thể xóa bản nháp vì một tab khác vừa cập nhật phiên bản mới hơn. Dữ liệu mới đã được giữ lại.'
+                        );
+                        return;
+                    }
+                    if (!delRes || !delRes.ok) {
+                        var errMsg = (delRes && delRes.error) || 'Không thể xóa bản nháp cục bộ khỏi trình duyệt.';
+                        setDraftStatus('error', 'Không thể xóa bản nháp', errMsg);
+                        showBanner('error', errMsg);
+                        return;
+                    }
+                    var remaining = (session.draft.pendingRecoveryList || []).filter(function (d) {
+                        return d.draftKey !== targetKey;
+                    });
+                    if (targetKey === session.draft.draftKey) {
+                        session.draft.savedRevision = 0;
+                        session.draft.dirtySinceLastDraftSave = false;
+                        session.draft.autosavePausedByConflict = false;
+                    }
+                    if (remaining.length > 0) {
+                        session.draft.pendingRecoveryList = remaining;
+                        session.draft.selectedRecoveryKey = remaining[0].draftKey;
+                        renderRecoveryBanner();
+                    } else {
+                        hideRecoveryBanner();
+                        setDraftStatus('idle', '');
+                    }
+                    showBanner('info', 'Đã xóa bản nháp cục bộ khỏi trình duyệt.');
+                });
+            });
+        }
+        if (draftForkBtn) {
+            draftForkBtn.addEventListener('click', function () {
+                if (!DraftStore || !session.studio) return;
+                // Fork this tab's work into a separate local create draft so BOTH tabs' edits survive!
+                var origVtt = session.originalRawVtt || 'WEBVTT\n\n';
+                var baseLang = (session.subtitle && session.subtitle.languageCode)
+                    || (session.newDraftMeta && session.newDraftMeta.languageCode)
+                    || 'vi';
+                var baseLabel = (session.subtitle && session.subtitle.displayLabel)
+                    || (session.newDraftMeta && session.newDraftMeta.displayLabel)
+                    || 'Phụ đề';
+                var baseAccessMode = ((session.subtitle && session.subtitle.accessMode === 'PRIVATE')
+                    || (session.newDraftMeta && session.newDraftMeta.accessMode === 'PRIVATE'))
+                    ? 'PRIVATE'
+                    : 'PUBLIC';
+                var baseDisplayOrder = (session.subtitle && Number.isInteger(session.subtitle.displayOrder))
+                    ? session.subtitle.displayOrder
+                    : ((session.newDraftMeta && Number.isInteger(session.newDraftMeta.displayOrder))
+                        ? session.newDraftMeta.displayOrder
+                        : 0);
+                clearDraftTimers();
+                draftWriteQueued = false;
+                session.draft.draftEpoch++;
+                session.mode = 'create';
+                session.subtitle = null;
+                session.loadedMediaAssetId = null;
+                session.newDraftMeta = {
+                    filename: 'fork-' + baseLang + '.vtt',
+                    languageCode: baseLang,
+                    displayLabel: baseLabel + ' (bản sao)',
+                    accessMode: baseAccessMode,
+                    isDefault: false,
+                    displayOrder: Math.max(0, Math.min(999, baseDisplayOrder))
+                };
+                session.originalRawVtt = origVtt;
+                session.draft.localDraftId = DraftStore.generateLocalDraftId();
+                session.draft.draftKey = computeDraftKeyForSession();
+                session.draft.savedRevision = 0;
+                session.draft.autosavePausedByConflict = false;
+                session.draft.restoredFromStaleSource = false;
+                hideRecoveryBanner();
+                renderHeaderBadges();
+                syncControlsFromState();
+                showBanner('info', 'Đã tách công việc trên tab này thành bản nháp cục bộ độc lập để bảo toàn cả hai tab.');
+                flushDraftAutosaveNow({ allowTakeover: true });
+            });
+        }
+        if (draftTakeoverBtn) {
+            draftTakeoverBtn.addEventListener('click', function () {
+                session.draft.autosavePausedByConflict = false;
+                hideRecoveryBanner();
+                flushDraftAutosaveNow({ allowTakeover: true }).then(function (res) {
+                    if (res && res.ok) {
+                        showBanner('info', 'Tab này đã tiếp quản bản nháp cục bộ và tiếp tục tự động lưu.');
+                    }
+                });
+            });
+        }
+        if (draftDismissBtn) {
+            draftDismissBtn.addEventListener('click', function () {
+                // Dismiss banner WITHOUT deleting any stored draft!
+                hideRecoveryBanner({ keepConflictRecord: true });
+                if (session.draft.autosavePausedByConflict) {
+                    setDraftStatus('warning', 'Không thể lưu bản nháp', 'Tự động lưu đang tạm dừng do xung đột tab.');
+                } else {
+                    setDraftStatus('idle', '');
+                }
+            });
+        }
+
         if (conflictReloadBtn) {
             conflictReloadBtn.addEventListener('click', function () {
                 if (!session.subtitle || session.mode === 'create') return;
                 var capturedSessionId = session.sessionId;
                 var targetSubId = session.subtitle.id;
+                clearDraftTimers();
+                draftWriteQueued = false;
+                session.draft.draftEpoch++;
+                session.draft.savedRevision = 0;
+                session.draft.restoredFromStaleSource = false;
+                hideRecoveryBanner();
                 var signal = createSessionFetchSignal();
                 var opts = { credentials: 'same-origin', headers: { 'Accept': 'application/json' } };
                 if (signal) opts.signal = signal;
@@ -2374,6 +3658,7 @@
                             if (fresh) {
                                 session.subtitle = fresh;
                                 session.loadedMediaAssetId = fresh.subtitleMediaAssetId;
+                                session.draft.sourceUpdatedAt = fresh.updatedAt || null;
                             }
                         }
                         return loadSubtitleContentIntoSession(session.subtitle, capturedSessionId);
@@ -2434,6 +3719,10 @@
 
                 var capturedSessionId = session.sessionId;
                 var capturedEditRevision = session.editRevision;
+                var capturedDraftKey = session.draft.draftKey;
+                var capturedDraftRevision = session.draft.savedRevision;
+                clearDraftTimers();
+                draftWriteQueued = false;
                 session.saving = true;
                 showConflictBox(false);
                 showBanner('info', isCreate ? 'Đang tải lên và lưu phụ đề Bản nháp...' : 'Đang lưu và thay thế tệp phụ đề WebVTT...');
@@ -2472,7 +3761,12 @@
                     return resp.json().catch(function () { return null; }).then(function (data) {
                         // R4: Never mutate a closed or reopened formatter session from a late save callback!
                         if (!isCurrentSession(capturedSessionId)) {
-                            if (resp.ok) onSaved(data, { created: isCreate, staleSession: true });
+                            if (resp.ok) {
+                                if (capturedDraftKey && capturedDraftRevision > 0 && capturedDraftKey !== session.draft.draftKey) {
+                                    enqueueDraftDelete(capturedDraftKey, { maxRevision: capturedDraftRevision });
+                                }
+                                onSaved(data, { created: isCreate, staleSession: true });
+                            }
                             return;
                         }
                         if (resp.status === 409) {
@@ -2484,24 +3778,89 @@
                                     ? 'Ngôn ngữ phụ đề này đã tồn tại trên tập phim. Bạn có thể đổi mã ngôn ngữ hoặc xuất .vtt.'
                                     : 'Phụ đề đã được cập nhật từ phiên làm việc khác. Thay đổi của bạn vẫn được giữ nguyên tại đây — hãy xuất .vtt sao lưu hoặc tải lại bản mới nhất.')
                             );
+                            // Retain local draft on 409 conflict!
+                            if (session.draft.dirtySinceLastDraftSave) {
+                                scheduleDraftAutosave();
+                            }
                             return;
                         }
                         if (!resp.ok) {
                             showBanner('error', (data && data.message) || ('Lưu phụ đề thất bại (HTTP ' + resp.status + ').'));
+                            // Retain local draft on server error!
+                            if (session.draft.dirtySinceLastDraftSave) {
+                                scheduleDraftAutosave();
+                            }
                             return;
                         }
+
+                        var hasNewerInFlightEdits = (session.editRevision !== capturedEditRevision)
+                            || session.pendingTextDirty
+                            || session.pendingTimingDirty;
+
                         if (data && data.id) {
                             session.subtitle = data;
                             session.loadedMediaAssetId = data.subtitleMediaAssetId || null;
+                            session.draft.sourceUpdatedAt = data.updatedAt || null;
                             session.mode = 'format';
                             session.newDraftMeta = null;
                         }
                         session.originalRawVtt = serialized.vttText;
-                        // R4: Only clear dirty & mark saved baseline if user made zero newer edits while save was in flight!
-                        if (session.editRevision === capturedEditRevision && session.studio) {
+                        if (DraftStore) {
+                            session.draft.sourceContentHash = DraftStore.computeContentFingerprint(serialized.vttText);
+                        }
+                        session.draft.restoredFromStaleSource = false;
+
+                        if (!hasNewerInFlightEdits && session.studio) {
+                            // Confirmed server Save with zero newer edits: clean up exact saved local draft revision only!
                             session.studio.markSaved();
                             syncFromStudio();
+                            clearDraftTimers();
+                            draftWriteQueued = false;
+                            session.draft.draftEpoch++;
+                            var newTrackKey = computeDraftKeyForSession();
+                            var revAtCleanup = Math.max(capturedDraftRevision, session.draft.savedRevision);
+                            if (capturedDraftKey) {
+                                // Run delete on draftOpChain so any in-flight write settles first and cannot resurrect the draft!
+                                var cleanupOp = draftOpChain.then(function () {
+                                    var finalMaxRev = Math.max(revAtCleanup, session.draft.savedRevision);
+                                    return draftStore
+                                        ? draftStore.deleteDraft(capturedDraftKey, { maxRevision: finalMaxRev })
+                                        : { ok: true, deleted: false };
+                                }).then(function (delRes) {
+                                    if (delRes && delRes.ok && delRes.deleted) {
+                                        if (tabSyncChannel) {
+                                            tabSyncChannel.postMessage({
+                                                type: 'DRAFT_DELETED',
+                                                draftKey: capturedDraftKey,
+                                                tabId: session.draft.tabId
+                                            });
+                                        }
+                                        onLocalDraftsChanged();
+                                    }
+                                }).catch(function () {});
+                                draftOpChain = cleanupOp.then(function () {}, function () {});
+                            }
+                            session.draft.localDraftId = null;
+                            session.draft.draftKey = newTrackKey;
+                            session.draft.savedRevision = 0;
+                            session.draft.dirtySinceLastDraftSave = false;
+                            session.draft.autosavePausedByConflict = false;
+                            hideRecoveryBanner();
+                            setDraftStatus('idle', '');
+                        } else {
+                            // Newer edits occurred while server Save was in flight: preserve newer edits!
+                            if (isCreate && data && data.id) {
+                                // Clean up ONLY the old create draft revision, then migrate newer edits to the new real track key
+                                if (capturedDraftKey && capturedDraftRevision > 0) {
+                                    enqueueDraftDelete(capturedDraftKey, { maxRevision: capturedDraftRevision });
+                                }
+                                session.draft.localDraftId = null;
+                                session.draft.draftKey = computeDraftKeyForSession();
+                                session.draft.savedRevision = 0;
+                            }
+                            scheduleDraftAutosave();
                         }
+
                         if (titleHeading && session.subtitle) {
                             titleHeading.textContent = 'Biên tập & Định dạng phụ đề: ' + (session.subtitle.displayLabel || session.subtitle.languageCode || 'WebVTT');
                         }
@@ -2517,6 +3876,9 @@
                 }).catch(function () {
                     if (!isCurrentSession(capturedSessionId)) return;
                     showBanner('error', 'Lỗi mạng khi lưu phụ đề. Bản chỉnh sửa vẫn được giữ nguyên — bạn có thể thử lưu lại hoặc xuất .vtt.');
+                    if (session.draft.dirtySinceLastDraftSave) {
+                        scheduleDraftAutosave();
+                    }
                 }).finally(function () {
                     if (!isCurrentSession(capturedSessionId)) return;
                     session.saving = false;
@@ -2525,11 +3887,43 @@
             });
         }
 
+        function listDiscoverableCreateDrafts() {
+            if (!hasAuthenticatedDraftScope()) return Promise.resolve([]);
+            return draftStore.listEntryDrafts(scopeAccountId, scopeTitleId, scopeEntryId).then(function (res) {
+                if (!res || !res.ok) return [];
+                return (res.drafts || []).filter(function (d) { return d.mode === 'create'; });
+            }).catch(function () {
+                return [];
+            });
+        }
+
+        function destroy() {
+            requestClose(true);
+            clearDraftTimers();
+            closeTabSyncChannel();
+            if (doc && typeof doc.removeEventListener === 'function') {
+                try { doc.removeEventListener('visibilitychange', onVisibilityChange); } catch (_) {}
+            }
+            if (win && typeof win.removeEventListener === 'function') {
+                try { win.removeEventListener('pagehide', onPageHide); } catch (_) {}
+            }
+            if (ownsDraftStore && draftStore && typeof draftStore.close === 'function') {
+                draftStore.close();
+            }
+        }
+
         return {
             openForSubtitle: openForSubtitle,
             openForNewSubtitle: openForNewSubtitle,
             handleLocalImportFile: handleLocalImportFile,
+            handleBackupImportFile: handleBackupImportFile,
+            handleBackupImportText: handleBackupImportText,
+            handleBackupExport: handleBackupExport,
+            flushDraftAutosaveNow: flushDraftAutosaveNow,
+            listDiscoverableCreateDrafts: listDiscoverableCreateDrafts,
+            waitForDraftQueue: function () { return draftOpChain; },
             close: function () { requestClose(true); },
+            destroy: destroy,
             getSession: function () { return session; }
         };
     }

@@ -756,6 +756,9 @@
 
         var tracksApi = section.getAttribute('data-tracks-api');
         if (!tracksApi) return;
+        var scopeTitleId = section.getAttribute('data-title-id') || '';
+        var scopeEntryId = section.getAttribute('data-entry-id') || '';
+        var scopeAccountId = section.getAttribute('data-account-id') || '';
         var hasVideo = section.getAttribute('data-has-video') === 'true';
         var currentVideoAssetId = section.getAttribute('data-current-video-asset-id') || '';
         var videoIsLocalFirst = section.getAttribute('data-video-is-local-first') === 'true';
@@ -789,13 +792,42 @@
         var SubtitleFormatterUi = (typeof window !== 'undefined' && window.ScreenAdminSubtitleFormatter)
             || (typeof globalThis !== 'undefined' && globalThis.ScreenAdminSubtitleFormatter)
             || null;
+        var hybridLocalDraftBanner = document.getElementById('hybridLocalDraftBanner');
+        var hybridLocalDraftBannerText = document.getElementById('hybridLocalDraftBannerText');
+        var openRecoverableLocalDraftBtn = document.getElementById('openRecoverableLocalDraftBtn');
         var subtitleFormatterInstance = null;
+
+        function refreshLocalDraftBanner() {
+            if (!hybridLocalDraftBanner || !subtitleFormatterInstance
+                || typeof subtitleFormatterInstance.listDiscoverableCreateDrafts !== 'function') {
+                return;
+            }
+            subtitleFormatterInstance.listDiscoverableCreateDrafts().then(function (drafts) {
+                if (!Array.isArray(drafts) || drafts.length === 0 || isArchivedReadOnly) {
+                    hybridLocalDraftBanner.style.display = 'none';
+                    return;
+                }
+                hybridLocalDraftBanner.style.display = 'flex';
+                if (hybridLocalDraftBannerText) {
+                    hybridLocalDraftBannerText.textContent = drafts.length === 1
+                        ? ('Phát hiện 1 bản nháp phụ đề cục bộ chưa tải lên trên thiết bị này (' + (drafts[0].displayLabel || drafts[0].language || 'WebVTT') + ').')
+                        : ('Phát hiện ' + drafts.length + ' bản nháp phụ đề cục bộ chưa tải lên trên thiết bị này.');
+                }
+            }).catch(function () {
+                if (hybridLocalDraftBanner) hybridLocalDraftBanner.style.display = 'none';
+            });
+        }
+
         if (SubtitleFormatterUi && typeof SubtitleFormatterUi.initSubtitleFormatterModal === 'function') {
             subtitleFormatterInstance = SubtitleFormatterUi.initSubtitleFormatterModal({
                 doc: document,
                 win: typeof window !== 'undefined' ? window : globalThis,
                 tracksApi: tracksApi,
+                titleId: scopeTitleId,
+                entryId: scopeEntryId,
+                accountId: scopeAccountId,
                 getCsrfHeaders: getCsrfHeaders,
+                onLocalDraftsChanged: refreshLocalDraftBanner,
                 onSaved: function (_data, meta) {
                     if (meta && meta.created) {
                         if (subtitleForm && typeof subtitleForm.reset === 'function') {
@@ -808,8 +840,27 @@
                             setSubtitleDrawerOpen(false);
                         }
                     }
+                    refreshLocalDraftBanner();
                     refreshAll({ tracksOnly: true });
                 }
+            });
+            refreshLocalDraftBanner();
+        }
+
+        if (openRecoverableLocalDraftBtn) {
+            openRecoverableLocalDraftBtn.addEventListener('click', function () {
+                if (!subtitleFormatterInstance || typeof subtitleFormatterInstance.openForNewSubtitle !== 'function') {
+                    return;
+                }
+                subtitleFormatterInstance.openForNewSubtitle({
+                    rawVtt: '',
+                    filename: '',
+                    languageCode: 'vi',
+                    displayLabel: '',
+                    accessMode: 'PUBLIC',
+                    isDefault: false,
+                    displayOrder: 0
+                });
             });
         }
 

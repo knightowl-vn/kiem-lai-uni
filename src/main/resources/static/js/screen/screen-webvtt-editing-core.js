@@ -25,6 +25,24 @@
     var DEFAULT_NEW_CUE_TEXT = 'Nội dung phụ đề mới';
     var DEFAULT_MAX_HISTORY = 100;
     var CUE_LIST_WINDOW_SIZE = 150;
+    var SNAPSHOT_SCHEMA_VERSION = 1;
+    var MAX_SNAPSHOT_CUES = 25000;
+    var MAX_SNAPSHOT_BLOCKS = 35000;
+    var MAX_SNAPSHOT_HEADER_META_LINES = 64;
+    var MAX_CUE_TEXT_LINES = 50;
+    var MAX_CUE_LINE_LENGTH = 4000;
+    var MAX_NON_CUE_BLOCK_LINES = 500;
+    var SAFE_CUE_KEY_RE = /^[a-zA-Z0-9._:-]{1,128}$/;
+    var SAFE_SETTING_KEY_RE = /^[a-zA-Z0-9_-]{1,32}$/;
+    var HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+    var UNSAFE_STYLE_BLOCK_RE = /(?:javascript\s*:|vbscript\s*:|expression\s*\(|@import\b|url\s*\(|-moz-binding|behavior\s*:|<\s*\/?\s*(?:script|style)\b)/i;
+    var VALID_BLOCK_KINDS = { CUE: true, REGION: true, STYLE: true, NOTE: true };
+    var VALID_PRESET_IDS = { none: true, default: true, 'white-outline': true, 'dark-box': true, 'top-subtitle': true, custom: true };
+    var VALID_PLACEMENT_PRESETS = { default: true, bottom: true, aboveHardsub: true, middle: true, top: true, custom: true };
+    var VALID_LINE_ALIGN = { start: true, center: true, end: true };
+    var VALID_TEXT_ALIGN = { start: true, center: true, end: true, left: true, right: true };
+    var VALID_SHADOW_MODES = { none: true, soft: true, outline: true };
+    var DANGEROUS_KEYS = { __proto__: true, constructor: true, prototype: true };
 
     var EDITABLE_TS_RE = /^(?:(\d{2,}):)?(\d{2}):(\d{2})\.(\d{3})$/;
     var SRT_TS_RE = /^\d{1,2}:\d{2}:\d{2},\d{3}$/;
@@ -337,6 +355,569 @@
             return 'redo';
         }
         return null;
+    }
+
+    function isPlainObject(val) {
+        if (!val || typeof val !== 'object' || Array.isArray(val)) return false;
+        var proto = Object.getPrototypeOf(val);
+        return proto === Object.prototype || proto === null;
+    }
+
+    function hasOwn(obj, key) {
+        return Object.prototype.hasOwnProperty.call(obj, key);
+    }
+
+    function isKnownFontFamilyId(id) {
+        if (typeof id !== 'string') return false;
+        var stacks = Core && Array.isArray(Core.FONT_STACKS) ? Core.FONT_STACKS : [];
+        for (var i = 0; i < stacks.length; i++) {
+            if (stacks[i].id === id) return true;
+        }
+        return false;
+    }
+
+    function validateStyleFields(rawStyle, partial) {
+        if (!isPlainObject(rawStyle)) {
+            return { valid: false, error: 'Định dạng kiểu chữ trong bản nháp không hợp lệ.' };
+        }
+        var out = {};
+        var allowedKeys = {
+            fontFamilyId: true,
+            fontSizePercent: true,
+            bold: true,
+            italic: true,
+            underline: true,
+            color: true,
+            backgroundColor: true,
+            backgroundOpacity: true,
+            shadowMode: true
+        };
+        var rawKeys = Object.keys(rawStyle);
+        for (var k = 0; k < rawKeys.length; k++) {
+            var key = rawKeys[k];
+            if (DANGEROUS_KEYS[key] || !allowedKeys[key]) {
+                return { valid: false, error: 'Định dạng kiểu chữ chứa thuộc tính không được hỗ trợ (' + key + ').' };
+            }
+        }
+
+        if (!partial || hasOwn(rawStyle, 'fontFamilyId')) {
+            if (!isKnownFontFamilyId(rawStyle.fontFamilyId)) {
+                return { valid: false, error: 'Phông chữ trong bản nháp không nằm trong danh sách được hỗ trợ.' };
+            }
+            out.fontFamilyId = rawStyle.fontFamilyId;
+        }
+        if (!partial || hasOwn(rawStyle, 'fontSizePercent')) {
+            if (typeof rawStyle.fontSizePercent !== 'number' || !Number.isFinite(rawStyle.fontSizePercent)
+                || rawStyle.fontSizePercent < 50 || rawStyle.fontSizePercent > 200) {
+                return { valid: false, error: 'Cỡ chữ trong bản nháp vượt ngoài giới hạn hợp lệ (50%–200%).' };
+            }
+            out.fontSizePercent = Math.round(rawStyle.fontSizePercent);
+        }
+        var boolKeys = ['bold', 'italic', 'underline'];
+        for (var b = 0; b < boolKeys.length; b++) {
+            var bk = boolKeys[b];
+            if (!partial || hasOwn(rawStyle, bk)) {
+                if (typeof rawStyle[bk] !== 'boolean') {
+                    return { valid: false, error: 'Thuộc tính kiểu chữ "' + bk + '" không hợp lệ.' };
+                }
+                out[bk] = rawStyle[bk];
+            }
+        }
+        var colorKeys = ['color', 'backgroundColor'];
+        for (var c = 0; c < colorKeys.length; c++) {
+            var ck = colorKeys[c];
+            if (!partial || hasOwn(rawStyle, ck)) {
+                if (typeof rawStyle[ck] !== 'string' || !HEX_COLOR_RE.test(rawStyle[ck].trim())) {
+                    return { valid: false, error: 'Mã màu "' + ck + '" trong bản nháp không hợp lệ.' };
+                }
+                out[ck] = rawStyle[ck].trim().toLowerCase();
+            }
+        }
+        if (!partial || hasOwn(rawStyle, 'backgroundOpacity')) {
+            if (typeof rawStyle.backgroundOpacity !== 'number' || !Number.isFinite(rawStyle.backgroundOpacity)
+                || rawStyle.backgroundOpacity < 0 || rawStyle.backgroundOpacity > 100) {
+                return { valid: false, error: 'Độ mờ hộp nền trong bản nháp không hợp lệ (0–100).' };
+            }
+            out.backgroundOpacity = Math.round(rawStyle.backgroundOpacity);
+        }
+        if (!partial || hasOwn(rawStyle, 'shadowMode')) {
+            if (typeof rawStyle.shadowMode !== 'string' || !VALID_SHADOW_MODES[rawStyle.shadowMode]) {
+                return { valid: false, error: 'Chế độ viền/bóng trong bản nháp không hợp lệ.' };
+            }
+            out.shadowMode = rawStyle.shadowMode;
+        }
+        return { valid: true, value: out };
+    }
+
+    function validatePlacementFields(rawPlacement, partial) {
+        if (!isPlainObject(rawPlacement)) {
+            return { valid: false, error: 'Định dạng vị trí trong bản nháp không hợp lệ.' };
+        }
+        var out = {};
+        var allowedKeys = { preset: true, line: true, lineAlign: true, position: true, align: true, size: true };
+        var rawKeys = Object.keys(rawPlacement);
+        for (var k = 0; k < rawKeys.length; k++) {
+            var key = rawKeys[k];
+            if (DANGEROUS_KEYS[key] || !allowedKeys[key]) {
+                return { valid: false, error: 'Định dạng vị trí chứa thuộc tính không được hỗ trợ (' + key + ').' };
+            }
+        }
+        if (!partial || hasOwn(rawPlacement, 'preset')) {
+            if (rawPlacement.preset !== undefined && rawPlacement.preset !== null) {
+                if (typeof rawPlacement.preset !== 'string' || !VALID_PLACEMENT_PRESETS[rawPlacement.preset]) {
+                    return { valid: false, error: 'Mẫu vị trí trong bản nháp không hợp lệ.' };
+                }
+                out.preset = rawPlacement.preset;
+            } else if (!partial) {
+                out.preset = 'default';
+            }
+        }
+        if (!partial || hasOwn(rawPlacement, 'line')) {
+            if (rawPlacement.line === null || rawPlacement.line === undefined) {
+                out.line = null;
+            } else if (typeof rawPlacement.line === 'number' && Number.isFinite(rawPlacement.line)
+                && rawPlacement.line >= 0 && rawPlacement.line <= 100) {
+                out.line = Math.round(rawPlacement.line);
+            } else {
+                return { valid: false, error: 'Giá trị vị trí dọc (line) trong bản nháp không hợp lệ.' };
+            }
+        }
+        if (!partial || hasOwn(rawPlacement, 'lineAlign')) {
+            if (rawPlacement.lineAlign === null || rawPlacement.lineAlign === undefined) {
+                out.lineAlign = null;
+            } else if (typeof rawPlacement.lineAlign === 'string' && VALID_LINE_ALIGN[rawPlacement.lineAlign]) {
+                out.lineAlign = rawPlacement.lineAlign;
+            } else {
+                return { valid: false, error: 'Chế độ neo dòng (lineAlign) trong bản nháp không hợp lệ.' };
+            }
+        }
+        if (!partial || hasOwn(rawPlacement, 'position')) {
+            if (rawPlacement.position === null || rawPlacement.position === undefined) {
+                out.position = null;
+            } else if (typeof rawPlacement.position === 'number' && Number.isFinite(rawPlacement.position)
+                && rawPlacement.position >= 0 && rawPlacement.position <= 100) {
+                out.position = Math.round(rawPlacement.position);
+            } else {
+                return { valid: false, error: 'Giá trị vị trí ngang (position) trong bản nháp không hợp lệ.' };
+            }
+        }
+        if (!partial || hasOwn(rawPlacement, 'align')) {
+            if (rawPlacement.align === null || rawPlacement.align === undefined) {
+                out.align = null;
+            } else if (typeof rawPlacement.align === 'string' && VALID_TEXT_ALIGN[rawPlacement.align]) {
+                out.align = rawPlacement.align;
+            } else {
+                return { valid: false, error: 'Căn lề phụ đề (align) trong bản nháp không hợp lệ.' };
+            }
+        }
+        if (!partial || hasOwn(rawPlacement, 'size')) {
+            if (rawPlacement.size === null || rawPlacement.size === undefined) {
+                out.size = null;
+            } else if (typeof rawPlacement.size === 'number' && Number.isFinite(rawPlacement.size)
+                && rawPlacement.size >= 10 && rawPlacement.size <= 100) {
+                out.size = Math.round(rawPlacement.size);
+            } else {
+                return { valid: false, error: 'Độ rộng khung phụ đề (size) trong bản nháp không hợp lệ.' };
+            }
+        }
+        return { valid: true, value: out };
+    }
+
+    function validateSingleLineSafe(text, label, maxLen) {
+        if (typeof text !== 'string') {
+            return { valid: false, error: label + ' phải là chuỗi văn bản hợp lệ.' };
+        }
+        if (text.length > (maxLen || 256)) {
+            return { valid: false, error: label + ' vượt quá độ dài cho phép.' };
+        }
+        if (/[\r\n\0]/.test(text) || text.indexOf('-->') >= 0) {
+            return { valid: false, error: label + ' chứa ký tự điều khiển hoặc chuỗi "-->" không hợp lệ.' };
+        }
+        if (Core.UNSAFE_PAYLOAD_RE && Core.UNSAFE_PAYLOAD_RE.test(text)) {
+            return { valid: false, error: label + ' chứa mã HTML/script không an toàn.' };
+        }
+        return { valid: true, value: text };
+    }
+
+    /**
+     * Strictly validates and sanitizes an untrusted editing snapshot (from IndexedDB or
+     * imported JSON backup) before it may ever enter the Subtitle Studio controller.
+     *
+     * Rejects:
+     * - Unsupported schema versions or non-object payloads
+     * - Duplicate or unsafe cueKeys, prototype pollution keys
+     * - Invalid timestamps, empty/multiline-blank/unsafe/unsupported cue text
+     * - Mismatched or broken block references (enforces 1-to-1 CUE bijection)
+     * - Invalid formatting values or tampered manual line-break overrides
+     * - Snapshots that fail WebVTT serialization or exceed MAX_WEBVTT_BYTES
+     */
+    function validateStudioSnapshot(rawSnapshot) {
+        if (!isPlainObject(rawSnapshot)) {
+            return { valid: false, error: 'Cấu trúc bản chụp biên tập không hợp lệ.' };
+        }
+        if (rawSnapshot.version !== SNAPSHOT_SCHEMA_VERSION) {
+            return {
+                valid: false,
+                error: 'Phiên bản cấu trúc bản nháp không được hỗ trợ (nhận được: '
+                    + String(rawSnapshot.version) + ', hỗ trợ: ' + SNAPSHOT_SCHEMA_VERSION + ').'
+            };
+        }
+
+        // Header line & metadata
+        var headerCheck = validateSingleLineSafe(rawSnapshot.headerLine, 'Dòng tiêu đề WebVTT', 256);
+        if (!headerCheck.valid || !/^WEBVTT(?:$|[ \t])/.test(headerCheck.value)) {
+            return { valid: false, error: 'Dòng tiêu đề WebVTT trong bản nháp không hợp lệ.' };
+        }
+        var headerMetaLines = [];
+        if (rawSnapshot.headerMetaLines !== undefined) {
+            if (!Array.isArray(rawSnapshot.headerMetaLines)
+                || rawSnapshot.headerMetaLines.length > MAX_SNAPSHOT_HEADER_META_LINES) {
+                return { valid: false, error: 'Danh sách siêu dữ liệu đầu tệp trong bản nháp không hợp lệ.' };
+            }
+            for (var hm = 0; hm < rawSnapshot.headerMetaLines.length; hm++) {
+                var hmCheck = validateSingleLineSafe(rawSnapshot.headerMetaLines[hm], 'Siêu dữ liệu đầu tệp', 512);
+                if (!hmCheck.valid) return { valid: false, error: hmCheck.error };
+                headerMetaLines.push(hmCheck.value);
+            }
+        }
+
+        // Cues validation
+        if (!Array.isArray(rawSnapshot.cues)) {
+            return { valid: false, error: 'Danh sách câu phụ đề trong bản nháp không hợp lệ.' };
+        }
+        if (rawSnapshot.cues.length > MAX_SNAPSHOT_CUES) {
+            return {
+                valid: false,
+                error: 'Số lượng câu phụ đề vượt quá giới hạn an toàn (' + MAX_SNAPSHOT_CUES + ' câu).'
+            };
+        }
+
+        var cleanCues = new Array(rawSnapshot.cues.length);
+        var cueByKey = Object.create(null);
+        var maxNumericCueKey = 0;
+
+        for (var i = 0; i < rawSnapshot.cues.length; i++) {
+            var rc = rawSnapshot.cues[i];
+            if (!isPlainObject(rc)) {
+                return { valid: false, error: 'Câu phụ đề #' + (i + 1) + ' trong bản nháp bị hỏng.' };
+            }
+            if (typeof rc.cueKey !== 'string' || !SAFE_CUE_KEY_RE.test(rc.cueKey) || DANGEROUS_KEYS[rc.cueKey]) {
+                return { valid: false, error: 'Mã định danh nội bộ của câu phụ đề #' + (i + 1) + ' không hợp lệ.' };
+            }
+            if (cueByKey[rc.cueKey]) {
+                return { valid: false, error: 'Bản nháp chứa mã định danh câu phụ đề bị trùng lặp (' + rc.cueKey + ').' };
+            }
+            var seqMatch = /^cue-k-(\d+)$/.exec(rc.cueKey);
+            if (seqMatch) {
+                var parsedSeq = parseInt(seqMatch[1], 10);
+                if (Number.isFinite(parsedSeq) && parsedSeq > maxNumericCueKey) {
+                    maxNumericCueKey = parsedSeq;
+                }
+            }
+
+            var cueId = null;
+            if (rc.id !== null && rc.id !== undefined) {
+                var idCheck = validateSingleLineSafe(String(rc.id), 'Định danh câu #' + (i + 1), 256);
+                if (!idCheck.valid) return { valid: false, error: idCheck.error };
+                cueId = idCheck.value.trim() !== '' ? idCheck.value : null;
+            }
+
+            var range = validateTimestampRange(rc.startMs, rc.endMs);
+            if (!range.valid) {
+                return { valid: false, error: 'Câu phụ đề #' + (i + 1) + ': ' + range.error };
+            }
+
+            if (!Array.isArray(rc.originalPlainLines) || rc.originalPlainLines.length === 0
+                || rc.originalPlainLines.length > MAX_CUE_TEXT_LINES) {
+                return { valid: false, error: 'Lời thoại câu phụ đề #' + (i + 1) + ' trong bản nháp không hợp lệ.' };
+            }
+            for (var pl = 0; pl < rc.originalPlainLines.length; pl++) {
+                if (typeof rc.originalPlainLines[pl] !== 'string' || rc.originalPlainLines[pl].length > MAX_CUE_LINE_LENGTH) {
+                    return { valid: false, error: 'Dòng lời thoại câu phụ đề #' + (i + 1) + ' không hợp lệ hoặc quá dài.' };
+                }
+            }
+            var plainCheck = validateCueTextEdit(rc.originalPlainLines.join('\n'));
+            if (!plainCheck.valid) {
+                return { valid: false, error: 'Câu phụ đề #' + (i + 1) + ': ' + plainCheck.error };
+            }
+
+            var cleanRawLines = plainCheck.lines.slice();
+            if (rc.rawPayloadLines !== undefined) {
+                if (!Array.isArray(rc.rawPayloadLines) || rc.rawPayloadLines.length === 0
+                    || rc.rawPayloadLines.length > MAX_CUE_TEXT_LINES) {
+                    return { valid: false, error: 'Nội dung thô của câu phụ đề #' + (i + 1) + ' không hợp lệ.' };
+                }
+                for (var rl = 0; rl < rc.rawPayloadLines.length; rl++) {
+                    if (typeof rc.rawPayloadLines[rl] !== 'string' || rc.rawPayloadLines[rl].length > MAX_CUE_LINE_LENGTH) {
+                        return { valid: false, error: 'Dòng nội dung thô câu #' + (i + 1) + ' không hợp lệ.' };
+                    }
+                }
+                var rawCheck = validateCueTextEdit(rc.rawPayloadLines.join('\n'));
+                if (!rawCheck.valid) {
+                    return { valid: false, error: 'Câu phụ đề #' + (i + 1) + ': ' + rawCheck.error };
+                }
+                cleanRawLines = rawCheck.lines;
+            }
+
+            var cleanSettingsMap = {};
+            if (rc.settingsMap !== undefined) {
+                if (!isPlainObject(rc.settingsMap)) {
+                    return { valid: false, error: 'Thiết lập cue settings của câu #' + (i + 1) + ' không hợp lệ.' };
+                }
+                var sKeys = Object.keys(rc.settingsMap);
+                if (sKeys.length > 32) {
+                    return { valid: false, error: 'Câu #' + (i + 1) + ' chứa quá nhiều cue settings.' };
+                }
+                for (var sk = 0; sk < sKeys.length; sk++) {
+                    var sKey = sKeys[sk];
+                    if (DANGEROUS_KEYS[sKey] || !SAFE_SETTING_KEY_RE.test(sKey)) {
+                        return { valid: false, error: 'Tên cue setting không hợp lệ ở câu #' + (i + 1) + '.' };
+                    }
+                    var sVal = rc.settingsMap[sKey];
+                    if (typeof sVal !== 'string' || sVal.length === 0 || sVal.length > 128
+                        || /[\s\r\n\0]/.test(sVal) || sVal.indexOf('-->') >= 0
+                        || (Core.UNSAFE_PAYLOAD_RE && Core.UNSAFE_PAYLOAD_RE.test(sVal))) {
+                        return { valid: false, error: 'Giá trị cue setting không hợp lệ ở câu #' + (i + 1) + '.' };
+                    }
+                    cleanSettingsMap[sKey] = sVal;
+                }
+            }
+
+            var originalSettingsRaw = '';
+            if (rc.originalSettingsRaw !== undefined && rc.originalSettingsRaw !== null) {
+                var rawSetCheck = validateSingleLineSafe(String(rc.originalSettingsRaw), 'Cue settings gốc câu #' + (i + 1), 512);
+                if (!rawSetCheck.valid) return { valid: false, error: rawSetCheck.error };
+                originalSettingsRaw = rawSetCheck.value;
+            }
+
+            var managedClassIndex = null;
+            if (rc.managedClassIndex !== null && rc.managedClassIndex !== undefined) {
+                if (!Number.isInteger(rc.managedClassIndex) || rc.managedClassIndex < 0) {
+                    return { valid: false, error: 'Chỉ số lớp định dạng ở câu #' + (i + 1) + ' không hợp lệ.' };
+                }
+                managedClassIndex = rc.managedClassIndex;
+            }
+
+            var cleanCue = {
+                cueKey: rc.cueKey,
+                index: i,
+                id: cueId,
+                startText: range.startText,
+                endText: range.endText,
+                startMs: range.startMs,
+                endMs: range.endMs,
+                originalSettingsRaw: originalSettingsRaw,
+                settingsMap: cleanSettingsMap,
+                rawPayloadLines: cleanRawLines,
+                originalPlainLines: plainCheck.lines,
+                managedClassIndex: managedClassIndex
+            };
+            cleanCues[i] = cleanCue;
+            cueByKey[cleanCue.cueKey] = cleanCue;
+        }
+
+        // Blocks validation (strict 1-to-1 CUE bijection and safe non-CUE blocks)
+        if (!Array.isArray(rawSnapshot.blocks) || rawSnapshot.blocks.length > MAX_SNAPSHOT_BLOCKS) {
+            return { valid: false, error: 'Danh sách khối WebVTT trong bản nháp không hợp lệ.' };
+        }
+        var cleanBlocks = new Array(rawSnapshot.blocks.length);
+        var seenCueBlockKeys = Object.create(null);
+        var cueBlockOrderIdx = 0;
+
+        for (var bi = 0; bi < rawSnapshot.blocks.length; bi++) {
+            var rb = rawSnapshot.blocks[bi];
+            if (!isPlainObject(rb) || typeof rb.kind !== 'string' || !VALID_BLOCK_KINDS[rb.kind]) {
+                return { valid: false, error: 'Khối WebVTT #' + (bi + 1) + ' trong bản nháp không được hỗ trợ.' };
+            }
+            if (rb.kind === 'CUE') {
+                if (typeof rb.cueKey !== 'string' || !cueByKey[rb.cueKey]) {
+                    return { valid: false, error: 'Khối CUE #' + (bi + 1) + ' tham chiếu câu phụ đề không tồn tại.' };
+                }
+                if (seenCueBlockKeys[rb.cueKey]) {
+                    return { valid: false, error: 'Khối CUE tham chiếu trùng lặp mã câu "' + rb.cueKey + '".' };
+                }
+                if (cueBlockOrderIdx >= cleanCues.length || cleanCues[cueBlockOrderIdx].cueKey !== rb.cueKey) {
+                    return { valid: false, error: 'Thứ tự khối CUE không khớp với danh sách câu phụ đề trong bản nháp.' };
+                }
+                seenCueBlockKeys[rb.cueKey] = true;
+                cueBlockOrderIdx++;
+                cleanBlocks[bi] = { kind: 'CUE', cueKey: rb.cueKey };
+            } else {
+                if (!Array.isArray(rb.lines) || rb.lines.length > MAX_NON_CUE_BLOCK_LINES) {
+                    return { valid: false, error: 'Nội dung khối ' + rb.kind + ' trong bản nháp không hợp lệ.' };
+                }
+                var cleanBlockLines = new Array(rb.lines.length);
+                for (var bl = 0; bl < rb.lines.length; bl++) {
+                    if (typeof rb.lines[bl] !== 'string' || rb.lines[bl].length > MAX_CUE_LINE_LENGTH
+                        || /[\r\n\0]/.test(rb.lines[bl]) || rb.lines[bl].indexOf('-->') >= 0) {
+                        return { valid: false, error: 'Dòng trong khối ' + rb.kind + ' chứa ký tự không hợp lệ.' };
+                    }
+                    if (rb.kind === 'STYLE' && UNSAFE_STYLE_BLOCK_RE.test(rb.lines[bl])) {
+                        return { valid: false, error: 'Khối STYLE trong bản nháp chứa quy tắc CSS không an toàn.' };
+                    }
+                    if (rb.kind !== 'STYLE' && Core.UNSAFE_PAYLOAD_RE && Core.UNSAFE_PAYLOAD_RE.test(rb.lines[bl])) {
+                        return { valid: false, error: 'Khối ' + rb.kind + ' trong bản nháp chứa nội dung không an toàn.' };
+                    }
+                    cleanBlockLines[bl] = rb.lines[bl];
+                }
+                cleanBlocks[bi] = {
+                    kind: rb.kind,
+                    lines: cleanBlockLines,
+                    managed: !!rb.managed
+                };
+            }
+        }
+        if (cueBlockOrderIdx !== cleanCues.length) {
+            return { valid: false, error: 'Số lượng khối CUE không khớp với danh sách câu phụ đề trong bản nháp.' };
+        }
+
+        // Formatting state validation
+        var rfs = rawSnapshot.formattingState;
+        if (!isPlainObject(rfs)) {
+            return { valid: false, error: 'Trạng thái định dạng trong bản nháp không hợp lệ.' };
+        }
+        if (typeof rfs.presetId !== 'string' || !VALID_PRESET_IDS[rfs.presetId]) {
+            return { valid: false, error: 'Tên preset định dạng trong bản nháp không hợp lệ.' };
+        }
+        if (typeof rfs.trackStyleActive !== 'boolean') {
+            return { valid: false, error: 'Trạng thái kích hoạt kiểu toàn track không hợp lệ.' };
+        }
+        var tsCheck = validateStyleFields(rfs.trackStyle, false);
+        if (!tsCheck.valid) return { valid: false, error: tsCheck.error };
+        var tpCheck = validatePlacementFields(rfs.trackPlacement, false);
+        if (!tpCheck.valid) return { valid: false, error: tpCheck.error };
+
+        var cleanOverrides = {};
+        if (rfs.cueOverridesByKey !== undefined) {
+            if (!isPlainObject(rfs.cueOverridesByKey)) {
+                return { valid: false, error: 'Danh sách định dạng riêng theo từng câu không hợp lệ.' };
+            }
+            var ovKeys = Object.keys(rfs.cueOverridesByKey);
+            for (var oi = 0; oi < ovKeys.length; oi++) {
+                var ovKey = ovKeys[oi];
+                if (DANGEROUS_KEYS[ovKey] || !cueByKey[ovKey]) {
+                    return { valid: false, error: 'Định dạng riêng tham chiếu câu phụ đề không tồn tại (' + ovKey + ').' };
+                }
+                var rawBucket = rfs.cueOverridesByKey[ovKey];
+                if (!isPlainObject(rawBucket)) {
+                    return { valid: false, error: 'Định dạng riêng của câu "' + ovKey + '" không hợp lệ.' };
+                }
+                var bucketKeys = Object.keys(rawBucket);
+                for (var bk2 = 0; bk2 < bucketKeys.length; bk2++) {
+                    var bKey = bucketKeys[bk2];
+                    if (DANGEROUS_KEYS[bKey] || (bKey !== 'style' && bKey !== 'placement' && bKey !== 'lines')) {
+                        return { valid: false, error: 'Định dạng riêng chứa trường không được hỗ trợ (' + bKey + ').' };
+                    }
+                }
+                var cleanBucket = {};
+                if (hasOwn(rawBucket, 'style') && rawBucket.style !== undefined && rawBucket.style !== null) {
+                    var csCheck = validateStyleFields(rawBucket.style, true);
+                    if (!csCheck.valid) return { valid: false, error: 'Câu "' + ovKey + '": ' + csCheck.error };
+                    if (Object.keys(csCheck.value).length > 0) cleanBucket.style = csCheck.value;
+                }
+                if (hasOwn(rawBucket, 'placement') && rawBucket.placement !== undefined && rawBucket.placement !== null) {
+                    var cpCheck = validatePlacementFields(rawBucket.placement, true);
+                    if (!cpCheck.valid) return { valid: false, error: 'Câu "' + ovKey + '": ' + cpCheck.error };
+                    if (Object.keys(cpCheck.value).length > 0) cleanBucket.placement = cpCheck.value;
+                }
+                if (hasOwn(rawBucket, 'lines') && rawBucket.lines !== undefined && rawBucket.lines !== null) {
+                    if (!Array.isArray(rawBucket.lines) || rawBucket.lines.length === 0
+                        || rawBucket.lines.length > MAX_CUE_TEXT_LINES) {
+                        return { valid: false, error: 'Ngắt dòng thủ công của câu "' + ovKey + '" không hợp lệ.' };
+                    }
+                    for (var li = 0; li < rawBucket.lines.length; li++) {
+                        if (typeof rawBucket.lines[li] !== 'string' || rawBucket.lines[li].length > MAX_CUE_LINE_LENGTH) {
+                            return { valid: false, error: 'Dòng ngắt dòng thủ công của câu "' + ovKey + '" không hợp lệ.' };
+                        }
+                    }
+                    var lbCheck = Core.validateManualLineBreakEdit(cueByKey[ovKey].originalPlainLines, rawBucket.lines.join('\n'));
+                    if (!lbCheck.valid) {
+                        return { valid: false, error: 'Ngắt dòng câu "' + ovKey + '": ' + lbCheck.error };
+                    }
+                    cleanBucket.lines = lbCheck.lines;
+                }
+                if (cleanBucket.style || cleanBucket.placement || cleanBucket.lines) {
+                    cleanOverrides[ovKey] = cleanBucket;
+                }
+            }
+        }
+
+        var cleanFormattingState = {
+            presetId: rfs.presetId,
+            trackStyleActive: rfs.trackStyleActive,
+            trackStyle: tsCheck.value,
+            trackPlacement: tpCheck.value,
+            cueOverridesByKey: cleanOverrides
+        };
+
+        // Selection, scope & key sequence validation
+        var cleanSelectedKey = null;
+        if (rawSnapshot.selectedCueKey !== null && rawSnapshot.selectedCueKey !== undefined) {
+            if (typeof rawSnapshot.selectedCueKey !== 'string' || !cueByKey[rawSnapshot.selectedCueKey]) {
+                return { valid: false, error: 'Câu phụ đề đang chọn trong bản nháp không tồn tại.' };
+            }
+            cleanSelectedKey = rawSnapshot.selectedCueKey;
+        } else if (cleanCues.length > 0) {
+            cleanSelectedKey = cleanCues[0].cueKey;
+        }
+
+        var cleanScope = 'track';
+        if (rawSnapshot.scope !== undefined) {
+            if (rawSnapshot.scope !== 'track' && rawSnapshot.scope !== 'cue') {
+                return { valid: false, error: 'Phạm vi định dạng (scope) trong bản nháp không hợp lệ.' };
+            }
+            cleanScope = (rawSnapshot.scope === 'cue' && cleanCues.length > 0) ? 'cue' : 'track';
+        }
+
+        var minNextSeq = Math.max(maxNumericCueKey + 1, cleanCues.length + 1);
+        var cleanNextCueKeySeq = minNextSeq;
+        if (rawSnapshot.nextCueKeySeq !== undefined) {
+            if (!Number.isInteger(rawSnapshot.nextCueKeySeq) || rawSnapshot.nextCueKeySeq < 1
+                || rawSnapshot.nextCueKeySeq > 1000000000) {
+                return { valid: false, error: 'Bộ đếm mã câu phụ đề (nextCueKeySeq) trong bản nháp không hợp lệ.' };
+            }
+            cleanNextCueKeySeq = Math.max(rawSnapshot.nextCueKeySeq, minNextSeq);
+        }
+
+        // Verify the sanitized snapshot serializes cleanly under the actual WebVTT contract & byte limit
+        try {
+            var testDoc = {
+                hasBom: false,
+                lineEnding: '\n',
+                headerLine: headerCheck.value,
+                headerMetaLines: headerMetaLines,
+                blocks: cleanBlocks,
+                cues: cleanCues,
+                nextCueKeySeq: cleanNextCueKeySeq,
+                unsupportedConstructs: [],
+                hasUnsupportedConstructs: false,
+                parsedManagedStyle: null,
+                rawText: ''
+            };
+            Core.serializeWebVtt(testDoc, cleanFormattingState);
+        } catch (serErr) {
+            return {
+                valid: false,
+                error: (serErr && serErr.message)
+                    ? ('Bản nháp không vượt qua kiểm tra hợp lệ WebVTT: ' + serErr.message)
+                    : 'Bản nháp không thể tuần tự hóa thành WebVTT hợp lệ.'
+            };
+        }
+
+        return {
+            valid: true,
+            snapshot: {
+                version: SNAPSHOT_SCHEMA_VERSION,
+                headerLine: headerCheck.value,
+                headerMetaLines: headerMetaLines,
+                cues: cleanCues,
+                blocks: cleanBlocks,
+                formattingState: cleanFormattingState,
+                selectedCueKey: cleanSelectedKey,
+                scope: cleanScope,
+                nextCueKeySeq: cleanNextCueKeySeq
+            }
+        };
     }
 
     function cloneCueObject(cue, newIndex) {
@@ -1332,10 +1913,14 @@
             initialSelectedKey = current.selectedCueKey;
         }
 
-        function exportSnapshot() {
-            commitPendingGesture();
+        /**
+         * Side-effect-free snapshot capture for local autosave (H5).
+         * Does NOT commit pending formatting gestures, does NOT touch Undo/Redo stacks,
+         * and does NOT mutate editing state or revision counters.
+         */
+        function captureSnapshot() {
             return clonePlain({
-                version: 1,
+                version: SNAPSHOT_SCHEMA_VERSION,
                 headerLine: sourceDoc.headerLine,
                 headerMetaLines: sourceDoc.headerMetaLines,
                 cues: current.cues,
@@ -1345,6 +1930,69 @@
                 scope: current.scope,
                 nextCueKeySeq: nextCueKeySeq
             });
+        }
+
+        function exportSnapshot() {
+            commitPendingGesture();
+            return captureSnapshot();
+        }
+
+        /**
+         * Validates and restores a previously captured snapshot without redefining the
+         * immutable server source baseline (`sourceDoc`, `initialCues`, `initialBlocks`,
+         * `initialFormattingState`). Rejects invalid/corrupted snapshots without altering
+         * the active document.
+         */
+        function restoreFromSnapshot(rawSnapshot, restoreOpts) {
+            restoreOpts = restoreOpts || {};
+            if (sourceDoc.hasUnsupportedConstructs) {
+                return {
+                    ok: false,
+                    error: 'Tệp gốc chứa thẻ WebVTT nâng cao không được hỗ trợ khôi phục biên tập.'
+                };
+            }
+            var checked = validateStudioSnapshot(rawSnapshot);
+            if (!checked.valid) {
+                return { ok: false, error: checked.error };
+            }
+            var snap = checked.snapshot;
+            var resetHistory = restoreOpts.resetHistory !== false;
+            var markDirty = restoreOpts.markDirty !== false;
+
+            if (resetHistory) {
+                undoStack.length = 0;
+                redoStack.length = 0;
+                activeGesture = null;
+            } else {
+                commitPendingGesture();
+                pushUndoSnapshot(snapshotForHistory(current));
+            }
+
+            nextCueKeySeq = Math.max(nextCueKeySeq, snap.nextCueKeySeq);
+            revisionSeq++;
+            var nextCues = snap.cues.map(function (c, idx) {
+                return cloneCueObject(c, idx);
+            });
+            var nextBlocks = cloneBlocksArray(snap.blocks);
+            var nextFormatting = cloneFormattingStateForSnapshot(snap.formattingState);
+
+            current = {
+                revisionId: revisionSeq,
+                cues: nextCues,
+                blocks: nextBlocks,
+                formattingState: nextFormatting,
+                selectedCueKey: snap.selectedCueKey,
+                scope: snap.scope
+            };
+            ensureSelectedCoherent(current);
+
+            if (!markDirty) {
+                cleanRevisionIds[current.revisionId] = true;
+            } else {
+                delete cleanRevisionIds[current.revisionId];
+            }
+
+            return { ok: true, changed: true, state: getState() };
         }
 
         return {
@@ -1376,7 +2024,9 @@
             redo: redo,
             serialize: serialize,
             markSaved: markSaved,
-            exportSnapshot: exportSnapshot
+            captureSnapshot: captureSnapshot,
+            exportSnapshot: exportSnapshot,
+            restoreFromSnapshot: restoreFromSnapshot
         };
     }
 
@@ -1385,10 +2035,14 @@
         DEFAULT_NEW_CUE_TEXT: DEFAULT_NEW_CUE_TEXT,
         DEFAULT_MAX_HISTORY: DEFAULT_MAX_HISTORY,
         CUE_LIST_WINDOW_SIZE: CUE_LIST_WINDOW_SIZE,
+        SNAPSHOT_SCHEMA_VERSION: SNAPSHOT_SCHEMA_VERSION,
+        MAX_SNAPSHOT_CUES: MAX_SNAPSHOT_CUES,
+        MAX_SNAPSHOT_BLOCKS: MAX_SNAPSHOT_BLOCKS,
         formatTimestampMs: formatTimestampMs,
         parseEditableTimestamp: parseEditableTimestamp,
         validateTimestampRange: validateTimestampRange,
         validateCueTextEdit: validateCueTextEdit,
+        validateStudioSnapshot: validateStudioSnapshot,
         detectCueOverlaps: detectCueOverlaps,
         isNativeTextEditingElement: isNativeTextEditingElement,
         classifyHistoryShortcut: classifyHistoryShortcut,
