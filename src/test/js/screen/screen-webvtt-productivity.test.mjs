@@ -1132,7 +1132,7 @@ test('H6-B01-1: Mixed placement summary resolves imported WebVTT cue settings, t
         '00:00:04.000 --> 00:00:06.000 line:80%,end position:85% align:end size:50%',
         'B',
         '',
-        '00:00:07.000 --> 00:00:09.000 line:-1 position:5%',
+        '00:00:07.000 --> 00:00:09.000 line:-1 position:105%',
         'C (unsupported negative line & out-of-range position)',
         '',
         '00:00:10.000 --> 00:00:12.000',
@@ -1170,10 +1170,10 @@ test('H6-B01-1: Mixed placement summary resolves imported WebVTT cue settings, t
     // 3. Unsupported vs default placement distinction is preserved without fabricating coordinates
     const sCD = studio.computeSelectionFormattingSummary([cC.cueKey, cD.cueKey]);
     assert.equal(sCD.placement.line.mixed, true, 'Unsupported line:-1 must differ from default null line');
-    assert.equal(sCD.placement.position.mixed, true, 'Out-of-range position:5% must differ from default null position');
+    assert.equal(sCD.placement.position.mixed, true, 'Out-of-range position:105% must differ from default null position');
     const sC = studio.computeSelectionFormattingSummary([cC.cueKey]);
     assert.equal(sC.placement.line.value, null, 'Unsupported line:-1 must NOT fabricate a slider coordinate');
-    assert.equal(sC.placement.position.value, null, 'Out-of-range position:5% must NOT fabricate a clamped coordinate');
+    assert.equal(sC.placement.position.value, null, 'Out-of-range position:105% must NOT fabricate a clamped coordinate');
 
     // 4. Track placement overrides imported settings in serialization precedence (original -> track -> per-cue)
     studio.updatePlacement('track', null, (p) => {
@@ -1237,6 +1237,7 @@ test('H6-B01-2: User preset capture from single cue and mixed-batch primary cue 
             line: 20,
             lineAlign: 'start',
             position: 15,
+            positionAlign: null,
             align: 'start',
             size: 45
         });
@@ -1261,6 +1262,7 @@ test('H6-B01-2: User preset capture from single cue and mixed-batch primary cue 
             line: 20,
             lineAlign: 'start',
             position: 15,
+            positionAlign: null,
             align: 'start',
             size: 45
         });

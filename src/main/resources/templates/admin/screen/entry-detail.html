@@ -1511,6 +1511,23 @@
                     <div id="vttFmtPreviewStageBox" class="vtt-fmt-preview-stage-box">
                         <div id="vttFmtVideoViewport" class="vtt-fmt-video-viewport">
                             <video id="vttFmtPreviewVideo" controls playsinline preload="metadata" crossorigin="anonymous"></video>
+                            <div id="vttFmtPositionOverlay" class="vtt-fmt-pos-overlay" hidden aria-label="Lớp kéo thả vị trí phụ đề trực quan">
+                                <div id="vttFmtPosFrame" class="vtt-fmt-pos-frame">
+                                    <div id="vttFmtPosGuides" class="vtt-fmt-pos-guides" hidden aria-hidden="true">
+                                        <div class="vtt-fmt-pos-guide-v"></div>
+                                        <div class="vtt-fmt-pos-guide-h"></div>
+                                        <div class="vtt-fmt-pos-safe-guide"></div>
+                                    </div>
+                                    <div id="vttFmtPosPeerLayer" class="vtt-fmt-pos-peer-layer" aria-hidden="true"></div>
+                                    <div id="vttFmtPosHandle" class="vtt-fmt-pos-handle" role="slider" tabindex="0"
+                                         aria-label="Kéo thả hoặc dùng phím mũi tên để di chuyển điểm neo câu phụ đề đang chọn"
+                                         aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"
+                                         title="Kéo thả hoặc dùng phím mũi tên để đặt vị trí câu đang chọn (Esc để hủy kéo). Khung chỉ biểu thị điểm neo và vùng hộp WebVTT, hiển thị chữ thực tế do trình phát WebVTT gốc đảm nhận.">
+                                        <span id="vttFmtPosHandleTag" class="vtt-fmt-pos-handle-tag"></span>
+                                        <span id="vttFmtPosHandleDot" class="vtt-fmt-pos-handle-dot" aria-hidden="true"></span>
+                                    </div>
+                                </div>
+                            </div>
                         </div>
                         <div id="vttFmtPreviewControls" class="vtt-fmt-preview-controls" aria-label="Điều khiển xem trước video">
                             <button type="button" id="vttFmtPlayPauseBtn" class="vtt-fmt-ctrl-btn" aria-label="Phát hoặc tạm dừng">Phát</button>
@@ -1526,6 +1543,21 @@
                         <button type="button" id="vttFmtSeekBackBtn" class="admin-secondary-button hls-btn-sm">-5 giây</button>
                         <button type="button" id="vttFmtSeekFwdBtn" class="admin-secondary-button hls-btn-sm">+5 giây</button>
                         <button type="button" id="vttFmtSeekSelectedCueBtn" class="admin-secondary-button hls-btn-sm">Nhảy tới câu đang chọn</button>
+                        <button type="button" id="vttFmtVisualPosToggle" class="admin-secondary-button hls-btn-sm" aria-pressed="false" title="Bật/tắt chế độ kéo thả trực quan trên khung hình video cho riêng câu đang chọn">Kéo thả vị trí phụ đề</button>
+                    </div>
+                    <div id="vttFmtVisualPosBar" class="vtt-fmt-visual-pos-bar" style="display: none;" role="region" aria-label="Điều khiển kéo thả vị trí phụ đề">
+                        <div class="vtt-fmt-visual-pos-row">
+                            <span id="vttFmtVisualPosTarget" class="hls-badge hls-badge-info">Đang di chuyển riêng câu đang chọn</span>
+                            <span id="vttFmtVisualPosReadout" class="vtt-fmt-cue-window-info">X: 50% • Y: 88% • Rộng: 88%</span>
+                        </div>
+                        <div class="vtt-fmt-visual-pos-row">
+                            <label class="vtt-fmt-follow-toggle" for="vttFmtPosSnapToggle" title="Hiển thị đường gióng giữa/khung tham khảo và hít nhẹ quanh 50% (không giới hạn phạm vi 0–100%)">
+                                <input type="checkbox" id="vttFmtPosSnapToggle">
+                                <span>Đường gióng &amp; hít giữa</span>
+                            </label>
+                            <button type="button" id="vttFmtVisualPosSeekCueBtn" class="admin-secondary-button hls-btn-sm vtt-fmt-btn-xs" style="display: none;">Hiện câu đang chọn trên video</button>
+                            <span id="vttFmtVisualPosWarn" class="vtt-fmt-small-label" style="display: none;"></span>
+                        </div>
                     </div>
                 </div>
 
@@ -1716,7 +1748,7 @@
                 </div>
 
                 <div class="vtt-fmt-group">
-                    <div class="vtt-fmt-group-title">Vị trí hiển thị (tránh đè chữ gốc)</div>
+                    <div class="vtt-fmt-group-title">Vị trí hiển thị toàn khung (0–100%)</div>
                     <div class="vtt-fmt-control-grid">
                         <div class="screen-field">
                             <label for="vttFmtPlacementPreset">Vị trí nhanh</label>
@@ -1730,7 +1762,7 @@
                             </select>
                         </div>
                         <div class="screen-field">
-                            <label for="vttFmtAlign">Căn lề</label>
+                            <label for="vttFmtAlign">Căn lề chữ (align)</label>
                             <select id="vttFmtAlign">
                                 <option value="center">Căn giữa</option>
                                 <option value="start">Căn trái</option>
@@ -1738,27 +1770,60 @@
                             </select>
                         </div>
                         <div class="screen-field">
-                            <label for="vttFmtLine">Vị trí dọc (line): <strong id="vttFmtLineValue">Mặc định</strong></label>
-                            <input type="range" id="vttFmtLine" min="5" max="95" step="1" value="88">
+                            <label for="vttFmtPosition">Vị trí ngang X (position): <strong id="vttFmtPositionValue">Mặc định</strong></label>
+                            <div class="vtt-fmt-num-row">
+                                <input type="range" id="vttFmtPosition" min="0" max="100" step="0.5" value="50">
+                                <input type="number" id="vttFmtPositionNum" class="vtt-fmt-coord-num" min="0" max="100" step="0.1" placeholder="0–100" aria-label="Nhập vị trí ngang X (phần trăm 0 đến 100)">
+                            </div>
+                        </div>
+                        <div class="screen-field">
+                            <label for="vttFmtPositionAlign">Neo chiều ngang</label>
+                            <select id="vttFmtPositionAlign">
+                                <option value="">Mặc định tệp gốc</option>
+                                <option value="line-left">Neo trái (line-left)</option>
+                                <option value="center">Neo giữa (center)</option>
+                                <option value="line-right">Neo phải (line-right)</option>
+                            </select>
+                        </div>
+                        <div class="screen-field">
+                            <label for="vttFmtLine">Vị trí dọc Y (line): <strong id="vttFmtLineValue">Mặc định</strong></label>
+                            <div class="vtt-fmt-num-row">
+                                <input type="range" id="vttFmtLine" min="0" max="100" step="0.5" value="88">
+                                <input type="number" id="vttFmtLineNum" class="vtt-fmt-coord-num" min="0" max="100" step="0.1" placeholder="0–100" aria-label="Nhập vị trí dọc Y (phần trăm 0 đến 100)">
+                            </div>
                         </div>
                         <div class="screen-field">
                             <label for="vttFmtLineAlign">Neo chiều dọc</label>
                             <select id="vttFmtLineAlign">
                                 <option value="">Mặc định tệp gốc</option>
-                                <option value="end">Neo cạnh dưới (mọc lên — khuyên dùng)</option>
+                                <option value="start">Neo trên (mọc xuống)</option>
                                 <option value="center">Neo giữa</option>
-                                <option value="start">Neo cạnh trên (mọc xuống)</option>
+                                <option value="end">Neo dưới (mọc lên — khuyên dùng)</option>
                             </select>
                         </div>
                         <div class="screen-field">
-                            <label for="vttFmtPosition">Vị trí ngang (position): <strong id="vttFmtPositionValue">Mặc định</strong></label>
-                            <input type="range" id="vttFmtPosition" min="10" max="90" step="2" value="50">
+                            <label for="vttFmtWidth">Độ rộng hộp (size): <strong id="vttFmtWidthValue">Mặc định</strong></label>
+                            <div class="vtt-fmt-num-row">
+                                <input type="range" id="vttFmtWidth" min="1" max="100" step="0.5" value="88">
+                                <input type="number" id="vttFmtWidthNum" class="vtt-fmt-coord-num" min="1" max="100" step="0.1" placeholder="1–100" aria-label="Nhập độ rộng hộp phụ đề (phần trăm 1 đến 100)">
+                            </div>
                         </div>
                         <div class="screen-field">
-                            <label for="vttFmtWidth">Độ rộng hộp (size): <strong id="vttFmtWidthValue">Mặc định</strong></label>
-                            <input type="range" id="vttFmtWidth" min="40" max="100" step="2" value="88">
+                            <label>Điểm neo nhanh (9 vị trí)</label>
+                            <div id="vttFmtQuickAnchors" class="vtt-fmt-quick-anchors" role="group" aria-label="Chọn nhanh 9 vị trí neo khung hình">
+                                <button type="button" class="admin-secondary-button vtt-fmt-anchor-btn" data-quick-anchor="top-left" title="Trên – Trái (X: 0%, Y: 0%, Neo trái / Neo trên)">↖</button>
+                                <button type="button" class="admin-secondary-button vtt-fmt-anchor-btn" data-quick-anchor="top-center" title="Trên – Giữa (X: 50%, Y: 0%, Neo giữa / Neo trên)">↑</button>
+                                <button type="button" class="admin-secondary-button vtt-fmt-anchor-btn" data-quick-anchor="top-right" title="Trên – Phải (X: 100%, Y: 0%, Neo phải / Neo trên)">↗</button>
+                                <button type="button" class="admin-secondary-button vtt-fmt-anchor-btn" data-quick-anchor="middle-left" title="Giữa – Trái (X: 0%, Y: 50%, Neo trái / Neo giữa)">←</button>
+                                <button type="button" class="admin-secondary-button vtt-fmt-anchor-btn" data-quick-anchor="center" title="Chính giữa (X: 50%, Y: 50%, Neo giữa)">●</button>
+                                <button type="button" class="admin-secondary-button vtt-fmt-anchor-btn" data-quick-anchor="middle-right" title="Giữa – Phải (X: 100%, Y: 50%, Neo phải / Neo giữa)">→</button>
+                                <button type="button" class="admin-secondary-button vtt-fmt-anchor-btn" data-quick-anchor="bottom-left" title="Dưới – Trái (X: 0%, Y: 100%, Neo trái / Neo dưới)">↙</button>
+                                <button type="button" class="admin-secondary-button vtt-fmt-anchor-btn" data-quick-anchor="bottom-center" title="Dưới – Giữa (X: 50%, Y: 100%, Neo giữa / Neo dưới)">↓</button>
+                                <button type="button" class="admin-secondary-button vtt-fmt-anchor-btn" data-quick-anchor="bottom-right" title="Dưới – Phải (X: 100%, Y: 100%, Neo phải / Neo dưới)">↘</button>
+                            </div>
                         </div>
                     </div>
+                    <div id="vttFmtPlacementError" class="vtt-fmt-inline-error" style="display: none;" role="alert"></div>
                 </div>
 
                 <div class="vtt-fmt-browser-note">

@@ -40,6 +40,7 @@
     var VALID_PRESET_IDS = { none: true, default: true, 'white-outline': true, 'dark-box': true, 'top-subtitle': true, custom: true };
     var VALID_PLACEMENT_PRESETS = { default: true, bottom: true, aboveHardsub: true, middle: true, top: true, custom: true };
     var VALID_LINE_ALIGN = { start: true, center: true, end: true };
+    var VALID_POSITION_ALIGN = { 'line-left': true, center: true, 'line-right': true };
     var VALID_TEXT_ALIGN = { start: true, center: true, end: true, left: true, right: true };
     var VALID_SHADOW_MODES = { none: true, soft: true, outline: true };
     var DANGEROUS_KEYS = { __proto__: true, constructor: true, prototype: true };
@@ -491,12 +492,17 @@
         return { valid: true, value: out };
     }
 
+    function normalizePlacementDecimal(num) {
+        var rounded = Math.round(num * 10) / 10;
+        return rounded === 0 ? 0 : rounded;
+    }
+
     function validatePlacementFields(rawPlacement, partial) {
         if (!isPlainObject(rawPlacement)) {
             return { valid: false, error: 'Định dạng vị trí trong bản nháp không hợp lệ.' };
         }
         var out = {};
-        var allowedKeys = { preset: true, line: true, lineAlign: true, position: true, align: true, size: true };
+        var allowedKeys = { preset: true, line: true, lineAlign: true, position: true, positionAlign: true, align: true, size: true };
         var rawKeys = Object.keys(rawPlacement);
         for (var k = 0; k < rawKeys.length; k++) {
             var key = rawKeys[k];
@@ -519,9 +525,9 @@
                 out.line = null;
             } else if (typeof rawPlacement.line === 'number' && Number.isFinite(rawPlacement.line)
                 && rawPlacement.line >= 0 && rawPlacement.line <= 100) {
-                out.line = Math.round(rawPlacement.line);
+                out.line = normalizePlacementDecimal(rawPlacement.line);
             } else {
-                return { valid: false, error: 'Giá trị vị trí dọc (line) trong bản nháp không hợp lệ.' };
+                return { valid: false, error: 'Giá trị vị trí dọc (line) phải nằm trong khoảng 0–100%.' };
             }
         }
         if (!partial || hasOwn(rawPlacement, 'lineAlign')) {
@@ -538,9 +544,18 @@
                 out.position = null;
             } else if (typeof rawPlacement.position === 'number' && Number.isFinite(rawPlacement.position)
                 && rawPlacement.position >= 0 && rawPlacement.position <= 100) {
-                out.position = Math.round(rawPlacement.position);
+                out.position = normalizePlacementDecimal(rawPlacement.position);
             } else {
-                return { valid: false, error: 'Giá trị vị trí ngang (position) trong bản nháp không hợp lệ.' };
+                return { valid: false, error: 'Giá trị vị trí ngang (position) phải nằm trong khoảng 0–100%.' };
+            }
+        }
+        if (!partial || hasOwn(rawPlacement, 'positionAlign')) {
+            if (rawPlacement.positionAlign === null || rawPlacement.positionAlign === undefined) {
+                out.positionAlign = null;
+            } else if (typeof rawPlacement.positionAlign === 'string' && VALID_POSITION_ALIGN[rawPlacement.positionAlign]) {
+                out.positionAlign = rawPlacement.positionAlign;
+            } else {
+                return { valid: false, error: 'Chế độ neo ngang (positionAlign) trong bản nháp không hợp lệ.' };
             }
         }
         if (!partial || hasOwn(rawPlacement, 'align')) {
@@ -556,10 +571,10 @@
             if (rawPlacement.size === null || rawPlacement.size === undefined) {
                 out.size = null;
             } else if (typeof rawPlacement.size === 'number' && Number.isFinite(rawPlacement.size)
-                && rawPlacement.size >= 10 && rawPlacement.size <= 100) {
-                out.size = Math.round(rawPlacement.size);
+                && rawPlacement.size >= 1 && rawPlacement.size <= 100) {
+                out.size = normalizePlacementDecimal(rawPlacement.size);
             } else {
-                return { valid: false, error: 'Độ rộng khung phụ đề (size) trong bản nháp không hợp lệ.' };
+                return { valid: false, error: 'Độ rộng khung phụ đề (size) phải nằm trong khoảng 1–100%.' };
             }
         }
         return { valid: true, value: out };
@@ -1629,12 +1644,19 @@
             return null;
         }
 
+        function normalizeSupportedPositionAlign(rawAlign) {
+            if (typeof rawAlign !== 'string') return null;
+            var norm = rawAlign.trim().toLowerCase();
+            if (norm === 'line-left' || norm === 'center' || norm === 'line-right') return norm;
+            return null;
+        }
+
         function clampPlacementNumber(val, min, max, fallback) {
             var n = Number(val);
             if (!Number.isFinite(n)) return fallback;
-            if (n < min) return min;
-            if (n > max) return max;
-            return n;
+            if (n < min) n = min;
+            if (n > max) n = max;
+            return normalizePlacementDecimal(n);
         }
 
         /**
@@ -1643,10 +1665,11 @@
          * Never mutates inputs and never fabricates coordinates for default/unsupported tokens.
          */
         function resolveEffectiveCuePlacement(cue, trackPlacement, cuePlacementOverride) {
-            var eff = { preset: 'default', line: null, lineAlign: null, position: null, align: null, size: null };
-            var cmp = { preset: 'default', line: null, lineAlign: null, position: null, align: null, size: null };
+            var eff = { preset: 'default', line: null, lineAlign: null, position: null, positionAlign: null, align: null, size: null };
+            var cmp = { preset: 'default', line: null, lineAlign: null, position: null, positionAlign: null, align: null, size: null };
             var hasEffectiveLine = false;
             var effectiveLineIsAuto = false;
+            var hasEffectivePosition = false;
 
             var settings = (cue && cue.settingsMap && typeof cue.settingsMap === 'object') ? cue.settingsMap : null;
             if (settings) {
@@ -1667,9 +1690,9 @@
                         } else {
                             var linePctMatch = /^(\d+(?:\.\d+)?)%$/.exec(lineValPart);
                             var linePct = linePctMatch ? parseFloat(linePctMatch[1]) : NaN;
-                            if (Number.isFinite(linePct) && linePct >= 5 && linePct <= 95) {
-                                eff.line = linePct;
-                                cmp.line = linePct;
+                            if (Number.isFinite(linePct) && linePct >= 0 && linePct <= 100) {
+                                eff.line = normalizePlacementDecimal(linePct);
+                                cmp.line = eff.line;
                             } else {
                                 eff.line = null;
                                 cmp.line = 'raw:' + lineValPart;
@@ -1691,14 +1714,30 @@
                 if (settings.position !== undefined && settings.position !== null && String(settings.position).trim() !== '') {
                     hasAnyOriginal = true;
                     var rawPos = String(settings.position).trim();
-                    var posPctMatch = /^(\d+(?:\.\d+)?)%$/.exec(rawPos);
-                    var posPct = posPctMatch ? parseFloat(posPctMatch[1]) : NaN;
-                    if (Number.isFinite(posPct) && posPct >= 10 && posPct <= 90) {
-                        eff.position = posPct;
-                        cmp.position = posPct;
-                    } else {
-                        eff.position = null;
-                        cmp.position = 'raw:' + rawPos;
+                    var posCommaIdx = rawPos.indexOf(',');
+                    var posValPart = posCommaIdx >= 0 ? rawPos.slice(0, posCommaIdx).trim() : rawPos;
+                    var posAlignPart = posCommaIdx >= 0 ? rawPos.slice(posCommaIdx + 1).trim() : '';
+                    if (posValPart) {
+                        hasEffectivePosition = true;
+                        var posPctMatch = /^(\d+(?:\.\d+)?)%$/.exec(posValPart);
+                        var posPct = posPctMatch ? parseFloat(posPctMatch[1]) : NaN;
+                        if (Number.isFinite(posPct) && posPct >= 0 && posPct <= 100) {
+                            eff.position = normalizePlacementDecimal(posPct);
+                            cmp.position = eff.position;
+                        } else {
+                            eff.position = null;
+                            cmp.position = 'raw:' + posValPart;
+                        }
+                    }
+                    if (posAlignPart) {
+                        var normOrigPosAlign = normalizeSupportedPositionAlign(posAlignPart);
+                        if (normOrigPosAlign) {
+                            eff.positionAlign = normOrigPosAlign;
+                            cmp.positionAlign = normOrigPosAlign;
+                        } else {
+                            eff.positionAlign = null;
+                            cmp.positionAlign = 'raw:' + posAlignPart;
+                        }
                     }
                 }
 
@@ -1707,9 +1746,9 @@
                     var rawSize = String(settings.size).trim();
                     var sizePctMatch = /^(\d+(?:\.\d+)?)%$/.exec(rawSize);
                     var sizePct = sizePctMatch ? parseFloat(sizePctMatch[1]) : NaN;
-                    if (Number.isFinite(sizePct) && sizePct >= 40 && sizePct <= 100) {
-                        eff.size = sizePct;
-                        cmp.size = sizePct;
+                    if (Number.isFinite(sizePct) && sizePct >= 1 && sizePct <= 100) {
+                        eff.size = normalizePlacementDecimal(sizePct);
+                        cmp.size = eff.size;
                     } else {
                         eff.size = null;
                         cmp.size = 'raw:' + rawSize;
@@ -1737,12 +1776,15 @@
             function applyLayer(p) {
                 if (!p || typeof p !== 'object') return;
                 var explicitLineAlign = normalizeSupportedLineAlign(p.lineAlign);
-                if (p.preset === 'default' && p.line == null && explicitLineAlign == null && p.position == null && p.align == null && p.size == null) {
+                var explicitPositionAlign = normalizeSupportedPositionAlign(p.positionAlign);
+                if (p.preset === 'default' && p.line == null && explicitLineAlign == null
+                    && p.position == null && explicitPositionAlign == null
+                    && p.align == null && p.size == null) {
                     return;
                 }
                 var appliedField = false;
                 if (p.line !== null && p.line !== undefined && p.line !== '') {
-                    var clampedLine = clampPlacementNumber(p.line, 5, 95, 88);
+                    var clampedLine = clampPlacementNumber(p.line, 0, 100, 88);
                     var resolvedLineAlign = explicitLineAlign;
                     if (!resolvedLineAlign) {
                         if (p.preset === 'top') resolvedLineAlign = 'start';
@@ -1762,13 +1804,25 @@
                     appliedField = true;
                 }
                 if (p.position !== null && p.position !== undefined && p.position !== '') {
-                    var clampedPos = clampPlacementNumber(p.position, 10, 90, 50);
+                    var clampedPos = clampPlacementNumber(p.position, 0, 100, 50);
                     eff.position = clampedPos;
                     cmp.position = clampedPos;
+                    hasEffectivePosition = true;
+                    if (explicitPositionAlign) {
+                        eff.positionAlign = explicitPositionAlign;
+                        cmp.positionAlign = explicitPositionAlign;
+                    } else if (hasOwn(p, 'positionAlign') && p.positionAlign === null) {
+                        eff.positionAlign = null;
+                        cmp.positionAlign = null;
+                    }
+                    appliedField = true;
+                } else if (explicitPositionAlign && hasEffectivePosition) {
+                    eff.positionAlign = explicitPositionAlign;
+                    cmp.positionAlign = explicitPositionAlign;
                     appliedField = true;
                 }
                 if (p.size !== null && p.size !== undefined && p.size !== '') {
-                    var clampedSize = clampPlacementNumber(p.size, 40, 100, 88);
+                    var clampedSize = clampPlacementNumber(p.size, 1, 100, 88);
                     eff.size = clampedSize;
                     cmp.size = clampedSize;
                     appliedField = true;
@@ -1819,7 +1873,7 @@
             var basePlacement = current.formattingState.trackPlacement || Core.createDefaultPlacement();
             var overrides = current.formattingState.cueOverridesByKey || {};
             var styleKeys = ['fontFamilyId', 'fontSizePercent', 'bold', 'italic', 'underline', 'color', 'backgroundColor', 'backgroundOpacity', 'shadowMode'];
-            var placementKeys = ['preset', 'line', 'lineAlign', 'position', 'align', 'size'];
+            var placementKeys = ['preset', 'line', 'lineAlign', 'position', 'positionAlign', 'align', 'size'];
 
             var validCues = [];
             for (var k = 0; k < keys.length; k++) {
@@ -2491,22 +2545,105 @@
 
         function updatePlacement(scope, cueKey, mutatorFn, updateOpts) {
             updateOpts = updateOpts || {};
+            if (scope === 'cue') {
+                if (!cueKey || findCueIndexByKey(current.cues, cueKey) < 0) {
+                    return {
+                        ok: false,
+                        error: 'Không tìm thấy câu phụ đề mục tiêu để cập nhật vị trí.'
+                    };
+                }
+            } else if (scope !== 'track') {
+                return {
+                    ok: false,
+                    error: 'Phạm vi cập nhật vị trí phụ đề không hợp lệ.'
+                };
+            }
             var gestureName = updateOpts.gestureKey || ('placement:' + scope + ':' + (cueKey || 'track'));
             var runner = updateOpts.transient
                 ? function (fn) { return applyTransientMutation(gestureName, fn); }
                 : function (fn) { return applyCommittedMutation('update-placement', fn); };
 
             return runner(function (draft) {
-                if (scope === 'cue' && cueKey && findCueIndexByKey(draft.cues, cueKey) >= 0) {
-                    var bucket = cloneOverrideBucket(draft.formattingState.cueOverridesByKey[cueKey]);
+                if (scope === 'cue') {
+                    if (!cueKey || findCueIndexByKey(draft.cues, cueKey) < 0) {
+                        return {
+                            ok: false,
+                            error: 'Không tìm thấy câu phụ đề mục tiêu để cập nhật vị trí.'
+                        };
+                    }
+                    var existingOv = draft.formattingState.cueOverridesByKey[cueKey];
+                    var bucket = cloneOverrideBucket(existingOv);
+                    var prevPlacement = bucket.placement ? clonePlain(bucket.placement) : {};
                     if (!bucket.placement) bucket.placement = {};
-                    mutatorFn(bucket.placement, draft);
+                    mutatorFn(bucket.placement, draft, cueKey);
+                    var cueCheck = validatePlacementFields(bucket.placement, true);
+                    if (!cueCheck.valid) {
+                        return { ok: false, error: cueCheck.error };
+                    }
+                    bucket.placement = cueCheck.value;
+                    if (JSON.stringify(prevPlacement) === JSON.stringify(bucket.placement)) {
+                        return { changed: false, scope: scope };
+                    }
                     draft.formattingState.cueOverridesByKey[cueKey] = bucket;
                 } else {
+                    var prevTrackP = clonePlain(draft.formattingState.trackPlacement);
+                    var nextTrackP = clonePlain(draft.formattingState.trackPlacement);
+                    mutatorFn(nextTrackP, draft, null);
+                    var trackCheck = validatePlacementFields(nextTrackP, false);
+                    if (!trackCheck.valid) {
+                        return { ok: false, error: trackCheck.error };
+                    }
+                    if (JSON.stringify(prevTrackP) === JSON.stringify(trackCheck.value)) {
+                        return { changed: false, scope: scope };
+                    }
                     draft.formattingState.presetId = 'custom';
-                    mutatorFn(draft.formattingState.trackPlacement, draft);
+                    draft.formattingState.trackPlacement = trackCheck.value;
                 }
                 return { scope: scope };
+            });
+        }
+
+        function applyQuickAnchorPreset(scope, cueKeyOrKeys, anchorId) {
+            var presets = (Core && Core.QUICK_ANCHOR_PRESETS) || {};
+            var anchor = (typeof anchorId === 'string' && Object.prototype.hasOwnProperty.call(presets, anchorId))
+                ? presets[anchorId]
+                : null;
+            if (!anchor) {
+                return { ok: false, error: 'Điểm neo vị trí nhanh không hợp lệ.' };
+            }
+            var patch = {
+                preset: 'custom',
+                line: anchor.line,
+                lineAlign: anchor.lineAlign,
+                position: anchor.position,
+                positionAlign: anchor.positionAlign,
+                align: anchor.align
+            };
+            if (scope === 'batch') {
+                var keys = Array.isArray(cueKeyOrKeys) ? cueKeyOrKeys : getSelectedCueKeys();
+                return batchUpdatePlacement(keys, patch, { gestureKey: 'quick-anchor:' + anchorId });
+            }
+            if (scope === 'cue') {
+                var targetKey = (typeof cueKeyOrKeys === 'string' && cueKeyOrKeys) ? cueKeyOrKeys : current.selectedCueKey;
+                if (!targetKey || findCueIndexByKey(current.cues, targetKey) < 0) {
+                    return { ok: false, error: 'Chưa có câu phụ đề đang chọn để áp dụng điểm neo nhanh.' };
+                }
+                return updatePlacement('cue', targetKey, function (p) {
+                    p.preset = patch.preset;
+                    p.line = patch.line;
+                    p.lineAlign = patch.lineAlign;
+                    p.position = patch.position;
+                    p.positionAlign = patch.positionAlign;
+                    p.align = patch.align;
+                });
+            }
+            return updatePlacement('track', null, function (p) {
+                p.preset = patch.preset;
+                p.line = patch.line;
+                p.lineAlign = patch.lineAlign;
+                p.position = patch.position;
+                p.positionAlign = patch.positionAlign;
+                p.align = patch.align;
             });
         }
 
@@ -2766,6 +2903,7 @@
             applyPreset: applyPreset,
             updateStyleField: updateStyleField,
             updatePlacement: updatePlacement,
+            applyQuickAnchorPreset: applyQuickAnchorPreset,
             batchUpdateStyleFields: batchUpdateStyleFields,
             batchUpdatePlacement: batchUpdatePlacement,
             batchApplyStylePreset: batchApplyStylePreset,

@@ -885,4 +885,36 @@ class AdminScreenEntryViewRenderingTest {
                 .andExpect(content().string(containsString("Xuất bộ mẫu")))
                 .andExpect(content().string(containsString("Nhập bộ mẫu")));
     }
+
+    @Test
+    @WithMockUser(username = ADMIN_EMAIL, roles = {"ADMIN"})
+    @DisplayName("MS08-H7A Rendering: entry-detail renders visual positioning overlay, full-frame 0-100% numeric controls, positionAlign, and 9 quick anchors")
+    void shouldRenderSubtitleStudioH7AVisualPositioningControls() throws Exception {
+        when(getScreenTitleDetailUseCase.execute(TITLE_ID)).thenReturn(sampleTitle);
+        when(getScreenEntryDetailUseCase.execute(TITLE_ID, ENTRY_ID)).thenReturn(sampleEntry);
+
+        mockMvc.perform(get("/admin/screen/titles/{titleId}/entries/{entryId}", TITLE_ID, ENTRY_ID))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("id=\"vttFmtPositionOverlay\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtPosFrame\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtPosGuides\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtPosPeerLayer\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtPosHandle\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtVisualPosToggle\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtVisualPosBar\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtPosSnapToggle\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtVisualPosSeekCueBtn\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtPositionNum\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtPositionAlign\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtLineNum\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtWidthNum\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtQuickAnchors\"")))
+                .andExpect(content().string(containsString("data-quick-anchor=\"top-left\"")))
+                .andExpect(content().string(containsString("data-quick-anchor=\"middle-left\"")))
+                .andExpect(content().string(containsString("data-quick-anchor=\"bottom-right\"")))
+                .andExpect(content().string(containsString("Kéo thả vị trí phụ đề")))
+                .andExpect(content().string(containsString("Neo chiều ngang")))
+                .andExpect(content().string(containsString("line-left")))
+                .andExpect(content().string(containsString("line-right")));
+    }
 }

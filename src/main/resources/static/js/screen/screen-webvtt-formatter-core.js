@@ -68,6 +68,16 @@
         }
     };
 
+    var PLACEMENT_BOUNDS = Object.freeze({
+        lineMin: 0,
+        lineMax: 100,
+        positionMin: 0,
+        positionMax: 100,
+        sizeMin: 1,
+        sizeMax: 100,
+        decimalPlaces: 1
+    });
+
     var LINE_ALIGN_MODES = {
         end: {
             id: 'end',
@@ -83,12 +93,39 @@
         }
     };
 
+    var POSITION_ALIGN_MODES = {
+        'line-left': {
+            id: 'line-left',
+            label: 'Neo trái (line-left)'
+        },
+        center: {
+            id: 'center',
+            label: 'Neo giữa (center)'
+        },
+        'line-right': {
+            id: 'line-right',
+            label: 'Neo phải (line-right)'
+        }
+    };
+
     var PLACEMENT_PRESETS = {
-        default: { id: 'default', label: 'Mặc định trình phát', line: null, lineAlign: null, position: null, align: null, size: null },
-        bottom: { id: 'bottom', label: 'Đáy màn hình (88%)', line: 88, lineAlign: 'end', position: 50, align: 'center', size: 88 },
-        aboveHardsub: { id: 'aboveHardsub', label: 'Trên chữ cứng (74%)', line: 74, lineAlign: 'end', position: 50, align: 'center', size: 88 },
-        middle: { id: 'middle', label: 'Giữa khung hình (50%)', line: 50, lineAlign: 'center', position: 50, align: 'center', size: 88 },
-        top: { id: 'top', label: 'Phía trên (12%)', line: 12, lineAlign: 'start', position: 50, align: 'center', size: 88 }
+        default: { id: 'default', label: 'Mặc định trình phát', line: null, lineAlign: null, position: null, positionAlign: null, align: null, size: null },
+        bottom: { id: 'bottom', label: 'Đáy màn hình (88%)', line: 88, lineAlign: 'end', position: 50, positionAlign: null, align: 'center', size: 88 },
+        aboveHardsub: { id: 'aboveHardsub', label: 'Trên chữ cứng (74%)', line: 74, lineAlign: 'end', position: 50, positionAlign: null, align: 'center', size: 88 },
+        middle: { id: 'middle', label: 'Giữa khung hình (50%)', line: 50, lineAlign: 'center', position: 50, positionAlign: null, align: 'center', size: 88 },
+        top: { id: 'top', label: 'Phía trên (12%)', line: 12, lineAlign: 'start', position: 50, positionAlign: null, align: 'center', size: 88 }
+    };
+
+    var QUICK_ANCHOR_PRESETS = {
+        'top-left': { id: 'top-left', label: 'Trên – Trái', line: 0, lineAlign: 'start', position: 0, positionAlign: 'line-left', align: 'start' },
+        'top-center': { id: 'top-center', label: 'Trên – Giữa', line: 0, lineAlign: 'start', position: 50, positionAlign: 'center', align: 'center' },
+        'top-right': { id: 'top-right', label: 'Trên – Phải', line: 0, lineAlign: 'start', position: 100, positionAlign: 'line-right', align: 'end' },
+        'middle-left': { id: 'middle-left', label: 'Giữa – Trái', line: 50, lineAlign: 'center', position: 0, positionAlign: 'line-left', align: 'start' },
+        center: { id: 'center', label: 'Chính giữa', line: 50, lineAlign: 'center', position: 50, positionAlign: 'center', align: 'center' },
+        'middle-right': { id: 'middle-right', label: 'Giữa – Phải', line: 50, lineAlign: 'center', position: 100, positionAlign: 'line-right', align: 'end' },
+        'bottom-left': { id: 'bottom-left', label: 'Dưới – Trái', line: 100, lineAlign: 'end', position: 0, positionAlign: 'line-left', align: 'start' },
+        'bottom-center': { id: 'bottom-center', label: 'Dưới – Giữa', line: 100, lineAlign: 'end', position: 50, positionAlign: 'center', align: 'center' },
+        'bottom-right': { id: 'bottom-right', label: 'Dưới – Phải', line: 100, lineAlign: 'end', position: 100, positionAlign: 'line-right', align: 'end' }
     };
 
     var BUILT_IN_PRESETS = [
@@ -112,6 +149,7 @@
                 line: null,
                 lineAlign: null,
                 position: null,
+                positionAlign: null,
                 align: null,
                 size: null
             }
@@ -207,6 +245,21 @@
         if (num < min) return min;
         if (num > max) return max;
         return Math.round(num);
+    }
+
+    function normalizeDecimalPercent(value, min, max, fallback) {
+        var num = Number(value);
+        if (!Number.isFinite(num)) return fallback;
+        if (num < min) num = min;
+        if (num > max) num = max;
+        var rounded = Math.round(num * 10) / 10;
+        return rounded === 0 ? 0 : rounded;
+    }
+
+    function formatPercentNumber(num) {
+        var rounded = Math.round(Number(num) * 10) / 10;
+        if (rounded === 0) return '0';
+        return String(rounded);
     }
 
     function normalizeHexColor(value, fallback) {
@@ -838,6 +891,15 @@
         return null;
     }
 
+    function normalizePositionAlign(rawAlign) {
+        if (typeof rawAlign !== 'string') return null;
+        var norm = rawAlign.trim().toLowerCase();
+        if (norm === 'line-left' || norm === 'center' || norm === 'line-right') {
+            return norm;
+        }
+        return null;
+    }
+
     function parseCueLineSetting(rawLineValue) {
         if (typeof rawLineValue !== 'string') {
             return { raw: '', value: '', percent: null, lineAlign: null };
@@ -859,6 +921,29 @@
         };
     }
 
+    function parseCuePositionSetting(rawPosValue) {
+        if (typeof rawPosValue !== 'string') {
+            return { raw: '', value: '', percent: null, positionAlign: null, rawAlign: '' };
+        }
+        var trimmed = rawPosValue.trim();
+        if (!trimmed) {
+            return { raw: '', value: '', percent: null, positionAlign: null, rawAlign: '' };
+        }
+        var commaIdx = trimmed.indexOf(',');
+        var valuePart = commaIdx >= 0 ? trimmed.slice(0, commaIdx).trim() : trimmed;
+        var rawAlignPart = commaIdx >= 0 ? trimmed.slice(commaIdx + 1).trim() : '';
+        var alignPart = rawAlignPart ? normalizePositionAlign(rawAlignPart) : null;
+        var pctMatch = /^(\d+(?:\.\d+)?)%$/.exec(valuePart);
+        var percent = pctMatch ? parseFloat(pctMatch[1]) : null;
+        return {
+            raw: trimmed,
+            value: valuePart,
+            percent: Number.isFinite(percent) ? percent : null,
+            positionAlign: alignPart,
+            rawAlign: rawAlignPart
+        };
+    }
+
     function mergePlacementIntoSettings(originalSettingsMap, trackPlacement, cuePlacementOverride) {
         var merged = {};
         Object.keys(originalSettingsMap || {}).forEach(function (k) {
@@ -868,11 +953,14 @@
         function applyPlacement(p) {
             if (!p) return;
             var explicitLineAlign = normalizeLineAlign(p.lineAlign);
-            if (p.preset === 'default' && p.line == null && explicitLineAlign == null && p.position == null && p.align == null && p.size == null) {
+            var explicitPositionAlign = normalizePositionAlign(p.positionAlign);
+            if (p.preset === 'default' && p.line == null && explicitLineAlign == null
+                && p.position == null && explicitPositionAlign == null
+                && p.align == null && p.size == null) {
                 return;
             }
             if (p.line !== null && p.line !== undefined && p.line !== '') {
-                var clampedLine = clampNumber(p.line, 5, 95, 88);
+                var clampedLine = normalizeDecimalPercent(p.line, PLACEMENT_BOUNDS.lineMin, PLACEMENT_BOUNDS.lineMax, 88);
                 var effectiveLineAlign = explicitLineAlign;
                 if (!effectiveLineAlign) {
                     if (p.preset === 'top') {
@@ -885,7 +973,7 @@
                         effectiveLineAlign = 'end';
                     }
                 }
-                merged.line = clampedLine + '%,' + effectiveLineAlign;
+                merged.line = formatPercentNumber(clampedLine) + '%,' + effectiveLineAlign;
             } else if (explicitLineAlign && merged.line !== undefined && merged.line !== null && merged.line !== '') {
                 var parsedLine = parseCueLineSetting(String(merged.line));
                 if (parsedLine.value && parsedLine.value !== 'auto') {
@@ -893,10 +981,25 @@
                 }
             }
             if (p.position !== null && p.position !== undefined && p.position !== '') {
-                merged.position = clampNumber(p.position, 10, 90, 50) + '%';
+                var clampedPos = normalizeDecimalPercent(p.position, PLACEMENT_BOUNDS.positionMin, PLACEMENT_BOUNDS.positionMax, 50);
+                var posAlignToEmit = explicitPositionAlign;
+                if (!posAlignToEmit && p.positionAlign === undefined && merged.position !== undefined && merged.position !== null && merged.position !== '') {
+                    // Preserve existing horizontal anchor when only X coordinate is updated
+                    var existingParsedPos = parseCuePositionSetting(String(merged.position));
+                    if (existingParsedPos.positionAlign) {
+                        posAlignToEmit = existingParsedPos.positionAlign;
+                    }
+                }
+                merged.position = formatPercentNumber(clampedPos) + '%' + (posAlignToEmit ? (',' + posAlignToEmit) : '');
+            } else if (explicitPositionAlign && merged.position !== undefined && merged.position !== null && merged.position !== '') {
+                var parsedPos = parseCuePositionSetting(String(merged.position));
+                if (parsedPos.value) {
+                    merged.position = parsedPos.value + ',' + explicitPositionAlign;
+                }
             }
             if (p.size !== null && p.size !== undefined && p.size !== '') {
-                merged.size = clampNumber(p.size, 40, 100, 88) + '%';
+                var clampedSize = normalizeDecimalPercent(p.size, PLACEMENT_BOUNDS.sizeMin, PLACEMENT_BOUNDS.sizeMax, 88);
+                merged.size = formatPercentNumber(clampedSize) + '%';
             }
             if (p.align && /^(?:start|center|end|left|right)$/.test(p.align)) {
                 merged.align = p.align;
@@ -1215,13 +1318,19 @@
         MANAGED_STYLE_MARKER: MANAGED_STYLE_MARKER,
         FONT_STACKS: FONT_STACKS,
         SHADOW_MODES: SHADOW_MODES,
+        PLACEMENT_BOUNDS: PLACEMENT_BOUNDS,
         LINE_ALIGN_MODES: LINE_ALIGN_MODES,
+        POSITION_ALIGN_MODES: POSITION_ALIGN_MODES,
         PLACEMENT_PRESETS: PLACEMENT_PRESETS,
+        QUICK_ANCHOR_PRESETS: QUICK_ANCHOR_PRESETS,
         BUILT_IN_PRESETS: BUILT_IN_PRESETS,
         createDefaultStyle: createDefaultStyle,
         createDefaultPlacement: createDefaultPlacement,
         createDefaultFormattingState: createDefaultFormattingState,
+        normalizeDecimalPercent: normalizeDecimalPercent,
+        formatPercentNumber: formatPercentNumber,
         parseCueLineSetting: parseCueLineSetting,
+        parseCuePositionSetting: parseCuePositionSetting,
         formatTimestampMs: formatTimestampMs,
         stripStyleTagsForDialogueComparison: stripStyleTagsForDialogueComparison,
         UNSAFE_PAYLOAD_RE: UNSAFE_PAYLOAD_RE,

@@ -109,6 +109,7 @@
         this.urlApi = options.urlApi || (typeof URL !== 'undefined' ? URL : null);
         this.hlsLoader = options.hlsLoader || ensureHlsJsLoaded;
         this.stageApi = options.stageApi || StageApi || null;
+        this.onGeometryChange = typeof options.onGeometryChange === 'function' ? options.onGeometryChange : null;
 
         this.hlsInstance = null;
         this.stageController = null;
@@ -142,7 +143,8 @@
                 containerEl: fitContainer,
                 videoEl: this.videoEl,
                 win: this.win,
-                doc: this.doc
+                doc: this.doc,
+                onGeometryChange: this.onGeometryChange
             });
         }
 
@@ -196,6 +198,9 @@
             }
             if (self.stageController && typeof self.stageController.scheduleUpdate === 'function') {
                 self.stageController.scheduleUpdate();
+            }
+            if (typeof self.onGeometryChange === 'function') {
+                self.onGeometryChange(self.getVideoContentGeometry(), { reason: 'fullscreenchange' });
             }
         }
 
@@ -272,6 +277,9 @@
                 onStateChange: function (st) {
                     if (self.pipBtn) {
                         self.pipBtn.textContent = (st && st.active) ? 'Thoát PiP' : 'PiP';
+                    }
+                    if (typeof self.onGeometryChange === 'function') {
+                        self.onGeometryChange(self.getVideoContentGeometry(), { reason: 'pipchange' });
                     }
                 }
             });
@@ -525,6 +533,13 @@
         return this.stageController ? this.stageController.getGeometry() : null;
     };
 
+    AdminVideoPreviewController.prototype.getVideoContentGeometry = function () {
+        if (this.stageController && typeof this.stageController.getGeometry === 'function') {
+            return this.stageController.getGeometry();
+        }
+        return null;
+    };
+
     AdminVideoPreviewController.prototype.destroy = function () {
         if (this.destroyed) return;
         this.destroyed = true;
@@ -639,6 +654,20 @@
         var seekBackBtn = doc.getElementById('vttFmtSeekBackBtn');
         var seekFwdBtn = doc.getElementById('vttFmtSeekFwdBtn');
         var seekActiveCueBtn = doc.getElementById('vttFmtSeekSelectedCueBtn');
+        var visualPosToggleBtn = doc.getElementById('vttFmtVisualPosToggle');
+        var visualPosBarEl = doc.getElementById('vttFmtVisualPosBar');
+        var visualPosTargetEl = doc.getElementById('vttFmtVisualPosTarget');
+        var visualPosReadoutEl = doc.getElementById('vttFmtVisualPosReadout');
+        var posSnapToggle = doc.getElementById('vttFmtPosSnapToggle');
+        var visualPosSeekCueBtn = doc.getElementById('vttFmtVisualPosSeekCueBtn');
+        var visualPosWarnEl = doc.getElementById('vttFmtVisualPosWarn');
+        var posOverlayEl = doc.getElementById('vttFmtPositionOverlay');
+        var posFrameEl = doc.getElementById('vttFmtPosFrame');
+        var posGuidesEl = doc.getElementById('vttFmtPosGuides');
+        var posPeerLayerEl = doc.getElementById('vttFmtPosPeerLayer');
+        var posHandleEl = doc.getElementById('vttFmtPosHandle');
+        var posHandleTagEl = doc.getElementById('vttFmtPosHandleTag');
+        var posHandleDotEl = doc.getElementById('vttFmtPosHandleDot');
         var cueCountLabel = doc.getElementById('vttFmtCueCount');
         var overlapSummaryBadge = doc.getElementById('vttFmtOverlapSummaryBadge');
         var addCueBeforeBtn = doc.getElementById('vttFmtAddCueBeforeBtn');
@@ -693,13 +722,19 @@
         var shadowSelect = doc.getElementById('vttFmtShadowMode');
         var placementPresetSelect = doc.getElementById('vttFmtPlacementPreset');
         var lineRange = doc.getElementById('vttFmtLine');
+        var lineNumInput = doc.getElementById('vttFmtLineNum');
         var lineValue = doc.getElementById('vttFmtLineValue');
         var lineAlignSelect = doc.getElementById('vttFmtLineAlign');
         var positionRange = doc.getElementById('vttFmtPosition');
+        var positionNumInput = doc.getElementById('vttFmtPositionNum');
         var positionValue = doc.getElementById('vttFmtPositionValue');
+        var positionAlignSelect = doc.getElementById('vttFmtPositionAlign');
         var widthRange = doc.getElementById('vttFmtWidth');
+        var widthNumInput = doc.getElementById('vttFmtWidthNum');
         var widthValue = doc.getElementById('vttFmtWidthValue');
         var alignSelect = doc.getElementById('vttFmtAlign');
+        var quickAnchorsEl = doc.getElementById('vttFmtQuickAnchors');
+        var placementErrorEl = doc.getElementById('vttFmtPlacementError');
         var cueBox = doc.getElementById('vttFmtSelectedCueBox');
         var cueTimestampEl = doc.getElementById('vttFmtSelectedCueTiming');
         var cueOverlapWarnEl = doc.getElementById('vttFmtSelectedCueOverlapWarn');
@@ -798,6 +833,26 @@
                 programmaticScrollTarget: null,
                 autoScrollCount: 0
             },
+            visualPositioning: {
+                enabled: false,
+                snapGuides: false,
+                dragging: false,
+                dragCueKey: null,
+                dragPointerId: null,
+                startX: null,
+                startY: null,
+                draftX: null,
+                draftY: null,
+                anchorOffsetX: 0,
+                anchorOffsetY: 0,
+                hasMoved: false,
+                geometryValid: false,
+                lastGeometry: null,
+                handleMetrics: null,
+                measureComputeCount: 0,
+                committedDragCount: 0,
+                pointerMoveCount: 0
+            },
             presets: {
                 items: [],
                 editingPresetId: null,
@@ -810,6 +865,10 @@
         var draftMaxWaitTimer = null;
         var draftOpChain = Promise.resolve();
         var draftWriteQueued = false;
+        var handleMeasureCache = Object.create(null);
+        var handleMeasureCacheKeys = [];
+        var measureCanvasCtx = undefined;
+        var MAX_HANDLE_MEASURE_CACHE = 64;
         var tabSyncChannel = null;
 
         function isCurrentSession(capturedSessionId) {
@@ -1382,6 +1441,7 @@
 
         function restoreDraftRecordIntoSession(draftRecord, restoreOpts) {
             restoreOpts = restoreOpts || {};
+            cancelVisualDrag({ skipOverlaySync: true });
             if (!draftRecord || !draftRecord.snapshot || !EditingCore) {
                 showBanner('error', 'Dữ liệu bản nháp không hợp lệ để khôi phục.');
                 return false;
@@ -1659,6 +1719,9 @@
                 session.selectedCueIndex = -1;
                 session.scope = 'track';
                 session.dirty = false;
+                if (session.visualPositioning && session.visualPositioning.dragging) {
+                    cancelVisualDrag({ skipOverlaySync: true });
+                }
                 return null;
             }
             var st = session.studio.getState();
@@ -1668,10 +1731,14 @@
             session.selectedCueIndex = st.selectedCueIndex;
             session.scope = st.scope;
             session.dirty = st.dirty;
+            if (session.visualPositioning && session.visualPositioning.dragging && !isActiveDragTargetValid(st)) {
+                cancelVisualDrag({ skipOverlaySync: true });
+            }
             return st;
         }
 
         function attachStudioFromParsed(rawVtt, parsed, startDirty) {
+            cancelVisualDrag({ skipOverlaySync: true });
             session.originalRawVtt = rawVtt;
             session.sourceDoc = parsed;
             session.studio = EditingCore.createStudioDocumentController(parsed, { startDirty: !!startDirty });
@@ -1871,6 +1938,7 @@
 
         function performUndo() {
             if (!session.studio || session.sourceDoc.hasUnsupportedConstructs || session.saving || session.mode === 'preview') return;
+            cancelVisualDrag({ skipOverlaySync: true });
             if (session.hasInvalidTimingDraft || session.hasInvalidTextDraft) {
                 clearDraftFlags();
                 syncEditorInputsFromSelectedCue(true);
@@ -1902,6 +1970,7 @@
 
         function performRedo() {
             if (!session.studio || session.sourceDoc.hasUnsupportedConstructs || session.saving || session.mode === 'preview') return;
+            cancelVisualDrag({ skipOverlaySync: true });
             if (session.hasInvalidTimingDraft || session.hasInvalidTextDraft) {
                 clearDraftFlags();
                 syncEditorInputsFromSelectedCue(true);
@@ -2316,6 +2385,13 @@
                     if (!bp.line.mixed) lineRange.value = String(bp.line.value != null ? bp.line.value : 88);
                     lineRange.disabled = blocked;
                 }
+                if (lineNumInput) {
+                    if (doc.activeElement !== lineNumInput) {
+                        lineNumInput.value = (!bp.line.mixed && bp.line.value != null) ? String(bp.line.value) : '';
+                    }
+                    lineNumInput.placeholder = bp.line.mixed ? 'Nhiều giá trị' : '0–100';
+                    lineNumInput.disabled = blocked;
+                }
                 if (lineValue) {
                     if (bp.line.mixed || bp.lineAlign.mixed) {
                         lineValue.textContent = 'Nhiều giá trị';
@@ -2333,10 +2409,39 @@
                     if (!bp.position.mixed) positionRange.value = String(bp.position.value != null ? bp.position.value : 50);
                     positionRange.disabled = blocked;
                 }
-                if (positionValue) positionValue.textContent = bp.position.mixed ? 'Nhiều giá trị' : (bp.position.value != null ? (bp.position.value + '%') : 'Mặc định');
+                if (positionNumInput) {
+                    if (doc.activeElement !== positionNumInput) {
+                        positionNumInput.value = (!bp.position.mixed && bp.position.value != null) ? String(bp.position.value) : '';
+                    }
+                    positionNumInput.placeholder = bp.position.mixed ? 'Nhiều giá trị' : '0–100';
+                    positionNumInput.disabled = blocked;
+                }
+                if (positionValue) {
+                    if (bp.position.mixed || (bp.positionAlign && bp.positionAlign.mixed)) {
+                        positionValue.textContent = 'Nhiều giá trị';
+                    } else if (bp.position.value != null) {
+                        var bPosTag = (bp.positionAlign && bp.positionAlign.value === 'line-left') ? ' (neo trái)'
+                            : ((bp.positionAlign && bp.positionAlign.value === 'line-right') ? ' (neo phải)'
+                                : ((bp.positionAlign && bp.positionAlign.value === 'center') ? ' (neo giữa)' : ''));
+                        positionValue.textContent = bp.position.value + '%' + bPosTag;
+                    } else {
+                        positionValue.textContent = 'Mặc định';
+                    }
+                }
+                if (bp.positionAlign) {
+                    syncSelectWithMixed(positionAlignSelect, bp.positionAlign.mixed, bp.positionAlign.value || '', '');
+                }
+                if (positionAlignSelect) positionAlignSelect.disabled = blocked;
                 if (widthRange) {
                     if (!bp.size.mixed) widthRange.value = String(bp.size.value != null ? bp.size.value : 88);
                     widthRange.disabled = blocked;
+                }
+                if (widthNumInput) {
+                    if (doc.activeElement !== widthNumInput) {
+                        widthNumInput.value = (!bp.size.mixed && bp.size.value != null) ? String(bp.size.value) : '';
+                    }
+                    widthNumInput.placeholder = bp.size.mixed ? 'Nhiều giá trị' : '1–100';
+                    widthNumInput.disabled = blocked;
                 }
                 if (widthValue) widthValue.textContent = bp.size.mixed ? 'Nhiều giá trị' : (bp.size.value != null ? (bp.size.value + '%') : 'Mặc định');
                 syncSelectWithMixed(alignSelect, bp.align.mixed, bp.align.value || 'center', 'center');
@@ -2369,9 +2474,17 @@
                         ? (placement.preset === 'top' ? 'start' : (placement.preset === 'middle' ? 'center' : 'end'))
                         : '');
                 var effPos = placement.position != null ? placement.position : 50;
+                var effPosAlign = placement.positionAlign || '';
                 var effSize = placement.size != null ? placement.size : 88;
                 var effAlign = placement.align || 'center';
                 if (lineRange) { lineRange.value = String(effLine); lineRange.disabled = blocked; }
+                if (lineNumInput) {
+                    if (doc.activeElement !== lineNumInput) {
+                        lineNumInput.value = placement.line != null ? String(placement.line) : '';
+                    }
+                    lineNumInput.placeholder = '0–100';
+                    lineNumInput.disabled = blocked;
+                }
                 if (lineValue) {
                     var alignTag = effLineAlign === 'start' ? ' (neo trên)'
                         : (effLineAlign === 'center' ? ' (neo giữa)' : ' (neo dưới)');
@@ -2380,12 +2493,44 @@
                 syncSelectWithMixed(lineAlignSelect, false, effLineAlign, '');
                 if (lineAlignSelect) lineAlignSelect.disabled = blocked;
                 if (positionRange) { positionRange.value = String(effPos); positionRange.disabled = blocked; }
-                if (positionValue) { positionValue.textContent = placement.position != null ? (effPos + '%') : 'Mặc định'; }
+                if (positionNumInput) {
+                    if (doc.activeElement !== positionNumInput) {
+                        positionNumInput.value = placement.position != null ? String(placement.position) : '';
+                    }
+                    positionNumInput.placeholder = '0–100';
+                    positionNumInput.disabled = blocked;
+                }
+                if (positionValue) {
+                    var posTag = effPosAlign === 'line-left' ? ' (neo trái)'
+                        : (effPosAlign === 'line-right' ? ' (neo phải)'
+                            : (effPosAlign === 'center' ? ' (neo giữa)' : ''));
+                    positionValue.textContent = placement.position != null ? (effPos + '%' + posTag) : 'Mặc định';
+                }
+                syncSelectWithMixed(positionAlignSelect, false, effPosAlign, '');
+                if (positionAlignSelect) positionAlignSelect.disabled = blocked;
                 if (widthRange) { widthRange.value = String(effSize); widthRange.disabled = blocked; }
+                if (widthNumInput) {
+                    if (doc.activeElement !== widthNumInput) {
+                        widthNumInput.value = placement.size != null ? String(placement.size) : '';
+                    }
+                    widthNumInput.placeholder = '1–100';
+                    widthNumInput.disabled = blocked;
+                }
                 if (widthValue) { widthValue.textContent = placement.size != null ? (effSize + '%') : 'Mặc định'; }
                 syncSelectWithMixed(alignSelect, false, effAlign, 'center');
                 if (alignSelect) alignSelect.disabled = blocked;
             }
+
+            if (quickAnchorsEl) {
+                var qaBtns = quickAnchorsEl.querySelectorAll('[data-quick-anchor]');
+                for (var qa = 0; qa < qaBtns.length; qa++) {
+                    qaBtns[qa].disabled = blocked;
+                }
+            }
+            if (visualPosToggleBtn) {
+                visualPosToggleBtn.disabled = blocked || isPreview || !hasCues;
+            }
+            syncVisualPositionOverlay();
 
             if (cueBox) {
                 if (!hasCues || !selectedCue) {
@@ -2720,7 +2865,16 @@
                 win: win,
                 doc: doc,
                 urlApi: urlApi,
-                hlsLoader: hlsLoader
+                hlsLoader: hlsLoader,
+                onGeometryChange: function (_geom, meta) {
+                    if (meta && (meta.reason === 'fullscreenchange' || meta.reason === 'pipchange')
+                        && session.visualPositioning.dragging) {
+                        cancelVisualDrag({ skipOverlaySync: true });
+                    }
+                    if (session.open) {
+                        syncVisualPositionOverlay();
+                    }
+                }
             });
             session.previewController.loadVideo().then(function () {
                 if (isCurrentSession(capturedSessionId) && session.parsedDoc) {
@@ -2799,6 +2953,7 @@
         function openForSubtitle(sub, options) {
             if (!sub || !sub.id) return;
             options = options || {};
+            cancelVisualDrag({ skipOverlaySync: true });
             cancelSessionAsyncWork();
             var capturedSessionId = ++session.sessionId;
             session.open = true;
@@ -2853,6 +3008,7 @@
          */
         function openForNewSubtitle(draftInput) {
             draftInput = draftInput || {};
+            cancelVisualDrag({ skipOverlaySync: true });
             cancelSessionAsyncWork();
             var capturedSessionId = ++session.sessionId;
             session.open = true;
@@ -2977,6 +3133,12 @@
             hideRecoveryBanner();
             setDraftStatus('idle', '');
             resetPlaybackFollowForSession();
+            cancelVisualDrag();
+            session.visualPositioning.enabled = false;
+            session.visualPositioning.handleMetrics = null;
+            handleMeasureCache = Object.create(null);
+            handleMeasureCacheKeys = [];
+            syncVisualPositionOverlay();
             session.presets.editingPresetId = null;
             if (session.previewController) {
                 session.previewController.destroy();
@@ -3285,6 +3447,11 @@
         function onDocKeyDown(e) {
             if (!session.open) return;
             if (e.key === 'Escape') {
+                if (session.visualPositioning.dragging) {
+                    e.preventDefault();
+                    cancelVisualDrag();
+                    return;
+                }
                 e.preventDefault();
                 requestClose(false);
                 return;
@@ -3320,13 +3487,26 @@
 
         function onVideoTimeUpdate() {
             updatePlaybackFollowForCurrentTime(false);
+            if (session.visualPositioning.enabled && !session.visualPositioning.dragging) {
+                syncVisualPositionOverlay();
+            }
         }
         function onVideoSeeked() {
             updatePlaybackFollowForCurrentTime(true);
+            if (session.visualPositioning.enabled && !session.visualPositioning.dragging) {
+                syncVisualPositionOverlay();
+            }
+        }
+        function onVideoGeometryMeta() {
+            if (session.open && session.visualPositioning.enabled) {
+                syncVisualPositionOverlay();
+            }
         }
         if (videoEl) {
             videoEl.addEventListener('timeupdate', onVideoTimeUpdate);
             videoEl.addEventListener('seeked', onVideoSeeked);
+            videoEl.addEventListener('loadedmetadata', onVideoGeometryMeta);
+            videoEl.addEventListener('resize', onVideoGeometryMeta);
         }
 
         if (selectAllCuesBtn) {
@@ -3434,6 +3614,7 @@
 
         if (deleteCueBtn) deleteCueBtn.addEventListener('click', function () {
             if (!session.studio || !session.selectedCueKey || session.mode === 'preview' || session.saving) return;
+            cancelVisualDrag({ skipOverlaySync: true });
             var deletedDisplayNum = session.selectedCueIndex + 1;
             clearDraftFlags();
             var res = session.studio.deleteCue(session.selectedCueKey);
@@ -3700,16 +3881,935 @@
             mutateStyleField('shadowMode', shadowSelect.value, false);
         });
 
+        function setPlacementError(msg) {
+            if (!placementErrorEl) return;
+            if (msg) {
+                placementErrorEl.textContent = msg;
+                placementErrorEl.style.display = 'block';
+            } else {
+                placementErrorEl.textContent = '';
+                placementErrorEl.style.display = 'none';
+            }
+        }
+
+        function computePointerPercentInVideoRect(clientX, clientY, frameRect, snapEnabled) {
+            if (!frameRect || !(frameRect.width > 0) || !(frameRect.height > 0)
+                || !Number.isFinite(clientX) || !Number.isFinite(clientY)) {
+                return null;
+            }
+            var rawX = ((clientX - frameRect.left) / frameRect.width) * 100;
+            var rawY = ((clientY - frameRect.top) / frameRect.height) * 100;
+            var x = Core.normalizeDecimalPercent(rawX, 0, 100, 50);
+            var y = Core.normalizeDecimalPercent(rawY, 0, 100, 88);
+            if (snapEnabled) {
+                if (Math.abs(x - 50) <= 1.5) x = 50;
+                if (Math.abs(y - 50) <= 1.5) y = 50;
+            }
+            return { x: x, y: y };
+        }
+
+        function resolveLiveVideoContentGeometry() {
+            var liveVw = videoEl ? Number(videoEl.videoWidth || 0) : 0;
+            var liveVh = videoEl ? Number(videoEl.videoHeight || 0) : 0;
+            if (videoEl && (!(liveVw > 0) || !(liveVh > 0))) {
+                return null;
+            }
+            var cw = 0;
+            var ch = 0;
+            if (previewViewport) {
+                var vpRect = (typeof previewViewport.getBoundingClientRect === 'function')
+                    ? previewViewport.getBoundingClientRect()
+                    : null;
+                cw = (vpRect && vpRect.width > 0) ? vpRect.width : Number(previewViewport.clientWidth || 0);
+                ch = (vpRect && vpRect.height > 0) ? vpRect.height : Number(previewViewport.clientHeight || 0);
+                if (!(cw > 0) || !(ch > 0)) {
+                    return null;
+                }
+            }
+            if (StageApi && typeof StageApi.computeContainedVideoRect === 'function' && cw > 0 && ch > 0 && liveVw > 0 && liveVh > 0) {
+                var computed = StageApi.computeContainedVideoRect(cw, ch, liveVw, liveVh);
+                if (computed && computed.width > 0 && computed.height > 0) {
+                    return computed;
+                }
+                return null;
+            }
+            if (session.previewController && typeof session.previewController.getVideoContentGeometry === 'function') {
+                var stageGeom = session.previewController.getVideoContentGeometry();
+                if (stageGeom && stageGeom.width > 0 && stageGeom.height > 0) {
+                    return stageGeom;
+                }
+            }
+            return null;
+        }
+
+        function isDragGeometryCompatible(dragGeom, liveGeom) {
+            if (!liveGeom || !(liveGeom.width > 0) || !(liveGeom.height > 0)) {
+                return false;
+            }
+            if (!dragGeom || !(dragGeom.width > 0) || !(dragGeom.height > 0)) {
+                return true;
+            }
+            return Math.abs(liveGeom.width - dragGeom.width) <= 2
+                && Math.abs(liveGeom.height - dragGeom.height) <= 2
+                && Math.abs(liveGeom.left - dragGeom.left) <= 2
+                && Math.abs(liveGeom.top - dragGeom.top) <= 2;
+        }
+
+        function isActiveDragTargetValid(knownState) {
+            var vp = session.visualPositioning;
+            if (!vp || !vp.dragging) return false;
+            if (!session.open || !vp.enabled || !session.studio || session.saving || session.mode === 'preview'
+                || (session.sourceDoc && session.sourceDoc.hasUnsupportedConstructs)) {
+                return false;
+            }
+            if (vp.dragSessionId !== session.sessionId || vp.dragStudio !== session.studio || !vp.dragCueKey) {
+                return false;
+            }
+            // Fast O(1) path during pointermove when no document edit occurred since pointerdown
+            if (!knownState && vp.dragEditRevision === session.editRevision) {
+                return true;
+            }
+            var st = knownState || session.studio.getState();
+            var cues = (st && Array.isArray(st.cues)) ? st.cues : [];
+            for (var i = 0; i < cues.length; i++) {
+                if (cues[i].cueKey === vp.dragCueKey) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        function resolveVisualAnchorTransform(placement) {
+            var p = placement || {};
+            var hAnchor = p.positionAlign
+                || (p.align === 'start' || p.align === 'left' ? 'line-left'
+                    : (p.align === 'end' || p.align === 'right' ? 'line-right' : 'center'));
+            var vAnchor = p.lineAlign
+                || (p.preset === 'top' ? 'start' : (p.preset === 'middle' ? 'center' : 'end'));
+            var tx = hAnchor === 'line-left' ? '0%' : (hAnchor === 'line-right' ? '-100%' : '-50%');
+            var ty = vAnchor === 'start' ? '0%' : (vAnchor === 'center' ? '-50%' : '-100%');
+            var dotLeft = hAnchor === 'line-left' ? '0%' : (hAnchor === 'line-right' ? '100%' : '50%');
+            var dotTop = vAnchor === 'start' ? '0%' : (vAnchor === 'center' ? '50%' : '100%');
+            return { hAnchor: hAnchor, vAnchor: vAnchor, tx: tx, ty: ty, dotLeft: dotLeft, dotTop: dotTop };
+        }
+
+        function getTextMeasureContext() {
+            if (measureCanvasCtx !== undefined) {
+                return measureCanvasCtx;
+            }
+            measureCanvasCtx = null;
+            if (doc && typeof doc.createElement === 'function') {
+                try {
+                    var canvas = doc.createElement('canvas');
+                    if (canvas && typeof canvas.getContext === 'function') {
+                        var ctx = canvas.getContext('2d');
+                        if (ctx && typeof ctx.measureText === 'function') {
+                            measureCanvasCtx = ctx;
+                        }
+                    }
+                } catch (_) {
+                    measureCanvasCtx = null;
+                }
+            }
+            return measureCanvasCtx;
+        }
+
+        function estimateTextWidthFallbackPx(text, fontSizePx, isBold) {
+            var str = String(text || '');
+            if (!str) return 0;
+            var total = 0;
+            var boldScale = isBold ? 1.07 : 1.0;
+            for (var i = 0; i < str.length; i++) {
+                var code = str.charCodeAt(i);
+                if (code === 32 || code === 9) {
+                    total += fontSizePx * 0.28;
+                } else if (code >= 0x3000 && code <= 0x9FFF) {
+                    total += fontSizePx * 0.96;
+                } else if ('ilI1|.,:;!\'\"`'.indexOf(str.charAt(i)) >= 0) {
+                    total += fontSizePx * 0.30;
+                } else if ('mwMW@#%&'.indexOf(str.charAt(i)) >= 0) {
+                    total += fontSizePx * 0.80;
+                } else if (code >= 65 && code <= 90) {
+                    total += fontSizePx * 0.64;
+                } else {
+                    total += fontSizePx * 0.56;
+                }
+            }
+            return total * boldScale;
+        }
+
+        function measureCueHandleDimensions(cue, st, effP, geom) {
+            if (!cue || !geom || !(geom.width > 0) || !(geom.height > 0)) {
+                return null;
+            }
+            var ov = (st && st.formattingState && st.formattingState.cueOverridesByKey && st.formattingState.cueOverridesByKey[cue.cueKey]) || null;
+            var rawLines = (ov && Array.isArray(ov.lines) && ov.lines.length > 0)
+                ? ov.lines
+                : (Array.isArray(cue.originalPlainLines) ? cue.originalPlainLines : []);
+            var plainLines = rawLines.length > 0
+                ? rawLines.map(function (ln) {
+                    return String(ln == null ? '' : ln).replace(/<\/?(?:b|i|u|c(?:\.[^>\s]+)?)>/gi, '');
+                })
+                : [''];
+
+            var effStyle = (session.studio && typeof session.studio.getEffectiveCueStyle === 'function')
+                ? session.studio.getEffectiveCueStyle(cue.cueKey)
+                : Core.createDefaultStyle();
+            var fontFamilyCss = 'sans-serif';
+            if (Array.isArray(Core.FONT_STACKS)) {
+                for (var fi = 0; fi < Core.FONT_STACKS.length; fi++) {
+                    if (Core.FONT_STACKS[fi] && Core.FONT_STACKS[fi].id === effStyle.fontFamilyId) {
+                        fontFamilyCss = Core.FONT_STACKS[fi].css || fontFamilyCss;
+                        break;
+                    }
+                }
+                if (fontFamilyCss === 'sans-serif' && Core.FONT_STACKS[0] && Core.FONT_STACKS[0].css) {
+                    fontFamilyCss = Core.FONT_STACKS[0].css;
+                }
+            }
+            var fontSizePct = (typeof effStyle.fontSizePercent === 'number' && Number.isFinite(effStyle.fontSizePercent))
+                ? Math.max(50, Math.min(250, effStyle.fontSizePercent))
+                : 100;
+            var isBold = !!effStyle.bold;
+            var isItalic = !!effStyle.italic;
+            var fontWeight = isBold ? '700' : '400';
+            var fontStyle = isItalic ? 'italic' : 'normal';
+
+            var frameW = Math.max(1, Number(geom.width));
+            var frameH = Math.max(1, Number(geom.height));
+            // Match native browser WebVTT 5vh baseline relative to fitted video-content height
+            var baseFontPx = Math.max(9, frameH * 0.05);
+            var fontSizePx = Math.max(9, baseFontPx * (fontSizePct / 100));
+            var lineHeightPx = fontSizePx * 1.32;
+            var authoredSizePct = (effP && effP.size != null && Number.isFinite(effP.size)) ? effP.size : 88;
+            var maxWrapWidthPx = Math.max(12, Math.min(frameW, (authoredSizePct / 100) * frameW));
+
+            var cacheKey = [
+                cue.cueKey,
+                plainLines.join('\n'),
+                effStyle.fontFamilyId || '',
+                Math.round(fontSizePct),
+                isBold ? 1 : 0,
+                isItalic ? 1 : 0,
+                authoredSizePct,
+                Math.round(frameW),
+                Math.round(frameH)
+            ].join('|');
+
+            if (handleMeasureCache[cacheKey]) {
+                return handleMeasureCache[cacheKey];
+            }
+
+            session.visualPositioning.measureComputeCount++;
+
+            var ctx = getTextMeasureContext();
+            if (ctx) {
+                ctx.font = fontStyle + ' ' + fontWeight + ' ' + fontSizePx.toFixed(2) + 'px ' + fontFamilyCss;
+            }
+
+            function measureRunPx(text) {
+                if (!text) return 0;
+                if (ctx) {
+                    var m = ctx.measureText(text);
+                    if (m && typeof m.width === 'number' && Number.isFinite(m.width)) {
+                        return m.width;
+                    }
+                }
+                return estimateTextWidthFallbackPx(text, fontSizePx, isBold);
+            }
+
+            // Simulate W3C WebVTT white-space: pre-line automatic wrapping inside authored maxWrapWidthPx
+            var maxLineW = 0;
+            var totalVisualLines = 0;
+            for (var li = 0; li < plainLines.length; li++) {
+                var normalized = plainLines[li].replace(/[ \t]+/g, ' ').trim();
+                if (!normalized) {
+                    totalVisualLines++;
+                    continue;
+                }
+                var fullW = measureRunPx(normalized);
+                if (fullW <= maxWrapWidthPx) {
+                    totalVisualLines++;
+                    if (fullW > maxLineW) maxLineW = fullW;
+                    continue;
+                }
+                var words = normalized.split(' ');
+                var currentLine = '';
+                var currentW = 0;
+                for (var wi = 0; wi < words.length; wi++) {
+                    var word = words[wi];
+                    var candidate = currentLine ? (currentLine + ' ' + word) : word;
+                    var candW = measureRunPx(candidate);
+                    if (candW <= maxWrapWidthPx) {
+                        currentLine = candidate;
+                        currentW = candW;
+                    } else {
+                        if (currentLine) {
+                            totalVisualLines++;
+                            if (currentW > maxLineW) maxLineW = currentW;
+                        }
+                        var wordW = measureRunPx(word);
+                        if (wordW > maxWrapWidthPx) {
+                            var extraLines = Math.max(1, Math.ceil(wordW / maxWrapWidthPx));
+                            totalVisualLines += extraLines;
+                            maxLineW = Math.max(maxLineW, maxWrapWidthPx);
+                            currentLine = '';
+                            currentW = 0;
+                        } else {
+                            currentLine = word;
+                            currentW = wordW;
+                        }
+                    }
+                }
+                if (currentLine) {
+                    totalVisualLines++;
+                    if (currentW > maxLineW) maxLineW = currentW;
+                }
+            }
+            if (totalVisualLines < 1) totalVisualLines = 1;
+
+            var HANDLE_PAD_X = 12;
+            var HANDLE_PAD_Y = 8;
+            var MIN_HANDLE_W = 28;
+            var MIN_HANDLE_H = 20;
+            var clampedTextW = Math.min(maxWrapWidthPx, maxLineW);
+            var widthPx = Math.min(frameW, Math.max(MIN_HANDLE_W, Math.ceil(clampedTextW + HANDLE_PAD_X)));
+            var heightPx = Math.min(frameH, Math.max(MIN_HANDLE_H, Math.ceil((totalVisualLines * lineHeightPx) + HANDLE_PAD_Y)));
+
+            var metrics = {
+                widthPx: widthPx,
+                heightPx: heightPx,
+                widthPct: Number(((widthPx / frameW) * 100).toFixed(2)),
+                heightPct: Number(((heightPx / frameH) * 100).toFixed(2)),
+                lineCount: totalVisualLines,
+                fontSizePx: Number(fontSizePx.toFixed(2)),
+                maxWrapWidthPx: Number(maxWrapWidthPx.toFixed(1)),
+                authoredSizePct: authoredSizePct,
+                cacheKey: cacheKey
+            };
+
+            if (handleMeasureCacheKeys.length >= MAX_HANDLE_MEASURE_CACHE) {
+                var oldestKey = handleMeasureCacheKeys.shift();
+                delete handleMeasureCache[oldestKey];
+            }
+            handleMeasureCache[cacheKey] = metrics;
+            handleMeasureCacheKeys.push(cacheKey);
+            return metrics;
+        }
+
+        function applyHandleVisualPosition(xPct, yPct, widthPct, placement, cueDisplayNum, handleMetrics, frameSize) {
+            if (!posHandleEl) return;
+            var anchor = resolveVisualAnchorTransform(placement);
+            var safeW = widthPct != null ? widthPct : 88;
+            var frameW = (frameSize && frameSize.width > 0) ? frameSize.width : 0;
+            var frameH = (frameSize && frameSize.height > 0) ? frameSize.height : 0;
+
+            if (handleMetrics && frameW > 0 && frameH > 0) {
+                var boxW = Math.min(frameW, Math.max(1, Math.round(handleMetrics.widthPx)));
+                var boxH = Math.min(frameH, Math.max(1, Math.round(handleMetrics.heightPx)));
+                var anchorX = (xPct / 100) * frameW;
+                var anchorY = (yPct / 100) * frameH;
+
+                // Mirror W3C WebVTT cue-box placement + text alignment inside the authored box width
+                // so the tight content-fitting handle actually surrounds the visible rendered text!
+                var authoredBoxW = Math.min(frameW, Math.max(boxW, (safeW / 100) * frameW));
+                var cueBoxW;
+                var cueBoxLeft;
+                if (anchor.hAnchor === 'line-left') {
+                    cueBoxW = Math.min(authoredBoxW, Math.max(boxW, frameW - anchorX));
+                    cueBoxLeft = Math.max(0, Math.min(frameW - cueBoxW, anchorX));
+                } else if (anchor.hAnchor === 'line-right') {
+                    cueBoxW = Math.min(authoredBoxW, Math.max(boxW, anchorX));
+                    cueBoxLeft = Math.max(0, anchorX - cueBoxW);
+                } else {
+                    var maxCenteredSpan = Math.max(boxW, 2 * Math.min(anchorX, frameW - anchorX));
+                    cueBoxW = Math.min(authoredBoxW, Math.min(frameW, maxCenteredSpan));
+                    cueBoxLeft = Math.max(0, Math.min(frameW - cueBoxW, anchorX - (cueBoxW / 2)));
+                }
+
+                var textAlign = (placement && placement.align) ? String(placement.align).toLowerCase() : 'center';
+                var rawLeft;
+                if (textAlign === 'start' || textAlign === 'left') {
+                    rawLeft = cueBoxLeft;
+                } else if (textAlign === 'end' || textAlign === 'right') {
+                    rawLeft = cueBoxLeft + cueBoxW - boxW;
+                } else {
+                    rawLeft = cueBoxLeft + ((cueBoxW - boxW) / 2);
+                }
+
+                var rawTop = anchor.vAnchor === 'start'
+                    ? anchorY
+                    : (anchor.vAnchor === 'center' ? (anchorY - (boxH / 2)) : (anchorY - boxH));
+                // Keep interaction box strictly inside video-content rectangle at extreme edges (mirrors native WebVTT viewport bounds)
+                var clampedLeft = Math.max(0, Math.min(Math.max(0, frameW - boxW), rawLeft));
+                var clampedTop = Math.max(0, Math.min(Math.max(0, frameH - boxH), rawTop));
+
+                posHandleEl.style.left = Number(clampedLeft.toFixed(1)) + 'px';
+                posHandleEl.style.top = Number(clampedTop.toFixed(1)) + 'px';
+                posHandleEl.style.width = boxW + 'px';
+                posHandleEl.style.height = boxH + 'px';
+                posHandleEl.style.transform = 'none';
+                if (posHandleEl.classList) {
+                    posHandleEl.classList.toggle('is-tag-below', clampedTop < 22);
+                    posHandleEl.classList.toggle('is-tag-right', (clampedLeft + 125) > frameW);
+                }
+                if (posHandleDotEl) {
+                    var dotX = Math.max(0, Math.min(boxW, anchorX - clampedLeft));
+                    var dotY = Math.max(0, Math.min(boxH, anchorY - clampedTop));
+                    posHandleDotEl.style.left = Number(dotX.toFixed(1)) + 'px';
+                    posHandleDotEl.style.top = Number(dotY.toFixed(1)) + 'px';
+                }
+            } else {
+                posHandleEl.style.left = xPct + '%';
+                posHandleEl.style.top = yPct + '%';
+                posHandleEl.style.width = Math.max(8, safeW) + '%';
+                posHandleEl.style.height = '';
+                posHandleEl.style.transform = 'translate(' + anchor.tx + ', ' + anchor.ty + ')';
+                if (posHandleDotEl) {
+                    posHandleDotEl.style.left = anchor.dotLeft;
+                    posHandleDotEl.style.top = anchor.dotTop;
+                }
+            }
+
+            posHandleEl.setAttribute('aria-valuenow', String(xPct));
+            posHandleEl.setAttribute('aria-valuetext', 'X ' + xPct + '%, Y ' + yPct + '%, Rộng ' + safeW + '%');
+            var labelText = '#' + cueDisplayNum + ' • X:' + xPct + '% Y:' + yPct + '%';
+            if (posHandleTagEl) {
+                posHandleTagEl.textContent = labelText;
+            }
+            if (visualPosReadoutEl) {
+                visualPosReadoutEl.textContent = 'X: ' + xPct + '% • Y: ' + yPct + '% • Rộng: ' + safeW + '%';
+            }
+        }
+
+        function syncVisualPositionOverlay() {
+            var vp = session.visualPositioning;
+            var canShow = Boolean(
+                vp.enabled
+                && session.open
+                && session.mode !== 'preview'
+                && session.studio
+                && !(session.sourceDoc && session.sourceDoc.hasUnsupportedConstructs)
+            );
+            if (visualPosToggleBtn) {
+                visualPosToggleBtn.setAttribute('aria-pressed', vp.enabled ? 'true' : 'false');
+                visualPosToggleBtn.classList.toggle('is-active', vp.enabled);
+            }
+            if (visualPosBarEl) {
+                visualPosBarEl.style.display = canShow ? 'flex' : 'none';
+            }
+            if (posOverlayEl) {
+                posOverlayEl.hidden = !canShow;
+            }
+            if (posGuidesEl) {
+                posGuidesEl.hidden = !(canShow && vp.snapGuides);
+            }
+            if (posSnapToggle) {
+                posSnapToggle.checked = !!vp.snapGuides;
+            }
+            if (!canShow) {
+                if (vp.dragging) {
+                    cancelVisualDrag({ skipOverlaySync: true });
+                }
+                return;
+            }
+
+            var st = session.studio.getState();
+            var cue = st.selectedCue;
+            var cueIdx = st.selectedCueIndex;
+            if (!cue) {
+                vp.geometryValid = false;
+                if (vp.dragging) {
+                    cancelVisualDrag({ skipOverlaySync: true });
+                }
+                if (posFrameEl) posFrameEl.classList.add('is-disabled');
+                if (posHandleEl) posHandleEl.style.display = 'none';
+                if (visualPosTargetEl) visualPosTargetEl.textContent = 'Chưa có câu phụ đề để định vị';
+                return;
+            }
+
+            if (visualPosTargetEl) {
+                var scopeNote = (session.scope === 'batch' || session.scope === 'track')
+                    ? ' (chỉ di chuyển riêng câu này, không đổi toàn tệp/chọn hàng loạt)'
+                    : ' (di chuyển riêng câu này)';
+                visualPosTargetEl.textContent = 'Câu #' + (cueIdx + 1) + scopeNote;
+            }
+
+            var geom = resolveLiveVideoContentGeometry();
+            vp.lastGeometry = geom;
+            vp.geometryValid = Boolean(geom && geom.width > 0 && geom.height > 0);
+            if (vp.dragging && (!vp.geometryValid || !isActiveDragTargetValid(st) || !isDragGeometryCompatible(vp.dragGeometry, geom))) {
+                cancelVisualDrag({ skipOverlaySync: true });
+            }
+            if (posFrameEl) {
+                posFrameEl.classList.toggle('is-disabled', !vp.geometryValid);
+                if (vp.geometryValid) {
+                    posFrameEl.style.left = Math.round(geom.left) + 'px';
+                    posFrameEl.style.top = Math.round(geom.top) + 'px';
+                    posFrameEl.style.width = Math.max(1, Math.round(geom.width)) + 'px';
+                    posFrameEl.style.height = Math.max(1, Math.round(geom.height)) + 'px';
+                }
+            }
+            if (visualPosWarnEl) {
+                if (!vp.geometryValid) {
+                    visualPosWarnEl.style.display = 'inline';
+                    visualPosWarnEl.textContent = 'Chưa xác định kích thước khung hình video — hãy chờ nạp video hoặc nhập tọa độ số.';
+                } else {
+                    visualPosWarnEl.style.display = 'none';
+                    visualPosWarnEl.textContent = '';
+                }
+            }
+
+            // Show convenience seek button if selected cue is not active at current playhead (never alters cue timing)
+            var curSec = (videoEl && typeof videoEl.currentTime === 'number' && Number.isFinite(videoEl.currentTime))
+                ? videoEl.currentTime
+                : -1;
+            var curMs = curSec >= 0 ? curSec * 1000 : -1;
+            var selectedIsVisibleNow = curMs >= cue.startMs && curMs <= cue.endMs;
+            if (visualPosSeekCueBtn) {
+                visualPosSeekCueBtn.style.display = selectedIsVisibleNow ? 'none' : 'inline-flex';
+            }
+
+            var effP = session.studio.getEffectiveCuePlacement(cue.cueKey);
+            var dispX = (vp.dragging && vp.draftX != null) ? vp.draftX : (effP.position != null ? effP.position : 50);
+            var dispY = (vp.dragging && vp.draftY != null) ? vp.draftY : (effP.line != null ? effP.line : 88);
+            var dispW = effP.size != null ? effP.size : 88;
+            var handleMetrics = vp.geometryValid ? measureCueHandleDimensions(cue, st, effP, geom) : null;
+            vp.handleMetrics = handleMetrics;
+            if (posHandleEl) {
+                posHandleEl.style.display = vp.geometryValid ? 'block' : 'none';
+                posHandleEl.classList.toggle('is-dragging', !!vp.dragging);
+            }
+            applyHandleVisualPosition(dispX, dispY, dispW, effP, cueIdx + 1, handleMetrics, geom);
+
+            // Render non-interactive peer markers for OTHER simultaneous active cues at playhead
+            if (posPeerLayerEl) {
+                posPeerLayerEl.replaceChildren();
+                if (vp.geometryValid && curSec >= 0 && EditingCore && typeof EditingCore.findActiveCuesAtTime === 'function') {
+                    var activePeers = EditingCore.findActiveCuesAtTime(st.cues, curSec);
+                    for (var ap = 0; ap < activePeers.length; ap++) {
+                        if (activePeers[ap].cueKey === cue.cueKey) continue;
+                        var peerP = session.studio.getEffectiveCuePlacement(activePeers[ap].cueKey);
+                        var pX = peerP.position != null ? peerP.position : 50;
+                        var pY = peerP.line != null ? peerP.line : 88;
+                        var peerAnchor = resolveVisualAnchorTransform(peerP);
+                        var marker = doc.createElement('div');
+                        marker.className = 'vtt-fmt-pos-peer-marker';
+                        marker.setAttribute('data-peer-cue-key', activePeers[ap].cueKey);
+                        marker.style.left = pX + '%';
+                        marker.style.top = pY + '%';
+                        marker.style.transform = 'translate(' + peerAnchor.tx + ', ' + peerAnchor.ty + ')';
+                        marker.textContent = '#' + (activePeers[ap].index + 1);
+                        posPeerLayerEl.appendChild(marker);
+                    }
+                }
+            }
+        }
+
+        function setVisualPositioningEnabled(enabled) {
+            var next = Boolean(enabled);
+            if (!next && session.visualPositioning.dragging) {
+                cancelVisualDrag();
+            }
+            session.visualPositioning.enabled = next;
+            syncVisualPositionOverlay();
+        }
+
+        function releaseDragPointerCapture(pointerId) {
+            if (posFrameEl && pointerId != null && typeof posFrameEl.releasePointerCapture === 'function') {
+                try { posFrameEl.releasePointerCapture(pointerId); } catch (_) {}
+            }
+        }
+
+        function cancelVisualDrag(cancelOpts) {
+            cancelOpts = cancelOpts || {};
+            var vp = session.visualPositioning;
+            if (!vp.dragging) return false;
+            var pid = vp.dragPointerId;
+            vp.dragging = false;
+            vp.dragCueKey = null;
+            vp.dragSessionId = null;
+            vp.dragStudio = null;
+            vp.dragEditRevision = null;
+            vp.dragGeometry = null;
+            vp.dragEffPlacement = null;
+            vp.dragHandleMetrics = null;
+            vp.dragFrameSize = null;
+            vp.dragCueDisplayNum = 0;
+            vp.dragPointerId = null;
+            vp.startX = null;
+            vp.startY = null;
+            vp.draftX = null;
+            vp.draftY = null;
+            vp.anchorOffsetX = 0;
+            vp.anchorOffsetY = 0;
+            vp.hasMoved = false;
+            if (posHandleEl) posHandleEl.classList.remove('is-dragging');
+            releaseDragPointerCapture(pid);
+            if (!cancelOpts.skipOverlaySync) {
+                syncVisualPositionOverlay();
+            }
+            return true;
+        }
+
+        function startVisualDrag(ev) {
+            var vp = session.visualPositioning;
+            if (!vp.enabled || !session.open || !session.studio || session.saving || session.mode === 'preview'
+                || (session.sourceDoc && session.sourceDoc.hasUnsupportedConstructs)) {
+                return;
+            }
+            if (ev && typeof ev.button === 'number' && ev.button !== 0) {
+                return;
+            }
+            var st = session.studio.getState();
+            var liveGeom = resolveLiveVideoContentGeometry();
+            vp.lastGeometry = liveGeom;
+            vp.geometryValid = Boolean(liveGeom && liveGeom.width > 0 && liveGeom.height > 0);
+            if (!st.selectedCue || !vp.geometryValid || !posFrameEl) return;
+            var frameRect = (typeof posFrameEl.getBoundingClientRect === 'function')
+                ? posFrameEl.getBoundingClientRect()
+                : null;
+            if (!frameRect || !(frameRect.width > 0) || !(frameRect.height > 0)) {
+                return;
+            }
+            if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+            if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+
+            var effP = session.studio.getEffectiveCuePlacement(st.selectedCue.cueKey);
+            var startX = effP.position != null ? effP.position : 50;
+            var startY = effP.line != null ? effP.line : 88;
+            var anchorClientX = frameRect.left + (startX / 100) * frameRect.width;
+            var anchorClientY = frameRect.top + (startY / 100) * frameRect.height;
+
+            vp.dragging = true;
+            vp.dragCueKey = st.selectedCue.cueKey;
+            vp.dragSessionId = session.sessionId;
+            vp.dragStudio = session.studio;
+            vp.dragEditRevision = session.editRevision;
+            vp.dragGeometry = {
+                left: liveGeom.left,
+                top: liveGeom.top,
+                width: liveGeom.width,
+                height: liveGeom.height
+            };
+            vp.dragCueDisplayNum = st.selectedCueIndex + 1;
+            vp.dragEffPlacement = effP;
+            vp.dragFrameSize = { width: liveGeom.width, height: liveGeom.height };
+            vp.dragHandleMetrics = measureCueHandleDimensions(st.selectedCue, st, effP, liveGeom);
+            vp.handleMetrics = vp.dragHandleMetrics;
+            vp.dragPointerId = (ev && ev.pointerId !== undefined) ? ev.pointerId : null;
+            vp.startX = startX;
+            vp.startY = startY;
+            vp.draftX = startX;
+            vp.draftY = startY;
+            vp.hasMoved = false;
+
+            var clickedHandle = Boolean(ev && posHandleEl && (ev.target === posHandleEl
+                || (typeof posHandleEl.contains === 'function' && ev.target && posHandleEl.contains(ev.target))));
+            if (clickedHandle && ev && Number.isFinite(ev.clientX) && Number.isFinite(ev.clientY)) {
+                vp.anchorOffsetX = anchorClientX - ev.clientX;
+                vp.anchorOffsetY = anchorClientY - ev.clientY;
+            } else {
+                vp.anchorOffsetX = 0;
+                vp.anchorOffsetY = 0;
+                if (ev && Number.isFinite(ev.clientX) && Number.isFinite(ev.clientY)) {
+                    var directPos = computePointerPercentInVideoRect(ev.clientX, ev.clientY, frameRect, vp.snapGuides);
+                    if (directPos) {
+                        vp.draftX = directPos.x;
+                        vp.draftY = directPos.y;
+                        vp.hasMoved = (Math.abs(directPos.x - startX) >= 0.1 || Math.abs(directPos.y - startY) >= 0.1);
+                    }
+                }
+            }
+
+            if (posFrameEl && vp.dragPointerId != null && typeof posFrameEl.setPointerCapture === 'function') {
+                try { posFrameEl.setPointerCapture(vp.dragPointerId); } catch (_) {}
+            }
+            suspendPlaybackFollow('editing');
+            if (posHandleEl) posHandleEl.classList.add('is-dragging');
+            applyHandleVisualPosition(vp.draftX, vp.draftY, effP.size != null ? effP.size : 88, effP, st.selectedCueIndex + 1, vp.dragHandleMetrics, vp.dragFrameSize);
+        }
+
+        function moveVisualDrag(ev) {
+            var vp = session.visualPositioning;
+            if (!vp.dragging || !posFrameEl) return;
+            if (vp.dragPointerId != null && ev && ev.pointerId !== undefined && ev.pointerId !== vp.dragPointerId) {
+                return;
+            }
+            if (!isActiveDragTargetValid()) {
+                cancelVisualDrag();
+                return;
+            }
+            var liveGeom = resolveLiveVideoContentGeometry();
+            if (!isDragGeometryCompatible(vp.dragGeometry, liveGeom)) {
+                cancelVisualDrag();
+                return;
+            }
+            var frameRect = (typeof posFrameEl.getBoundingClientRect === 'function')
+                ? posFrameEl.getBoundingClientRect()
+                : null;
+            if (!frameRect || !(frameRect.width > 0) || !(frameRect.height > 0)) {
+                cancelVisualDrag();
+                return;
+            }
+            if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+            var computed = computePointerPercentInVideoRect(
+                ev.clientX + vp.anchorOffsetX,
+                ev.clientY + vp.anchorOffsetY,
+                frameRect,
+                vp.snapGuides
+            );
+            if (!computed) return;
+            vp.pointerMoveCount++;
+            vp.draftX = computed.x;
+            vp.draftY = computed.y;
+            if (Math.abs(computed.x - vp.startX) >= 0.1 || Math.abs(computed.y - vp.startY) >= 0.1) {
+                vp.hasMoved = true;
+            }
+            // Lightweight O(1) visual-only update during pointermove: ZERO text measurement, ZERO getState(),
+            // ZERO serialization, ZERO Undo entry, ZERO IndexedDB write!
+            var cachedP = vp.dragEffPlacement || {};
+            applyHandleVisualPosition(vp.draftX, vp.draftY, cachedP.size != null ? cachedP.size : 88, cachedP, vp.dragCueDisplayNum || 1, vp.dragHandleMetrics, vp.dragFrameSize);
+        }
+
+        function finishVisualDrag(ev) {
+            var vp = session.visualPositioning;
+            if (!vp.dragging) return;
+            if (vp.dragPointerId != null && ev && ev.pointerId !== undefined && ev.pointerId !== vp.dragPointerId) {
+                return;
+            }
+            var targetCueKey = vp.dragCueKey;
+            var dragGeom = vp.dragGeometry;
+            var finalX = vp.draftX;
+            var finalY = vp.draftY;
+            var didMove = vp.hasMoved && (finalX !== vp.startX || finalY !== vp.startY);
+            var targetValid = isActiveDragTargetValid(session.studio ? session.studio.getState() : null);
+            var liveGeom = resolveLiveVideoContentGeometry();
+            var frameRect = (posFrameEl && typeof posFrameEl.getBoundingClientRect === 'function')
+                ? posFrameEl.getBoundingClientRect()
+                : null;
+            var geomStillValid = Boolean(
+                vp.geometryValid
+                && isDragGeometryCompatible(dragGeom, liveGeom)
+                && frameRect
+                && frameRect.width > 0
+                && frameRect.height > 0
+            );
+            var pid = vp.dragPointerId;
+
+            vp.dragging = false;
+            vp.dragCueKey = null;
+            vp.dragSessionId = null;
+            vp.dragStudio = null;
+            vp.dragEditRevision = null;
+            vp.dragGeometry = null;
+            vp.dragEffPlacement = null;
+            vp.dragHandleMetrics = null;
+            vp.dragFrameSize = null;
+            vp.dragCueDisplayNum = 0;
+            vp.dragPointerId = null;
+            vp.startX = null;
+            vp.startY = null;
+            vp.draftX = null;
+            vp.draftY = null;
+            vp.anchorOffsetX = 0;
+            vp.anchorOffsetY = 0;
+            vp.hasMoved = false;
+            if (posHandleEl) posHandleEl.classList.remove('is-dragging');
+            releaseDragPointerCapture(pid);
+
+            if (!didMove || !targetValid || !geomStillValid || !session.studio || !targetCueKey) {
+                syncVisualPositionOverlay();
+                return;
+            }
+
+            // Preserve authoritative effective anchors (imported, inherited, or per-cue) on coordinate-only drag.
+            var effP = session.studio.getEffectiveCuePlacement(targetCueKey);
+            var preservedLineAlign = effP.lineAlign || 'end';
+            var preservedPositionAlign = effP.positionAlign || null;
+
+            var res = session.studio.updatePlacement('cue', targetCueKey, function (p) {
+                p.preset = 'custom';
+                p.position = finalX;
+                p.line = finalY;
+                p.lineAlign = preservedLineAlign;
+                if (preservedPositionAlign) {
+                    p.positionAlign = preservedPositionAlign;
+                }
+            });
+            if (res && res.ok && res.changed) {
+                vp.committedDragCount++;
+                session.editRevision++;
+                setPlacementError('');
+                syncFromStudio();
+                syncControlsFromState();
+                refreshPreviewAndMeta(false);
+                scheduleDraftAutosave();
+            } else {
+                syncVisualPositionOverlay();
+            }
+        }
+
+        function onPosFramePointerCancel() {
+            cancelVisualDrag();
+        }
+        function onPosFrameLostCapture() {
+            if (session.visualPositioning.dragging) {
+                cancelVisualDrag();
+            }
+        }
+        function onPosHandleKeyDown(ev) {
+            if (!session.open || !session.studio || !session.visualPositioning.enabled || session.saving || session.mode === 'preview') {
+                return;
+            }
+            var key = ev.key;
+            if (key === 'Escape' && session.visualPositioning.dragging) {
+                ev.preventDefault();
+                cancelVisualDrag();
+                return;
+            }
+            var dx = 0;
+            var dy = 0;
+            var step = ev.shiftKey ? 5 : (ev.altKey ? 0.5 : 1);
+            if (key === 'ArrowLeft') dx = -step;
+            else if (key === 'ArrowRight') dx = step;
+            else if (key === 'ArrowUp') dy = -step;
+            else if (key === 'ArrowDown') dy = step;
+            else return;
+
+            ev.preventDefault();
+            if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
+            var st = session.studio.getState();
+            if (!st.selectedCue) return;
+            var effP = session.studio.getEffectiveCuePlacement(st.selectedCue.cueKey);
+            var curX = effP.position != null ? effP.position : 50;
+            var curY = effP.line != null ? effP.line : 88;
+            var nextX = Core.normalizeDecimalPercent(curX + dx, 0, 100, curX);
+            var nextY = Core.normalizeDecimalPercent(curY + dy, 0, 100, curY);
+            var preservedLineAlign = effP.lineAlign || 'end';
+            var preservedPositionAlign = effP.positionAlign || null;
+            var res = session.studio.updatePlacement('cue', st.selectedCue.cueKey, function (p) {
+                p.preset = 'custom';
+                p.position = nextX;
+                p.line = nextY;
+                p.lineAlign = preservedLineAlign;
+                if (preservedPositionAlign) {
+                    p.positionAlign = preservedPositionAlign;
+                }
+            });
+            if (res && res.ok && res.changed) {
+                session.editRevision++;
+                setPlacementError('');
+                syncFromStudio();
+                syncControlsFromState();
+                refreshPreviewAndMeta(false);
+                scheduleDraftAutosave();
+            }
+        }
+
+        if (visualPosToggleBtn) {
+            visualPosToggleBtn.addEventListener('click', function () {
+                setVisualPositioningEnabled(!session.visualPositioning.enabled);
+            });
+        }
+        if (posSnapToggle) {
+            posSnapToggle.addEventListener('change', function () {
+                session.visualPositioning.snapGuides = !!posSnapToggle.checked;
+                syncVisualPositionOverlay();
+            });
+        }
+        if (visualPosSeekCueBtn) {
+            visualPosSeekCueBtn.addEventListener('click', function () {
+                if (!session.studio) return;
+                var cue = session.studio.getState().selectedCue;
+                if (cue) {
+                    seekPreviewToCue(cue);
+                    syncVisualPositionOverlay();
+                }
+            });
+        }
+        if (posFrameEl) {
+            posFrameEl.addEventListener('pointerdown', startVisualDrag);
+            posFrameEl.addEventListener('pointermove', moveVisualDrag);
+            posFrameEl.addEventListener('pointerup', finishVisualDrag);
+            posFrameEl.addEventListener('pointercancel', onPosFramePointerCancel);
+            posFrameEl.addEventListener('lostpointercapture', onPosFrameLostCapture);
+        }
+        if (posHandleEl) {
+            posHandleEl.addEventListener('keydown', onPosHandleKeyDown);
+        }
+
+        function applyQuickAnchor(anchorId) {
+            if (!session.studio || session.saving || session.mode === 'preview'
+                || (session.sourceDoc && session.sourceDoc.hasUnsupportedConstructs)) {
+                return { ok: false };
+            }
+            var st = session.studio.getState();
+            var target = session.scope === 'batch' ? st.selectedCueKeys : st.selectedCueKey;
+            var res = session.studio.applyQuickAnchorPreset(session.scope, target, anchorId);
+            if (!res || !res.ok) {
+                if (res && res.error) setPlacementError(res.error);
+                return res || { ok: false };
+            }
+            setPlacementError('');
+            if (res.changed !== false) {
+                session.editRevision++;
+                syncFromStudio();
+                syncControlsFromState();
+                refreshPreviewAndMeta(false);
+                scheduleDraftAutosave();
+            }
+            return res;
+        }
+
+        if (quickAnchorsEl) {
+            var anchorBtns = quickAnchorsEl.querySelectorAll('[data-quick-anchor]');
+            for (var ab = 0; ab < anchorBtns.length; ab++) {
+                (function (btn) {
+                    btn.addEventListener('click', function () {
+                        applyQuickAnchor(btn.getAttribute('data-quick-anchor'));
+                    });
+                })(anchorBtns[ab]);
+            }
+        }
+
+        function commitNumericPlacementInput(field, rawValue, minVal, maxVal, labelVi) {
+            var trimmed = String(rawValue == null ? '' : rawValue).trim();
+            if (trimmed === '') {
+                setPlacementError('');
+                syncControlsFromState();
+                return false;
+            }
+            var parsed = Number(trimmed);
+            if (!Number.isFinite(parsed) || parsed < minVal || parsed > maxVal) {
+                setPlacementError(labelVi + ' phải nằm trong khoảng ' + minVal + '–' + maxVal + '%.');
+                return false;
+            }
+            var clean = Core.normalizeDecimalPercent(parsed, minVal, maxVal, minVal);
+            setPlacementError('');
+            mutatePlacement(function (p) {
+                var prevPreset = p.preset;
+                p.preset = 'custom';
+                p[field] = clean;
+                if (field === 'line' && (!p.lineAlign || prevPreset === 'top' || prevPreset === 'middle')) {
+                    p.lineAlign = clean <= 25 ? 'start' : 'end';
+                }
+            }, false);
+            return true;
+        }
+
         if (placementPresetSelect) placementPresetSelect.addEventListener('change', function () {
             var presetKey = placementPresetSelect.value;
             if (presetKey === '__mixed__') return;
             var preset = Core.PLACEMENT_PRESETS[presetKey];
+            setPlacementError('');
             mutatePlacement(function (p) {
                 if (preset) {
                     p.preset = preset.id;
                     p.line = preset.line;
                     p.lineAlign = preset.lineAlign != null ? preset.lineAlign : null;
                     p.position = preset.position;
+                    p.positionAlign = preset.positionAlign != null ? preset.positionAlign : null;
                     p.align = preset.align;
                     p.size = preset.size;
                 } else {
@@ -3719,7 +4819,8 @@
         });
         if (lineRange) {
             lineRange.addEventListener('input', function () {
-                var nextLine = parseInt(lineRange.value, 10);
+                var nextLine = Core.normalizeDecimalPercent(parseFloat(lineRange.value), 0, 100, 88);
+                setPlacementError('');
                 mutatePlacement(function (p) {
                     var prevPreset = p.preset;
                     p.preset = 'custom';
@@ -3731,9 +4832,15 @@
             });
             lineRange.addEventListener('change', commitSliderGesture);
         }
+        if (lineNumInput) {
+            lineNumInput.addEventListener('change', function () {
+                commitNumericPlacementInput('line', lineNumInput.value, 0, 100, 'Vị trí dọc Y (line)');
+            });
+        }
         if (lineAlignSelect) lineAlignSelect.addEventListener('change', function () {
             if (lineAlignSelect.value === '__mixed__') return;
             var selectedAlign = lineAlignSelect.value || null;
+            setPlacementError('');
             mutatePlacement(function (p, draft, targetCueKey) {
                 p.preset = 'custom';
                 p.lineAlign = selectedAlign;
@@ -3757,18 +4864,60 @@
         });
         if (positionRange) {
             positionRange.addEventListener('input', function () {
-                mutatePlacement(function (p) { p.preset = 'custom'; p.position = parseInt(positionRange.value, 10); }, true, 'placement:position:' + session.scope + ':' + (session.selectedCueKey || 'track'));
+                var nextPos = Core.normalizeDecimalPercent(parseFloat(positionRange.value), 0, 100, 50);
+                setPlacementError('');
+                mutatePlacement(function (p) { p.preset = 'custom'; p.position = nextPos; }, true, 'placement:position:' + session.scope + ':' + (session.selectedCueKey || 'track'));
             });
             positionRange.addEventListener('change', commitSliderGesture);
         }
+        if (positionNumInput) {
+            positionNumInput.addEventListener('change', function () {
+                commitNumericPlacementInput('position', positionNumInput.value, 0, 100, 'Vị trí ngang X (position)');
+            });
+        }
+        if (positionAlignSelect) {
+            positionAlignSelect.addEventListener('change', function () {
+                if (positionAlignSelect.value === '__mixed__') return;
+                var selectedPosAlign = positionAlignSelect.value || null;
+                setPlacementError('');
+                mutatePlacement(function (p, draft, targetCueKey) {
+                    p.preset = 'custom';
+                    p.positionAlign = selectedPosAlign;
+                    if (selectedPosAlign && p.position == null) {
+                        var hasExistingPos = false;
+                        var cuesArr = (draft && Array.isArray(draft.cues)) ? draft.cues : [];
+                        var lookupKey = targetCueKey || (session.scope === 'cue' ? session.selectedCueKey : null);
+                        if (lookupKey) {
+                            var selCue = cuesArr.find(function (c) { return c.cueKey === lookupKey; });
+                            hasExistingPos = Boolean(selCue && selCue.settingsMap && selCue.settingsMap.position);
+                        } else {
+                            hasExistingPos = cuesArr.some(function (c) {
+                                return Boolean(c.settingsMap && c.settingsMap.position);
+                            });
+                        }
+                        if (!hasExistingPos) {
+                            p.position = selectedPosAlign === 'line-left' ? 0 : (selectedPosAlign === 'line-right' ? 100 : 50);
+                        }
+                    }
+                }, false);
+            });
+        }
         if (widthRange) {
             widthRange.addEventListener('input', function () {
-                mutatePlacement(function (p) { p.preset = 'custom'; p.size = parseInt(widthRange.value, 10); }, true, 'placement:size:' + session.scope + ':' + (session.selectedCueKey || 'track'));
+                var nextW = Core.normalizeDecimalPercent(parseFloat(widthRange.value), 1, 100, 88);
+                setPlacementError('');
+                mutatePlacement(function (p) { p.preset = 'custom'; p.size = nextW; }, true, 'placement:size:' + session.scope + ':' + (session.selectedCueKey || 'track'));
             });
             widthRange.addEventListener('change', commitSliderGesture);
         }
+        if (widthNumInput) {
+            widthNumInput.addEventListener('change', function () {
+                commitNumericPlacementInput('size', widthNumInput.value, 1, 100, 'Độ rộng hộp (size)');
+            });
+        }
         if (alignSelect) alignSelect.addEventListener('change', function () {
             if (alignSelect.value === '__mixed__') return;
+            setPlacementError('');
             mutatePlacement(function (p) { p.preset = 'custom'; p.align = alignSelect.value; }, false);
         });
 
@@ -3872,6 +5021,7 @@
 
         if (restoreOrigBtn) restoreOrigBtn.addEventListener('click', function () {
             if (!session.studio || !session.originalRawVtt) return;
+            cancelVisualDrag({ skipOverlaySync: true });
             clearDraftFlags();
             var res = session.studio.restoreOriginalSource();
             if (!res.ok) return;
@@ -5032,6 +6182,18 @@
             if (videoEl && typeof videoEl.removeEventListener === 'function') {
                 try { videoEl.removeEventListener('timeupdate', onVideoTimeUpdate); } catch (_) {}
                 try { videoEl.removeEventListener('seeked', onVideoSeeked); } catch (_) {}
+                try { videoEl.removeEventListener('loadedmetadata', onVideoGeometryMeta); } catch (_) {}
+                try { videoEl.removeEventListener('resize', onVideoGeometryMeta); } catch (_) {}
+            }
+            if (posFrameEl && typeof posFrameEl.removeEventListener === 'function') {
+                try { posFrameEl.removeEventListener('pointerdown', startVisualDrag); } catch (_) {}
+                try { posFrameEl.removeEventListener('pointermove', moveVisualDrag); } catch (_) {}
+                try { posFrameEl.removeEventListener('pointerup', finishVisualDrag); } catch (_) {}
+                try { posFrameEl.removeEventListener('pointercancel', onPosFramePointerCancel); } catch (_) {}
+                try { posFrameEl.removeEventListener('lostpointercapture', onPosFrameLostCapture); } catch (_) {}
+            }
+            if (posHandleEl && typeof posHandleEl.removeEventListener === 'function') {
+                try { posHandleEl.removeEventListener('keydown', onPosHandleKeyDown); } catch (_) {}
             }
             if (cueListEl && typeof cueListEl.removeEventListener === 'function') {
                 try { cueListEl.removeEventListener('wheel', onCueListManualPointerOrWheel); } catch (_) {}
@@ -5068,6 +6230,11 @@
             handleImportUserPresetsFile: handleImportUserPresetsFile,
             resumePlaybackFollow: resumePlaybackFollow,
             suspendPlaybackFollow: suspendPlaybackFollow,
+            setVisualPositioningEnabled: setVisualPositioningEnabled,
+            cancelVisualDrag: cancelVisualDrag,
+            syncVisualPositionOverlay: syncVisualPositionOverlay,
+            applyQuickAnchor: applyQuickAnchor,
+            computePointerPercentInVideoRect: computePointerPercentInVideoRect,
             close: function () { requestClose(true); },
             destroy: destroy,
             getSession: function () { return session; }
