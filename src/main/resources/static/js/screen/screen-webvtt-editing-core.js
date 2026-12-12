@@ -357,6 +357,48 @@
         return null;
     }
 
+    /**
+     * Classifies Studio keyboard shortcuts (Undo/Redo + Select All) while strictly
+     * respecting IME composition and native text-input selection/editing shortcuts.
+     */
+    function classifyStudioShortcut(event, activeElement) {
+        var hist = classifyHistoryShortcut(event, activeElement);
+        if (hist) return hist;
+        if (!event) return null;
+        if (event.isComposing || event.keyCode === 229) return null;
+        if (event.altKey || event.shiftKey) return null;
+        if (!(event.ctrlKey || event.metaKey)) return null;
+
+        var targetEl = event.target || activeElement || null;
+        if (isNativeTextEditingElement(targetEl) || isNativeTextEditingElement(activeElement)) {
+            return null;
+        }
+        var key = typeof event.key === 'string' ? event.key.toLowerCase() : '';
+        if (key === 'a') {
+            return 'select-all';
+        }
+        return null;
+    }
+
+    /**
+     * Finds ALL active cues at the given video time (in seconds), supporting multiple
+     * simultaneous overlapping cues deterministically in document order.
+     */
+    function findActiveCuesAtTime(cues, timeSeconds) {
+        if (!Array.isArray(cues) || cues.length === 0 || typeof timeSeconds !== 'number' || !Number.isFinite(timeSeconds) || timeSeconds < 0) {
+            return [];
+        }
+        var tMs = timeSeconds * 1000;
+        var active = [];
+        for (var i = 0; i < cues.length; i++) {
+            var c = cues[i];
+            if (tMs >= c.startMs && tMs <= c.endMs) {
+                active.push({ index: i, cueKey: c.cueKey, cue: c });
+            }
+        }
+        return active;
+    }
+
     function isPlainObject(val) {
         if (!val || typeof val !== 'object' || Array.isArray(val)) return false;
         var proto = Object.getPrototypeOf(val);
@@ -1196,6 +1238,45 @@
         var cachedOverlaps = null;
         var cachedOverlapsRev = -1;
 
+        // H6 transient multi-selection state (keyed strictly by stable internal cueKey;
+        // never creates Undo/Redo history entries or triggers draft dirty state)
+        var batchSelectedMap = Object.create(null);
+        var selectionAnchorKey = initialSelectedKey;
+
+        function getSelectedCueKeys() {
+            var ordered = [];
+            for (var i = 0; i < current.cues.length; i++) {
+                var ck = current.cues[i].cueKey;
+                if (batchSelectedMap[ck]) {
+                    ordered.push(ck);
+                }
+            }
+            return ordered;
+        }
+
+        function reconcileBatchSelection(stateObj) {
+            var existing = Object.create(null);
+            for (var i = 0; i < stateObj.cues.length; i++) {
+                existing[stateObj.cues[i].cueKey] = true;
+            }
+            var nextMap = Object.create(null);
+            var count = 0;
+            var keys = Object.keys(batchSelectedMap);
+            for (var k = 0; k < keys.length; k++) {
+                if (existing[keys[k]]) {
+                    nextMap[keys[k]] = true;
+                    count++;
+                }
+            }
+            batchSelectedMap = nextMap;
+            if (selectionAnchorKey && !existing[selectionAnchorKey]) {
+                selectionAnchorKey = stateObj.selectedCueKey || null;
+            }
+            if (stateObj.scope === 'batch' && count === 0) {
+                stateObj.scope = stateObj.cues.length > 0 ? 'track' : 'track';
+            }
+        }
+
         function mintCueKey() {
             return 'cue-k-' + (nextCueKeySeq++);
         }
@@ -1223,11 +1304,14 @@
             if (stateObj.cues.length === 0) {
                 stateObj.selectedCueKey = null;
                 stateObj.scope = 'track';
+                batchSelectedMap = Object.create(null);
+                selectionAnchorKey = null;
                 return;
             }
             if (!stateObj.selectedCueKey || findCueIndexByKey(stateObj.cues, stateObj.selectedCueKey) < 0) {
                 stateObj.selectedCueKey = stateObj.cues[0].cueKey;
             }
+            reconcileBatchSelection(stateObj);
         }
 
         function commitPendingGesture() {
@@ -1356,6 +1440,11 @@
             var selectedIdx = current.selectedCueKey ? findCueIndexByKey(current.cues, current.selectedCueKey) : -1;
             var selectedCue = selectedIdx >= 0 ? current.cues[selectedIdx] : null;
             var dirty = !cleanRevisionIds[current.revisionId];
+            var selectedCueKeys = getSelectedCueKeys();
+            var selectedCueKeySet = Object.create(null);
+            for (var si = 0; si < selectedCueKeys.length; si++) {
+                selectedCueKeySet[selectedCueKeys[si]] = true;
+            }
             return {
                 revisionId: current.revisionId,
                 cues: current.cues,
@@ -1365,6 +1454,10 @@
                 selectedCueKey: selectedCue ? selectedCue.cueKey : null,
                 selectedCueIndex: selectedIdx,
                 selectedCue: selectedCue,
+                selectedCueKeys: selectedCueKeys,
+                selectedCueKeySet: selectedCueKeySet,
+                selectedCueCount: selectedCueKeys.length,
+                selectionAnchorKey: selectionAnchorKey,
                 scope: current.scope,
                 canUndo: undoStack.length > 0 || (activeGesture !== null && activeGesture.preSnapshot.revisionId !== current.revisionId),
                 canRedo: redoStack.length > 0,
@@ -1382,22 +1475,674 @@
             var idx = findCueIndexByKey(current.cues, cueKey);
             if (idx < 0) return false;
             current.selectedCueKey = cueKey;
+            selectionAnchorKey = cueKey;
             return true;
         }
 
         function selectCueByIndex(idx) {
             if (!Number.isInteger(idx) || idx < 0 || idx >= current.cues.length) return false;
             current.selectedCueKey = current.cues[idx].cueKey;
+            selectionAnchorKey = current.selectedCueKey;
             return true;
         }
 
+        function toggleCueSelection(cueKey) {
+            var idx = findCueIndexByKey(current.cues, cueKey);
+            if (idx < 0) return { ok: false, selectedCount: getSelectedCueKeys().length };
+            if (batchSelectedMap[cueKey]) {
+                delete batchSelectedMap[cueKey];
+            } else {
+                batchSelectedMap[cueKey] = true;
+            }
+            selectionAnchorKey = cueKey;
+            var selectedKeys = getSelectedCueKeys();
+            if (selectedKeys.length === 0 && current.scope === 'batch') {
+                current.scope = 'track';
+            }
+            return {
+                ok: true,
+                selected: !!batchSelectedMap[cueKey],
+                selectedCueKeys: selectedKeys,
+                selectedCount: selectedKeys.length
+            };
+        }
+
+        function selectCueRange(targetCueKey, rangeOpts) {
+            rangeOpts = rangeOpts || {};
+            var targetIdx = findCueIndexByKey(current.cues, targetCueKey);
+            if (targetIdx < 0) return { ok: false, selectedCount: getSelectedCueKeys().length };
+            var anchorKey = selectionAnchorKey || current.selectedCueKey || (current.cues[0] ? current.cues[0].cueKey : null);
+            var anchorIdx = anchorKey ? findCueIndexByKey(current.cues, anchorKey) : targetIdx;
+            if (anchorIdx < 0) anchorIdx = targetIdx;
+
+            var startIdx = Math.min(anchorIdx, targetIdx);
+            var endIdx = Math.max(anchorIdx, targetIdx);
+            if (!rangeOpts.additive) {
+                batchSelectedMap = Object.create(null);
+            }
+            for (var i = startIdx; i <= endIdx; i++) {
+                batchSelectedMap[current.cues[i].cueKey] = true;
+            }
+            if (!selectionAnchorKey) {
+                selectionAnchorKey = current.cues[anchorIdx].cueKey;
+            }
+            var selectedKeys = getSelectedCueKeys();
+            return {
+                ok: true,
+                selectedCueKeys: selectedKeys,
+                selectedCount: selectedKeys.length,
+                rangeStartIndex: startIdx,
+                rangeEndIndex: endIdx
+            };
+        }
+
+        function selectAllCues() {
+            batchSelectedMap = Object.create(null);
+            for (var i = 0; i < current.cues.length; i++) {
+                batchSelectedMap[current.cues[i].cueKey] = true;
+            }
+            if (current.cues.length > 0 && !selectionAnchorKey) {
+                selectionAnchorKey = current.selectedCueKey || current.cues[0].cueKey;
+            }
+            var selectedKeys = getSelectedCueKeys();
+            return { ok: true, selectedCueKeys: selectedKeys, selectedCount: selectedKeys.length };
+        }
+
+        function clearCueSelection() {
+            batchSelectedMap = Object.create(null);
+            selectionAnchorKey = current.selectedCueKey || null;
+            if (current.scope === 'batch') {
+                current.scope = 'track';
+            }
+            return { ok: true, selectedCueKeys: [], selectedCount: 0 };
+        }
+
+        function setCueSelection(cueKeys) {
+            if (!Array.isArray(cueKeys)) {
+                return { ok: false, error: 'Danh sách câu chọn không hợp lệ.' };
+            }
+            var nextMap = Object.create(null);
+            for (var i = 0; i < cueKeys.length; i++) {
+                var ck = cueKeys[i];
+                if (typeof ck === 'string' && findCueIndexByKey(current.cues, ck) >= 0) {
+                    nextMap[ck] = true;
+                }
+            }
+            batchSelectedMap = nextMap;
+            var selectedKeys = getSelectedCueKeys();
+            if (selectedKeys.length === 0 && current.scope === 'batch') {
+                current.scope = 'track';
+            }
+            return { ok: true, selectedCueKeys: selectedKeys, selectedCount: selectedKeys.length };
+        }
+
         function setScope(nextScope) {
-            if (nextScope === 'cue' && current.cues.length > 0) {
+            if (nextScope === 'batch' && getSelectedCueKeys().length > 0) {
+                current.scope = 'batch';
+            } else if (nextScope === 'cue' && current.cues.length > 0) {
                 current.scope = 'cue';
             } else {
                 current.scope = 'track';
             }
             return current.scope;
+        }
+
+        function validateTargetCueKeys(cueKeys, cuesArray) {
+            if (!Array.isArray(cueKeys) || cueKeys.length === 0) {
+                return { valid: false, error: 'Cần chọn ít nhất một câu phụ đề để định dạng hàng loạt.' };
+            }
+            var indexMap = Object.create(null);
+            for (var i = 0; i < cuesArray.length; i++) {
+                indexMap[cuesArray[i].cueKey] = true;
+            }
+            var seen = Object.create(null);
+            var clean = [];
+            for (var k = 0; k < cueKeys.length; k++) {
+                var key = cueKeys[k];
+                if (typeof key !== 'string' || !indexMap[key]) {
+                    return { valid: false, error: 'Danh sách chọn chứa câu phụ đề không còn tồn tại (' + String(key) + ').' };
+                }
+                if (!seen[key]) {
+                    seen[key] = true;
+                    clean.push(key);
+                }
+            }
+            return { valid: true, keys: clean };
+        }
+
+        function ensurePairedBackgroundFields(styleBucket, trackStyle) {
+            if (!styleBucket || typeof styleBucket !== 'object') return;
+            var fallback = trackStyle || Core.createDefaultStyle();
+            var hasBgColor = styleBucket.backgroundColor !== undefined;
+            var hasBgOpacity = styleBucket.backgroundOpacity !== undefined;
+            if (hasBgColor && !hasBgOpacity) {
+                styleBucket.backgroundOpacity = fallback.backgroundOpacity;
+            } else if (hasBgOpacity && !hasBgColor) {
+                styleBucket.backgroundColor = fallback.backgroundColor;
+            }
+        }
+
+        function normalizeSupportedLineAlign(rawAlign) {
+            if (typeof rawAlign !== 'string') return null;
+            var norm = rawAlign.trim().toLowerCase();
+            if (norm === 'start' || norm === 'center' || norm === 'end') return norm;
+            return null;
+        }
+
+        function clampPlacementNumber(val, min, max, fallback) {
+            var n = Number(val);
+            if (!Number.isFinite(n)) return fallback;
+            if (n < min) return min;
+            if (n > max) return max;
+            return n;
+        }
+
+        /**
+         * Resolves effective supported placement for a cue using exact WebVTT serialization
+         * precedence: original cue.settingsMap -> trackPlacement -> cuePlacementOverride.
+         * Never mutates inputs and never fabricates coordinates for default/unsupported tokens.
+         */
+        function resolveEffectiveCuePlacement(cue, trackPlacement, cuePlacementOverride) {
+            var eff = { preset: 'default', line: null, lineAlign: null, position: null, align: null, size: null };
+            var cmp = { preset: 'default', line: null, lineAlign: null, position: null, align: null, size: null };
+            var hasEffectiveLine = false;
+            var effectiveLineIsAuto = false;
+
+            var settings = (cue && cue.settingsMap && typeof cue.settingsMap === 'object') ? cue.settingsMap : null;
+            if (settings) {
+                var hasAnyOriginal = false;
+
+                if (settings.line !== undefined && settings.line !== null && String(settings.line).trim() !== '') {
+                    hasAnyOriginal = true;
+                    var rawLine = String(settings.line).trim();
+                    var commaIdx = rawLine.indexOf(',');
+                    var lineValPart = commaIdx >= 0 ? rawLine.slice(0, commaIdx).trim() : rawLine;
+                    var lineAlignPart = commaIdx >= 0 ? rawLine.slice(commaIdx + 1).trim() : '';
+                    if (lineValPart) {
+                        hasEffectiveLine = true;
+                        if (lineValPart.toLowerCase() === 'auto') {
+                            effectiveLineIsAuto = true;
+                            eff.line = null;
+                            cmp.line = 'raw:auto';
+                        } else {
+                            var linePctMatch = /^(\d+(?:\.\d+)?)%$/.exec(lineValPart);
+                            var linePct = linePctMatch ? parseFloat(linePctMatch[1]) : NaN;
+                            if (Number.isFinite(linePct) && linePct >= 5 && linePct <= 95) {
+                                eff.line = linePct;
+                                cmp.line = linePct;
+                            } else {
+                                eff.line = null;
+                                cmp.line = 'raw:' + lineValPart;
+                            }
+                        }
+                    }
+                    if (lineAlignPart) {
+                        var normOrigAlign = normalizeSupportedLineAlign(lineAlignPart);
+                        if (normOrigAlign) {
+                            eff.lineAlign = normOrigAlign;
+                            cmp.lineAlign = normOrigAlign;
+                        } else {
+                            eff.lineAlign = null;
+                            cmp.lineAlign = 'raw:' + lineAlignPart;
+                        }
+                    }
+                }
+
+                if (settings.position !== undefined && settings.position !== null && String(settings.position).trim() !== '') {
+                    hasAnyOriginal = true;
+                    var rawPos = String(settings.position).trim();
+                    var posPctMatch = /^(\d+(?:\.\d+)?)%$/.exec(rawPos);
+                    var posPct = posPctMatch ? parseFloat(posPctMatch[1]) : NaN;
+                    if (Number.isFinite(posPct) && posPct >= 10 && posPct <= 90) {
+                        eff.position = posPct;
+                        cmp.position = posPct;
+                    } else {
+                        eff.position = null;
+                        cmp.position = 'raw:' + rawPos;
+                    }
+                }
+
+                if (settings.size !== undefined && settings.size !== null && String(settings.size).trim() !== '') {
+                    hasAnyOriginal = true;
+                    var rawSize = String(settings.size).trim();
+                    var sizePctMatch = /^(\d+(?:\.\d+)?)%$/.exec(rawSize);
+                    var sizePct = sizePctMatch ? parseFloat(sizePctMatch[1]) : NaN;
+                    if (Number.isFinite(sizePct) && sizePct >= 40 && sizePct <= 100) {
+                        eff.size = sizePct;
+                        cmp.size = sizePct;
+                    } else {
+                        eff.size = null;
+                        cmp.size = 'raw:' + rawSize;
+                    }
+                }
+
+                if (settings.align !== undefined && settings.align !== null && String(settings.align).trim() !== '') {
+                    hasAnyOriginal = true;
+                    var rawAlign = String(settings.align).trim().toLowerCase();
+                    if (/^(?:start|center|end|left|right)$/.test(rawAlign)) {
+                        eff.align = rawAlign;
+                        cmp.align = rawAlign;
+                    } else {
+                        eff.align = null;
+                        cmp.align = 'raw:' + String(settings.align).trim();
+                    }
+                }
+
+                if (hasAnyOriginal) {
+                    eff.preset = 'custom';
+                    cmp.preset = 'custom';
+                }
+            }
+
+            function applyLayer(p) {
+                if (!p || typeof p !== 'object') return;
+                var explicitLineAlign = normalizeSupportedLineAlign(p.lineAlign);
+                if (p.preset === 'default' && p.line == null && explicitLineAlign == null && p.position == null && p.align == null && p.size == null) {
+                    return;
+                }
+                var appliedField = false;
+                if (p.line !== null && p.line !== undefined && p.line !== '') {
+                    var clampedLine = clampPlacementNumber(p.line, 5, 95, 88);
+                    var resolvedLineAlign = explicitLineAlign;
+                    if (!resolvedLineAlign) {
+                        if (p.preset === 'top') resolvedLineAlign = 'start';
+                        else if (p.preset === 'middle') resolvedLineAlign = 'center';
+                        else resolvedLineAlign = 'end';
+                    }
+                    eff.line = clampedLine;
+                    cmp.line = clampedLine;
+                    eff.lineAlign = resolvedLineAlign;
+                    cmp.lineAlign = resolvedLineAlign;
+                    hasEffectiveLine = true;
+                    effectiveLineIsAuto = false;
+                    appliedField = true;
+                } else if (explicitLineAlign && hasEffectiveLine && !effectiveLineIsAuto) {
+                    eff.lineAlign = explicitLineAlign;
+                    cmp.lineAlign = explicitLineAlign;
+                    appliedField = true;
+                }
+                if (p.position !== null && p.position !== undefined && p.position !== '') {
+                    var clampedPos = clampPlacementNumber(p.position, 10, 90, 50);
+                    eff.position = clampedPos;
+                    cmp.position = clampedPos;
+                    appliedField = true;
+                }
+                if (p.size !== null && p.size !== undefined && p.size !== '') {
+                    var clampedSize = clampPlacementNumber(p.size, 40, 100, 88);
+                    eff.size = clampedSize;
+                    cmp.size = clampedSize;
+                    appliedField = true;
+                }
+                if (p.align && /^(?:start|center|end|left|right)$/.test(p.align)) {
+                    eff.align = p.align;
+                    cmp.align = p.align;
+                    appliedField = true;
+                }
+                if (typeof p.preset === 'string' && p.preset) {
+                    eff.preset = p.preset;
+                    cmp.preset = p.preset;
+                } else if (appliedField) {
+                    eff.preset = 'custom';
+                    cmp.preset = 'custom';
+                }
+            }
+
+            applyLayer(trackPlacement);
+            applyLayer(cuePlacementOverride);
+
+            return { placement: eff, compare: cmp };
+        }
+
+        function getEffectiveCueStyle(cueKey) {
+            var baseStyle = current.formattingState.trackStyle || Core.createDefaultStyle();
+            if (!cueKey) return clonePlain(baseStyle);
+            var ov = (current.formattingState.cueOverridesByKey && current.formattingState.cueOverridesByKey[cueKey]) || null;
+            return (ov && ov.style) ? Object.assign({}, clonePlain(baseStyle), clonePlain(ov.style)) : clonePlain(baseStyle);
+        }
+
+        function getEffectiveCuePlacement(cueKey) {
+            var basePlacement = current.formattingState.trackPlacement || Core.createDefaultPlacement();
+            if (!cueKey) return clonePlain(basePlacement);
+            var idx = findCueIndexByKey(current.cues, cueKey);
+            var cue = idx >= 0 ? current.cues[idx] : null;
+            var ov = (current.formattingState.cueOverridesByKey && current.formattingState.cueOverridesByKey[cueKey]) || null;
+            return resolveEffectiveCuePlacement(cue, basePlacement, ov ? ov.placement : null).placement;
+        }
+
+        /**
+         * Computes truthful per-attribute effective formatting summary across a collection of cue keys.
+         * Never normalizes or fabricates shared values when selected cues differ.
+         */
+        function computeSelectionFormattingSummary(targetCueKeys) {
+            var keys = Array.isArray(targetCueKeys) ? targetCueKeys : getSelectedCueKeys();
+            var baseStyle = current.formattingState.trackStyle || Core.createDefaultStyle();
+            var basePlacement = current.formattingState.trackPlacement || Core.createDefaultPlacement();
+            var overrides = current.formattingState.cueOverridesByKey || {};
+            var styleKeys = ['fontFamilyId', 'fontSizePercent', 'bold', 'italic', 'underline', 'color', 'backgroundColor', 'backgroundOpacity', 'shadowMode'];
+            var placementKeys = ['preset', 'line', 'lineAlign', 'position', 'align', 'size'];
+
+            var validCues = [];
+            for (var k = 0; k < keys.length; k++) {
+                var foundIdx = findCueIndexByKey(current.cues, keys[k]);
+                if (foundIdx >= 0) {
+                    validCues.push(current.cues[foundIdx]);
+                }
+            }
+
+            var styleSummary = {};
+            var placementSummary = {};
+            var uniformStyle = {};
+            var uniformPlacement = {};
+            var mixedFields = [];
+            var hasAnyFormattingOverride = false;
+
+            if (validCues.length === 0) {
+                for (var s0 = 0; s0 < styleKeys.length; s0++) {
+                    styleSummary[styleKeys[s0]] = { mixed: false, value: baseStyle[styleKeys[s0]] };
+                    uniformStyle[styleKeys[s0]] = baseStyle[styleKeys[s0]];
+                }
+                for (var p0 = 0; p0 < placementKeys.length; p0++) {
+                    placementSummary[placementKeys[p0]] = { mixed: false, value: basePlacement[placementKeys[p0]] };
+                    uniformPlacement[placementKeys[p0]] = basePlacement[placementKeys[p0]];
+                }
+                return {
+                    count: 0,
+                    style: styleSummary,
+                    placement: placementSummary,
+                    uniformStyle: uniformStyle,
+                    uniformPlacement: uniformPlacement,
+                    hasAnyMixed: false,
+                    mixedFields: mixedFields,
+                    hasAnyFormattingOverride: false
+                };
+            }
+
+            var effStyles = new Array(validCues.length);
+            var effPlacements = new Array(validCues.length);
+            var cmpPlacements = new Array(validCues.length);
+            for (var i = 0; i < validCues.length; i++) {
+                var cueItem = validCues[i];
+                var ov = overrides[cueItem.cueKey] || null;
+                if (ov && ((ov.style && Object.keys(ov.style).length > 0) || (ov.placement && Object.keys(ov.placement).length > 0))) {
+                    hasAnyFormattingOverride = true;
+                }
+                effStyles[i] = (ov && ov.style) ? Object.assign({}, baseStyle, ov.style) : baseStyle;
+                var resolvedP = resolveEffectiveCuePlacement(cueItem, basePlacement, ov ? ov.placement : null);
+                effPlacements[i] = resolvedP.placement;
+                cmpPlacements[i] = resolvedP.compare;
+            }
+
+            for (var si = 0; si < styleKeys.length; si++) {
+                var sf = styleKeys[si];
+                var firstVal = effStyles[0][sf];
+                var isMixed = false;
+                for (var j = 1; j < effStyles.length; j++) {
+                    if (effStyles[j][sf] !== firstVal) {
+                        isMixed = true;
+                        break;
+                    }
+                }
+                styleSummary[sf] = isMixed ? { mixed: true, value: undefined } : { mixed: false, value: firstVal };
+                if (isMixed) {
+                    mixedFields.push('style.' + sf);
+                } else {
+                    uniformStyle[sf] = firstVal;
+                }
+            }
+
+            for (var pi = 0; pi < placementKeys.length; pi++) {
+                var pf = placementKeys[pi];
+                var firstCmpVal = cmpPlacements[0][pf];
+                var firstEffVal = effPlacements[0][pf];
+                var isPMixed = false;
+                for (var j2 = 1; j2 < cmpPlacements.length; j2++) {
+                    if (cmpPlacements[j2][pf] !== firstCmpVal) {
+                        isPMixed = true;
+                        break;
+                    }
+                }
+                placementSummary[pf] = isPMixed ? { mixed: true, value: undefined } : { mixed: false, value: firstEffVal };
+                if (isPMixed) {
+                    mixedFields.push('placement.' + pf);
+                } else {
+                    uniformPlacement[pf] = firstEffVal;
+                }
+            }
+
+            return {
+                count: validCues.length,
+                style: styleSummary,
+                placement: placementSummary,
+                uniformStyle: uniformStyle,
+                uniformPlacement: uniformPlacement,
+                hasAnyMixed: mixedFields.length > 0,
+                mixedFields: mixedFields,
+                hasAnyFormattingOverride: hasAnyFormattingOverride
+            };
+        }
+
+        function batchUpdateStyleFields(cueKeys, partialStyle, updateOpts) {
+            updateOpts = updateOpts || {};
+            var keyCheck = validateTargetCueKeys(cueKeys, current.cues);
+            if (!keyCheck.valid) return { ok: false, error: keyCheck.error };
+
+            var styleCheck = validateStyleFields(partialStyle, true);
+            if (!styleCheck.valid) return { ok: false, error: styleCheck.error };
+            var fields = Object.keys(styleCheck.value);
+            if (fields.length === 0) {
+                return { ok: false, error: 'Chưa có thuộc tính kiểu chữ nào được chỉ định để áp dụng.' };
+            }
+
+            var gestureName = updateOpts.gestureKey || ('batch-style:' + fields.join(','));
+            var runner = updateOpts.transient
+                ? function (fn) { return applyTransientMutation(gestureName, fn); }
+                : function (fn) { return applyCommittedMutation('batch-style:' + fields.join(','), fn); };
+
+            return runner(function (draft) {
+                var innerCheck = validateTargetCueKeys(keyCheck.keys, draft.cues);
+                if (!innerCheck.valid) return { ok: false, error: innerCheck.error };
+                var changedCount = 0;
+                for (var i = 0; i < innerCheck.keys.length; i++) {
+                    var ck = innerCheck.keys[i];
+                    var existingOv = draft.formattingState.cueOverridesByKey[ck];
+                    var bucket = cloneOverrideBucket(existingOv);
+                    if (!bucket.style) bucket.style = {};
+                    var cueChanged = false;
+                    for (var f = 0; f < fields.length; f++) {
+                        var field = fields[f];
+                        var nextVal = styleCheck.value[field];
+                        if (bucket.style[field] !== nextVal) {
+                            bucket.style[field] = nextVal;
+                            cueChanged = true;
+                        }
+                    }
+                    ensurePairedBackgroundFields(bucket.style, draft.formattingState.trackStyle);
+                    if (cueChanged) {
+                        draft.formattingState.cueOverridesByKey[ck] = bucket;
+                        changedCount++;
+                    }
+                }
+                if (changedCount === 0) return { changed: false, affectedCount: 0 };
+                return { affectedCount: changedCount, targetCount: innerCheck.keys.length };
+            });
+        }
+
+        function batchUpdatePlacement(cueKeys, partialOrMutator, updateOpts) {
+            updateOpts = updateOpts || {};
+            var keyCheck = validateTargetCueKeys(cueKeys, current.cues);
+            if (!keyCheck.valid) return { ok: false, error: keyCheck.error };
+
+            var isMutator = typeof partialOrMutator === 'function';
+            var validatedPartial = null;
+            if (!isMutator) {
+                var pCheck = validatePlacementFields(partialOrMutator, true);
+                if (!pCheck.valid) return { ok: false, error: pCheck.error };
+                if (Object.keys(pCheck.value).length === 0) {
+                    return { ok: false, error: 'Chưa có thuộc tính vị trí nào được chỉ định để áp dụng.' };
+                }
+                validatedPartial = pCheck.value;
+            }
+
+            var gestureName = updateOpts.gestureKey || 'batch-placement';
+            var runner = updateOpts.transient
+                ? function (fn) { return applyTransientMutation(gestureName, fn); }
+                : function (fn) { return applyCommittedMutation('batch-placement', fn); };
+
+            return runner(function (draft) {
+                var innerCheck = validateTargetCueKeys(keyCheck.keys, draft.cues);
+                if (!innerCheck.valid) return { ok: false, error: innerCheck.error };
+
+                var changedCount = 0;
+                for (var i = 0; i < innerCheck.keys.length; i++) {
+                    var ck = innerCheck.keys[i];
+                    var existingOv = draft.formattingState.cueOverridesByKey[ck];
+                    var bucket = cloneOverrideBucket(existingOv);
+                    var prevPlacement = bucket.placement ? clonePlain(bucket.placement) : {};
+                    if (!bucket.placement) bucket.placement = {};
+
+                    if (isMutator) {
+                        partialOrMutator(bucket.placement, draft, ck);
+                        var mutCheck = validatePlacementFields(bucket.placement, true);
+                        if (!mutCheck.valid) {
+                            return { ok: false, error: mutCheck.error };
+                        }
+                        bucket.placement = mutCheck.value;
+                    } else {
+                        var pKeys = Object.keys(validatedPartial);
+                        for (var pk = 0; pk < pKeys.length; pk++) {
+                            bucket.placement[pKeys[pk]] = validatedPartial[pKeys[pk]];
+                        }
+                    }
+
+                    if (JSON.stringify(prevPlacement) !== JSON.stringify(bucket.placement)) {
+                        draft.formattingState.cueOverridesByKey[ck] = bucket;
+                        changedCount++;
+                    }
+                }
+                if (changedCount === 0) return { changed: false, affectedCount: 0 };
+                return { affectedCount: changedCount, targetCount: innerCheck.keys.length };
+            });
+        }
+
+        /**
+         * Atomically copies a snapshot of style/placement attributes from a preset into all
+         * target cues in ONE Undo transaction. Never overwrites dialogue or manual line breaks,
+         * and never retains a live reference to the preset.
+         */
+        function batchApplyStylePreset(cueKeys, presetSnapshot) {
+            var keyCheck = validateTargetCueKeys(cueKeys, current.cues);
+            if (!keyCheck.valid) return { ok: false, error: keyCheck.error };
+            if (!isPlainObject(presetSnapshot)) {
+                return { ok: false, error: 'Dữ liệu mẫu định dạng không hợp lệ.' };
+            }
+
+            var cleanStyle = null;
+            var cleanPlacement = null;
+            if (presetSnapshot.style !== undefined && presetSnapshot.style !== null) {
+                var sCheck = validateStyleFields(presetSnapshot.style, true);
+                if (!sCheck.valid) return { ok: false, error: sCheck.error };
+                if (Object.keys(sCheck.value).length > 0) cleanStyle = sCheck.value;
+            }
+            if (presetSnapshot.placement !== undefined && presetSnapshot.placement !== null) {
+                var pCheck = validatePlacementFields(presetSnapshot.placement, true);
+                if (!pCheck.valid) return { ok: false, error: pCheck.error };
+                if (Object.keys(pCheck.value).length > 0) cleanPlacement = pCheck.value;
+            }
+            if (!cleanStyle && !cleanPlacement) {
+                return { ok: false, error: 'Mẫu định dạng không chứa thuộc tính kiểu chữ hoặc vị trí hợp lệ.' };
+            }
+
+            return applyCommittedMutation('batch-apply-preset', function (draft) {
+                var innerCheck = validateTargetCueKeys(keyCheck.keys, draft.cues);
+                if (!innerCheck.valid) return { ok: false, error: innerCheck.error };
+                var changedCount = 0;
+
+                for (var i = 0; i < innerCheck.keys.length; i++) {
+                    var ck = innerCheck.keys[i];
+                    var prevBucket = draft.formattingState.cueOverridesByKey[ck] || null;
+                    var nextBucket = cloneOverrideBucket(prevBucket);
+                    if (cleanStyle) {
+                        nextBucket.style = Object.assign({}, nextBucket.style || {}, clonePlain(cleanStyle));
+                        ensurePairedBackgroundFields(nextBucket.style, draft.formattingState.trackStyle);
+                    }
+                    if (cleanPlacement) {
+                        nextBucket.placement = Object.assign({}, nextBucket.placement || {}, clonePlain(cleanPlacement));
+                    }
+                    if (JSON.stringify(prevBucket || {}) !== JSON.stringify(nextBucket)) {
+                        draft.formattingState.cueOverridesByKey[ck] = nextBucket;
+                        changedCount++;
+                    }
+                }
+                if (changedCount === 0) return { changed: false, affectedCount: 0 };
+                return { affectedCount: changedCount, targetCount: innerCheck.keys.length };
+            });
+        }
+
+        /**
+         * Atomically clears style and placement overrides on selected cues in ONE Undo transaction
+         * while strictly preserving manual line breaks (`lines`), dialogue, and timestamps.
+         */
+        function applyTrackStylePreset(presetSnapshot) {
+            if (!isPlainObject(presetSnapshot)) {
+                return { ok: false, error: 'Dữ liệu mẫu định dạng không hợp lệ.' };
+            }
+            var cleanStyle = null;
+            var cleanPlacement = null;
+            if (presetSnapshot.style !== undefined && presetSnapshot.style !== null) {
+                var sCheck = validateStyleFields(presetSnapshot.style, true);
+                if (!sCheck.valid) return { ok: false, error: sCheck.error };
+                if (Object.keys(sCheck.value).length > 0) cleanStyle = sCheck.value;
+            }
+            if (presetSnapshot.placement !== undefined && presetSnapshot.placement !== null) {
+                var pCheck = validatePlacementFields(presetSnapshot.placement, true);
+                if (!pCheck.valid) return { ok: false, error: pCheck.error };
+                if (Object.keys(pCheck.value).length > 0) cleanPlacement = pCheck.value;
+            }
+            if (!cleanStyle && !cleanPlacement) {
+                return { ok: false, error: 'Mẫu định dạng không chứa thuộc tính kiểu chữ hoặc vị trí hợp lệ.' };
+            }
+            return applyCommittedMutation('apply-user-preset-track', function (draft) {
+                draft.formattingState.presetId = 'custom';
+                if (cleanStyle) {
+                    draft.formattingState.trackStyleActive = true;
+                    draft.formattingState.trackStyle = Object.assign({}, draft.formattingState.trackStyle, clonePlain(cleanStyle));
+                }
+                if (cleanPlacement) {
+                    draft.formattingState.trackPlacement = Object.assign({}, draft.formattingState.trackPlacement, clonePlain(cleanPlacement));
+                }
+                draft.scope = 'track';
+                return { scope: 'track' };
+            });
+        }
+
+        function batchResetFormatting(cueKeys) {
+            var keyCheck = validateTargetCueKeys(cueKeys, current.cues);
+            if (!keyCheck.valid) return { ok: false, error: keyCheck.error };
+
+            return applyCommittedMutation('batch-reset-formatting', function (draft) {
+                var innerCheck = validateTargetCueKeys(keyCheck.keys, draft.cues);
+                if (!innerCheck.valid) return { ok: false, error: innerCheck.error };
+                var changedCount = 0;
+
+                for (var i = 0; i < innerCheck.keys.length; i++) {
+                    var ck = innerCheck.keys[i];
+                    var existingOv = draft.formattingState.cueOverridesByKey[ck];
+                    if (!existingOv || (!existingOv.style && !existingOv.placement)) {
+                        continue;
+                    }
+                    var nextBucket = cloneOverrideBucket(existingOv);
+                    delete nextBucket.style;
+                    delete nextBucket.placement;
+                    if (isOverrideBucketEmpty(nextBucket)) {
+                        delete draft.formattingState.cueOverridesByKey[ck];
+                    } else {
+                        draft.formattingState.cueOverridesByKey[ck] = nextBucket;
+                    }
+                    changedCount++;
+                }
+                if (changedCount === 0) return { changed: false, affectedCount: 0 };
+                return { affectedCount: changedCount, targetCount: innerCheck.keys.length };
+            });
         }
 
         function buildNewCue(startMs, endMs, textLines, cueId) {
@@ -1730,11 +2475,7 @@
                         return { changed: false };
                     }
                     bucket.style[field] = value;
-                    if (field === 'backgroundOpacity' && bucket.style.backgroundColor === undefined) {
-                        bucket.style.backgroundColor = draft.formattingState.trackStyle.backgroundColor;
-                    } else if (field === 'backgroundColor' && bucket.style.backgroundOpacity === undefined) {
-                        bucket.style.backgroundOpacity = draft.formattingState.trackStyle.backgroundOpacity;
-                    }
+                    ensurePairedBackgroundFields(bucket.style, draft.formattingState.trackStyle);
                     draft.formattingState.cueOverridesByKey[cueKey] = bucket;
                 } else {
                     if (draft.formattingState.trackStyleActive && draft.formattingState.trackStyle[field] === value) {
@@ -1919,6 +2660,8 @@
          * and does NOT mutate editing state or revision counters.
          */
         function captureSnapshot() {
+            // Multi-selection is transient across reloads; persist H5 schema-v1 compatible scope ('track' | 'cue')
+            var snapshotScope = (current.scope === 'cue' && current.cues.length > 0) ? 'cue' : 'track';
             return clonePlain({
                 version: SNAPSHOT_SCHEMA_VERSION,
                 headerLine: sourceDoc.headerLine,
@@ -1927,7 +2670,7 @@
                 blocks: current.blocks,
                 formattingState: current.formattingState,
                 selectedCueKey: current.selectedCueKey,
-                scope: current.scope,
+                scope: snapshotScope,
                 nextCueKeySeq: nextCueKeySeq
             });
         }
@@ -1984,6 +2727,8 @@
                 selectedCueKey: snap.selectedCueKey,
                 scope: snap.scope
             };
+            batchSelectedMap = Object.create(null);
+            selectionAnchorKey = snap.selectedCueKey || null;
             ensureSelectedCoherent(current);
 
             if (!markDirty) {
@@ -2001,7 +2746,15 @@
             getOverlaps: getOverlaps,
             selectCueByKey: selectCueByKey,
             selectCueByIndex: selectCueByIndex,
+            toggleCueSelection: toggleCueSelection,
+            selectCueRange: selectCueRange,
+            selectAllCues: selectAllCues,
+            clearCueSelection: clearCueSelection,
+            setCueSelection: setCueSelection,
             setScope: setScope,
+            getEffectiveCueStyle: getEffectiveCueStyle,
+            getEffectiveCuePlacement: getEffectiveCuePlacement,
+            computeSelectionFormattingSummary: computeSelectionFormattingSummary,
             addCueBefore: addCueBefore,
             addCueAfter: addCueAfter,
             addCueAtTime: addCueAtTime,
@@ -2013,6 +2766,11 @@
             applyPreset: applyPreset,
             updateStyleField: updateStyleField,
             updatePlacement: updatePlacement,
+            batchUpdateStyleFields: batchUpdateStyleFields,
+            batchUpdatePlacement: batchUpdatePlacement,
+            batchApplyStylePreset: batchApplyStylePreset,
+            applyTrackStylePreset: applyTrackStylePreset,
+            batchResetFormatting: batchResetFormatting,
             commitPendingGesture: commitPendingGesture,
             applySoftWrap: applySoftWrap,
             resetCueLineBreaks: resetCueLineBreaks,
@@ -2042,10 +2800,14 @@
         parseEditableTimestamp: parseEditableTimestamp,
         validateTimestampRange: validateTimestampRange,
         validateCueTextEdit: validateCueTextEdit,
+        validateStyleFields: validateStyleFields,
+        validatePlacementFields: validatePlacementFields,
         validateStudioSnapshot: validateStudioSnapshot,
         detectCueOverlaps: detectCueOverlaps,
+        findActiveCuesAtTime: findActiveCuesAtTime,
         isNativeTextEditingElement: isNativeTextEditingElement,
         classifyHistoryShortcut: classifyHistoryShortcut,
+        classifyStudioShortcut: classifyStudioShortcut,
         createStudioDocumentController: createStudioDocumentController
     };
 }));

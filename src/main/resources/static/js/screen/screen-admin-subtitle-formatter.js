@@ -23,17 +23,19 @@
             require('./screen-webvtt-formatter-core.js'),
             require('./screen-video-subtitle-stage.js'),
             require('./screen-webvtt-editing-core.js'),
-            require('./screen-webvtt-draft-store.js')
+            require('./screen-webvtt-draft-store.js'),
+            require('./screen-webvtt-preset-store.js')
         );
     } else {
         root.ScreenAdminSubtitleFormatter = factory(
             root.ScreenWebVttFormatterCore,
             root.ScreenVideoSubtitleStage,
             root.ScreenWebVttEditingCore,
-            root.ScreenWebVttDraftStore
+            root.ScreenWebVttDraftStore,
+            root.ScreenWebVttPresetStore
         );
     }
-}(typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : this), function (Core, StageApi, EditingCore, DraftStore) {
+}(typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : this), function (Core, StageApi, EditingCore, DraftStore, PresetStore) {
     'use strict';
 
     var HLS_VENDOR_SCRIPT_URL = '/js/vendor/hls.js-1.5.18/hls.min.js';
@@ -575,15 +577,23 @@
             : DEFAULT_AUTOSAVE_MAX_WAIT_MS;
         var hasExplicitWin = Boolean(config && config.win);
         var ownsDraftStore = !config.draftStore;
+        var resolvedIndexedDb = hasExplicitWin
+            ? (win.indexedDB || null)
+            : ((win && win.indexedDB) || (typeof indexedDB !== 'undefined' ? indexedDB : null));
         var draftStore = config.draftStore
             || (DraftStore && typeof DraftStore.createDraftStore === 'function'
                 ? DraftStore.createDraftStore({
-                    indexedDB: hasExplicitWin
-                        ? (win.indexedDB || null)
-                        : ((win && win.indexedDB) || (typeof indexedDB !== 'undefined' ? indexedDB : null)),
+                    indexedDB: resolvedIndexedDb,
                     BroadcastChannel: hasExplicitWin
                         ? (win.BroadcastChannel || null)
                         : ((win && win.BroadcastChannel) || (typeof BroadcastChannel !== 'undefined' ? BroadcastChannel : null))
+                })
+                : null);
+        var ownsPresetStore = !config.presetStore;
+        var presetStore = config.presetStore
+            || (PresetStore && typeof PresetStore.createPresetStore === 'function'
+                ? PresetStore.createPresetStore({
+                    indexedDB: resolvedIndexedDb
                 })
                 : null);
 
@@ -635,6 +645,12 @@
         var addCueAfterBtn = doc.getElementById('vttFmtAddCueAfterBtn');
         var addCueAtPlayheadBtn = doc.getElementById('vttFmtAddCueAtPlayheadBtn');
         var deleteCueBtn = doc.getElementById('vttFmtDeleteCueBtn');
+        var followPlaybackToggle = doc.getElementById('vttFmtFollowPlaybackToggle');
+        var followStatusBadge = doc.getElementById('vttFmtFollowStatusBadge');
+        var resumeFollowBtn = doc.getElementById('vttFmtResumeFollowBtn');
+        var selectionCountBadge = doc.getElementById('vttFmtSelectionCountBadge');
+        var selectAllCuesBtn = doc.getElementById('vttFmtSelectAllCuesBtn');
+        var clearSelectionBtn = doc.getElementById('vttFmtClearSelectionBtn');
         var cueNavBar = doc.getElementById('vttFmtCueNavBar');
         var cuePagePrevBtn = doc.getElementById('vttFmtCuePagePrevBtn');
         var cuePageNextBtn = doc.getElementById('vttFmtCuePageNextBtn');
@@ -645,7 +661,23 @@
         var scopeTrackRadio = doc.getElementById('vttFmtScopeTrack');
         var scopeCueRadio = doc.getElementById('vttFmtScopeCue');
         var scopeCueLabel = doc.getElementById('vttFmtScopeCueLabel');
+        var scopeBatchRadio = doc.getElementById('vttFmtScopeBatch');
+        var scopeBatchLabel = doc.getElementById('vttFmtScopeBatchLabel');
+        var batchSummaryBar = doc.getElementById('vttFmtBatchSummaryBar');
+        var batchSummaryText = doc.getElementById('vttFmtBatchSummaryText');
+        var batchResetFormattingBtn = doc.getElementById('vttFmtBatchResetFormattingBtn');
         var presetButtonsWrap = doc.getElementById('vttFmtPresets');
+        var userPresetsGroup = doc.getElementById('vttFmtUserPresetsGroup');
+        var presetExportBtn = doc.getElementById('vttFmtPresetExportBtn');
+        var presetImportBtn = doc.getElementById('vttFmtPresetImportBtn');
+        var presetImportInput = doc.getElementById('vttFmtPresetImportInput');
+        var userPresetNameInput = doc.getElementById('vttFmtUserPresetNameInput');
+        var userPresetCaptureSource = doc.getElementById('vttFmtUserPresetCaptureSource');
+        var saveNewPresetBtn = doc.getElementById('vttFmtSaveNewPresetBtn');
+        var updatePresetBtn = doc.getElementById('vttFmtUpdatePresetBtn');
+        var cancelEditPresetBtn = doc.getElementById('vttFmtCancelEditPresetBtn');
+        var userPresetStatusEl = doc.getElementById('vttFmtUserPresetStatus');
+        var userPresetListEl = doc.getElementById('vttFmtUserPresetList');
         var fontSelect = doc.getElementById('vttFmtFontFamily');
         var sizeRange = doc.getElementById('vttFmtFontSize');
         var sizeValue = doc.getElementById('vttFmtFontSizeValue');
@@ -653,7 +685,9 @@
         var italicCheckbox = doc.getElementById('vttFmtItalic');
         var underlineCheckbox = doc.getElementById('vttFmtUnderline');
         var colorInput = doc.getElementById('vttFmtColor');
+        var colorMixedTag = doc.getElementById('vttFmtColorMixedTag');
         var bgColorInput = doc.getElementById('vttFmtBgColor');
+        var bgColorMixedTag = doc.getElementById('vttFmtBgColorMixedTag');
         var bgOpacityRange = doc.getElementById('vttFmtBgOpacity');
         var bgOpacityValue = doc.getElementById('vttFmtBgOpacityValue');
         var shadowSelect = doc.getElementById('vttFmtShadowMode');
@@ -753,6 +787,22 @@
                 pendingRecoveryList: [],
                 selectedRecoveryKey: null,
                 conflictRecord: null
+            },
+            playbackFollow: {
+                enabled: true,
+                suspended: false,
+                suspendReason: '',
+                activeCueKeys: [],
+                lastScrolledCueKey: null,
+                programmaticScrollUntil: 0,
+                programmaticScrollTarget: null,
+                autoScrollCount: 0
+            },
+            presets: {
+                items: [],
+                editingPresetId: null,
+                loadedAccountId: null,
+                lastError: ''
             }
         };
 
@@ -1879,10 +1929,28 @@
                 btn.textContent = preset.label;
                 btn.addEventListener('click', function () {
                     if (!session.studio || session.sourceDoc.hasUnsupportedConstructs) return;
-                    var flushRes = flushPendingEditorInputs();
-                    if (!flushRes.ok) return;
-                    var res = session.studio.applyPreset(preset.id);
-                    if (!res.ok) return;
+                    var res;
+                    if (session.scope === 'batch') {
+                        var stBatch = session.studio.getState();
+                        res = session.studio.batchApplyStylePreset(stBatch.selectedCueKeys, {
+                            style: preset.style,
+                            placement: preset.placement
+                        });
+                    } else if (session.scope === 'cue' && session.selectedCueKey) {
+                        res = session.studio.batchApplyStylePreset([session.selectedCueKey], {
+                            style: preset.style,
+                            placement: preset.placement
+                        });
+                    } else {
+                        var flushRes = flushPendingEditorInputs();
+                        if (!flushRes.ok) return;
+                        res = session.studio.applyPreset(preset.id);
+                    }
+                    if (!res || !res.ok) {
+                        if (res && res.error) showBanner('error', res.error);
+                        return;
+                    }
+                    if (res.changed === false) return;
                     session.editRevision++;
                     syncFromStudio();
                     syncControlsFromState();
@@ -1912,9 +1980,13 @@
         }
 
         function getEditableStyleTarget() {
-            var base = session.formattingState.trackStyle || Core.createDefaultStyle();
-            if (session.scope === 'cue' && session.selectedCueKey && session.formattingState.cueOverridesByKey) {
-                var ov = session.formattingState.cueOverridesByKey[session.selectedCueKey];
+            var st = session.studio ? session.studio.getState() : null;
+            var fs = st ? st.formattingState : session.formattingState;
+            var cueKey = st ? st.selectedCueKey : session.selectedCueKey;
+            var scope = session.scope || (st ? st.scope : 'track');
+            var base = (fs && fs.trackStyle) ? fs.trackStyle : Core.createDefaultStyle();
+            if (scope === 'cue' && cueKey && fs && fs.cueOverridesByKey) {
+                var ov = fs.cueOverridesByKey[cueKey];
                 if (ov && ov.style) {
                     return Object.assign({}, base, ov.style);
                 }
@@ -1923,9 +1995,16 @@
         }
 
         function getEditablePlacementTarget() {
-            var base = session.formattingState.trackPlacement || Core.createDefaultPlacement();
-            if (session.scope === 'cue' && session.selectedCueKey && session.formattingState.cueOverridesByKey) {
-                var ov = session.formattingState.cueOverridesByKey[session.selectedCueKey];
+            var st = session.studio ? session.studio.getState() : null;
+            var fs = st ? st.formattingState : session.formattingState;
+            var cueKey = st ? st.selectedCueKey : session.selectedCueKey;
+            var scope = session.scope || (st ? st.scope : 'track');
+            if (scope === 'cue' && cueKey && session.studio && typeof session.studio.getEffectiveCuePlacement === 'function') {
+                return session.studio.getEffectiveCuePlacement(cueKey);
+            }
+            var base = (fs && fs.trackPlacement) ? fs.trackPlacement : Core.createDefaultPlacement();
+            if (scope === 'cue' && cueKey && fs && fs.cueOverridesByKey) {
+                var ov = fs.cueOverridesByKey[cueKey];
                 if (ov && ov.placement) {
                     return Object.assign({}, base, ov.placement);
                 }
@@ -1935,8 +2014,20 @@
 
         function mutateStyleField(field, value, transient) {
             if (!session.studio || session.sourceDoc.hasUnsupportedConstructs) return;
-            var res = session.studio.updateStyleField(session.scope, session.selectedCueKey, field, value, { transient: !!transient });
-            if (!res.ok) return;
+            var res;
+            if (session.scope === 'batch') {
+                var stBatch = session.studio.getState();
+                if (!stBatch.selectedCueKeys || stBatch.selectedCueKeys.length === 0) return;
+                var partial = {};
+                partial[field] = value;
+                res = session.studio.batchUpdateStyleFields(stBatch.selectedCueKeys, partial, {
+                    transient: !!transient,
+                    gestureKey: 'batch-style:' + field
+                });
+            } else {
+                res = session.studio.updateStyleField(session.scope, session.selectedCueKey, field, value, { transient: !!transient });
+            }
+            if (!res || !res.ok) return;
             if (res.changed) {
                 session.editRevision++;
                 syncFromStudio();
@@ -1948,17 +2039,93 @@
 
         function mutatePlacement(mutator, transient, gestureKey) {
             if (!session.studio || session.sourceDoc.hasUnsupportedConstructs) return;
-            var res = session.studio.updatePlacement(session.scope, session.selectedCueKey, mutator, {
-                transient: !!transient,
-                gestureKey: gestureKey
-            });
-            if (!res.ok) return;
+            var res;
+            if (session.scope === 'batch') {
+                var stBatch = session.studio.getState();
+                if (!stBatch.selectedCueKeys || stBatch.selectedCueKeys.length === 0) return;
+                res = session.studio.batchUpdatePlacement(stBatch.selectedCueKeys, mutator, {
+                    transient: !!transient,
+                    gestureKey: gestureKey ? ('batch:' + gestureKey) : 'batch-placement'
+                });
+            } else {
+                res = session.studio.updatePlacement(session.scope, session.selectedCueKey, mutator, {
+                    transient: !!transient,
+                    gestureKey: gestureKey
+                });
+            }
+            if (!res || !res.ok) return;
             if (res.changed) {
                 session.editRevision++;
                 syncFromStudio();
                 syncControlsFromState();
                 refreshPreviewAndMeta(false);
                 scheduleDraftAutosave();
+            }
+        }
+
+        function syncSelectWithMixed(selectEl, isMixed, value, fallbackValue) {
+            if (!selectEl) return;
+            var existingMixedOpt = null;
+            var opts = selectEl.children || [];
+            for (var i = 0; i < opts.length; i++) {
+                if (opts[i] && opts[i].value === '__mixed__') {
+                    existingMixedOpt = opts[i];
+                    break;
+                }
+            }
+            if (isMixed) {
+                if (!existingMixedOpt) {
+                    existingMixedOpt = doc.createElement('option');
+                    existingMixedOpt.value = '__mixed__';
+                    existingMixedOpt.disabled = true;
+                    existingMixedOpt.textContent = 'Nhiều giá trị';
+                    if (typeof selectEl.insertBefore === 'function' && selectEl.children && selectEl.children.length > 0) {
+                        selectEl.insertBefore(existingMixedOpt, selectEl.children[0]);
+                    } else {
+                        selectEl.appendChild(existingMixedOpt);
+                    }
+                }
+                selectEl.value = '__mixed__';
+            } else {
+                if (existingMixedOpt && existingMixedOpt.parentNode === selectEl && typeof selectEl.removeChild === 'function') {
+                    selectEl.removeChild(existingMixedOpt);
+                }
+                selectEl.value = (value !== undefined && value !== null) ? String(value) : String(fallbackValue || '');
+            }
+        }
+
+        function syncCheckboxWithMixed(checkboxEl, isMixed, value) {
+            if (!checkboxEl) return;
+            if (isMixed) {
+                checkboxEl.indeterminate = true;
+                checkboxEl.checked = false;
+                checkboxEl.title = 'Nhiều giá trị';
+            } else {
+                checkboxEl.indeterminate = false;
+                checkboxEl.checked = !!value;
+                checkboxEl.title = '';
+            }
+        }
+
+        function syncFollowPlaybackUi() {
+            var pf = session.playbackFollow;
+            if (followPlaybackToggle) {
+                followPlaybackToggle.checked = !!pf.enabled;
+            }
+            if (resumeFollowBtn) {
+                resumeFollowBtn.style.display = (pf.enabled && pf.suspended) ? 'inline-flex' : 'none';
+            }
+            if (followStatusBadge) {
+                if (pf.enabled && pf.suspended) {
+                    followStatusBadge.style.display = 'inline-flex';
+                    followStatusBadge.className = 'hls-badge hls-badge-warning';
+                    followStatusBadge.textContent = pf.suspendReason === 'editing'
+                        ? 'Tạm dừng cuộn khi đang sửa'
+                        : (pf.suspendReason === 'selection' ? 'Tạm dừng cuộn khi đang chọn' : 'Tạm dừng cuộn tự động');
+                } else {
+                    followStatusBadge.style.display = 'none';
+                    followStatusBadge.textContent = '';
+                }
             }
         }
 
@@ -1990,8 +2157,27 @@
             var blocked = !session.studio || (session.sourceDoc && session.sourceDoc.hasUnsupportedConstructs) || session.saving;
             var isCreate = session.mode === 'create';
             var isPreview = session.mode === 'preview';
+            var batchKeys = studioState && Array.isArray(studioState.selectedCueKeys) ? studioState.selectedCueKeys : [];
+            var batchCount = batchKeys.length;
+            var isBatchScope = (session.scope === 'batch' && batchCount > 0);
+            var batchSummary = isBatchScope && session.studio && typeof session.studio.computeSelectionFormattingSummary === 'function'
+                ? session.studio.computeSelectionFormattingSummary(batchKeys)
+                : null;
             var style = getEditableStyleTarget();
             var placement = getEditablePlacementTarget();
+
+            syncFollowPlaybackUi();
+
+            if (selectionCountBadge) {
+                selectionCountBadge.textContent = 'Đã chọn ' + batchCount + ' câu';
+                selectionCountBadge.className = 'hls-badge ' + (batchCount > 0 ? 'hls-badge-info' : 'hls-badge-neutral');
+            }
+            if (selectAllCuesBtn) {
+                selectAllCuesBtn.disabled = blocked || isPreview || !hasCues;
+            }
+            if (clearSelectionBtn) {
+                clearSelectionBtn.disabled = blocked || isPreview || batchCount === 0;
+            }
 
             if (undoBtn) {
                 undoBtn.disabled = blocked || isPreview || !(studioState && studioState.canUndo || session.hasInvalidTimingDraft || session.hasInvalidTextDraft);
@@ -2039,7 +2225,7 @@
                 syncNewMetaPrivateConstraint();
             }
 
-            if (scopeTrackRadio) scopeTrackRadio.checked = (session.scope !== 'cue');
+            if (scopeTrackRadio) scopeTrackRadio.checked = (session.scope !== 'cue' && !isBatchScope);
             if (scopeCueRadio) {
                 scopeCueRadio.checked = (session.scope === 'cue');
                 scopeCueRadio.disabled = !hasCues || blocked;
@@ -2049,55 +2235,157 @@
                     ? ('Riêng câu #' + (selectedIdx + 1))
                     : 'Riêng câu đang chọn';
             }
+            if (scopeBatchRadio) {
+                scopeBatchRadio.checked = isBatchScope;
+                scopeBatchRadio.disabled = batchCount === 0 || blocked;
+            }
+            if (scopeBatchLabel) {
+                scopeBatchLabel.textContent = 'Định dạng hàng loạt (' + batchCount + ' câu)';
+            }
+            if (batchSummaryBar) {
+                if (isBatchScope && batchSummary) {
+                    batchSummaryBar.style.display = 'flex';
+                    if (batchSummaryText) {
+                        batchSummaryText.textContent = 'Định dạng hàng loạt: ' + batchCount + ' câu'
+                            + (batchSummary.hasAnyMixed
+                                ? ' • Nhiều giá trị (chỉ áp dụng thuộc tính bạn thay đổi)'
+                                : ' • Các thuộc tính đồng nhất');
+                    }
+                    if (batchResetFormattingBtn) {
+                        batchResetFormattingBtn.disabled = blocked || !batchSummary.hasAnyFormattingOverride;
+                    }
+                } else {
+                    batchSummaryBar.style.display = 'none';
+                }
+            }
+            if (userPresetCaptureSource) {
+                userPresetCaptureSource.style.display = (isBatchScope && batchSummary && batchSummary.hasAnyMixed) ? 'block' : 'none';
+                userPresetCaptureSource.disabled = blocked;
+            }
+            if (saveNewPresetBtn) saveNewPresetBtn.disabled = blocked || isPreview;
+            if (updatePresetBtn) updatePresetBtn.disabled = blocked || isPreview;
+            if (presetExportBtn) presetExportBtn.disabled = isPreview || !session.presets.items.length;
+            if (presetImportBtn) presetImportBtn.disabled = isPreview || session.saving;
 
             if (presetButtonsWrap) {
                 var pBtns = presetButtonsWrap.querySelectorAll('[data-preset-id]');
                 for (var i = 0; i < pBtns.length; i++) {
                     var pid = pBtns[i].getAttribute('data-preset-id');
-                    pBtns[i].classList.toggle('is-active', pid === session.formattingState.presetId);
+                    pBtns[i].classList.toggle('is-active', !isBatchScope && pid === session.formattingState.presetId);
                     pBtns[i].disabled = blocked;
                 }
             }
 
-            if (fontSelect) { fontSelect.value = style.fontFamilyId || 'system-sans'; fontSelect.disabled = blocked; }
-            if (sizeRange) { sizeRange.value = String(style.fontSizePercent || 100); sizeRange.disabled = blocked; }
-            if (sizeValue) { sizeValue.textContent = (style.fontSizePercent || 100) + '%'; }
-            if (boldCheckbox) { boldCheckbox.checked = !!style.bold; boldCheckbox.disabled = blocked; }
-            if (italicCheckbox) { italicCheckbox.checked = !!style.italic; italicCheckbox.disabled = blocked; }
-            if (underlineCheckbox) { underlineCheckbox.checked = !!style.underline; underlineCheckbox.disabled = blocked; }
-            if (colorInput) { colorInput.value = style.color || '#ffffff'; colorInput.disabled = blocked; }
-            if (bgColorInput) { bgColorInput.value = style.backgroundColor || '#000000'; bgColorInput.disabled = blocked; }
-            if (bgOpacityRange) { bgOpacityRange.value = String(style.backgroundOpacity != null ? style.backgroundOpacity : 55); bgOpacityRange.disabled = blocked; }
-            if (bgOpacityValue) { bgOpacityValue.textContent = (style.backgroundOpacity != null ? style.backgroundOpacity : 55) + '%'; }
-            if (shadowSelect) { shadowSelect.value = style.shadowMode || 'soft'; shadowSelect.disabled = blocked; }
+            if (isBatchScope && batchSummary) {
+                var bs = batchSummary.style;
+                var bp = batchSummary.placement;
+                syncSelectWithMixed(fontSelect, bs.fontFamilyId.mixed, bs.fontFamilyId.value, 'system-sans');
+                if (fontSelect) fontSelect.disabled = blocked;
+                if (sizeRange) {
+                    if (!bs.fontSizePercent.mixed) sizeRange.value = String(bs.fontSizePercent.value || 100);
+                    sizeRange.disabled = blocked;
+                }
+                if (sizeValue) sizeValue.textContent = bs.fontSizePercent.mixed ? 'Nhiều giá trị' : ((bs.fontSizePercent.value || 100) + '%');
+                syncCheckboxWithMixed(boldCheckbox, bs.bold.mixed, bs.bold.value);
+                if (boldCheckbox) boldCheckbox.disabled = blocked;
+                syncCheckboxWithMixed(italicCheckbox, bs.italic.mixed, bs.italic.value);
+                if (italicCheckbox) italicCheckbox.disabled = blocked;
+                syncCheckboxWithMixed(underlineCheckbox, bs.underline.mixed, bs.underline.value);
+                if (underlineCheckbox) underlineCheckbox.disabled = blocked;
+                if (colorInput) {
+                    if (!bs.color.mixed) colorInput.value = bs.color.value || '#ffffff';
+                    colorInput.disabled = blocked;
+                }
+                if (colorMixedTag) colorMixedTag.style.display = bs.color.mixed ? 'inline-block' : 'none';
+                if (bgColorInput) {
+                    if (!bs.backgroundColor.mixed) bgColorInput.value = bs.backgroundColor.value || '#000000';
+                    bgColorInput.disabled = blocked;
+                }
+                if (bgColorMixedTag) bgColorMixedTag.style.display = bs.backgroundColor.mixed ? 'inline-block' : 'none';
+                if (bgOpacityRange) {
+                    if (!bs.backgroundOpacity.mixed) bgOpacityRange.value = String(bs.backgroundOpacity.value != null ? bs.backgroundOpacity.value : 55);
+                    bgOpacityRange.disabled = blocked;
+                }
+                if (bgOpacityValue) bgOpacityValue.textContent = bs.backgroundOpacity.mixed ? 'Nhiều giá trị' : ((bs.backgroundOpacity.value != null ? bs.backgroundOpacity.value : 55) + '%');
+                syncSelectWithMixed(shadowSelect, bs.shadowMode.mixed, bs.shadowMode.value, 'soft');
+                if (shadowSelect) shadowSelect.disabled = blocked;
 
-            if (placementPresetSelect) {
-                placementPresetSelect.value = placement.preset || 'default';
-                placementPresetSelect.disabled = blocked;
+                syncSelectWithMixed(placementPresetSelect, bp.preset.mixed, bp.preset.value, 'default');
+                if (placementPresetSelect) placementPresetSelect.disabled = blocked;
+                if (lineRange) {
+                    if (!bp.line.mixed) lineRange.value = String(bp.line.value != null ? bp.line.value : 88);
+                    lineRange.disabled = blocked;
+                }
+                if (lineValue) {
+                    if (bp.line.mixed || bp.lineAlign.mixed) {
+                        lineValue.textContent = 'Nhiều giá trị';
+                    } else if (bp.line.value != null) {
+                        var bAlignTag = bp.lineAlign.value === 'start' ? ' (neo trên)'
+                            : (bp.lineAlign.value === 'center' ? ' (neo giữa)' : ' (neo dưới)');
+                        lineValue.textContent = bp.line.value + '%' + bAlignTag;
+                    } else {
+                        lineValue.textContent = 'Mặc định';
+                    }
+                }
+                syncSelectWithMixed(lineAlignSelect, bp.lineAlign.mixed, bp.lineAlign.value || '', '');
+                if (lineAlignSelect) lineAlignSelect.disabled = blocked;
+                if (positionRange) {
+                    if (!bp.position.mixed) positionRange.value = String(bp.position.value != null ? bp.position.value : 50);
+                    positionRange.disabled = blocked;
+                }
+                if (positionValue) positionValue.textContent = bp.position.mixed ? 'Nhiều giá trị' : (bp.position.value != null ? (bp.position.value + '%') : 'Mặc định');
+                if (widthRange) {
+                    if (!bp.size.mixed) widthRange.value = String(bp.size.value != null ? bp.size.value : 88);
+                    widthRange.disabled = blocked;
+                }
+                if (widthValue) widthValue.textContent = bp.size.mixed ? 'Nhiều giá trị' : (bp.size.value != null ? (bp.size.value + '%') : 'Mặc định');
+                syncSelectWithMixed(alignSelect, bp.align.mixed, bp.align.value || 'center', 'center');
+                if (alignSelect) alignSelect.disabled = blocked;
+            } else {
+                syncSelectWithMixed(fontSelect, false, style.fontFamilyId || 'system-sans', 'system-sans');
+                if (fontSelect) fontSelect.disabled = blocked;
+                if (sizeRange) { sizeRange.value = String(style.fontSizePercent || 100); sizeRange.disabled = blocked; }
+                if (sizeValue) { sizeValue.textContent = (style.fontSizePercent || 100) + '%'; }
+                syncCheckboxWithMixed(boldCheckbox, false, !!style.bold);
+                if (boldCheckbox) boldCheckbox.disabled = blocked;
+                syncCheckboxWithMixed(italicCheckbox, false, !!style.italic);
+                if (italicCheckbox) italicCheckbox.disabled = blocked;
+                syncCheckboxWithMixed(underlineCheckbox, false, !!style.underline);
+                if (underlineCheckbox) underlineCheckbox.disabled = blocked;
+                if (colorInput) { colorInput.value = style.color || '#ffffff'; colorInput.disabled = blocked; }
+                if (colorMixedTag) colorMixedTag.style.display = 'none';
+                if (bgColorInput) { bgColorInput.value = style.backgroundColor || '#000000'; bgColorInput.disabled = blocked; }
+                if (bgColorMixedTag) bgColorMixedTag.style.display = 'none';
+                if (bgOpacityRange) { bgOpacityRange.value = String(style.backgroundOpacity != null ? style.backgroundOpacity : 55); bgOpacityRange.disabled = blocked; }
+                if (bgOpacityValue) { bgOpacityValue.textContent = (style.backgroundOpacity != null ? style.backgroundOpacity : 55) + '%'; }
+                syncSelectWithMixed(shadowSelect, false, style.shadowMode || 'soft', 'soft');
+                if (shadowSelect) shadowSelect.disabled = blocked;
+
+                syncSelectWithMixed(placementPresetSelect, false, placement.preset || 'default', 'default');
+                if (placementPresetSelect) placementPresetSelect.disabled = blocked;
+                var effLine = placement.line != null ? placement.line : 88;
+                var effLineAlign = placement.lineAlign
+                    || (placement.line != null
+                        ? (placement.preset === 'top' ? 'start' : (placement.preset === 'middle' ? 'center' : 'end'))
+                        : '');
+                var effPos = placement.position != null ? placement.position : 50;
+                var effSize = placement.size != null ? placement.size : 88;
+                var effAlign = placement.align || 'center';
+                if (lineRange) { lineRange.value = String(effLine); lineRange.disabled = blocked; }
+                if (lineValue) {
+                    var alignTag = effLineAlign === 'start' ? ' (neo trên)'
+                        : (effLineAlign === 'center' ? ' (neo giữa)' : ' (neo dưới)');
+                    lineValue.textContent = placement.line != null ? (effLine + '%' + alignTag) : 'Mặc định';
+                }
+                syncSelectWithMixed(lineAlignSelect, false, effLineAlign, '');
+                if (lineAlignSelect) lineAlignSelect.disabled = blocked;
+                if (positionRange) { positionRange.value = String(effPos); positionRange.disabled = blocked; }
+                if (positionValue) { positionValue.textContent = placement.position != null ? (effPos + '%') : 'Mặc định'; }
+                if (widthRange) { widthRange.value = String(effSize); widthRange.disabled = blocked; }
+                if (widthValue) { widthValue.textContent = placement.size != null ? (effSize + '%') : 'Mặc định'; }
+                syncSelectWithMixed(alignSelect, false, effAlign, 'center');
+                if (alignSelect) alignSelect.disabled = blocked;
             }
-            var effLine = placement.line != null ? placement.line : 88;
-            var effLineAlign = placement.lineAlign
-                || (placement.line != null
-                    ? (placement.preset === 'top' ? 'start' : (placement.preset === 'middle' ? 'center' : 'end'))
-                    : '');
-            var effPos = placement.position != null ? placement.position : 50;
-            var effSize = placement.size != null ? placement.size : 88;
-            var effAlign = placement.align || 'center';
-            if (lineRange) { lineRange.value = String(effLine); lineRange.disabled = blocked; }
-            if (lineValue) {
-                var alignTag = effLineAlign === 'start' ? ' (neo trên)'
-                    : (effLineAlign === 'center' ? ' (neo giữa)' : ' (neo dưới)');
-                lineValue.textContent = placement.line != null ? (effLine + '%' + alignTag) : 'Mặc định';
-            }
-            if (lineAlignSelect) {
-                lineAlignSelect.value = effLineAlign;
-                lineAlignSelect.disabled = blocked;
-            }
-            if (positionRange) { positionRange.value = String(effPos); positionRange.disabled = blocked; }
-            if (positionValue) { positionValue.textContent = placement.position != null ? (effPos + '%') : 'Mặc định'; }
-            if (widthRange) { widthRange.value = String(effSize); widthRange.disabled = blocked; }
-            if (widthValue) { widthValue.textContent = placement.size != null ? (effSize + '%') : 'Mặc định'; }
-            if (alignSelect) { alignSelect.value = effAlign; alignSelect.disabled = blocked; }
 
             if (cueBox) {
                 if (!hasCues || !selectedCue) {
@@ -2214,18 +2502,63 @@
             }
 
             var currentVideoMs = (videoEl && Number.isFinite(videoEl.currentTime)) ? (videoEl.currentTime * 1000) : -1;
+            var batchKeySet = (studioState && studioState.selectedCueKeySet) || {};
+            var isPreviewMode = session.mode === 'preview';
 
             for (var i = startIdx; i < endIdx; i++) {
                 (function (cue, displayIdx) {
                     var ov = (session.formattingState.cueOverridesByKey && session.formattingState.cueOverridesByKey[cue.cueKey]) || null;
+                    var isSelected = cue.cueKey === session.selectedCueKey;
+                    var isBatchSelected = !!batchKeySet[cue.cueKey];
+                    var isPlaying = (currentVideoMs >= 0 && currentVideoMs >= cue.startMs && currentVideoMs <= cue.endMs);
+
+                    // Valid non-nested interactive HTML: wrapper row holds sibling checkbox + cue button!
+                    var row = doc.createElement('div');
+                    row.className = 'vtt-fmt-cue-row';
+                    row.setAttribute('data-cue-index', String(displayIdx));
+                    row.setAttribute('data-cue-key', cue.cueKey);
+                    if (isSelected) row.classList.add('is-selected');
+                    if (isBatchSelected) row.classList.add('is-batch-selected');
+                    if (isPlaying) row.classList.add('is-playing');
+
+                    if (!isPreviewMode) {
+                        var checkWrap = doc.createElement('label');
+                        checkWrap.className = 'vtt-fmt-cue-check-wrap';
+                        var cb = doc.createElement('input');
+                        cb.type = 'checkbox';
+                        cb.className = 'vtt-fmt-cue-checkbox';
+                        cb.checked = isBatchSelected;
+                        cb.setAttribute('data-cue-key', cue.cueKey);
+                        cb.setAttribute('data-cue-index', String(displayIdx));
+                        cb.setAttribute('aria-label', 'Chọn câu #' + (displayIdx + 1) + ' để định dạng hàng loạt');
+                        cb.addEventListener('click', function (ev) {
+                            if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+                            if (!session.studio) return;
+                            suspendPlaybackFollow('selection');
+                            if (ev && ev.shiftKey) {
+                                session.studio.selectCueRange(cue.cueKey, { additive: true });
+                            } else {
+                                session.studio.toggleCueSelection(cue.cueKey);
+                            }
+                            var stAfter = session.studio.getState();
+                            if (stAfter.selectedCueCount > 0 && session.scope !== 'batch') {
+                                session.studio.setScope('batch');
+                            }
+                            syncFromStudio();
+                            syncControlsFromState();
+                            renderCueList({ skipAutoScroll: true });
+                        });
+                        checkWrap.appendChild(cb);
+                        row.appendChild(checkWrap);
+                    }
+
                     var item = doc.createElement('button');
                     item.type = 'button';
                     item.className = 'vtt-fmt-cue-item';
                     item.setAttribute('role', 'option');
-                    var isSelected = cue.cueKey === session.selectedCueKey;
                     if (isSelected) item.classList.add('is-selected');
                     item.setAttribute('aria-selected', isSelected ? 'true' : 'false');
-                    if (currentVideoMs >= 0 && currentVideoMs >= cue.startMs && currentVideoMs <= cue.endMs) {
+                    if (isPlaying) {
                         item.classList.add('is-playing');
                     }
                     item.setAttribute('data-cue-index', String(displayIdx));
@@ -2263,8 +2596,28 @@
                     textDiv.textContent = shownLines.join(' / ');
                     item.appendChild(textDiv);
 
-                    item.addEventListener('click', function () {
+                    item.addEventListener('click', function (ev) {
                         if (!session.studio) return;
+                        if (!isPreviewMode && ev && (ev.ctrlKey || ev.metaKey)) {
+                            suspendPlaybackFollow('selection');
+                            session.studio.toggleCueSelection(cue.cueKey);
+                            var stToggle = session.studio.getState();
+                            if (stToggle.selectedCueCount > 0) session.studio.setScope('batch');
+                            syncFromStudio();
+                            syncControlsFromState();
+                            renderCueList({ skipAutoScroll: true });
+                            return;
+                        }
+                        if (!isPreviewMode && ev && ev.shiftKey) {
+                            suspendPlaybackFollow('selection');
+                            session.studio.selectCueRange(cue.cueKey, { additive: false });
+                            var stRange = session.studio.getState();
+                            if (stRange.selectedCueCount > 0) session.studio.setScope('batch');
+                            syncFromStudio();
+                            syncControlsFromState();
+                            renderCueList({ skipAutoScroll: true });
+                            return;
+                        }
                         if (cue.cueKey !== session.selectedCueKey) {
                             var flushRes = flushPendingEditorInputs({ discardInvalid: true });
                             if (flushRes.discardedInvalid) {
@@ -2280,10 +2633,8 @@
                         renderCueList();
                     });
 
-                    cueListEl.appendChild(item);
-                    if (isSelected && typeof item.scrollIntoView === 'function') {
-                        try { item.scrollIntoView({ block: 'nearest' }); } catch (_) {}
-                    }
+                    row.appendChild(item);
+                    cueListEl.appendChild(row);
                 })(cues[i], i);
             }
         }
@@ -2491,6 +2842,8 @@
             renderHeaderBadges();
             syncControlsFromState();
             openModalShell(capturedSessionId);
+            resetPlaybackFollowForSession();
+            refreshUserPresets(capturedSessionId);
             return loadSubtitleContentIntoSession(sub, capturedSessionId);
         }
 
@@ -2579,6 +2932,8 @@
             syncControlsFromState();
             syncEditorInputsFromSelectedCue(true);
             openModalShell(capturedSessionId);
+            resetPlaybackFollowForSession();
+            refreshUserPresets(capturedSessionId);
             if (session.parsedDoc) {
                 refreshPreviewAndMeta(true);
             } else {
@@ -2621,6 +2976,8 @@
             clearDraftFlags();
             hideRecoveryBanner();
             setDraftStatus('idle', '');
+            resetPlaybackFollowForSession();
+            session.presets.editingPresetId = null;
             if (session.previewController) {
                 session.previewController.destroy();
                 session.previewController = null;
@@ -2698,7 +3055,225 @@
             }
         });
 
-        // Modal close, Undo/Redo buttons, and keyboard shortcuts (Escape, Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z)
+        // =====================================================================
+        // H6: Follow Playback & Automatic Cue-List Scrolling
+        // =====================================================================
+
+        function resetPlaybackFollowForSession() {
+            session.playbackFollow.suspended = false;
+            session.playbackFollow.suspendReason = '';
+            session.playbackFollow.activeCueKeys = [];
+            session.playbackFollow.lastScrolledCueKey = null;
+            session.playbackFollow.programmaticScrollUntil = 0;
+            session.playbackFollow.programmaticScrollTarget = null;
+            syncFollowPlaybackUi();
+        }
+
+        function suspendPlaybackFollow(reason) {
+            if (!session.playbackFollow.enabled) return;
+            session.playbackFollow.suspended = true;
+            session.playbackFollow.suspendReason = reason || 'manual-nav';
+            syncFollowPlaybackUi();
+        }
+
+        function scrollCueRowIntoViewIfNeeded(targetRowEl) {
+            if (!targetRowEl || !cueListEl) return false;
+            var clientH = (typeof cueListEl.clientHeight === 'number') ? cueListEl.clientHeight : 0;
+            if (clientH <= 0) return false;
+
+            var rowTopInScroll = null;
+            var rowHeight = 0;
+            var isAlreadyVisible = false;
+
+            // Compute exact cue-row coordinates in cueListEl's own scroll-container coordinate space
+            // via DOMRect math so offsetParent differences (e.g., modal/body) can never skew scrollTop.
+            if (typeof targetRowEl.getBoundingClientRect === 'function'
+                && typeof cueListEl.getBoundingClientRect === 'function') {
+                var listRect = cueListEl.getBoundingClientRect();
+                var rowRect = targetRowEl.getBoundingClientRect();
+                if (listRect && rowRect && listRect.height > 0 && rowRect.height > 0) {
+                    var relTop = rowRect.top - listRect.top;
+                    var relBottom = rowRect.bottom - listRect.top;
+                    isAlreadyVisible = (relTop >= 0 && relBottom <= clientH);
+                    rowTopInScroll = (cueListEl.scrollTop || 0) + relTop;
+                    rowHeight = rowRect.height;
+                }
+            }
+
+            // Fallback for synthetic DOM test harnesses without getBoundingClientRect
+            if (rowTopInScroll === null
+                && typeof targetRowEl.offsetTop === 'number'
+                && typeof targetRowEl.offsetHeight === 'number') {
+                var offsetBase = (targetRowEl.offsetParent && targetRowEl.offsetParent !== cueListEl
+                    && typeof cueListEl.offsetTop === 'number')
+                    ? cueListEl.offsetTop
+                    : 0;
+                rowTopInScroll = Math.max(0, targetRowEl.offsetTop - offsetBase);
+                rowHeight = targetRowEl.offsetHeight;
+                var viewTop = cueListEl.scrollTop || 0;
+                var viewBottom = viewTop + clientH;
+                isAlreadyVisible = (rowTopInScroll >= viewTop && (rowTopInScroll + rowHeight) <= viewBottom);
+            }
+
+            if (rowTopInScroll === null || isAlreadyVisible) {
+                return false;
+            }
+
+            var desiredTop = Math.round(rowTopInScroll - Math.max(0, (clientH - rowHeight) / 2));
+            if (desiredTop < 0) desiredTop = 0;
+            var scrollH = (typeof cueListEl.scrollHeight === 'number' && cueListEl.scrollHeight > 0)
+                ? cueListEl.scrollHeight
+                : 0;
+            if (scrollH > 0) {
+                var maxTop = Math.max(0, scrollH - clientH);
+                if (desiredTop > maxTop) desiredTop = maxTop;
+            }
+
+            var prevTop = cueListEl.scrollTop || 0;
+            if (Math.abs(desiredTop - prevTop) < 1) {
+                return false;
+            }
+
+            var now = Date.now();
+            session.playbackFollow.programmaticScrollUntil = now + 400;
+            session.playbackFollow.programmaticScrollTarget = desiredTop;
+            cueListEl.scrollTop = desiredTop;
+            session.playbackFollow.autoScrollCount++;
+            return true;
+        }
+
+        function updatePlaybackFollowForCurrentTime(forceScroll) {
+            if (!session.open || !session.parsedDoc) return;
+            var cues = session.parsedDoc.cues || [];
+            var curSec = (videoEl && typeof videoEl.currentTime === 'number' && Number.isFinite(videoEl.currentTime))
+                ? videoEl.currentTime
+                : -1;
+            var activeEntries = (curSec >= 0 && EditingCore && typeof EditingCore.findActiveCuesAtTime === 'function')
+                ? EditingCore.findActiveCuesAtTime(cues, curSec)
+                : [];
+            session.activePlaybackCueIndex = activeEntries.length > 0 ? activeEntries[0].index : -1;
+            session.playbackFollow.activeCueKeys = activeEntries.map(function (a) { return a.cueKey; });
+
+            var activeKeyMap = Object.create(null);
+            for (var ai = 0; ai < activeEntries.length; ai++) {
+                activeKeyMap[activeEntries[ai].cueKey] = true;
+            }
+
+            var pf = session.playbackFollow;
+            var shouldAutoFollow = Boolean(pf.enabled && !pf.suspended && !session.isComposingText && activeEntries.length > 0);
+            var primaryActive = activeEntries.length > 0 ? activeEntries[0] : null;
+            var windowChanged = false;
+
+            if (shouldAutoFollow && primaryActive && cues.length > CUE_WINDOW_SIZE) {
+                var targetIdx = primaryActive.index;
+                if (targetIdx < session.cueListWindowStart || targetIdx >= session.cueListWindowStart + CUE_WINDOW_SIZE) {
+                    session.cueListWindowStart = Math.floor(targetIdx / CUE_WINDOW_SIZE) * CUE_WINDOW_SIZE;
+                    windowChanged = true;
+                    // Guard against browser scroll clamping events caused by replacing cue-list DOM rows
+                    pf.programmaticScrollUntil = Date.now() + 400;
+                    renderCueList({ skipAutoScroll: true });
+                }
+            }
+
+            if (cueListEl && !windowChanged) {
+                var rows = cueListEl.querySelectorAll('.vtt-fmt-cue-row');
+                for (var r = 0; r < rows.length; r++) {
+                    var rKey = rows[r].getAttribute('data-cue-key');
+                    rows[r].classList.toggle('is-playing', !!(rKey && activeKeyMap[rKey]));
+                }
+                var buttons = cueListEl.querySelectorAll('.vtt-fmt-cue-item');
+                for (var i = 0; i < buttons.length; i++) {
+                    var ck = buttons[i].getAttribute('data-cue-key');
+                    buttons[i].classList.toggle('is-playing', !!(ck && activeKeyMap[ck]));
+                }
+            }
+
+            if (shouldAutoFollow && primaryActive && cueListEl) {
+                if (forceScroll || windowChanged || pf.lastScrolledCueKey !== primaryActive.cueKey) {
+                    var allRows = cueListEl.querySelectorAll('.vtt-fmt-cue-row');
+                    var targetRow = null;
+                    for (var tr = 0; tr < allRows.length; tr++) {
+                        if (allRows[tr].getAttribute('data-cue-key') === primaryActive.cueKey) {
+                            targetRow = allRows[tr];
+                            break;
+                        }
+                    }
+                    if (!targetRow) {
+                        var allBtns = cueListEl.querySelectorAll('.vtt-fmt-cue-item');
+                        for (var tb = 0; tb < allBtns.length; tb++) {
+                            if (allBtns[tb].getAttribute('data-cue-key') === primaryActive.cueKey) {
+                                targetRow = allBtns[tb];
+                                break;
+                            }
+                        }
+                    }
+                    if (targetRow) {
+                        scrollCueRowIntoViewIfNeeded(targetRow);
+                        pf.lastScrolledCueKey = primaryActive.cueKey;
+                    }
+                }
+            }
+        }
+
+        function resumePlaybackFollow() {
+            session.playbackFollow.enabled = true;
+            session.playbackFollow.suspended = false;
+            session.playbackFollow.suspendReason = '';
+            session.playbackFollow.lastScrolledCueKey = null;
+            session.playbackFollow.programmaticScrollTarget = null;
+            syncFollowPlaybackUi();
+            updatePlaybackFollowForCurrentTime(true);
+        }
+
+        if (followPlaybackToggle) {
+            followPlaybackToggle.addEventListener('change', function () {
+                session.playbackFollow.enabled = !!followPlaybackToggle.checked;
+                if (session.playbackFollow.enabled) {
+                    session.playbackFollow.suspended = false;
+                    session.playbackFollow.suspendReason = '';
+                    session.playbackFollow.lastScrolledCueKey = null;
+                    session.playbackFollow.programmaticScrollTarget = null;
+                    syncFollowPlaybackUi();
+                    updatePlaybackFollowForCurrentTime(true);
+                } else {
+                    session.playbackFollow.suspended = false;
+                    session.playbackFollow.suspendReason = '';
+                    session.playbackFollow.programmaticScrollTarget = null;
+                    syncFollowPlaybackUi();
+                }
+            });
+        }
+        if (resumeFollowBtn) {
+            resumeFollowBtn.addEventListener('click', function () {
+                resumePlaybackFollow();
+            });
+        }
+
+        function onCueListManualPointerOrWheel() {
+            if (!session.open || !session.playbackFollow.enabled) return;
+            session.playbackFollow.programmaticScrollUntil = 0;
+            session.playbackFollow.programmaticScrollTarget = null;
+            suspendPlaybackFollow('manual-nav');
+        }
+        function onCueListScroll() {
+            if (!session.open || !session.playbackFollow.enabled) return;
+            var pf = session.playbackFollow;
+            if (Date.now() < pf.programmaticScrollUntil) return;
+            if (pf.programmaticScrollTarget !== null && cueListEl
+                && Math.abs((cueListEl.scrollTop || 0) - pf.programmaticScrollTarget) <= 2) {
+                pf.programmaticScrollTarget = null;
+                return;
+            }
+            pf.programmaticScrollTarget = null;
+            suspendPlaybackFollow('manual-nav');
+        }
+        if (cueListEl) {
+            cueListEl.addEventListener('wheel', onCueListManualPointerOrWheel);
+            cueListEl.addEventListener('scroll', onCueListScroll);
+            cueListEl.addEventListener('pointerdown', onCueListManualPointerOrWheel);
+        }
+
+        // Modal close, Undo/Redo buttons, and keyboard shortcuts (Escape, Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z, Ctrl+A)
         if (closeBtn) closeBtn.addEventListener('click', function () { requestClose(false); });
         if (cancelBtn) cancelBtn.addEventListener('click', function () { requestClose(false); });
         if (undoBtn) undoBtn.addEventListener('click', function () { performUndo(); });
@@ -2706,7 +3281,8 @@
         modal.addEventListener('click', function (e) {
             if (e.target === modal) requestClose(false);
         });
-        doc.addEventListener('keydown', function (e) {
+
+        function onDocKeyDown(e) {
             if (!session.open) return;
             if (e.key === 'Escape') {
                 e.preventDefault();
@@ -2719,39 +3295,77 @@
             if (session.isComposingText) {
                 return;
             }
-            var action = EditingCore.classifyHistoryShortcut(e, doc.activeElement);
+            var action = (EditingCore && typeof EditingCore.classifyStudioShortcut === 'function')
+                ? EditingCore.classifyStudioShortcut(e, doc.activeElement)
+                : EditingCore.classifyHistoryShortcut(e, doc.activeElement);
             if (action === 'undo') {
                 e.preventDefault();
                 performUndo();
             } else if (action === 'redo') {
                 e.preventDefault();
                 performRedo();
+            } else if (action === 'select-all') {
+                e.preventDefault();
+                suspendPlaybackFollow('selection');
+                var selRes = session.studio.selectAllCues();
+                if (selRes.selectedCount > 0) session.studio.setScope('batch');
+                syncFromStudio();
+                syncControlsFromState();
+                renderCueList({ skipAutoScroll: true });
             }
-        });
+        }
+        if (doc && typeof doc.addEventListener === 'function') {
+            doc.addEventListener('keydown', onDocKeyDown);
+        }
 
+        function onVideoTimeUpdate() {
+            updatePlaybackFollowForCurrentTime(false);
+        }
+        function onVideoSeeked() {
+            updatePlaybackFollowForCurrentTime(true);
+        }
         if (videoEl) {
-            videoEl.addEventListener('timeupdate', function () {
-                if (!session.open || !session.parsedDoc) return;
-                var cues = session.parsedDoc.cues || [];
-                var tMs = (typeof videoEl.currentTime === 'number' && Number.isFinite(videoEl.currentTime))
-                    ? videoEl.currentTime * 1000
-                    : -1;
-                var activeIdx = Core.findActiveCueIndexAtTime(cues, videoEl.currentTime);
-                session.activePlaybackCueIndex = activeIdx;
-                if (cueListEl) {
-                    var activeKeyMap = {};
-                    if (tMs >= 0) {
-                        for (var c = 0; c < cues.length; c++) {
-                            if (tMs >= cues[c].startMs && tMs <= cues[c].endMs) {
-                                activeKeyMap[cues[c].cueKey] = true;
-                            }
-                        }
-                    }
-                    var buttons = cueListEl.querySelectorAll('.vtt-fmt-cue-item');
-                    for (var i = 0; i < buttons.length; i++) {
-                        var ck = buttons[i].getAttribute('data-cue-key');
-                        buttons[i].classList.toggle('is-playing', !!(ck && activeKeyMap[ck]));
-                    }
+            videoEl.addEventListener('timeupdate', onVideoTimeUpdate);
+            videoEl.addEventListener('seeked', onVideoSeeked);
+        }
+
+        if (selectAllCuesBtn) {
+            selectAllCuesBtn.addEventListener('click', function () {
+                if (!session.studio || session.mode === 'preview' || session.saving) return;
+                suspendPlaybackFollow('selection');
+                var res = session.studio.selectAllCues();
+                if (res.selectedCount > 0) session.studio.setScope('batch');
+                syncFromStudio();
+                syncControlsFromState();
+                renderCueList({ skipAutoScroll: true });
+            });
+        }
+        if (clearSelectionBtn) {
+            clearSelectionBtn.addEventListener('click', function () {
+                if (!session.studio || session.mode === 'preview' || session.saving) return;
+                session.studio.clearCueSelection();
+                syncFromStudio();
+                syncControlsFromState();
+                renderCueList({ skipAutoScroll: true });
+            });
+        }
+        if (batchResetFormattingBtn) {
+            batchResetFormattingBtn.addEventListener('click', function () {
+                if (!session.studio || session.mode === 'preview' || session.saving || (session.sourceDoc && session.sourceDoc.hasUnsupportedConstructs)) return;
+                var st = session.studio.getState();
+                if (!st.selectedCueKeys || st.selectedCueKeys.length === 0) return;
+                var res = session.studio.batchResetFormatting(st.selectedCueKeys);
+                if (!res || !res.ok) {
+                    if (res && res.error) showBanner('error', res.error);
+                    return;
+                }
+                if (res.changed) {
+                    session.editRevision++;
+                    syncFromStudio();
+                    syncControlsFromState();
+                    refreshPreviewAndMeta(true);
+                    scheduleDraftAutosave();
+                    showBanner('info', 'Đã đặt lại kiểu chữ & vị trí cho ' + res.affectedCount + ' câu đã chọn (giữ nguyên lời thoại và ngắt dòng thủ công; có thể Hoàn tác).');
                 }
             });
         }
@@ -2839,10 +3453,12 @@
 
         // Long-document cue list pagination & direct jump
         if (cuePagePrevBtn) cuePagePrevBtn.addEventListener('click', function () {
+            suspendPlaybackFollow('manual-nav');
             session.cueListWindowStart = Math.max(0, session.cueListWindowStart - CUE_WINDOW_SIZE);
             renderCueList();
         });
         if (cuePageNextBtn) cuePageNextBtn.addEventListener('click', function () {
+            suspendPlaybackFollow('manual-nav');
             var count = session.parsedDoc ? session.parsedDoc.cues.length : 0;
             var maxStart = Math.max(0, count - CUE_WINDOW_SIZE);
             session.cueListWindowStart = Math.min(maxStart, session.cueListWindowStart + CUE_WINDOW_SIZE);
@@ -2857,6 +3473,7 @@
                 showBanner('error', 'Vui lòng nhập số thứ tự câu hợp lệ từ 1 đến ' + count + '.');
                 return;
             }
+            suspendPlaybackFollow('manual-nav');
             var flushRes = flushPendingEditorInputs({ discardInvalid: true });
             if (flushRes.discardedInvalid) {
                 showBanner('warning', 'Chỉnh sửa không hợp lệ ở câu trước chưa được áp dụng.');
@@ -2881,7 +3498,11 @@
 
         // Selected cue timestamp editing controls
         if (cueStartInput) {
+            cueStartInput.addEventListener('focus', function () {
+                suspendPlaybackFollow('editing');
+            });
             cueStartInput.addEventListener('input', function () {
+                suspendPlaybackFollow('editing');
                 session.pendingTimingDirty = true;
                 scheduleDraftAutosave();
             });
@@ -2896,7 +3517,11 @@
             });
         }
         if (cueEndInput) {
+            cueEndInput.addEventListener('focus', function () {
+                suspendPlaybackFollow('editing');
+            });
             cueEndInput.addEventListener('input', function () {
+                suspendPlaybackFollow('editing');
                 session.pendingTimingDirty = true;
                 scheduleDraftAutosave();
             });
@@ -2993,8 +3618,12 @@
 
         // Selected cue dialogue textarea (supports IME composition & blur commit)
         if (cueLineBreakTextarea) {
+            cueLineBreakTextarea.addEventListener('focus', function () {
+                suspendPlaybackFollow('editing');
+            });
             cueLineBreakTextarea.addEventListener('compositionstart', function () {
                 session.isComposingText = true;
+                suspendPlaybackFollow('editing');
             });
             cueLineBreakTextarea.addEventListener('compositionend', function () {
                 session.isComposingText = false;
@@ -3002,6 +3631,7 @@
                 scheduleDraftAutosave();
             });
             cueLineBreakTextarea.addEventListener('input', function () {
+                suspendPlaybackFollow('editing');
                 if (!session.isComposingText) {
                     session.pendingTextDirty = true;
                     scheduleDraftAutosave();
@@ -3034,8 +3664,18 @@
                 syncControlsFromState();
             }
         });
+        if (scopeBatchRadio) scopeBatchRadio.addEventListener('change', function () {
+            if (scopeBatchRadio.checked && session.studio) {
+                session.studio.setScope('batch');
+                syncFromStudio();
+                syncControlsFromState();
+            }
+        });
 
-        if (fontSelect) fontSelect.addEventListener('change', function () { mutateStyleField('fontFamilyId', fontSelect.value, false); });
+        if (fontSelect) fontSelect.addEventListener('change', function () {
+            if (fontSelect.value === '__mixed__') return;
+            mutateStyleField('fontFamilyId', fontSelect.value, false);
+        });
         if (sizeRange) {
             sizeRange.addEventListener('input', function () { mutateStyleField('fontSizePercent', parseInt(sizeRange.value, 10) || 100, true); });
             sizeRange.addEventListener('change', commitSliderGesture);
@@ -3055,10 +3695,14 @@
             bgOpacityRange.addEventListener('input', function () { mutateStyleField('backgroundOpacity', parseInt(bgOpacityRange.value, 10), true); });
             bgOpacityRange.addEventListener('change', commitSliderGesture);
         }
-        if (shadowSelect) shadowSelect.addEventListener('change', function () { mutateStyleField('shadowMode', shadowSelect.value, false); });
+        if (shadowSelect) shadowSelect.addEventListener('change', function () {
+            if (shadowSelect.value === '__mixed__') return;
+            mutateStyleField('shadowMode', shadowSelect.value, false);
+        });
 
         if (placementPresetSelect) placementPresetSelect.addEventListener('change', function () {
             var presetKey = placementPresetSelect.value;
+            if (presetKey === '__mixed__') return;
             var preset = Core.PLACEMENT_PRESETS[presetKey];
             mutatePlacement(function (p) {
                 if (preset) {
@@ -3088,15 +3732,17 @@
             lineRange.addEventListener('change', commitSliderGesture);
         }
         if (lineAlignSelect) lineAlignSelect.addEventListener('change', function () {
+            if (lineAlignSelect.value === '__mixed__') return;
             var selectedAlign = lineAlignSelect.value || null;
-            mutatePlacement(function (p, draft) {
+            mutatePlacement(function (p, draft, targetCueKey) {
                 p.preset = 'custom';
                 p.lineAlign = selectedAlign;
                 if (selectedAlign && p.line == null) {
                     var hasExistingLineSetting = false;
                     var cuesArr = (draft && Array.isArray(draft.cues)) ? draft.cues : [];
-                    if (session.scope === 'cue' && session.selectedCueKey) {
-                        var selCue = cuesArr.find(function (c) { return c.cueKey === session.selectedCueKey; });
+                    var lookupKey = targetCueKey || (session.scope === 'cue' ? session.selectedCueKey : null);
+                    if (lookupKey) {
+                        var selCue = cuesArr.find(function (c) { return c.cueKey === lookupKey; });
                         hasExistingLineSetting = Boolean(selCue && selCue.settingsMap && selCue.settingsMap.line && selCue.settingsMap.line !== 'auto');
                     } else {
                         hasExistingLineSetting = cuesArr.some(function (c) {
@@ -3122,6 +3768,7 @@
             widthRange.addEventListener('change', commitSliderGesture);
         }
         if (alignSelect) alignSelect.addEventListener('change', function () {
+            if (alignSelect.value === '__mixed__') return;
             mutatePlacement(function (p) { p.preset = 'custom'; p.align = alignSelect.value; }, false);
         });
 
@@ -3887,6 +4534,480 @@
             });
         }
 
+        // =====================================================================
+        // H6: Reusable Named Style Presets (Account-Scoped, Independent of Drafts)
+        // =====================================================================
+
+        function hasAuthenticatedPresetScope() {
+            return Boolean(
+                PresetStore
+                && presetStore
+                && PresetStore.normalizeScopeToken(scopeAccountId)
+            );
+        }
+
+        function setUserPresetStatus(msg, isError) {
+            session.presets.lastError = isError ? (msg || '') : '';
+            if (!userPresetStatusEl) return;
+            if (!msg) {
+                userPresetStatusEl.style.display = 'none';
+                userPresetStatusEl.textContent = '';
+                return;
+            }
+            userPresetStatusEl.style.display = 'block';
+            userPresetStatusEl.style.color = isError ? '#b91c1c' : '#374151';
+            userPresetStatusEl.textContent = msg;
+        }
+
+        function setEditingPresetMode(preset) {
+            if (!preset) {
+                session.presets.editingPresetId = null;
+                if (updatePresetBtn) updatePresetBtn.style.display = 'none';
+                if (cancelEditPresetBtn) cancelEditPresetBtn.style.display = 'none';
+                if (saveNewPresetBtn) saveNewPresetBtn.style.display = '';
+                return;
+            }
+            session.presets.editingPresetId = preset.presetId;
+            if (userPresetNameInput) userPresetNameInput.value = preset.name;
+            if (updatePresetBtn) updatePresetBtn.style.display = '';
+            if (cancelEditPresetBtn) cancelEditPresetBtn.style.display = '';
+            if (saveNewPresetBtn) saveNewPresetBtn.style.display = 'none';
+            setUserPresetStatus('Đang sửa mẫu "' + preset.name + '". Điều chỉnh kiểu/vị trí phía dưới rồi nhấn "Cập nhật mẫu đang sửa".', false);
+            renderUserPresetList();
+        }
+
+        function captureFormattingForUserPreset() {
+            if (!session.studio) {
+                return { ok: false, error: 'Chưa nạp tài liệu phụ đề để trích xuất mẫu định dạng.' };
+            }
+            var st = session.studio.getState();
+            if (session.scope === 'batch' && st.selectedCueKeys && st.selectedCueKeys.length > 0) {
+                var summary = session.studio.computeSelectionFormattingSummary(st.selectedCueKeys);
+                if (summary.hasAnyMixed) {
+                    var sourceMode = (userPresetCaptureSource && userPresetCaptureSource.value) || 'primary';
+                    if (sourceMode === 'uniform') {
+                        var uStyle = Object.keys(summary.uniformStyle).length > 0 ? summary.uniformStyle : null;
+                        var uPlace = Object.keys(summary.uniformPlacement).length > 0 ? summary.uniformPlacement : null;
+                        if (!uStyle && !uPlace) {
+                            return {
+                                ok: false,
+                                error: 'Các câu đã chọn có tất cả thuộc tính khác nhau. Hãy chọn "Lấy từ câu chính đang chọn" để lưu mẫu rõ ràng.'
+                            };
+                        }
+                        return { ok: true, style: uStyle, placement: uPlace };
+                    }
+                    // Explicitly capture from unambiguous primary cue (including imported WebVTT placement)!
+                    var primaryKey = st.selectedCueKey;
+                    var resolvedPrimaryStyle = (typeof session.studio.getEffectiveCueStyle === 'function')
+                        ? session.studio.getEffectiveCueStyle(primaryKey)
+                        : Object.assign({}, st.formattingState.trackStyle || Core.createDefaultStyle(), ((primaryKey && st.formattingState.cueOverridesByKey && st.formattingState.cueOverridesByKey[primaryKey] && st.formattingState.cueOverridesByKey[primaryKey].style) || {}));
+                    var resolvedPrimaryPlacement = (typeof session.studio.getEffectiveCuePlacement === 'function')
+                        ? session.studio.getEffectiveCuePlacement(primaryKey)
+                        : Object.assign({}, st.formattingState.trackPlacement || Core.createDefaultPlacement(), ((primaryKey && st.formattingState.cueOverridesByKey && st.formattingState.cueOverridesByKey[primaryKey] && st.formattingState.cueOverridesByKey[primaryKey].placement) || {}));
+                    return {
+                        ok: true,
+                        style: resolvedPrimaryStyle,
+                        placement: resolvedPrimaryPlacement
+                    };
+                }
+                return {
+                    ok: true,
+                    style: Object.assign({}, summary.uniformStyle),
+                    placement: Object.assign({}, summary.uniformPlacement)
+                };
+            }
+            return {
+                ok: true,
+                style: Object.assign({}, getEditableStyleTarget()),
+                placement: Object.assign({}, getEditablePlacementTarget())
+            };
+        }
+
+        function handleApplyUserPreset(preset) {
+            if (!preset || !session.studio || session.mode === 'preview' || session.saving
+                || (session.sourceDoc && session.sourceDoc.hasUnsupportedConstructs)) {
+                return { ok: false };
+            }
+            var st = session.studio.getState();
+            var snapshot = {
+                style: preset.style || null,
+                placement: preset.placement || null
+            };
+            var res;
+            if (session.scope === 'batch' && st.selectedCueKeys && st.selectedCueKeys.length > 0) {
+                res = session.studio.batchApplyStylePreset(st.selectedCueKeys, snapshot);
+            } else if (session.scope === 'cue' && st.selectedCueKey) {
+                res = session.studio.batchApplyStylePreset([st.selectedCueKey], snapshot);
+            } else {
+                res = session.studio.applyTrackStylePreset(snapshot);
+            }
+            if (!res || !res.ok) {
+                if (res && res.error) showBanner('error', res.error);
+                return res || { ok: false };
+            }
+            if (res.changed !== false) {
+                session.editRevision++;
+                syncFromStudio();
+                syncControlsFromState();
+                refreshPreviewAndMeta(true);
+                scheduleDraftAutosave();
+                showBanner('info', 'Đã áp dụng mẫu "' + preset.name + '" (' + (session.scope === 'batch' ? (st.selectedCueKeys.length + ' câu') : (session.scope === 'cue' ? 'câu đang chọn' : 'toàn bộ tệp')) + ').');
+            }
+            return res;
+        }
+
+        function renderUserPresetList() {
+            if (!userPresetListEl) return;
+            userPresetListEl.replaceChildren();
+            var items = session.presets.items || [];
+            if (presetExportBtn) presetExportBtn.disabled = (session.mode === 'preview') || items.length === 0;
+            if (items.length === 0) {
+                var empty = doc.createElement('div');
+                empty.className = 'hls-subtext';
+                empty.textContent = hasAuthenticatedPresetScope()
+                    ? 'Chưa có mẫu người dùng nào (vd: Lời thoại, Thơ, Thư pháp, Tên nhân vật). Nhập tên rồi nhấn "Lưu mẫu mới".'
+                    : 'Thiếu mã tài khoản xác thực để lưu mẫu định dạng trên thiết bị này.';
+                userPresetListEl.appendChild(empty);
+                return;
+            }
+            for (var i = 0; i < items.length; i++) {
+                (function (preset) {
+                    var row = doc.createElement('div');
+                    row.className = 'vtt-fmt-user-preset-item';
+                    row.setAttribute('data-user-preset-id', preset.presetId);
+                    if (session.presets.editingPresetId === preset.presetId) {
+                        row.classList.add('is-editing');
+                    }
+
+                    var meta = doc.createElement('div');
+                    meta.className = 'vtt-fmt-user-preset-meta';
+                    var nameEl = doc.createElement('span');
+                    nameEl.className = 'vtt-fmt-user-preset-name';
+                    nameEl.textContent = preset.name;
+                    meta.appendChild(nameEl);
+                    if (preset.description) {
+                        var descEl = doc.createElement('span');
+                        descEl.className = 'vtt-fmt-small-label';
+                        descEl.textContent = preset.description;
+                        meta.appendChild(descEl);
+                    }
+                    row.appendChild(meta);
+
+                    var actions = doc.createElement('div');
+                    actions.className = 'vtt-fmt-user-preset-actions';
+
+                    var applyBtn = doc.createElement('button');
+                    applyBtn.type = 'button';
+                    applyBtn.className = 'admin-primary-button hls-btn-sm vtt-fmt-btn-xs';
+                    applyBtn.setAttribute('data-preset-action', 'apply');
+                    applyBtn.textContent = 'Áp dụng mẫu';
+                    applyBtn.addEventListener('click', function () {
+                        handleApplyUserPreset(preset);
+                    });
+                    actions.appendChild(applyBtn);
+
+                    var editBtn = doc.createElement('button');
+                    editBtn.type = 'button';
+                    editBtn.className = 'admin-secondary-button hls-btn-sm vtt-fmt-btn-xs';
+                    editBtn.setAttribute('data-preset-action', 'edit');
+                    editBtn.textContent = 'Sửa';
+                    editBtn.addEventListener('click', function () {
+                        setEditingPresetMode(preset);
+                    });
+                    actions.appendChild(editBtn);
+
+                    var renameBtn = doc.createElement('button');
+                    renameBtn.type = 'button';
+                    renameBtn.className = 'admin-secondary-button hls-btn-sm vtt-fmt-btn-xs';
+                    renameBtn.setAttribute('data-preset-action', 'rename');
+                    renameBtn.textContent = 'Đổi tên';
+                    renameBtn.addEventListener('click', function () {
+                        var nextName = (typeof win.prompt === 'function')
+                            ? win.prompt('Nhập tên mới cho mẫu định dạng:', preset.name)
+                            : null;
+                        if (nextName === null || nextName === undefined) return;
+                        handleRenameUserPreset(preset.presetId, nextName);
+                    });
+                    actions.appendChild(renameBtn);
+
+                    var dupBtn = doc.createElement('button');
+                    dupBtn.type = 'button';
+                    dupBtn.className = 'admin-secondary-button hls-btn-sm vtt-fmt-btn-xs';
+                    dupBtn.setAttribute('data-preset-action', 'duplicate');
+                    dupBtn.textContent = 'Nhân bản';
+                    dupBtn.addEventListener('click', function () {
+                        handleDuplicateUserPreset(preset.presetId);
+                    });
+                    actions.appendChild(dupBtn);
+
+                    var delBtn = doc.createElement('button');
+                    delBtn.type = 'button';
+                    delBtn.className = 'admin-danger-button hls-btn-sm vtt-fmt-btn-xs';
+                    delBtn.setAttribute('data-preset-action', 'delete');
+                    delBtn.textContent = 'Xóa mẫu';
+                    delBtn.addEventListener('click', function () {
+                        handleDeleteUserPreset(preset.presetId);
+                    });
+                    actions.appendChild(delBtn);
+
+                    row.appendChild(actions);
+                    userPresetListEl.appendChild(row);
+                })(items[i]);
+            }
+        }
+
+        function refreshUserPresets(capturedSessionId) {
+            var sid = capturedSessionId !== undefined ? capturedSessionId : session.sessionId;
+            if (!hasAuthenticatedPresetScope()) {
+                session.presets.items = [];
+                session.presets.loadedAccountId = null;
+                renderUserPresetList();
+                return Promise.resolve({ ok: false, code: 'NO_AUTHENTICATED_SCOPE', presets: [] });
+            }
+            return presetStore.listPresets(scopeAccountId).then(function (res) {
+                if (session.open && sid !== session.sessionId) return res;
+                if (!res || !res.ok) {
+                    session.presets.items = [];
+                    setUserPresetStatus((res && res.error) || 'Không thể tải danh sách mẫu định dạng cục bộ.', true);
+                    renderUserPresetList();
+                    return res;
+                }
+                session.presets.items = res.presets || [];
+                session.presets.loadedAccountId = scopeAccountId;
+                if (res.corruptedCount > 0) {
+                    setUserPresetStatus('Đã bỏ qua ' + res.corruptedCount + ' bản ghi mẫu bị hỏng trong trình duyệt.', true);
+                } else if (!session.presets.editingPresetId) {
+                    setUserPresetStatus('', false);
+                }
+                renderUserPresetList();
+                return res;
+            });
+        }
+
+        function handleSaveNewUserPreset(explicitName, explicitDescription) {
+            if (!hasAuthenticatedPresetScope()) {
+                var noScopeErr = 'Thiếu mã tài khoản xác thực nên không thể lưu mẫu định dạng cục bộ.';
+                setUserPresetStatus(noScopeErr, true);
+                return Promise.resolve({ ok: false, code: 'NO_AUTHENTICATED_SCOPE', error: noScopeErr });
+            }
+            var rawName = explicitName !== undefined ? explicitName : (userPresetNameInput ? userPresetNameInput.value : '');
+            var captured = captureFormattingForUserPreset();
+            if (!captured.ok) {
+                setUserPresetStatus(captured.error, true);
+                return Promise.resolve({ ok: false, code: 'AMBIGUOUS_MIXED', error: captured.error });
+            }
+            var sid = session.sessionId;
+            return presetStore.savePreset(scopeAccountId, {
+                name: rawName,
+                description: explicitDescription || '',
+                style: captured.style,
+                placement: captured.placement
+            }, { allowOverwriteId: false }).then(function (res) {
+                if (session.open && sid !== session.sessionId) return res;
+                if (!res || !res.ok) {
+                    setUserPresetStatus((res && res.error) || 'Không thể lưu mẫu định dạng mới.', true);
+                    return res;
+                }
+                if (userPresetNameInput) userPresetNameInput.value = '';
+                setEditingPresetMode(null);
+                setUserPresetStatus('Đã lưu mẫu "' + res.preset.name + '" dùng lại cho mọi tập phim trên thiết bị này.', false);
+                return refreshUserPresets(sid).then(function () { return res; });
+            });
+        }
+
+        function handleUpdateUserPreset(presetId, explicitName) {
+            var targetId = presetId || session.presets.editingPresetId;
+            if (!targetId || !hasAuthenticatedPresetScope()) {
+                return Promise.resolve({ ok: false, code: 'INVALID_PAYLOAD', error: 'Không có mẫu đang chọn để cập nhật.' });
+            }
+            var existing = (session.presets.items || []).find(function (p) { return p.presetId === targetId; });
+            var rawName = explicitName !== undefined
+                ? explicitName
+                : (userPresetNameInput && userPresetNameInput.value.trim() ? userPresetNameInput.value.trim() : (existing ? existing.name : ''));
+            var captured = captureFormattingForUserPreset();
+            if (!captured.ok) {
+                setUserPresetStatus(captured.error, true);
+                return Promise.resolve({ ok: false, code: 'AMBIGUOUS_MIXED', error: captured.error });
+            }
+            var sid = session.sessionId;
+            return presetStore.savePreset(scopeAccountId, {
+                presetId: targetId,
+                name: rawName,
+                description: existing ? existing.description : '',
+                style: captured.style,
+                placement: captured.placement,
+                createdAt: existing ? existing.createdAt : undefined
+            }, { allowOverwriteId: true }).then(function (res) {
+                if (session.open && sid !== session.sessionId) return res;
+                if (!res || !res.ok) {
+                    setUserPresetStatus((res && res.error) || 'Không thể cập nhật mẫu định dạng.', true);
+                    return res;
+                }
+                if (userPresetNameInput) userPresetNameInput.value = '';
+                setEditingPresetMode(null);
+                setUserPresetStatus('Đã cập nhật mẫu "' + res.preset.name + '" (không làm thay đổi các câu đã định dạng trước đó).', false);
+                return refreshUserPresets(sid).then(function () { return res; });
+            });
+        }
+
+        function handleRenameUserPreset(presetId, newName) {
+            if (!hasAuthenticatedPresetScope()) return Promise.resolve({ ok: false, code: 'NO_AUTHENTICATED_SCOPE' });
+            var sid = session.sessionId;
+            return presetStore.renamePreset(scopeAccountId, presetId, newName).then(function (res) {
+                if (session.open && sid !== session.sessionId) return res;
+                if (!res || !res.ok) {
+                    setUserPresetStatus((res && res.error) || 'Không thể đổi tên mẫu định dạng.', true);
+                    return res;
+                }
+                setUserPresetStatus('Đã đổi tên mẫu thành "' + res.preset.name + '".', false);
+                return refreshUserPresets(sid).then(function () { return res; });
+            });
+        }
+
+        function handleDuplicateUserPreset(presetId) {
+            if (!hasAuthenticatedPresetScope()) return Promise.resolve({ ok: false, code: 'NO_AUTHENTICATED_SCOPE' });
+            var sid = session.sessionId;
+            return presetStore.duplicatePreset(scopeAccountId, presetId).then(function (res) {
+                if (session.open && sid !== session.sessionId) return res;
+                if (!res || !res.ok) {
+                    setUserPresetStatus((res && res.error) || 'Không thể nhân bản mẫu định dạng.', true);
+                    return res;
+                }
+                setUserPresetStatus('Đã nhân bản thành mẫu "' + res.preset.name + '".', false);
+                return refreshUserPresets(sid).then(function () { return res; });
+            });
+        }
+
+        function handleDeleteUserPreset(presetId) {
+            if (!hasAuthenticatedPresetScope()) return Promise.resolve({ ok: false, code: 'NO_AUTHENTICATED_SCOPE' });
+            var sid = session.sessionId;
+            return presetStore.deletePreset(scopeAccountId, presetId).then(function (res) {
+                if (session.open && sid !== session.sessionId) return res;
+                if (!res || !res.ok) {
+                    setUserPresetStatus((res && res.error) || 'Không thể xóa mẫu định dạng.', true);
+                    return res;
+                }
+                if (session.presets.editingPresetId === presetId) {
+                    setEditingPresetMode(null);
+                }
+                setUserPresetStatus('Đã xóa mẫu khỏi thư viện cá nhân (các câu đã định dạng trước đó không bị ảnh hưởng).', false);
+                return refreshUserPresets(sid).then(function () { return res; });
+            });
+        }
+
+        function handleExportUserPresets() {
+            if (!PresetStore) {
+                setUserPresetStatus('Mô-đun mẫu định dạng chưa sẵn sàng.', true);
+                return { ok: false };
+            }
+            var built = PresetStore.buildPresetBackupEnvelope(session.presets.items || []);
+            if (!built || !built.ok) {
+                setUserPresetStatus((built && built.error) || 'Không thể xuất bộ mẫu định dạng.', true);
+                return built || { ok: false };
+            }
+            triggerJsonFileDownload(built.jsonText, built.filename);
+            setUserPresetStatus('Đã xuất bộ ' + built.count + ' mẫu định dạng (' + Math.ceil(built.byteLength / 1024) + ' KiB).', false);
+            return built;
+        }
+
+        function handleImportUserPresetsText(rawJsonText, importOpts) {
+            importOpts = importOpts || {};
+            if (!hasAuthenticatedPresetScope()) {
+                var noAcct = 'Thiếu mã tài khoản xác thực nên không thể nhập bộ mẫu định dạng.';
+                setUserPresetStatus(noAcct, true);
+                return Promise.resolve({ ok: false, code: 'NO_AUTHENTICATED_SCOPE', error: noAcct });
+            }
+            var sid = session.sessionId;
+            var strategy = importOpts.conflictStrategy || 'reject';
+            return presetStore.importPresetBackup(scopeAccountId, rawJsonText, { conflictStrategy: strategy }).then(function (res) {
+                if (session.open && sid !== session.sessionId) return res;
+                if (res && !res.ok && res.code === 'PRESET_CONFLICT' && !importOpts.conflictStrategy) {
+                    // Explicit non-silent conflict resolution: ask owner to keep duplicates under new names instead of overwriting!
+                    var names = (res.conflicts || []).slice(0, 5).map(function (c) { return c.name; }).join(', ');
+                    var dupConfirm = typeof win.confirm === 'function' && win.confirm(
+                        res.error + '\nMẫu trùng: ' + names
+                        + '\n\nNhấn OK để nhập các mẫu trùng dưới tên mới (không ghi đè mẫu cũ), hoặc Hủy để giữ nguyên thư viện hiện tại.'
+                    );
+                    if (!dupConfirm) {
+                        setUserPresetStatus('Đã hủy nhập bộ mẫu do trùng tên/mã; các mẫu hiện có được giữ nguyên.', true);
+                        return res;
+                    }
+                    return presetStore.importPresetBackup(scopeAccountId, rawJsonText, { conflictStrategy: 'duplicate' }).then(function (dupRes) {
+                        if (session.open && sid !== session.sessionId) return dupRes;
+                        if (!dupRes || !dupRes.ok) {
+                            setUserPresetStatus((dupRes && dupRes.error) || 'Nhập bộ mẫu thất bại.', true);
+                            return dupRes;
+                        }
+                        setUserPresetStatus('Đã nhập ' + dupRes.importedCount + ' mẫu định dạng (tạo tên mới cho mẫu trùng).', false);
+                        return refreshUserPresets(sid).then(function () { return dupRes; });
+                    });
+                }
+                if (!res || !res.ok) {
+                    setUserPresetStatus((res && res.error) || 'Tệp bộ mẫu định dạng không hợp lệ; các mẫu hiện có được giữ nguyên.', true);
+                    return res;
+                }
+                setUserPresetStatus('Đã nhập thành công ' + res.importedCount + ' mẫu định dạng.', false);
+                return refreshUserPresets(sid).then(function () { return res; });
+            });
+        }
+
+        function handleImportUserPresetsFile(file) {
+            if (!file || !PresetStore) return;
+            if (file.size > PresetStore.MAX_PRESET_BACKUP_BYTES) {
+                setUserPresetStatus('Tệp bộ mẫu vượt quá giới hạn ' + Math.floor(PresetStore.MAX_PRESET_BACKUP_BYTES / 1024) + ' KiB.', true);
+                return;
+            }
+            if (!FileReaderCtor) {
+                setUserPresetStatus('Trình duyệt không hỗ trợ đọc tệp bộ mẫu cục bộ.', true);
+                return;
+            }
+            var capturedSessionId = session.sessionId;
+            var reader = new FileReaderCtor();
+            reader.onload = function () {
+                if (!isCurrentSession(capturedSessionId)) return;
+                handleImportUserPresetsText(String(reader.result || ''));
+            };
+            reader.onerror = function () {
+                if (!isCurrentSession(capturedSessionId)) return;
+                setUserPresetStatus('Không thể đọc tệp bộ mẫu JSON.', true);
+            };
+            reader.readAsText(file, 'utf-8');
+        }
+
+        if (saveNewPresetBtn) {
+            saveNewPresetBtn.addEventListener('click', function () {
+                handleSaveNewUserPreset();
+            });
+        }
+        if (updatePresetBtn) {
+            updatePresetBtn.addEventListener('click', function () {
+                handleUpdateUserPreset();
+            });
+        }
+        if (cancelEditPresetBtn) {
+            cancelEditPresetBtn.addEventListener('click', function () {
+                if (userPresetNameInput) userPresetNameInput.value = '';
+                setEditingPresetMode(null);
+                setUserPresetStatus('', false);
+            });
+        }
+        if (presetExportBtn) {
+            presetExportBtn.addEventListener('click', function () {
+                handleExportUserPresets();
+            });
+        }
+        if (presetImportBtn && presetImportInput) {
+            presetImportBtn.addEventListener('click', function () {
+                presetImportInput.value = '';
+                presetImportInput.click();
+            });
+            presetImportInput.addEventListener('change', function () {
+                var file = presetImportInput.files && presetImportInput.files[0];
+                presetImportInput.value = '';
+                handleImportUserPresetsFile(file);
+            });
+        }
+
         function listDiscoverableCreateDrafts() {
             if (!hasAuthenticatedDraftScope()) return Promise.resolve([]);
             return draftStore.listEntryDrafts(scopeAccountId, scopeTitleId, scopeEntryId).then(function (res) {
@@ -3903,12 +5024,25 @@
             closeTabSyncChannel();
             if (doc && typeof doc.removeEventListener === 'function') {
                 try { doc.removeEventListener('visibilitychange', onVisibilityChange); } catch (_) {}
+                try { doc.removeEventListener('keydown', onDocKeyDown); } catch (_) {}
             }
             if (win && typeof win.removeEventListener === 'function') {
                 try { win.removeEventListener('pagehide', onPageHide); } catch (_) {}
             }
+            if (videoEl && typeof videoEl.removeEventListener === 'function') {
+                try { videoEl.removeEventListener('timeupdate', onVideoTimeUpdate); } catch (_) {}
+                try { videoEl.removeEventListener('seeked', onVideoSeeked); } catch (_) {}
+            }
+            if (cueListEl && typeof cueListEl.removeEventListener === 'function') {
+                try { cueListEl.removeEventListener('wheel', onCueListManualPointerOrWheel); } catch (_) {}
+                try { cueListEl.removeEventListener('scroll', onCueListScroll); } catch (_) {}
+                try { cueListEl.removeEventListener('pointerdown', onCueListManualPointerOrWheel); } catch (_) {}
+            }
             if (ownsDraftStore && draftStore && typeof draftStore.close === 'function') {
                 draftStore.close();
+            }
+            if (ownsPresetStore && presetStore && typeof presetStore.close === 'function') {
+                presetStore.close();
             }
         }
 
@@ -3922,6 +5056,18 @@
             flushDraftAutosaveNow: flushDraftAutosaveNow,
             listDiscoverableCreateDrafts: listDiscoverableCreateDrafts,
             waitForDraftQueue: function () { return draftOpChain; },
+            refreshUserPresets: refreshUserPresets,
+            handleSaveNewUserPreset: handleSaveNewUserPreset,
+            handleUpdateUserPreset: handleUpdateUserPreset,
+            handleApplyUserPreset: handleApplyUserPreset,
+            handleRenameUserPreset: handleRenameUserPreset,
+            handleDuplicateUserPreset: handleDuplicateUserPreset,
+            handleDeleteUserPreset: handleDeleteUserPreset,
+            handleExportUserPresets: handleExportUserPresets,
+            handleImportUserPresetsText: handleImportUserPresetsText,
+            handleImportUserPresetsFile: handleImportUserPresetsFile,
+            resumePlaybackFollow: resumePlaybackFollow,
+            suspendPlaybackFollow: suspendPlaybackFollow,
             close: function () { requestClose(true); },
             destroy: destroy,
             getSession: function () { return session; }

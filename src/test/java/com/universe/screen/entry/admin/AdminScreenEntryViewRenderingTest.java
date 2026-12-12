@@ -853,4 +853,36 @@ class AdminScreenEntryViewRenderingTest {
                 .andExpect(content().string(containsString("Nhập bản sao lưu")))
                 .andExpect(content().string(containsString("không tự đồng bộ sang thiết bị khác")));
     }
+
+    @Test
+    @WithMockUser(username = ADMIN_EMAIL, roles = {"ADMIN"})
+    @DisplayName("MS08-H6 Rendering: entry-detail renders preset-store script, multi-selection, batch formatting, follow-playback, and reusable user presets controls")
+    void shouldRenderSubtitleStudioH6ProductivityControls() throws Exception {
+        when(getScreenTitleDetailUseCase.execute(TITLE_ID)).thenReturn(sampleTitle);
+        when(getScreenEntryDetailUseCase.execute(TITLE_ID, ENTRY_ID)).thenReturn(sampleEntry);
+
+        mockMvc.perform(get("/admin/screen/titles/{titleId}/entries/{entryId}", TITLE_ID, ENTRY_ID))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("/js/screen/screen-webvtt-preset-store.js")))
+                .andExpect(content().string(containsString("id=\"vttFmtFollowPlaybackToggle\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtResumeFollowBtn\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtSelectionCountBadge\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtSelectAllCuesBtn\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtClearSelectionBtn\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtScopeBatch\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtBatchSummaryBar\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtBatchResetFormattingBtn\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtUserPresetsGroup\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtUserPresetNameInput\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtUserPresetCaptureSource\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtSaveNewPresetBtn\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtPresetExportBtn\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtPresetImportBtn\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtPresetImportInput\"")))
+                .andExpect(content().string(containsString("Tự động cuộn theo video")))
+                .andExpect(content().string(containsString("Tiếp tục theo video")))
+                .andExpect(content().string(containsString("Mẫu định dạng của tôi")))
+                .andExpect(content().string(containsString("Xuất bộ mẫu")))
+                .andExpect(content().string(containsString("Nhập bộ mẫu")));
+    }
 }

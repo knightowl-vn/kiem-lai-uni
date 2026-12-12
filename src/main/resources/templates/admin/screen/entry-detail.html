@@ -1543,6 +1543,21 @@
                         <button type="button" id="vttFmtAddCueAtPlayheadBtn" class="admin-secondary-button hls-btn-sm" title="Thêm câu mới tại thời điểm hiện tại của video">+ Thêm tại mốc video</button>
                         <button type="button" id="vttFmtDeleteCueBtn" class="admin-danger-button hls-btn-sm" title="Xóa câu phụ đề đang chọn (có thể hoàn tác)">Xóa câu</button>
                     </div>
+                    <div class="vtt-fmt-follow-bar" aria-label="Điều khiển tự động cuộn theo video">
+                        <label class="vtt-fmt-follow-toggle" for="vttFmtFollowPlaybackToggle">
+                            <input type="checkbox" id="vttFmtFollowPlaybackToggle" checked>
+                            <span>Tự động cuộn theo video</span>
+                        </label>
+                        <span id="vttFmtFollowStatusBadge" class="hls-badge hls-badge-neutral" style="display: none;"></span>
+                        <button type="button" id="vttFmtResumeFollowBtn" class="admin-secondary-button hls-btn-sm vtt-fmt-btn-xs" style="display: none;">
+                            Tiếp tục theo video
+                        </button>
+                    </div>
+                    <div class="vtt-fmt-multiselect-bar" role="group" aria-label="Chọn nhiều câu phụ đề">
+                        <span id="vttFmtSelectionCountBadge" class="hls-badge hls-badge-neutral">Đã chọn 0 câu</span>
+                        <button type="button" id="vttFmtSelectAllCuesBtn" class="admin-secondary-button hls-btn-sm vtt-fmt-btn-xs" title="Chọn tất cả các câu trong toàn bộ tài liệu (Ctrl+A)">Chọn tất cả</button>
+                        <button type="button" id="vttFmtClearSelectionBtn" class="admin-secondary-button hls-btn-sm vtt-fmt-btn-xs" disabled>Bỏ chọn</button>
+                    </div>
                     <div id="vttFmtCueNavBar" class="vtt-fmt-cue-nav" style="display: none;" aria-label="Điều hướng danh sách câu dài">
                         <button type="button" id="vttFmtCuePagePrevBtn" class="admin-secondary-button hls-btn-sm" aria-label="Trang câu trước">« Trước</button>
                         <span id="vttFmtCueWindowInfo" class="vtt-fmt-cue-window-info">1–150 / 0</span>
@@ -1612,12 +1627,47 @@
                             <input type="radio" id="vttFmtScopeCue" name="vttFmtScope" value="cue">
                             <span id="vttFmtScopeCueLabel">Riêng câu đang chọn</span>
                         </label>
+                        <label class="vtt-fmt-radio-label">
+                            <input type="radio" id="vttFmtScopeBatch" name="vttFmtScope" value="batch" disabled>
+                            <span id="vttFmtScopeBatchLabel">Định dạng hàng loạt (0 câu)</span>
+                        </label>
+                    </div>
+                    <div id="vttFmtBatchSummaryBar" class="vtt-fmt-batch-summary" style="display: none;" role="status">
+                        <span id="vttFmtBatchSummaryText"></span>
+                        <button type="button" id="vttFmtBatchResetFormattingBtn" class="admin-secondary-button hls-btn-sm vtt-fmt-btn-xs" title="Chỉ đặt lại kiểu chữ & vị trí của các câu đã chọn; giữ nguyên lời thoại và ngắt dòng">
+                            Đặt lại định dạng đã chọn
+                        </button>
                     </div>
                 </div>
 
                 <div class="vtt-fmt-group">
                     <div class="vtt-fmt-group-title">Mẫu định dạng nhanh</div>
                     <div id="vttFmtPresets" class="vtt-fmt-presets"></div>
+                </div>
+
+                <div class="vtt-fmt-group" id="vttFmtUserPresetsGroup">
+                    <div class="vtt-fmt-user-presets-head">
+                        <div class="vtt-fmt-group-title">Mẫu định dạng của tôi</div>
+                        <div class="vtt-fmt-user-presets-io">
+                            <input type="file" id="vttFmtPresetImportInput" accept=".json,application/json" style="display: none;">
+                            <button type="button" id="vttFmtPresetExportBtn" class="admin-secondary-button hls-btn-sm vtt-fmt-btn-xs">Xuất bộ mẫu</button>
+                            <button type="button" id="vttFmtPresetImportBtn" class="admin-secondary-button hls-btn-sm vtt-fmt-btn-xs">Nhập bộ mẫu</button>
+                        </div>
+                    </div>
+                    <div class="vtt-fmt-user-preset-form">
+                        <input type="text" id="vttFmtUserPresetNameInput" class="vtt-fmt-time-input" maxlength="80" placeholder="Tên mẫu (vd: Lời thoại, Thơ, Thư pháp, Tên nhân vật)" aria-label="Tên mẫu định dạng mới">
+                        <select id="vttFmtUserPresetCaptureSource" class="vtt-fmt-draft-select" style="display: none;" aria-label="Nguồn thuộc tính khi lưu mẫu">
+                            <option value="primary">Lấy từ câu chính đang chọn</option>
+                            <option value="uniform">Chỉ lấy các thuộc tính đồng nhất của nhóm</option>
+                        </select>
+                        <div class="vtt-fmt-inline-actions">
+                            <button type="button" id="vttFmtSaveNewPresetBtn" class="admin-secondary-button hls-btn-sm">Lưu mẫu mới</button>
+                            <button type="button" id="vttFmtUpdatePresetBtn" class="admin-primary-button hls-btn-sm" style="display: none;">Cập nhật mẫu đang sửa</button>
+                            <button type="button" id="vttFmtCancelEditPresetBtn" class="admin-secondary-button hls-btn-sm" style="display: none;">Hủy sửa</button>
+                        </div>
+                    </div>
+                    <div id="vttFmtUserPresetStatus" class="vtt-fmt-small-label" style="display: none;" role="status"></div>
+                    <div id="vttFmtUserPresetList" class="vtt-fmt-user-preset-list"></div>
                 </div>
 
                 <div class="vtt-fmt-group">
@@ -1643,11 +1693,11 @@
                     <div class="vtt-fmt-group-title">Màu sắc, Nền &amp; Viền chữ</div>
                     <div class="vtt-fmt-control-grid">
                         <div class="screen-field">
-                            <label for="vttFmtColor">Màu chữ</label>
+                            <label for="vttFmtColor">Màu chữ <span id="vttFmtColorMixedTag" class="vtt-fmt-mixed-tag" style="display: none;">Nhiều giá trị</span></label>
                             <input type="color" id="vttFmtColor" value="#ffffff">
                         </div>
                         <div class="screen-field">
-                            <label for="vttFmtBgColor">Màu hộp nền</label>
+                            <label for="vttFmtBgColor">Màu hộp nền <span id="vttFmtBgColorMixedTag" class="vtt-fmt-mixed-tag" style="display: none;">Nhiều giá trị</span></label>
                             <input type="color" id="vttFmtBgColor" value="#000000">
                         </div>
                         <div class="screen-field">
@@ -1744,6 +1794,7 @@
 <script th:src="@{/js/screen/screen-webvtt-formatter-core.js}"></script>
 <script th:src="@{/js/screen/screen-webvtt-editing-core.js}"></script>
 <script th:src="@{/js/screen/screen-webvtt-draft-store.js}"></script>
+<script th:src="@{/js/screen/screen-webvtt-preset-store.js}"></script>
 <script th:src="@{/js/screen/screen-video-subtitle-stage.js}"></script>
 <script th:src="@{/js/screen/screen-admin-subtitle-formatter.js}"></script>
 <script th:src="@{/js/screen/screen-admin-hybrid-hls.js}"></script>
