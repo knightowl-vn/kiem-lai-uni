@@ -8,6 +8,7 @@
     <title>Chi tiết tập phim | Kiếm Lai Universe</title>
     <link rel="stylesheet" th:href="@{/css/admin/dashboard.css}">
     <link rel="stylesheet" th:href="@{/css/screen/screen-admin-entry.css}">
+    <link rel="stylesheet" th:href="@{/css/screen/screen-subtitle-fonts.css}">
 </head>
 <body>
 <div class="admin-layout">
@@ -1706,7 +1707,7 @@
                     <div class="vtt-fmt-group-title">Chữ &amp; Kiểu hiển thị</div>
                     <div class="vtt-fmt-control-grid">
                         <div class="screen-field">
-                            <label for="vttFmtFontFamily">Phông chữ (Việt / Hoa)</label>
+                            <label for="vttFmtFontFamily">Phông chữ (Tiêu chuẩn &amp; Nghệ thuật Việt)</label>
                             <select id="vttFmtFontFamily"></select>
                         </div>
                         <div class="screen-field">
@@ -1714,10 +1715,28 @@
                             <input type="range" id="vttFmtFontSize" min="70" max="160" step="2" value="100">
                         </div>
                     </div>
+                    <div id="vttFmtFontPreview" class="vtt-fmt-font-preview" aria-live="polite">
+                        <span id="vttFmtFontPreviewText">Trần Bình An · Thiếu niên tiểu trấn · Kiếm khí dài ba vạn dặm</span>
+                    </div>
+                    <div class="screen-field vtt-fmt-line-height-field">
+                        <div class="vtt-fmt-line-height-head">
+                            <label for="vttFmtLineHeight">Giãn cách dòng: <strong id="vttFmtLineHeightValue">Mặc định</strong></label>
+                            <button type="button" id="vttFmtLineHeightResetBtn" class="admin-secondary-button hls-btn-sm vtt-fmt-btn-xs" title="Đặt giãn cách dòng về mặc định trình phát">Mặc định</button>
+                        </div>
+                        <input type="range" id="vttFmtLineHeight" min="0.9" max="2.0" step="0.05" value="1.32" aria-label="Giãn cách dòng phụ đề (0.9 đến 2.0)">
+                    </div>
                     <div class="vtt-fmt-toggle-row">
                         <label><input type="checkbox" id="vttFmtBold"> Đậm (B)</label>
                         <label><input type="checkbox" id="vttFmtItalic"> Nghiêng (I)</label>
                         <label><input type="checkbox" id="vttFmtUnderline"> Gạch chân (U)</label>
+                    </div>
+                    <div class="vtt-fmt-lock-box">
+                        <label class="vtt-fmt-lock-label" for="vttFmtAuthorLock">
+                            <input type="checkbox" id="vttFmtAuthorLock">
+                            <span>Cố định định dạng do Admin thiết lập</span>
+                            <span id="vttFmtAuthorLockMixedTag" class="vtt-fmt-mixed-tag" style="display: none;">Nhiều giá trị</span>
+                        </label>
+                        <div class="vtt-fmt-lock-help">Giữ nguyên phong cách chữ đã biên tập, không cho tùy chỉnh phụ đề của người xem ghi đè.</div>
                     </div>
                 </div>
 

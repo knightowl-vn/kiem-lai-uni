@@ -555,9 +555,10 @@ class PublicScreenWatchViewRenderingTest {
                 .andExpect(content().string(containsString("srclang=\"en\"")))
                 .andExpect(content().string(containsString("label=\"English\"")))
                 .andExpect(content().string(containsString("src=\"/media/assets/" + enSubId + "/content\"")))
+                .andExpect(content().string(containsString("/css/screen/screen-subtitle-fonts.css")))
                 .andExpect(content().string(not(containsString("<Chính thức>"))));
 
-        // FEATURE with 0 subtitles emits zero <track> tags cleanly
+        // FEATURE with 0 subtitles emits zero <track> tags cleanly and avoids loading subtitle fonts CSS
         PublicScreenWatchDTO featureNoSubs = new PublicScreenWatchDTO(
                 titleId, "kiem-lai-movie", "Kiếm Lai Điện Ảnh",
                 ScreenStructure.FEATURE, ScreenPresentation.ANIMATION_3D,
@@ -572,7 +573,8 @@ class PublicScreenWatchViewRenderingTest {
 
         mockMvc.perform(get("/screen/kiem-lai-movie/watch/ban-chieu-chinh"))
                 .andExpect(status().isOk())
-                .andExpect(content().string(not(containsString("<track"))));
+                .andExpect(content().string(not(containsString("<track"))))
+                .andExpect(content().string(not(containsString("/css/screen/screen-subtitle-fonts.css"))));
 
         // SPECIAL & TRAILER also render their published public subtitle <track> cleanly
         for (ScreenEntryType type : List.of(ScreenEntryType.SPECIAL, ScreenEntryType.TRAILER)) {

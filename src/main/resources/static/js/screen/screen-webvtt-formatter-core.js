@@ -21,32 +21,82 @@
 
     var MAX_WEBVTT_BYTES = 2 * 1024 * 1024; // 2 MiB
     var MANAGED_STYLE_MARKER = '/* kiemlai-vtt-formatter-v1 */';
+    var MANAGED_STYLE_MARKER_PREFIX = '/* kiemlai-vtt-formatter-v1';
+
+    var LINE_HEIGHT_BOUNDS = Object.freeze({
+        min: 0.9,
+        max: 2.0,
+        step: 0.05,
+        defaultBaseline: 1.32
+    });
 
     var FONT_STACKS = [
         {
             id: 'system-sans',
             label: 'Mặc định hệ thống (Việt/Hoa)',
-            css: '"Be Vietnam Pro", "Segoe UI", "Noto Sans", Arial, sans-serif'
+            css: '"Be Vietnam Pro", "Segoe UI", "Noto Sans", Arial, sans-serif',
+            category: 'standard',
+            artistic: false
         },
         {
             id: 'vietnamese-clean',
             label: 'Không chân tiếng Việt rõ nét',
-            css: '"Noto Sans", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif'
+            css: '"Noto Sans", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
+            category: 'standard',
+            artistic: false
         },
         {
             id: 'cjk-blend',
             label: 'Việt – Hoa song ngữ (Noto / YaHei)',
-            css: '"Noto Sans", "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif'
+            css: '"Noto Sans", "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif',
+            category: 'standard',
+            artistic: false
         },
         {
             id: 'serif-cinema',
             label: 'Có chân điện ảnh (Serif)',
-            css: '"Noto Serif", Georgia, "Times New Roman", serif'
+            css: '"Noto Serif", Georgia, "Times New Roman", serif',
+            category: 'standard',
+            artistic: false
         },
         {
             id: 'monospace-sub',
             label: 'Đều khoảng cách (Monospace)',
-            css: '"JetBrains Mono", Consolas, "Courier New", monospace'
+            css: '"JetBrains Mono", Consolas, "Courier New", monospace',
+            category: 'standard',
+            artistic: false
+        },
+        {
+            id: 'calligraphy-vn',
+            label: 'Thư pháp Việt (Charm)',
+            css: '"Charm", "Noto Serif", Georgia, cursive',
+            fontFaceFamily: 'Charm',
+            category: 'calligraphy',
+            artistic: true
+        },
+        {
+            id: 'classical-east',
+            label: 'Cổ trang điện ảnh (Philosopher)',
+            css: '"Philosopher", "Noto Serif", Georgia, serif',
+            fontFaceFamily: 'Philosopher',
+            category: 'classical',
+            artistic: true
+        },
+        {
+            id: 'handwriting-vn',
+            label: 'Viết tay tiếng Việt (Mali)',
+            css: '"Mali", "Segoe UI", "Noto Sans", cursive',
+            fontFaceFamily: 'Mali',
+            category: 'handwriting',
+            artistic: true
+        },
+        {
+            id: 'poetry-serif',
+            label: 'Thơ ca cổ điển (Cormorant Garamond)',
+            css: '"Cormorant Garamond", "Noto Serif", Georgia, serif',
+            fontFaceFamily: 'Cormorant Garamond',
+            category: 'poetry',
+            artistic: true
         }
     ];
 
@@ -136,13 +186,15 @@
             style: {
                 fontFamilyId: 'system-sans',
                 fontSizePercent: 100,
+                lineHeight: null,
                 bold: false,
                 italic: false,
                 underline: false,
                 color: '#ffffff',
                 backgroundColor: '#000000',
                 backgroundOpacity: 55,
-                shadowMode: 'soft'
+                shadowMode: 'soft',
+                authorLock: false
             },
             placement: {
                 preset: 'default',
@@ -161,13 +213,15 @@
             style: {
                 fontFamilyId: 'vietnamese-clean',
                 fontSizePercent: 106,
+                lineHeight: null,
                 bold: true,
                 italic: false,
                 underline: false,
                 color: '#ffffff',
                 backgroundColor: '#000000',
                 backgroundOpacity: 0,
-                shadowMode: 'outline'
+                shadowMode: 'outline',
+                authorLock: false
             },
             placement: {
                 preset: 'bottom',
@@ -185,13 +239,15 @@
             style: {
                 fontFamilyId: 'cjk-blend',
                 fontSizePercent: 100,
+                lineHeight: null,
                 bold: false,
                 italic: false,
                 underline: false,
                 color: '#ffffff',
                 backgroundColor: '#0b0e14',
                 backgroundOpacity: 82,
-                shadowMode: 'soft'
+                shadowMode: 'soft',
+                authorLock: false
             },
             placement: {
                 preset: 'aboveHardsub',
@@ -209,13 +265,15 @@
             style: {
                 fontFamilyId: 'cjk-blend',
                 fontSizePercent: 102,
+                lineHeight: null,
                 bold: true,
                 italic: false,
                 underline: false,
                 color: '#fff9db',
                 backgroundColor: '#000000',
                 backgroundOpacity: 75,
-                shadowMode: 'outline'
+                shadowMode: 'outline',
+                authorLock: false
             },
             placement: {
                 preset: 'top',
@@ -308,11 +366,36 @@
         return null;
     }
 
+    function normalizeLineHeight(value) {
+        if (value === null || value === undefined || value === '') return null;
+        var num = Number(value);
+        if (!Number.isFinite(num)) return null;
+        if (num < LINE_HEIGHT_BOUNDS.min) num = LINE_HEIGHT_BOUNDS.min;
+        if (num > LINE_HEIGHT_BOUNDS.max) num = LINE_HEIGHT_BOUNDS.max;
+        return Math.round(num * 100) / 100;
+    }
+
+    function formatLineHeightNumber(num) {
+        var norm = normalizeLineHeight(num);
+        if (norm === null) return '';
+        return String(Number(norm.toFixed(2)));
+    }
+
     function getFontStackById(id) {
         for (var i = 0; i < FONT_STACKS.length; i++) {
             if (FONT_STACKS[i].id === id) return FONT_STACKS[i];
         }
         return FONT_STACKS[0];
+    }
+
+    function isArtisticFontId(id) {
+        if (typeof id !== 'string') return false;
+        for (var i = 0; i < FONT_STACKS.length; i++) {
+            if (FONT_STACKS[i].id === id) {
+                return FONT_STACKS[i].artistic === true;
+            }
+        }
+        return false;
     }
 
     function findFontStackIdByCss(cssValue) {
@@ -422,28 +505,52 @@
 
     function stripManagedCueWrapper(rawLines, cueIndex) {
         var joined = rawLines.join('\n');
+        if (joined.indexOf('<c.kl-') !== 0) {
+            return { lines: rawLines.slice(), managedClassIndex: null, managedLockState: null };
+        }
         var exactClassTag = 'kl-c' + cueIndex;
-        var exactRe = new RegExp('^<c\\.' + exactClassTag + '>([\\s\\S]*)<\\/c>$');
+        var exactRe = new RegExp('^<c\\.' + exactClassTag + '(?:\\.(kl-lock|kl-ul|kl-tr))?>([\\s\\S]*)<\\/c>$');
         var exactMatch = exactRe.exec(joined);
         if (exactMatch) {
-            return { lines: exactMatch[1].split('\n'), managedClassIndex: cueIndex };
+            return {
+                lines: exactMatch[2].split('\n'),
+                managedClassIndex: cueIndex,
+                managedLockState: exactMatch[1] === 'kl-lock' ? 'locked' : (exactMatch[1] === 'kl-ul' ? 'unlocked' : null)
+            };
         }
-        var anyManagedRe = /^<c\.kl-c(\d+)>([\s\S]*)<\/c>$/;
+        var anyManagedRe = /^<c\.kl-c(\d+)(?:\.(kl-lock|kl-ul|kl-tr))?>([\s\S]*)<\/c>$/;
         var anyMatch = anyManagedRe.exec(joined);
         if (anyMatch) {
-            return { lines: anyMatch[2].split('\n'), managedClassIndex: parseInt(anyMatch[1], 10) };
+            return {
+                lines: anyMatch[3].split('\n'),
+                managedClassIndex: parseInt(anyMatch[1], 10),
+                managedLockState: anyMatch[2] === 'kl-lock' ? 'locked' : (anyMatch[2] === 'kl-ul' ? 'unlocked' : null)
+            };
         }
-        return { lines: rawLines.slice(), managedClassIndex: null };
+        var roleOnlyRe = /^<c\.(kl-lock|kl-ul|kl-tr)>([\s\S]*)<\/c>$/;
+        var roleOnlyMatch = roleOnlyRe.exec(joined);
+        if (roleOnlyMatch) {
+            return {
+                lines: roleOnlyMatch[2].split('\n'),
+                managedClassIndex: null,
+                managedLockState: roleOnlyMatch[1] === 'kl-lock' ? 'locked' : (roleOnlyMatch[1] === 'kl-ul' ? 'unlocked' : null)
+            };
+        }
+        return { lines: rawLines.slice(), managedClassIndex: null, managedLockState: null };
     }
 
     function stripStyleTagsForDialogueComparison(text) {
-        // Removes ONLY our managed outer per-cue wrapper (<c.kl-cN>...</c>) and normalizes whitespace.
+        // Removes ONLY our managed outer per-cue wrapper (<c.kl-cN>, <c.kl-cN.kl-lock>,
+        // <c.kl-cN.kl-ul>, <c.kl-cN.kl-tr>, <c.kl-lock>, <c.kl-ul>, <c.kl-tr>) and normalizes whitespace.
         // Preserves supported inline WebVTT tags (<b>, <i>, <u>, <c.foreign>) verbatim so neither
         // dialogue words nor existing inline markup can be silently lost or altered.
         var str = String(text || '');
-        var outerManaged = /^<c\.kl-c\d+>([\s\S]*)<\/c>$/.exec(str.trim());
-        if (outerManaged) {
-            str = outerManaged[1];
+        var trimmed = str.trim();
+        if (trimmed.indexOf('<c.kl-') === 0) {
+            var outerManaged = /^<c\.(?:kl-c\d+(?:\.(?:kl-lock|kl-ul|kl-tr))?|kl-lock|kl-ul|kl-tr)>([\s\S]*)<\/c>$/.exec(trimmed);
+            if (outerManaged) {
+                str = outerManaged[1];
+            }
         }
         return str
             .replace(/\s+/g, ' ')
@@ -474,6 +581,20 @@
             var pctMatch = /^(\d+(?:\.\d+)?)%$/.exec(decls['font-size']);
             if (pctMatch) {
                 base.fontSizePercent = clampNumber(parseFloat(pctMatch[1]), 70, 160, 100);
+            }
+        }
+        if (decls['line-height']) {
+            var lhRawFull = String(decls['line-height']).trim().toLowerCase();
+            if (lhRawFull === 'normal') {
+                base.lineHeight = null;
+            } else {
+                var lhMatch = /^(\d+(?:\.\d+)?)$/.exec(lhRawFull);
+                if (lhMatch) {
+                    var parsedLh = parseFloat(lhMatch[1]);
+                    if (Number.isFinite(parsedLh) && parsedLh >= LINE_HEIGHT_BOUNDS.min && parsedLh <= LINE_HEIGHT_BOUNDS.max) {
+                        base.lineHeight = normalizeLineHeight(parsedLh);
+                    }
+                }
             }
         }
         if (decls['font-weight']) {
@@ -513,6 +634,20 @@
                 partial.fontSizePercent = clampNumber(parseFloat(pctMatch[1]), 70, 160, 100);
             }
         }
+        if (decls['line-height']) {
+            var lhRawPartial = String(decls['line-height']).trim().toLowerCase();
+            if (lhRawPartial === 'normal') {
+                partial.lineHeight = null;
+            } else {
+                var lhMatch = /^(\d+(?:\.\d+)?)$/.exec(lhRawPartial);
+                if (lhMatch) {
+                    var parsedLh = parseFloat(lhMatch[1]);
+                    if (Number.isFinite(parsedLh) && parsedLh >= LINE_HEIGHT_BOUNDS.min && parsedLh <= LINE_HEIGHT_BOUNDS.max) {
+                        partial.lineHeight = normalizeLineHeight(parsedLh);
+                    }
+                }
+            }
+        }
         if (decls['font-weight']) {
             partial.bold = decls['font-weight'] === '700' || decls['font-weight'] === 'bold';
         }
@@ -539,23 +674,141 @@
         return partial;
     }
 
+    function encodeCompactIndexRanges(indices) {
+        if (!Array.isArray(indices) || indices.length === 0) return '';
+        var sorted = indices.slice().sort(function (a, b) { return a - b; });
+        var parts = [];
+        var start = sorted[0];
+        var prev = sorted[0];
+        for (var i = 1; i < sorted.length; i++) {
+            var cur = sorted[i];
+            if (cur === prev) continue;
+            if (cur === prev + 1) {
+                prev = cur;
+            } else {
+                parts.push(start === prev ? String(start) : (start + '-' + prev));
+                start = cur;
+                prev = cur;
+            }
+        }
+        parts.push(start === prev ? String(start) : (start + '-' + prev));
+        return parts.join(',');
+    }
+
+    function decodeCompactIndexRanges(raw, maxIndexLimit) {
+        var result = Object.create(null);
+        if (typeof raw !== 'string' || !raw.trim()) return result;
+        var limit = typeof maxIndexLimit === 'number' && maxIndexLimit > 0 ? maxIndexLimit : 20000;
+        var tokens = raw.trim().split(',');
+        if (tokens.length > 5000) return result;
+        var count = 0;
+        for (var i = 0; i < tokens.length; i++) {
+            var tok = tokens[i].trim();
+            if (!tok) continue;
+            var rangeMatch = /^(\d+)(?:-(\d+))?$/.exec(tok);
+            if (!rangeMatch) continue;
+            var a = parseInt(rangeMatch[1], 10);
+            var b = rangeMatch[2] !== undefined ? parseInt(rangeMatch[2], 10) : a;
+            if (!Number.isFinite(a) || !Number.isFinite(b) || a < 0 || b < a) continue;
+            var end = Math.min(b, limit);
+            for (var idx = a; idx <= end; idx++) {
+                result[idx] = true;
+                count++;
+                if (count > limit) return result;
+            }
+        }
+        return result;
+    }
+
+    function isRootScaffoldingDecls(rootRuleDecls, hasRoleRules) {
+        if (!rootRuleDecls || !hasRoleRules) return false;
+        var keys = Object.keys(rootRuleDecls);
+        if (keys.length === 0) return false;
+        for (var i = 0; i < keys.length; i++) {
+            var k = keys[i];
+            var v = String(rootRuleDecls[k] || '').trim().toLowerCase();
+            if (k === 'background-color' && v === 'transparent') continue;
+            if (k === 'line-height' && v === '0.9') continue;
+            return false;
+        }
+        return true;
+    }
+
     function extractManagedStyleBlock(styleLines) {
         var text = styleLines.join('\n');
+        var markerLine = '';
+        for (var mli = 0; mli < styleLines.length; mli++) {
+            if (styleLines[mli].indexOf(MANAGED_STYLE_MARKER_PREFIX) >= 0) {
+                markerLine = styleLines[mli];
+                break;
+            }
+        }
+        var hasTrackLockFlag = /\btrack-lock=1\b/.test(markerLine);
+        var hasTrackStyleFlag = /\btrack-style=1\b/.test(markerLine);
+        var explicitLockMatch = /\bcue-lock=([0-9,-]+)/.exec(markerLine);
+        var explicitUnlockMatch = /\bcue-ul=([0-9,-]+)/.exec(markerLine);
         var result = {
             trackStyle: null,
+            trackStyleActive: false,
+            trackLocked: hasTrackLockFlag,
+            explicitLockedIndices: explicitLockMatch ? decodeCompactIndexRanges(explicitLockMatch[1], 20000) : null,
+            explicitUnlockedIndices: explicitUnlockMatch ? decodeCompactIndexRanges(explicitUnlockMatch[1], 20000) : null,
             cueStyles: {}
         };
-        var ruleRe = /::cue(?:\(\.kl-c(\d+)\))?\s*\{([^}]*)\}/g;
+        var ruleRe = /::cue(?:\(\.(kl-c(\d+)|kl-ul|kl-lock|kl-tr)\))?\s*\{([^}]*)\}/g;
         var match;
+        var rootRuleDecls = null;
+        var ulRuleDecls = null;
+        var lockRuleDecls = null;
+        var trRuleDecls = null;
         while ((match = ruleRe.exec(text)) !== null) {
-            var cueIdxStr = match[1];
-            var decls = parseCssDeclarations(match[2]);
-            if (cueIdxStr === undefined) {
-                result.trackStyle = extractStyleFromDeclarations(decls, createDefaultStyle());
-            } else {
+            var selectorToken = match[1];
+            var cueIdxStr = match[2];
+            var decls = parseCssDeclarations(match[3]);
+            if (selectorToken === undefined) {
+                rootRuleDecls = decls;
+            } else if (selectorToken === 'kl-ul') {
+                ulRuleDecls = decls;
+            } else if (selectorToken === 'kl-lock') {
+                lockRuleDecls = decls;
+            } else if (selectorToken === 'kl-tr') {
+                trRuleDecls = decls;
+            } else if (cueIdxStr !== undefined) {
                 var idx = parseInt(cueIdxStr, 10);
                 result.cueStyles[idx] = extractPartialStyleFromDeclarations(decls);
             }
+        }
+
+        // Legacy H1-H7A managed STYLE puts full trackStyle directly on ::cue { ... }.
+        // H7B lock-aware managed STYLE puts scaffolding (transparent backdrop and/or 0.9 compact strut)
+        // on ::cue and trackStyle on ::cue(.kl-ul) / ::cue(.kl-lock).
+        // Unlocked tracks with per-cue line-height resets isolate track line-height on ::cue(.kl-tr)
+        // so Chromium's root ::cue strut does not defeat ::cue(.kl-cN) { line-height: normal }.
+        var rootKeys = rootRuleDecls ? Object.keys(rootRuleDecls) : [];
+        var hasRoleRules = !!(ulRuleDecls || lockRuleDecls || trRuleDecls);
+        var isRootScaffolding = isRootScaffoldingDecls(rootRuleDecls, hasRoleRules);
+
+        if (rootRuleDecls && rootKeys.length > 0 && !isRootScaffolding) {
+            var mergedTrackDecls = Object.assign({}, rootRuleDecls);
+            if (trRuleDecls && trRuleDecls['line-height'] !== undefined) {
+                mergedTrackDecls['line-height'] = trRuleDecls['line-height'];
+            }
+            result.trackStyle = extractStyleFromDeclarations(mergedTrackDecls, createDefaultStyle());
+            result.trackStyle.authorLock = hasTrackLockFlag;
+            result.trackStyleActive = true;
+        } else if (hasTrackStyleFlag) {
+            var sourceDecls = (ulRuleDecls && ulRuleDecls['font-family'])
+                ? ulRuleDecls
+                : (lockRuleDecls || {});
+            result.trackStyle = extractStyleFromDeclarations(sourceDecls, createDefaultStyle());
+            result.trackStyle.authorLock = hasTrackLockFlag;
+            result.trackStyleActive = true;
+        } else if (hasTrackLockFlag) {
+            result.trackStyle = lockRuleDecls
+                ? extractStyleFromDeclarations(lockRuleDecls, createDefaultStyle())
+                : createDefaultStyle();
+            result.trackStyle.authorLock = true;
+            result.trackStyleActive = false;
         }
         return result;
     }
@@ -632,7 +885,7 @@
                         throw new Error('Khối STYLE chứa chỉ thị CSS không an toàn (url(), @import, expression() hoặc javascript:).');
                     }
                 }
-                var isManaged = blockLines.join('\n').indexOf(MANAGED_STYLE_MARKER) >= 0;
+                var isManaged = blockLines.join('\n').indexOf(MANAGED_STYLE_MARKER_PREFIX) >= 0;
                 if (isManaged) {
                     parsedManagedStyle = extractManagedStyleBlock(blockLines.slice(1));
                 }
@@ -708,7 +961,8 @@
                 settingsMap: settingsMap,
                 rawPayloadLines: rawPayloadLines,
                 originalPlainLines: plainLines,
-                managedClassIndex: stripped.managedClassIndex
+                managedClassIndex: stripped.managedClassIndex,
+                managedLockState: stripped.managedLockState
             };
             cues.push(cue);
             blocks.push({ kind: 'CUE', cueIndex: cueIndex, cueKey: cueKey });
@@ -734,21 +988,46 @@
         if (!parsedDoc) return state;
 
         if (parsedDoc.parsedManagedStyle) {
+            var trackLocked = Boolean(parsedDoc.parsedManagedStyle.trackLocked);
             if (parsedDoc.parsedManagedStyle.trackStyle) {
-                state.trackStyleActive = true;
                 state.trackStyle = clonePlain(parsedDoc.parsedManagedStyle.trackStyle);
-                state.presetId = 'custom';
+                state.trackStyle.authorLock = trackLocked;
+                if (parsedDoc.parsedManagedStyle.trackStyleActive) {
+                    state.trackStyleActive = true;
+                    state.presetId = 'custom';
+                }
+            } else if (trackLocked) {
+                state.trackStyle.authorLock = true;
             }
             var cueStyles = parsedDoc.parsedManagedStyle.cueStyles || {};
+            var explicitLockedMap = parsedDoc.parsedManagedStyle.explicitLockedIndices || null;
+            var explicitUnlockedMap = parsedDoc.parsedManagedStyle.explicitUnlockedIndices || null;
             var cues = Array.isArray(parsedDoc.cues) ? parsedDoc.cues : [];
             var assignedIndices = {};
             for (var i = 0; i < cues.length; i++) {
                 var cue = cues[i];
                 var classIdx = cue.managedClassIndex != null ? cue.managedClassIndex : cue.index;
+                var restoredStyle = null;
                 if (cueStyles[classIdx] && Object.keys(cueStyles[classIdx]).length > 0) {
-                    state.cueOverrides[cue.index] = state.cueOverrides[cue.index] || {};
-                    state.cueOverrides[cue.index].style = clonePlain(cueStyles[classIdx]);
+                    restoredStyle = clonePlain(cueStyles[classIdx]);
                     assignedIndices[classIdx] = true;
+                }
+                if (explicitLockedMap && explicitLockedMap[cue.index]) {
+                    restoredStyle = restoredStyle || {};
+                    restoredStyle.authorLock = true;
+                } else if (explicitUnlockedMap && explicitUnlockedMap[cue.index]) {
+                    restoredStyle = restoredStyle || {};
+                    restoredStyle.authorLock = false;
+                } else if (cue.managedLockState === 'locked' && !trackLocked) {
+                    restoredStyle = restoredStyle || {};
+                    restoredStyle.authorLock = true;
+                } else if (cue.managedLockState === 'unlocked' && trackLocked) {
+                    restoredStyle = restoredStyle || {};
+                    restoredStyle.authorLock = false;
+                }
+                if (restoredStyle && Object.keys(restoredStyle).length > 0) {
+                    state.cueOverrides[cue.index] = state.cueOverrides[cue.index] || {};
+                    state.cueOverrides[cue.index].style = restoredStyle;
                 }
             }
             Object.keys(cueStyles).forEach(function (k) {
@@ -764,15 +1043,16 @@
         return state;
     }
 
-    function buildCssDeclarationLines(styleObj) {
+    function buildCssDeclarationLines(styleObj, opts) {
         var s = styleObj || createDefaultStyle();
+        var options = opts || {};
         var stack = getFontStackById(s.fontFamilyId);
         var sizePct = clampNumber(s.fontSizePercent, 70, 160, 100);
         var color = normalizeHexColor(s.color, '#ffffff');
         var bgCss = hexToRgba(s.backgroundColor, s.backgroundOpacity);
         var shadow = SHADOW_MODES[s.shadowMode] ? SHADOW_MODES[s.shadowMode].css : SHADOW_MODES.soft.css;
 
-        return [
+        var lines = [
             '  font-family: ' + stack.css + ';',
             '  font-size: ' + sizePct + '%;',
             '  font-weight: ' + (s.bold ? '700' : '400') + ';',
@@ -782,6 +1062,19 @@
             '  background-color: ' + bgCss + ';',
             '  text-shadow: ' + shadow + ';'
         ];
+        if (options.rootCompactStrut) {
+            lines.push('  line-height: 0.9;');
+        } else if (!options.omitLineHeight) {
+            if (s.lineHeight !== null && s.lineHeight !== undefined) {
+                var lhStr = formatLineHeightNumber(s.lineHeight);
+                if (lhStr) {
+                    lines.push('  line-height: ' + lhStr + ';');
+                }
+            } else if (options.explicitNormalLineHeight) {
+                lines.push('  line-height: normal;');
+            }
+        }
+        return lines;
     }
 
     function buildPartialCssDeclarationLines(partialStyle) {
@@ -792,6 +1085,14 @@
         }
         if (s.fontSizePercent !== undefined) {
             lines.push('  font-size: ' + clampNumber(s.fontSizePercent, 70, 160, 100) + '%;');
+        }
+        if (s.lineHeight === null) {
+            lines.push('  line-height: normal;');
+        } else if (s.lineHeight !== undefined) {
+            var lhStr = formatLineHeightNumber(s.lineHeight);
+            if (lhStr) {
+                lines.push('  line-height: ' + lhStr + ';');
+            }
         }
         if (s.bold !== undefined) {
             lines.push('  font-weight: ' + (s.bold ? '700' : '400') + ';');
@@ -833,10 +1134,116 @@
         return null;
     }
 
-    function buildManagedStyleBlockLines(formattingState, cuesOrCount) {
+    function resolveEffectiveCueLock(formattingState, cueOverride) {
+        if (cueOverride && cueOverride.style && typeof cueOverride.style.authorLock === 'boolean') {
+            return cueOverride.style.authorLock;
+        }
+        return Boolean(formattingState && formattingState.trackStyle && formattingState.trackStyle.authorLock);
+    }
+
+    function analyzeLockStateForSerialization(formattingState, orderedCues) {
         var emitTrack = !!(formattingState && formattingState.trackStyleActive);
+        var trackLocked = Boolean(formattingState && formattingState.trackStyle && formattingState.trackStyle.authorLock);
+        var trackLineHeight = normalizeLineHeight(formattingState && formattingState.trackStyle ? formattingState.trackStyle.lineHeight : null);
+        var hasLockedCue = trackLocked;
+        var hasUnlockedCue = false;
+        var explicitLockedIndices = [];
+        var explicitUnlockedIndices = [];
+        var hasCueLineHeightReset = false;
+        var hasCueSmallerThanTrackLh = false;
+        var hasCueCompactLh = false;
+        var hasAnyCompactEffectiveLh = !!(emitTrack && trackLineHeight !== null && trackLineHeight < 1.35);
+        var cueMeta = [];
+        if (Array.isArray(orderedCues)) {
+            for (var i = 0; i < orderedCues.length; i++) {
+                var ov = resolveCueOverride(formattingState, orderedCues[i], i);
+                var locked = resolveEffectiveCueLock(formattingState, ov);
+                if (locked) hasLockedCue = true;
+                else hasUnlockedCue = true;
+                var ovStyle = (ov && ov.style && typeof ov.style === 'object') ? ov.style : null;
+                if (ovStyle && typeof ovStyle.authorLock === 'boolean') {
+                    if (ovStyle.authorLock) explicitLockedIndices.push(i);
+                    else explicitUnlockedIndices.push(i);
+                }
+                if (ovStyle && Object.prototype.hasOwnProperty.call(ovStyle, 'lineHeight') && ovStyle.lineHeight !== undefined) {
+                    if (ovStyle.lineHeight === null) {
+                        hasCueLineHeightReset = true;
+                    } else {
+                        var normCueLh = normalizeLineHeight(ovStyle.lineHeight);
+                        if (normCueLh !== null) {
+                            if (normCueLh < 1.35) {
+                                hasCueCompactLh = true;
+                                hasAnyCompactEffectiveLh = true;
+                            }
+                            if (trackLineHeight !== null && normCueLh < trackLineHeight) {
+                                hasCueSmallerThanTrackLh = true;
+                            }
+                        }
+                    }
+                }
+                var ovDecls = (ovStyle && Object.keys(ovStyle).length > 0)
+                    ? buildPartialCssDeclarationLines(ovStyle)
+                    : [];
+                cueMeta.push({
+                    idx: i,
+                    locked: locked,
+                    decls: ovDecls,
+                    hasCssRule: ovDecls.length > 0
+                });
+            }
+        }
+        var needsUnlockedLineHeightWrapper = !hasLockedCue && (
+            (emitTrack && trackLineHeight !== null && (hasCueLineHeightReset || hasCueSmallerThanTrackLh))
+            || ((!emitTrack || trackLineHeight === null) && hasCueCompactLh)
+        );
+        var needsCompactRootStrut = (hasLockedCue || needsUnlockedLineHeightWrapper) && hasAnyCompactEffectiveLh;
+        return {
+            trackLocked: trackLocked,
+            trackLineHeight: trackLineHeight,
+            hasAnyLockedCue: hasLockedCue,
+            hasUnlockedCue: hasUnlockedCue,
+            explicitLockedIndices: explicitLockedIndices,
+            explicitUnlockedIndices: explicitUnlockedIndices,
+            hasExplicitLockIntent: explicitLockedIndices.length > 0 || explicitUnlockedIndices.length > 0,
+            needsUnlockedLineHeightWrapper: needsUnlockedLineHeightWrapper,
+            needsCompactRootStrut: needsCompactRootStrut,
+            cueMeta: cueMeta
+        };
+    }
+
+    function buildManagedStyleMarkerLine(trackLocked, trackStyleActive, hasAnyLockedCue, analysis) {
+        var flags = [];
+        if (hasAnyLockedCue && trackLocked) flags.push('track-lock=1');
+        if (hasAnyLockedCue && trackStyleActive) flags.push('track-style=1');
+        if (analysis && Array.isArray(analysis.explicitLockedIndices) && analysis.explicitLockedIndices.length > 0) {
+            flags.push('cue-lock=' + encodeCompactIndexRanges(analysis.explicitLockedIndices));
+        }
+        if (analysis && Array.isArray(analysis.explicitUnlockedIndices) && analysis.explicitUnlockedIndices.length > 0) {
+            flags.push('cue-ul=' + encodeCompactIndexRanges(analysis.explicitUnlockedIndices));
+        }
+        if (flags.length === 0) {
+            return MANAGED_STYLE_MARKER;
+        }
+        return MANAGED_STYLE_MARKER_PREFIX + '; ' + flags.join('; ') + ' */';
+    }
+
+    function buildManagedStyleBlockLines(formattingState, cuesOrCount, lockAnalysis) {
+        var emitTrack = !!(formattingState && formattingState.trackStyleActive);
+        var trackLocked = Boolean(formattingState && formattingState.trackStyle && formattingState.trackStyle.authorLock);
+        var analysis = lockAnalysis || (Array.isArray(cuesOrCount) ? analyzeLockStateForSerialization(formattingState, cuesOrCount) : null);
+        var hasAnyLockedCue = analysis ? analysis.hasAnyLockedCue : trackLocked;
+        var hasExplicitLockIntent = !!(analysis && analysis.hasExplicitLockIntent);
+        var needsUnlockedLhWrapper = !!(analysis && analysis.needsUnlockedLineHeightWrapper);
+        var needsCompactStrut = !!(analysis && analysis.needsCompactRootStrut);
         var cueRules = [];
-        if (Array.isArray(cuesOrCount)) {
+
+        if (analysis) {
+            for (var ai = 0; ai < analysis.cueMeta.length; ai++) {
+                if (analysis.cueMeta[ai].hasCssRule) {
+                    cueRules.push({ idx: analysis.cueMeta[ai].idx, decls: analysis.cueMeta[ai].decls });
+                }
+            }
+        } else if (Array.isArray(cuesOrCount)) {
             for (var idx = 0; idx < cuesOrCount.length; idx++) {
                 var ov = resolveCueOverride(formattingState, cuesOrCount[idx], idx);
                 if (ov && ov.style && Object.keys(ov.style).length > 0) {
@@ -859,12 +1266,67 @@
             }
         }
         // R5: Never emit a fabricated managed STYLE block when opening/saving a document without
-        // explicit track-wide or per-cue style edits (preserves original appearance & foreign STYLE).
-        if (!emitTrack && cueRules.length === 0) {
+        // explicit track-wide, lock, explicit lock intent, or per-cue style edits.
+        if (!emitTrack && !hasAnyLockedCue && !hasExplicitLockIntent && cueRules.length === 0) {
             return null;
         }
-        var lines = ['STYLE', MANAGED_STYLE_MARKER];
-        if (emitTrack) {
+        var lines = ['STYLE', buildManagedStyleMarkerLine(trackLocked, emitTrack, hasAnyLockedCue, analysis)];
+        if (hasAnyLockedCue) {
+            // Keep outer ::cue box backdrop transparent so locked cues with backgroundOpacity: 0
+            // never suffer background bleed from browser defaults or unlocked viewer rules.
+            lines.push('::cue {');
+            lines.push('  background-color: transparent;');
+            if (needsCompactStrut) {
+                lines.push('  line-height: 0.9;');
+            }
+            lines.push('}');
+            var trackDeclsLocked = buildCssDeclarationLines(formattingState.trackStyle, {
+                explicitNormalLineHeight: needsCompactStrut
+            });
+            if (emitTrack) {
+                lines.push('::cue(.kl-ul) {');
+                for (var u1 = 0; u1 < trackDeclsLocked.length; u1++) {
+                    lines.push(trackDeclsLocked[u1]);
+                }
+                lines.push('}');
+            } else if (!analysis || analysis.hasUnlockedCue) {
+                lines.push('::cue(.kl-ul) {');
+                lines.push('  background-color: rgba(0, 0, 0, 0.8);');
+                if (needsCompactStrut) {
+                    lines.push('  line-height: normal;');
+                }
+                lines.push('}');
+            }
+            lines.push('::cue(.kl-lock) {');
+            for (var l1 = 0; l1 < trackDeclsLocked.length; l1++) {
+                lines.push(trackDeclsLocked[l1]);
+            }
+            lines.push('}');
+        } else if (needsUnlockedLhWrapper) {
+            // Isolate track line-height onto ::cue(.kl-tr) so Chromium's root ::cue strut
+            // never defeats ::cue(.kl-cN) { line-height: normal } or compact per-cue spacing.
+            if (emitTrack) {
+                lines.push('::cue {');
+                var trackDeclsNoLh = buildCssDeclarationLines(formattingState.trackStyle, {
+                    omitLineHeight: true,
+                    rootCompactStrut: needsCompactStrut
+                });
+                for (var t1 = 0; t1 < trackDeclsNoLh.length; t1++) {
+                    lines.push(trackDeclsNoLh[t1]);
+                }
+                lines.push('}');
+            } else if (needsCompactStrut) {
+                lines.push('::cue {');
+                lines.push('  line-height: 0.9;');
+                lines.push('}');
+            }
+            lines.push('::cue(.kl-tr) {');
+            var trLhStr = (emitTrack && analysis && analysis.trackLineHeight !== null)
+                ? formatLineHeightNumber(analysis.trackLineHeight)
+                : '';
+            lines.push('  line-height: ' + (trLhStr || 'normal') + ';');
+            lines.push('}');
+        } else if (emitTrack) {
             lines.push('::cue {');
             var trackDecls = buildCssDeclarationLines(formattingState.trackStyle);
             for (var i = 0; i < trackDecls.length; i++) {
@@ -1208,8 +1670,9 @@
             }
         }
 
-        // 3. Managed STYLE block (emitted ONLY when track-wide style or per-cue style overrides are active)
-        var managedStyleLines = buildManagedStyleBlockLines(state, orderedCues);
+        // 3. Managed STYLE block (emitted ONLY when track-wide style, author lock, or per-cue style overrides are active)
+        var lockAnalysis = analyzeLockStateForSerialization(state, orderedCues);
+        var managedStyleLines = buildManagedStyleBlockLines(state, orderedCues, lockAnalysis);
         if (managedStyleLines && managedStyleLines.length > 0) {
             sections.push(managedStyleLines.join(nl));
         }
@@ -1254,12 +1717,25 @@
                 ? ov.lines
                 : cue.originalPlainLines;
 
-            if (ov && ov.style && Object.keys(ov.style).length > 0 && payloadLines.length > 0) {
-                var wrapped = '<c.kl-c' + currentOutIdx + '>' + payloadLines.join(nl) + '</c>';
-                cueLines.push(wrapped);
-            } else {
-                for (var p = 0; p < payloadLines.length; p++) {
-                    cueLines.push(payloadLines[p]);
+            var cueMeta = lockAnalysis.cueMeta[currentOutIdx] || { locked: false, hasCssRule: false };
+            if (payloadLines.length > 0) {
+                if (lockAnalysis.hasAnyLockedCue) {
+                    var lockSuffix = cueMeta.locked ? 'kl-lock' : 'kl-ul';
+                    var classChain = cueMeta.hasCssRule
+                        ? ('kl-c' + currentOutIdx + '.' + lockSuffix)
+                        : lockSuffix;
+                    cueLines.push('<c.' + classChain + '>' + payloadLines.join(nl) + '</c>');
+                } else if (lockAnalysis.needsUnlockedLineHeightWrapper) {
+                    var trClassChain = cueMeta.hasCssRule
+                        ? ('kl-c' + currentOutIdx + '.kl-tr')
+                        : 'kl-tr';
+                    cueLines.push('<c.' + trClassChain + '>' + payloadLines.join(nl) + '</c>');
+                } else if (cueMeta.hasCssRule) {
+                    cueLines.push('<c.kl-c' + currentOutIdx + '>' + payloadLines.join(nl) + '</c>');
+                } else {
+                    for (var p = 0; p < payloadLines.length; p++) {
+                        cueLines.push(payloadLines[p]);
+                    }
                 }
             }
 
@@ -1316,6 +1792,7 @@
     return {
         MAX_WEBVTT_BYTES: MAX_WEBVTT_BYTES,
         MANAGED_STYLE_MARKER: MANAGED_STYLE_MARKER,
+        LINE_HEIGHT_BOUNDS: LINE_HEIGHT_BOUNDS,
         FONT_STACKS: FONT_STACKS,
         SHADOW_MODES: SHADOW_MODES,
         PLACEMENT_BOUNDS: PLACEMENT_BOUNDS,
@@ -1324,6 +1801,10 @@
         PLACEMENT_PRESETS: PLACEMENT_PRESETS,
         QUICK_ANCHOR_PRESETS: QUICK_ANCHOR_PRESETS,
         BUILT_IN_PRESETS: BUILT_IN_PRESETS,
+        getFontStackById: getFontStackById,
+        isArtisticFontId: isArtisticFontId,
+        normalizeLineHeight: normalizeLineHeight,
+        formatLineHeightNumber: formatLineHeightNumber,
         createDefaultStyle: createDefaultStyle,
         createDefaultPlacement: createDefaultPlacement,
         createDefaultFormattingState: createDefaultFormattingState,

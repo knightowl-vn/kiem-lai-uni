@@ -969,4 +969,97 @@ class ScreenWebVttSubtitleLifecycleTest {
                 .isInstanceOf(com.universe.screen.application.exceptions.ScreenTrackConcurrentModificationException.class);
         verify(trackMediaContractPort, never()).changeSubtitleAssetVisibility(any(), org.mockito.ArgumentMatchers.anyBoolean());
     }
+
+    @Test
+    void validatorAcceptsH7BManagedTypographyLineHeightAndAuthorStyleLockWhileRejectingUnsafeCss() {
+        String h7bVtt = """
+                WEBVTT
+
+                STYLE
+                /* kiemlai-vtt-formatter-v1; track-style=1 */
+                ::cue {
+                  background-color: transparent;
+                }
+                ::cue(.kl-ul) {
+                  font-family: "Be Vietnam Pro", "Segoe UI", "Noto Sans", Arial, sans-serif;
+                  font-size: 100%;
+                  color: #ffffff;
+                  background-color: rgba(0, 0, 0, 0.55);
+                }
+                ::cue(.kl-lock) {
+                  font-family: "Be Vietnam Pro", "Segoe UI", "Noto Sans", Arial, sans-serif;
+                  font-size: 100%;
+                  color: #ffffff;
+                  background-color: rgba(0, 0, 0, 0.55);
+                }
+                ::cue(.kl-c0) {
+                  font-family: "Charm", "Noto Serif", Georgia, cursive;
+                  font-size: 130%;
+                  line-height: 1.05;
+                  color: #fef08a;
+                  background-color: transparent;
+                }
+
+                00:04:17.000 --> 00:04:19.500 line:25%,start position:8%,line-left align:start size:40%
+                <c.kl-c0.kl-lock>Trần
+                <b>Bình</b>
+                An</c>
+
+                00:04:17.000 --> 00:04:19.500 line:88%,end position:50% align:center size:88%
+                <c.kl-ul>Kiếm khí dài ba vạn dặm.</c>
+                """;
+        byte[] bytes = h7bVtt.getBytes(StandardCharsets.UTF_8);
+        var res = ScreenWebVttUploadValidator.validateAndPrepare(
+                new ByteArrayInputStream(bytes), bytes.length, "text/vtt", "ep1-h7b.vtt"
+        );
+        assertThat(res.canonicalMimeType()).isEqualTo("text/vtt");
+        assertThat(res.sizeBytes()).isEqualTo(bytes.length);
+
+        // H7B Corrective01: explicit default line-height reset (::cue(.kl-tr) + line-height: normal) and explicit lock-intent metadata (cue-ul=0; cue-lock=...)
+        String h7bCorrectiveVtt = """
+                WEBVTT
+
+                STYLE
+                /* kiemlai-vtt-formatter-v1; cue-ul=0 */
+                ::cue {
+                  font-family: "Be Vietnam Pro", "Segoe UI", "Noto Sans", Arial, sans-serif;
+                  font-size: 100%;
+                  color: #ffffff;
+                  background-color: rgba(0, 0, 0, 0.55);
+                }
+                ::cue(.kl-tr) {
+                  line-height: 1.85;
+                }
+                ::cue(.kl-c0) {
+                  line-height: normal;
+                }
+
+                00:00:01.000 --> 00:00:03.000
+                <c.kl-c0.kl-tr>Trần Bình An
+                Thiếu niên tiểu trấn</c>
+
+                00:00:04.000 --> 00:00:06.000
+                <c.kl-tr>Kiếm khí dài ba vạn dặm.</c>
+                """;
+        byte[] corrBytes = h7bCorrectiveVtt.getBytes(StandardCharsets.UTF_8);
+        var corrRes = ScreenWebVttUploadValidator.validateAndPrepare(
+                new ByteArrayInputStream(corrBytes), corrBytes.length, "text/vtt", "ep1-h7b-corr01.vtt"
+        );
+        assertThat(corrRes.canonicalMimeType()).isEqualTo("text/vtt");
+        assertThat(corrRes.sizeBytes()).isEqualTo(corrBytes.length);
+
+        String unsafeFontUrlVtt = """
+                WEBVTT
+
+                STYLE
+                @font-face { font-family: 'Evil'; src: url('https://evil.example/a.woff2'); }
+
+                00:00:01.000 --> 00:00:03.000
+                Xin chào
+                """;
+        byte[] badBytes = unsafeFontUrlVtt.getBytes(StandardCharsets.UTF_8);
+        assertThatThrownBy(() -> ScreenWebVttUploadValidator.validateAndPrepare(
+                new ByteArrayInputStream(badBytes), badBytes.length, "text/vtt", "unsafe.vtt"
+        )).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("unsafe CSS directive");
+    }
 }

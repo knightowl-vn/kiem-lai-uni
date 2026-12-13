@@ -147,9 +147,12 @@ test('VSP-02, VSP-03, VSP-04, VSP-07 (Corrective01): Size scales relative to aut
     assert.equal(Prefs.SIZE_PRESETS.medium.scaleFactor, 1.0);
     assert.equal(Prefs.SIZE_PRESETS.large.scaleFactor, 1.3);
 
-    // Font-only override does not touch font-size, color, background, or text-shadow
+    // Font-only override uses selective lock-aware selectors (never ::cue(*) which would clobber locked cues)
     const serifCss = Prefs.buildViewerCueStyleCss({ size: 'medium', font: 'serif', appearance: 'default' });
-    assert.ok(serifCss.includes('video.screen-watch-video::cue, video.screen-watch-video::cue(*)'));
+    assert.ok(serifCss.includes('video.screen-watch-video:not(.kl-has-locked-cues)::cue'));
+    assert.ok(serifCss.includes('video.screen-watch-video:not(.kl-has-locked-cues)::cue(c:not(.kl-lock))'));
+    assert.ok(serifCss.includes('video.screen-watch-video.kl-has-locked-cues::cue(.kl-ul)'));
+    assert.ok(!serifCss.includes('::cue(*)'), 'Must not emit broad ::cue(*) wildcard that overrides locked cues');
     assert.ok(serifCss.includes('Noto Serif'));
     assert.ok(serifCss.includes('Songti SC'));
     assert.ok(!serifCss.includes('font-size:'));
@@ -169,7 +172,7 @@ test('VSP-02, VSP-03, VSP-04, VSP-07 (Corrective01): Size scales relative to aut
     const ruleLines = combinedCss.split('\n');
     assert.equal(ruleLines.length, 2);
     assert.equal(ruleLines[0], 'video.screen-watch-video::-webkit-media-text-track-display { font-size: 130% !important; }');
-    assert.ok(ruleLines[1].startsWith('video.screen-watch-video::cue, video.screen-watch-video::cue(*) {'));
+    assert.ok(ruleLines[1].startsWith('video.screen-watch-video:not(.kl-has-locked-cues)::cue, video.screen-watch-video:not(.kl-has-locked-cues)::cue(c:not(.kl-lock)), video.screen-watch-video.kl-has-locked-cues::cue(.kl-ul) {'));
     assert.ok(!ruleLines[1].includes('font-size:'), 'Combined ::cue rule must never inject font-size');
 
     // Resetting ONLY size to medium preserves independent font & appearance overrides

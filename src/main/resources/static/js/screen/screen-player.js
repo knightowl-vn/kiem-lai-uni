@@ -1735,6 +1735,7 @@
         var currentSubtitlePrefs = SubtitlePrefsApi && typeof SubtitlePrefsApi.createDefaultPreferences === 'function'
             ? SubtitlePrefsApi.createDefaultPreferences()
             : { size: 'medium', font: 'default', appearance: 'default' };
+        var lockedTrackObserver = null;
 
         function syncSubtitleStyleUI(prefs) {
             var clean = (SubtitlePrefsApi && typeof SubtitlePrefsApi.sanitizePreferences === 'function')
@@ -1853,11 +1854,24 @@
             return Object.assign({}, currentSubtitlePrefs);
         }
 
+        function syncSubtitleLockState() {
+            if (lockedTrackObserver && typeof lockedTrackObserver.sync === 'function') {
+                return lockedTrackObserver.sync();
+            }
+            if (SubtitlePrefsApi && typeof SubtitlePrefsApi.syncVideoLockedTrackClass === 'function') {
+                return SubtitlePrefsApi.syncVideoLockedTrackClass(video);
+            }
+            return false;
+        }
+
         function initSubtitlePreferences() {
             var loaded = (SubtitlePrefsApi && typeof SubtitlePrefsApi.loadPreferences === 'function')
                 ? SubtitlePrefsApi.loadPreferences(storage)
                 : { size: 'medium', font: 'default', appearance: 'default' };
             currentSubtitlePrefs = loaded;
+            if (SubtitlePrefsApi && typeof SubtitlePrefsApi.attachLockedTrackObserver === 'function') {
+                lockedTrackObserver = SubtitlePrefsApi.attachLockedTrackObserver(video);
+            }
             syncSubtitleStyleUI(loaded);
             applySubtitlePreferencesToActiveDocuments(loaded);
         }
@@ -3594,6 +3608,10 @@
                 try { documentPipController.destroy(); } catch (_) {}
             }
             documentPipController = null;
+            if (lockedTrackObserver && typeof lockedTrackObserver.destroy === 'function') {
+                try { lockedTrackObserver.destroy(); } catch (_) {}
+            }
+            lockedTrackObserver = null;
             if (SubtitlePrefsApi && typeof SubtitlePrefsApi.removePreferencesFromDocument === 'function') {
                 try { SubtitlePrefsApi.removePreferencesFromDocument(ownerDoc); } catch (_) {}
             }
@@ -3686,6 +3704,7 @@
             getVideoSubtitleGeometry: function () { return videoSubtitleStage ? videoSubtitleStage.getGeometry() : null; },
             getSubtitlePreferences: function () { return Object.assign({}, currentSubtitlePrefs); },
             isSubtitleRelativeSizeSupported: function () { return relativeSizeSupported; },
+            syncSubtitleLockState: syncSubtitleLockState,
             setSubtitlePreferences: setSubtitlePreferences,
             resetSubtitlePreferences: resetSubtitlePreferences,
             toggleMute: toggleMute,

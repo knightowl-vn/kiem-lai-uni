@@ -708,11 +708,18 @@
         var userPresetStatusEl = doc.getElementById('vttFmtUserPresetStatus');
         var userPresetListEl = doc.getElementById('vttFmtUserPresetList');
         var fontSelect = doc.getElementById('vttFmtFontFamily');
+        var fontPreviewEl = doc.getElementById('vttFmtFontPreview');
+        var fontPreviewTextEl = doc.getElementById('vttFmtFontPreviewText');
+        var lineHeightRange = doc.getElementById('vttFmtLineHeight');
+        var lineHeightValue = doc.getElementById('vttFmtLineHeightValue');
+        var lineHeightResetBtn = doc.getElementById('vttFmtLineHeightResetBtn');
         var sizeRange = doc.getElementById('vttFmtFontSize');
         var sizeValue = doc.getElementById('vttFmtFontSizeValue');
         var boldCheckbox = doc.getElementById('vttFmtBold');
         var italicCheckbox = doc.getElementById('vttFmtItalic');
         var underlineCheckbox = doc.getElementById('vttFmtUnderline');
+        var authorLockCheckbox = doc.getElementById('vttFmtAuthorLock');
+        var authorLockMixedTag = doc.getElementById('vttFmtAuthorLockMixedTag');
         var colorInput = doc.getElementById('vttFmtColor');
         var colorMixedTag = doc.getElementById('vttFmtColorMixedTag');
         var bgColorInput = doc.getElementById('vttFmtBgColor');
@@ -869,7 +876,50 @@
         var handleMeasureCacheKeys = [];
         var measureCanvasCtx = undefined;
         var MAX_HANDLE_MEASURE_CACHE = 64;
+        var fontLoadEpoch = 0;
+        var requestedArtisticFonts = Object.create(null);
         var tabSyncChannel = null;
+
+        function invalidateHandleMeasureCache() {
+            handleMeasureCache = Object.create(null);
+            handleMeasureCacheKeys = [];
+        }
+
+        function ensureArtisticFontLoaded(fontFamilyId, styleHint) {
+            if (!fontFamilyId || !Core || typeof Core.getFontStackById !== 'function') return;
+            var stack = Core.getFontStackById(fontFamilyId);
+            if (!stack || !stack.artistic || !stack.fontFaceFamily) return;
+            if (!doc || !doc.fonts || typeof doc.fonts.load !== 'function') return;
+            var weight = (styleHint && styleHint.bold) ? '700' : '400';
+            var italic = (styleHint && styleHint.italic) ? 'italic ' : '';
+            var spec = italic + weight + ' 24px "' + stack.fontFaceFamily + '"';
+            if (requestedArtisticFonts[spec]) return;
+            requestedArtisticFonts[spec] = true;
+            try {
+                var p = doc.fonts.load(spec, 'Trần Bình An Đđ');
+                if (p && typeof p.then === 'function') {
+                    p.then(function () {
+                        fontLoadEpoch++;
+                        invalidateHandleMeasureCache();
+                        if (session.open && !session.visualPositioning.dragging) {
+                            syncVisualPositionOverlay();
+                        }
+                    }).catch(function () {});
+                }
+            } catch (_) {}
+        }
+
+        function onDocumentFontsLoadingDone() {
+            fontLoadEpoch++;
+            invalidateHandleMeasureCache();
+            if (session.open && !session.visualPositioning.dragging) {
+                syncVisualPositionOverlay();
+            }
+        }
+
+        if (doc && doc.fonts && typeof doc.fonts.addEventListener === 'function') {
+            doc.fonts.addEventListener('loadingdone', onDocumentFontsLoadingDone);
+        }
 
         function isCurrentSession(capturedSessionId) {
             return session.open && capturedSessionId === session.sessionId;
@@ -2053,13 +2103,19 @@
             var fs = st ? st.formattingState : session.formattingState;
             var cueKey = st ? st.selectedCueKey : session.selectedCueKey;
             var scope = session.scope || (st ? st.scope : 'track');
-            var base = (fs && fs.trackStyle) ? fs.trackStyle : Core.createDefaultStyle();
+            if (scope === 'cue' && cueKey && session.studio && typeof session.studio.getEffectiveCueStyle === 'function') {
+                return session.studio.getEffectiveCueStyle(cueKey);
+            }
+            var def = Core.createDefaultStyle();
+            var base = Object.assign({}, def, (fs && fs.trackStyle) ? fs.trackStyle : {});
             if (scope === 'cue' && cueKey && fs && fs.cueOverridesByKey) {
                 var ov = fs.cueOverridesByKey[cueKey];
                 if (ov && ov.style) {
                     return Object.assign({}, base, ov.style);
                 }
             }
+            base.lineHeight = base.lineHeight !== undefined ? base.lineHeight : null;
+            base.authorLock = Boolean(base.authorLock);
             return base;
         }
 
@@ -2079,6 +2135,57 @@
                 }
             }
             return base;
+        }
+
+        function handleFontFamilySelection(fontFamilyId) {
+            if (!session.studio || session.sourceDoc.hasUnsupportedConstructs) return;
+            var res;
+            if (session.scope === 'batch') {
+                var stBatch = session.studio.getState();
+                if (!stBatch.selectedCueKeys || stBatch.selectedCueKeys.length === 0) return;
+                res = session.studio.selectFontFamily('batch', stBatch.selectedCueKeys, fontFamilyId, { autoLockArtistic: true });
+            } else {
+                res = session.studio.selectFontFamily(session.scope, session.selectedCueKey, fontFamilyId, { autoLockArtistic: true });
+            }
+            if (!res || !res.ok) return;
+            ensureArtisticFontLoaded(fontFamilyId, getEditableStyleTarget());
+            if (res.changed) {
+                session.editRevision++;
+                syncFromStudio();
+                syncControlsFromState();
+                refreshPreviewAndMeta(false);
+                scheduleDraftAutosave();
+            }
+        }
+
+        function syncFontPreviewUi(styleObj, isMixedFont) {
+            if (!fontPreviewEl) return;
+            if (isMixedFont) {
+                fontPreviewEl.style.fontFamily = Core.FONT_STACKS[0].css;
+                fontPreviewEl.style.fontWeight = '400';
+                fontPreviewEl.style.fontStyle = 'normal';
+                fontPreviewEl.style.lineHeight = '1.32';
+                if (fontPreviewTextEl) {
+                    fontPreviewTextEl.textContent = 'Nhiều phông chữ trong vùng chọn — chọn một phông để áp dụng hàng loạt';
+                }
+                return;
+            }
+            var s = styleObj || Core.createDefaultStyle();
+            var stack = (typeof Core.getFontStackById === 'function')
+                ? Core.getFontStackById(s.fontFamilyId)
+                : Core.FONT_STACKS[0];
+            fontPreviewEl.style.fontFamily = stack ? stack.css : Core.FONT_STACKS[0].css;
+            fontPreviewEl.style.fontWeight = s.bold ? '700' : '400';
+            fontPreviewEl.style.fontStyle = s.italic ? 'italic' : 'normal';
+            fontPreviewEl.style.lineHeight = (s.lineHeight != null && Number.isFinite(s.lineHeight))
+                ? String(s.lineHeight)
+                : '1.32';
+            if (fontPreviewTextEl) {
+                fontPreviewTextEl.textContent = 'Trần Bình An · Thiếu niên tiểu trấn · Kiếm khí dài ba vạn dặm';
+            }
+            if (stack && stack.artistic) {
+                ensureArtisticFontLoaded(stack.id, s);
+            }
         }
 
         function mutateStyleField(field, value, transient) {
@@ -2350,6 +2457,29 @@
                 var bp = batchSummary.placement;
                 syncSelectWithMixed(fontSelect, bs.fontFamilyId.mixed, bs.fontFamilyId.value, 'system-sans');
                 if (fontSelect) fontSelect.disabled = blocked;
+                syncFontPreviewUi(
+                    {
+                        fontFamilyId: bs.fontFamilyId.mixed ? 'system-sans' : (bs.fontFamilyId.value || 'system-sans'),
+                        bold: !bs.bold.mixed && !!bs.bold.value,
+                        italic: !bs.italic.mixed && !!bs.italic.value,
+                        lineHeight: (bs.lineHeight && !bs.lineHeight.mixed) ? bs.lineHeight.value : null
+                    },
+                    bs.fontFamilyId.mixed
+                );
+                if (lineHeightRange && bs.lineHeight) {
+                    if (!bs.lineHeight.mixed) {
+                        lineHeightRange.value = String(bs.lineHeight.value != null ? bs.lineHeight.value : 1.32);
+                    }
+                    lineHeightRange.disabled = blocked;
+                }
+                if (lineHeightValue && bs.lineHeight) {
+                    lineHeightValue.textContent = bs.lineHeight.mixed
+                        ? 'Nhiều giá trị'
+                        : (bs.lineHeight.value != null ? (bs.lineHeight.value + '×') : 'Mặc định');
+                }
+                if (lineHeightResetBtn) {
+                    lineHeightResetBtn.disabled = blocked || (bs.lineHeight && !bs.lineHeight.mixed && bs.lineHeight.value == null);
+                }
                 if (sizeRange) {
                     if (!bs.fontSizePercent.mixed) sizeRange.value = String(bs.fontSizePercent.value || 100);
                     sizeRange.disabled = blocked;
@@ -2361,6 +2491,11 @@
                 if (italicCheckbox) italicCheckbox.disabled = blocked;
                 syncCheckboxWithMixed(underlineCheckbox, bs.underline.mixed, bs.underline.value);
                 if (underlineCheckbox) underlineCheckbox.disabled = blocked;
+                if (bs.authorLock) {
+                    syncCheckboxWithMixed(authorLockCheckbox, bs.authorLock.mixed, bs.authorLock.value);
+                    if (authorLockCheckbox) authorLockCheckbox.disabled = blocked;
+                    if (authorLockMixedTag) authorLockMixedTag.style.display = bs.authorLock.mixed ? 'inline-block' : 'none';
+                }
                 if (colorInput) {
                     if (!bs.color.mixed) colorInput.value = bs.color.value || '#ffffff';
                     colorInput.disabled = blocked;
@@ -2449,6 +2584,18 @@
             } else {
                 syncSelectWithMixed(fontSelect, false, style.fontFamilyId || 'system-sans', 'system-sans');
                 if (fontSelect) fontSelect.disabled = blocked;
+                syncFontPreviewUi(style, false);
+                var effLineHeight = (style.lineHeight !== undefined && style.lineHeight !== null) ? style.lineHeight : null;
+                if (lineHeightRange) {
+                    lineHeightRange.value = String(effLineHeight != null ? effLineHeight : 1.32);
+                    lineHeightRange.disabled = blocked;
+                }
+                if (lineHeightValue) {
+                    lineHeightValue.textContent = effLineHeight != null ? (effLineHeight + '×') : 'Mặc định';
+                }
+                if (lineHeightResetBtn) {
+                    lineHeightResetBtn.disabled = blocked || effLineHeight == null;
+                }
                 if (sizeRange) { sizeRange.value = String(style.fontSizePercent || 100); sizeRange.disabled = blocked; }
                 if (sizeValue) { sizeValue.textContent = (style.fontSizePercent || 100) + '%'; }
                 syncCheckboxWithMixed(boldCheckbox, false, !!style.bold);
@@ -2457,6 +2604,9 @@
                 if (italicCheckbox) italicCheckbox.disabled = blocked;
                 syncCheckboxWithMixed(underlineCheckbox, false, !!style.underline);
                 if (underlineCheckbox) underlineCheckbox.disabled = blocked;
+                syncCheckboxWithMixed(authorLockCheckbox, false, !!style.authorLock);
+                if (authorLockCheckbox) authorLockCheckbox.disabled = blocked;
+                if (authorLockMixedTag) authorLockMixedTag.style.display = 'none';
                 if (colorInput) { colorInput.value = style.color || '#ffffff'; colorInput.disabled = blocked; }
                 if (colorMixedTag) colorMixedTag.style.display = 'none';
                 if (bgColorInput) { bgColorInput.value = style.backgroundColor || '#000000'; bgColorInput.disabled = blocked; }
@@ -3855,8 +4005,21 @@
 
         if (fontSelect) fontSelect.addEventListener('change', function () {
             if (fontSelect.value === '__mixed__') return;
-            mutateStyleField('fontFamilyId', fontSelect.value, false);
+            handleFontFamilySelection(fontSelect.value);
         });
+        if (lineHeightRange) {
+            lineHeightRange.addEventListener('input', function () {
+                var parsedLh = parseFloat(lineHeightRange.value);
+                if (!Number.isFinite(parsedLh)) return;
+                mutateStyleField('lineHeight', Math.round(parsedLh * 100) / 100, true);
+            });
+            lineHeightRange.addEventListener('change', commitSliderGesture);
+        }
+        if (lineHeightResetBtn) {
+            lineHeightResetBtn.addEventListener('click', function () {
+                mutateStyleField('lineHeight', null, false);
+            });
+        }
         if (sizeRange) {
             sizeRange.addEventListener('input', function () { mutateStyleField('fontSizePercent', parseInt(sizeRange.value, 10) || 100, true); });
             sizeRange.addEventListener('change', commitSliderGesture);
@@ -3864,6 +4027,9 @@
         if (boldCheckbox) boldCheckbox.addEventListener('change', function () { mutateStyleField('bold', !!boldCheckbox.checked, false); });
         if (italicCheckbox) italicCheckbox.addEventListener('change', function () { mutateStyleField('italic', !!italicCheckbox.checked, false); });
         if (underlineCheckbox) underlineCheckbox.addEventListener('change', function () { mutateStyleField('underline', !!underlineCheckbox.checked, false); });
+        if (authorLockCheckbox) authorLockCheckbox.addEventListener('change', function () {
+            mutateStyleField('authorLock', !!authorLockCheckbox.checked, false);
+        });
         if (colorInput) {
             colorInput.addEventListener('input', function () { mutateStyleField('color', colorInput.value, true); });
             colorInput.addEventListener('change', commitSliderGesture);
@@ -4080,7 +4246,10 @@
             // Match native browser WebVTT 5vh baseline relative to fitted video-content height
             var baseFontPx = Math.max(9, frameH * 0.05);
             var fontSizePx = Math.max(9, baseFontPx * (fontSizePct / 100));
-            var lineHeightPx = fontSizePx * 1.32;
+            var lineHeightFactor = (typeof effStyle.lineHeight === 'number' && Number.isFinite(effStyle.lineHeight))
+                ? Math.max(0.9, Math.min(2.0, effStyle.lineHeight))
+                : ((Core && Core.LINE_HEIGHT_BOUNDS && Core.LINE_HEIGHT_BOUNDS.defaultBaseline) || 1.32);
+            var lineHeightPx = fontSizePx * lineHeightFactor;
             var authoredSizePct = (effP && effP.size != null && Number.isFinite(effP.size)) ? effP.size : 88;
             var maxWrapWidthPx = Math.max(12, Math.min(frameW, (authoredSizePct / 100) * frameW));
 
@@ -4089,11 +4258,13 @@
                 plainLines.join('\n'),
                 effStyle.fontFamilyId || '',
                 Math.round(fontSizePct),
+                lineHeightFactor.toFixed(2),
                 isBold ? 1 : 0,
                 isItalic ? 1 : 0,
                 authoredSizePct,
                 Math.round(frameW),
-                Math.round(frameH)
+                Math.round(frameH),
+                fontLoadEpoch
             ].join('|');
 
             if (handleMeasureCache[cacheKey]) {
@@ -6172,6 +6343,9 @@
             requestClose(true);
             clearDraftTimers();
             closeTabSyncChannel();
+            if (doc && doc.fonts && typeof doc.fonts.removeEventListener === 'function') {
+                try { doc.fonts.removeEventListener('loadingdone', onDocumentFontsLoadingDone); } catch (_) {}
+            }
             if (doc && typeof doc.removeEventListener === 'function') {
                 try { doc.removeEventListener('visibilitychange', onVisibilityChange); } catch (_) {}
                 try { doc.removeEventListener('keydown', onDocKeyDown); } catch (_) {}
@@ -6235,6 +6409,7 @@
             syncVisualPositionOverlay: syncVisualPositionOverlay,
             applyQuickAnchor: applyQuickAnchor,
             computePointerPercentInVideoRect: computePointerPercentInVideoRect,
+            invalidateHandleMeasureCache: invalidateHandleMeasureCache,
             close: function () { requestClose(true); },
             destroy: destroy,
             getSession: function () { return session; }

@@ -16,6 +16,7 @@
     <link rel="stylesheet" th:href="@{/css/theme.css}">
     <link rel="stylesheet" th:href="@{/css/navbar.css}">
     <link rel="stylesheet" th:href="@{/css/screen/screen.css}">
+    <link th:if="${watchView.isPlayable() and !watchView.subtitles.isEmpty()}" rel="stylesheet" th:href="@{/css/screen/screen-subtitle-fonts.css}">
     <link rel="stylesheet" th:href="@{/css/shared/comments.css}">
     <link rel="stylesheet" th:href="@{/css/shared/interaction-reactions.css}">
     <link rel="stylesheet" th:href="@{/css/shared/comment-report-modal.css}">

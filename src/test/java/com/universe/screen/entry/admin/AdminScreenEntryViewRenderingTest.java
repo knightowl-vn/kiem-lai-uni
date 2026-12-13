@@ -917,4 +917,26 @@ class AdminScreenEntryViewRenderingTest {
                 .andExpect(content().string(containsString("line-left")))
                 .andExpect(content().string(containsString("line-right")));
     }
+
+    @Test
+    @WithMockUser(username = ADMIN_EMAIL, roles = {"ADMIN"})
+    @DisplayName("MS08-H7B Rendering: entry-detail loads self-hosted subtitle font CSS and renders font preview, line spacing, and Author Style Lock controls")
+    void shouldRenderSubtitleStudioH7BTypographyAndAuthorLockControls() throws Exception {
+        when(getScreenTitleDetailUseCase.execute(TITLE_ID)).thenReturn(sampleTitle);
+        when(getScreenEntryDetailUseCase.execute(TITLE_ID, ENTRY_ID)).thenReturn(sampleEntry);
+
+        mockMvc.perform(get("/admin/screen/titles/{titleId}/entries/{entryId}", TITLE_ID, ENTRY_ID))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("/css/screen/screen-subtitle-fonts.css")))
+                .andExpect(content().string(containsString("id=\"vttFmtFontPreview\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtFontPreviewText\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtLineHeight\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtLineHeightValue\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtLineHeightResetBtn\"")))
+                .andExpect(content().string(containsString("Giãn cách dòng:")))
+                .andExpect(content().string(containsString("id=\"vttFmtAuthorLock\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtAuthorLockMixedTag\"")))
+                .andExpect(content().string(containsString("Cố định định dạng do Admin thiết lập")))
+                .andExpect(content().string(containsString("Giữ nguyên phong cách chữ đã biên tập, không cho tùy chỉnh phụ đề của người xem ghi đè.")));
+    }
 }

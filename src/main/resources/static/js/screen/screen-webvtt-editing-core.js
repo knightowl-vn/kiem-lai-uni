@@ -427,13 +427,15 @@
         var allowedKeys = {
             fontFamilyId: true,
             fontSizePercent: true,
+            lineHeight: true,
             bold: true,
             italic: true,
             underline: true,
             color: true,
             backgroundColor: true,
             backgroundOpacity: true,
-            shadowMode: true
+            shadowMode: true,
+            authorLock: true
         };
         var rawKeys = Object.keys(rawStyle);
         for (var k = 0; k < rawKeys.length; k++) {
@@ -455,6 +457,18 @@
                 return { valid: false, error: 'Cỡ chữ trong bản nháp vượt ngoài giới hạn hợp lệ (50%–200%).' };
             }
             out.fontSizePercent = Math.round(rawStyle.fontSizePercent);
+        }
+        if (hasOwn(rawStyle, 'lineHeight')) {
+            if (rawStyle.lineHeight === null || rawStyle.lineHeight === undefined) {
+                out.lineHeight = null;
+            } else if (typeof rawStyle.lineHeight === 'number' && Number.isFinite(rawStyle.lineHeight)
+                && rawStyle.lineHeight >= 0.9 && rawStyle.lineHeight <= 2.0) {
+                out.lineHeight = Math.round(rawStyle.lineHeight * 100) / 100;
+            } else {
+                return { valid: false, error: 'Giãn cách dòng (lineHeight) phải nằm trong khoảng 0.9–2.0 hoặc để mặc định.' };
+            }
+        } else if (!partial) {
+            out.lineHeight = null;
         }
         var boolKeys = ['bold', 'italic', 'underline'];
         for (var b = 0; b < boolKeys.length; b++) {
@@ -488,6 +502,14 @@
                 return { valid: false, error: 'Chế độ viền/bóng trong bản nháp không hợp lệ.' };
             }
             out.shadowMode = rawStyle.shadowMode;
+        }
+        if (hasOwn(rawStyle, 'authorLock')) {
+            if (typeof rawStyle.authorLock !== 'boolean') {
+                return { valid: false, error: 'Trạng thái khóa định dạng (authorLock) phải là giá trị đúng/sai.' };
+            }
+            out.authorLock = rawStyle.authorLock;
+        } else if (!partial) {
+            out.authorLock = false;
         }
         return { valid: true, value: out };
     }
@@ -1847,11 +1869,22 @@
             return { placement: eff, compare: cmp };
         }
 
+        function normalizeBaseStyle(rawBase) {
+            var def = Core.createDefaultStyle();
+            var merged = Object.assign({}, def, rawBase ? clonePlain(rawBase) : {});
+            merged.lineHeight = (merged.lineHeight !== undefined) ? merged.lineHeight : null;
+            merged.authorLock = Boolean(merged.authorLock);
+            return merged;
+        }
+
         function getEffectiveCueStyle(cueKey) {
-            var baseStyle = current.formattingState.trackStyle || Core.createDefaultStyle();
-            if (!cueKey) return clonePlain(baseStyle);
+            var baseStyle = normalizeBaseStyle(current.formattingState.trackStyle);
+            if (!cueKey) return baseStyle;
             var ov = (current.formattingState.cueOverridesByKey && current.formattingState.cueOverridesByKey[cueKey]) || null;
-            return (ov && ov.style) ? Object.assign({}, clonePlain(baseStyle), clonePlain(ov.style)) : clonePlain(baseStyle);
+            var merged = (ov && ov.style) ? Object.assign({}, baseStyle, clonePlain(ov.style)) : baseStyle;
+            merged.lineHeight = (merged.lineHeight !== undefined) ? merged.lineHeight : null;
+            merged.authorLock = Boolean(merged.authorLock);
+            return merged;
         }
 
         function getEffectiveCuePlacement(cueKey) {
@@ -1869,10 +1902,10 @@
          */
         function computeSelectionFormattingSummary(targetCueKeys) {
             var keys = Array.isArray(targetCueKeys) ? targetCueKeys : getSelectedCueKeys();
-            var baseStyle = current.formattingState.trackStyle || Core.createDefaultStyle();
+            var baseStyle = normalizeBaseStyle(current.formattingState.trackStyle);
             var basePlacement = current.formattingState.trackPlacement || Core.createDefaultPlacement();
             var overrides = current.formattingState.cueOverridesByKey || {};
-            var styleKeys = ['fontFamilyId', 'fontSizePercent', 'bold', 'italic', 'underline', 'color', 'backgroundColor', 'backgroundOpacity', 'shadowMode'];
+            var styleKeys = ['fontFamilyId', 'fontSizePercent', 'lineHeight', 'bold', 'italic', 'underline', 'color', 'backgroundColor', 'backgroundOpacity', 'shadowMode', 'authorLock'];
             var placementKeys = ['preset', 'line', 'lineAlign', 'position', 'positionAlign', 'align', 'size'];
 
             var validCues = [];
@@ -2158,8 +2191,11 @@
             return applyCommittedMutation('apply-user-preset-track', function (draft) {
                 draft.formattingState.presetId = 'custom';
                 if (cleanStyle) {
-                    draft.formattingState.trackStyleActive = true;
-                    draft.formattingState.trackStyle = Object.assign({}, draft.formattingState.trackStyle, clonePlain(cleanStyle));
+                    var onlyLockChange = Object.keys(cleanStyle).length === 1 && hasOwn(cleanStyle, 'authorLock');
+                    if (!onlyLockChange) {
+                        draft.formattingState.trackStyleActive = true;
+                    }
+                    draft.formattingState.trackStyle = Object.assign({}, normalizeBaseStyle(draft.formattingState.trackStyle), clonePlain(cleanStyle));
                 }
                 if (cleanPlacement) {
                     draft.formattingState.trackPlacement = Object.assign({}, draft.formattingState.trackPlacement, clonePlain(cleanPlacement));
@@ -2515,32 +2551,108 @@
             });
         }
 
-        function updateStyleField(scope, cueKey, field, value, updateOpts) {
+        function updateStyleFields(scope, cueKey, partialStyle, updateOpts) {
             updateOpts = updateOpts || {};
+            if (scope === 'cue') {
+                if (!cueKey || findCueIndexByKey(current.cues, cueKey) < 0) {
+                    return { ok: false, error: 'Không tìm thấy câu phụ đề mục tiêu để cập nhật kiểu chữ.' };
+                }
+            } else if (scope !== 'track') {
+                return { ok: false, error: 'Phạm vi cập nhật kiểu chữ không hợp lệ.' };
+            }
+            var styleCheck = validateStyleFields(partialStyle, true);
+            if (!styleCheck.valid) {
+                return { ok: false, error: styleCheck.error };
+            }
+            var fields = Object.keys(styleCheck.value);
+            if (fields.length === 0) {
+                return { ok: false, error: 'Chưa có thuộc tính kiểu chữ nào được chỉ định để cập nhật.' };
+            }
+            var gestureName = updateOpts.gestureKey || ('style:' + scope + ':' + (cueKey || 'track') + ':' + fields.join(','));
             var runner = updateOpts.transient
-                ? function (fn) { return applyTransientMutation('style:' + scope + ':' + (cueKey || 'track') + ':' + field, fn); }
-                : function (fn) { return applyCommittedMutation('update-style:' + field, fn); };
+                ? function (fn) { return applyTransientMutation(gestureName, fn); }
+                : function (fn) { return applyCommittedMutation('update-style:' + fields.join(','), fn); };
 
             return runner(function (draft) {
-                if (scope === 'cue' && cueKey && findCueIndexByKey(draft.cues, cueKey) >= 0) {
+                if (scope === 'cue') {
+                    if (!cueKey || findCueIndexByKey(draft.cues, cueKey) < 0) {
+                        return { ok: false, error: 'Không tìm thấy câu phụ đề mục tiêu để cập nhật kiểu chữ.' };
+                    }
                     var bucket = cloneOverrideBucket(draft.formattingState.cueOverridesByKey[cueKey]);
                     if (!bucket.style) bucket.style = {};
-                    if (bucket.style[field] === value) {
+                    var cueChanged = false;
+                    for (var i = 0; i < fields.length; i++) {
+                        var f = fields[i];
+                        if (bucket.style[f] !== styleCheck.value[f]) {
+                            bucket.style[f] = styleCheck.value[f];
+                            cueChanged = true;
+                        }
+                    }
+                    if (!cueChanged) {
                         return { changed: false };
                     }
-                    bucket.style[field] = value;
                     ensurePairedBackgroundFields(bucket.style, draft.formattingState.trackStyle);
                     draft.formattingState.cueOverridesByKey[cueKey] = bucket;
-                } else {
-                    if (draft.formattingState.trackStyleActive && draft.formattingState.trackStyle[field] === value) {
-                        return { changed: false };
+                    return { fields: fields, scope: scope };
+                }
+
+                var trackStyle = normalizeBaseStyle(draft.formattingState.trackStyle);
+                var onlyAuthorLock = fields.length === 1 && fields[0] === 'authorLock';
+                var trackChanged = false;
+                for (var t = 0; t < fields.length; t++) {
+                    var tf = fields[t];
+                    if (trackStyle[tf] !== styleCheck.value[tf]) {
+                        trackStyle[tf] = styleCheck.value[tf];
+                        trackChanged = true;
                     }
+                }
+                if (!onlyAuthorLock && !draft.formattingState.trackStyleActive) {
+                    trackChanged = true;
+                }
+                if (!trackChanged) {
+                    return { changed: false };
+                }
+                draft.formattingState.trackStyle = trackStyle;
+                if (!onlyAuthorLock) {
                     draft.formattingState.presetId = 'custom';
                     draft.formattingState.trackStyleActive = true;
-                    draft.formattingState.trackStyle[field] = value;
                 }
-                return { field: field, scope: scope };
+                return { fields: fields, scope: scope };
             });
+        }
+
+        function updateStyleField(scope, cueKey, field, value, updateOpts) {
+            var patch = {};
+            patch[field] = value;
+            return updateStyleFields(scope, cueKey, patch, updateOpts);
+        }
+
+        /**
+         * Explicit font selection action: when selecting a newly introduced artistic/decorative font,
+         * enables authorLock=true for the affected target in ONE atomic Undo/Redo transaction.
+         * Selecting a standard font leaves existing lock state independent/untouched.
+         */
+        function selectFontFamily(scope, cueKeyOrKeys, fontFamilyId, selectOpts) {
+            selectOpts = selectOpts || {};
+            if (!isKnownFontFamilyId(fontFamilyId)) {
+                return { ok: false, error: 'Phông chữ được chọn không nằm trong danh sách được hỗ trợ.' };
+            }
+            var shouldAutoLock = selectOpts.autoLockArtistic !== false
+                && Core
+                && typeof Core.isArtisticFontId === 'function'
+                && Core.isArtisticFontId(fontFamilyId);
+            var patch = shouldAutoLock
+                ? { fontFamilyId: fontFamilyId, authorLock: true }
+                : { fontFamilyId: fontFamilyId };
+
+            if (scope === 'batch') {
+                var keys = Array.isArray(cueKeyOrKeys) ? cueKeyOrKeys : getSelectedCueKeys();
+                return batchUpdateStyleFields(keys, patch, { gestureKey: 'select-font:' + fontFamilyId });
+            }
+            var targetKey = scope === 'cue'
+                ? ((typeof cueKeyOrKeys === 'string' && cueKeyOrKeys) ? cueKeyOrKeys : current.selectedCueKey)
+                : null;
+            return updateStyleFields(scope, targetKey, patch, { gestureKey: 'select-font:' + fontFamilyId });
         }
 
         function updatePlacement(scope, cueKey, mutatorFn, updateOpts) {
@@ -2902,6 +3014,8 @@
             deleteCue: deleteCue,
             applyPreset: applyPreset,
             updateStyleField: updateStyleField,
+            updateStyleFields: updateStyleFields,
+            selectFontFamily: selectFontFamily,
             updatePlacement: updatePlacement,
             applyQuickAnchorPreset: applyQuickAnchorPreset,
             batchUpdateStyleFields: batchUpdateStyleFields,

@@ -37,6 +37,8 @@
     var STYLE_ELEMENT_ID = 'klViewerSubtitlePrefStyle';
     var STYLE_DATA_ATTR = 'data-kl-viewer-subtitle-prefs';
     var DEFAULT_VIDEO_SELECTOR = 'video.screen-watch-video';
+    var LOCKED_TRACK_CLASS = 'kl-has-locked-cues';
+    var LOCKED_CUE_TAG_RE = /<c\.(?:kl-c\d+\.)?kl-lock(?:\b|>)/;
     var RELATIVE_SIZE_SELECTOR_QUERY = 'selector(video::-webkit-media-text-track-display)';
     var SIZE_UNSUPPORTED_MESSAGE = 'Trình duyệt hiện tại chưa hỗ trợ thay đổi cỡ chữ phụ đề.';
 
@@ -255,9 +257,12 @@
             }
         }
 
-        // 2. Font family and Appearance overrides target both ::cue and ::cue(*) so viewer
-        //    legibility choices apply consistently across plain cues and per-cue styled spans,
-        //    while leaving unedited authored properties (e.g., weight, italic, underline, size) intact.
+        // 2. Font family and Appearance overrides apply selectively so Author Style Locked cues
+        //    (<c.kl-lock> / <c.kl-cN.kl-lock>) and their nested inline markup retain authored
+        //    typography, color, background, opacity, and shadow untouched:
+        //    - Tracks without locked cues (legacy/unmodified WebVTT): target ::cue and ::cue(c:not(.kl-lock)).
+        //    - Tracks with locked cues (video.kl-has-locked-cues): target ONLY ::cue(.kl-ul) so
+        //      outer ::cue backdrop never bleeds behind transparent locked calligraphy cues.
         var sharedDecls = [];
         if (clean.font !== 'default') {
             var fontDef = FONT_PRESETS[clean.font];
@@ -281,10 +286,145 @@
         }
 
         if (sharedDecls.length > 0) {
-            rules.push(selector + '::cue, ' + selector + '::cue(*) { ' + sharedDecls.join(' ') + ' }');
+            rules.push(
+                selector + ':not(.' + LOCKED_TRACK_CLASS + ')::cue, '
+                + selector + ':not(.' + LOCKED_TRACK_CLASS + ')::cue(c:not(.kl-lock)), '
+                + selector + '.' + LOCKED_TRACK_CLASS + '::cue(.kl-ul) { '
+                + sharedDecls.join(' ') + ' }'
+            );
         }
 
         return rules.join('\n');
+    }
+
+    var trackLockScanCache = typeof WeakMap === 'function' ? new WeakMap() : null;
+
+    function hasManagedLockedCuesInTrack(textTrack) {
+        if (!textTrack) return false;
+        var cues = textTrack.cues;
+        if (!cues || typeof cues.length !== 'number' || cues.length === 0) {
+            return false;
+        }
+        if (trackLockScanCache && typeof textTrack === 'object') {
+            var cached = trackLockScanCache.get(textTrack);
+            if (cached && cached.cueCount === cues.length) {
+                return cached.hasLocked;
+            }
+        }
+        var found = false;
+        for (var i = 0; i < cues.length; i++) {
+            var cue = cues[i];
+            if (cue && typeof cue.text === 'string' && cue.text.indexOf('kl-lock') !== -1 && LOCKED_CUE_TAG_RE.test(cue.text)) {
+                found = true;
+                break;
+            }
+        }
+        if (trackLockScanCache && typeof textTrack === 'object') {
+            trackLockScanCache.set(textTrack, { cueCount: cues.length, hasLocked: found });
+        }
+        return found;
+    }
+
+    function syncVideoLockedTrackClass(videoEl) {
+        if (!videoEl || !videoEl.classList) return false;
+        var textTracks = videoEl.textTracks;
+        var anyLocked = false;
+        if (textTracks && typeof textTracks.length === 'number') {
+            for (var i = 0; i < textTracks.length; i++) {
+                var tt = textTracks[i];
+                if (!tt) continue;
+                var kind = tt.kind || 'subtitles';
+                if (kind !== 'subtitles' && kind !== 'captions') continue;
+                if (tt.mode !== 'showing') continue;
+                if (hasManagedLockedCuesInTrack(tt)) {
+                    anyLocked = true;
+                    break;
+                }
+            }
+        }
+        videoEl.classList.toggle(LOCKED_TRACK_CLASS, anyLocked);
+        return anyLocked;
+    }
+
+    function attachLockedTrackObserver(videoEl) {
+        if (!videoEl) {
+            return { sync: function () { return false; }, destroy: function () {} };
+        }
+        var destroyed = false;
+        var boundTrackEls = [];
+        var boundTextTracks = [];
+
+        function sync() {
+            if (destroyed) return false;
+            bindCurrentTracks();
+            return syncVideoLockedTrackClass(videoEl);
+        }
+
+        function onTrackEvent() {
+            sync();
+        }
+
+        function bindCurrentTracks() {
+            if (destroyed) return;
+            var trackEls = typeof videoEl.querySelectorAll === 'function' ? videoEl.querySelectorAll('track') : [];
+            for (var i = 0; i < trackEls.length; i++) {
+                var el = trackEls[i];
+                if (el && boundTrackEls.indexOf(el) === -1 && typeof el.addEventListener === 'function') {
+                    el.addEventListener('load', onTrackEvent);
+                    boundTrackEls.push(el);
+                }
+            }
+            var ttList = videoEl.textTracks;
+            if (ttList && typeof ttList.length === 'number') {
+                for (var j = 0; j < ttList.length; j++) {
+                    var tt = ttList[j];
+                    if (tt && boundTextTracks.indexOf(tt) === -1 && typeof tt.addEventListener === 'function') {
+                        tt.addEventListener('cuechange', onTrackEvent);
+                        boundTextTracks.push(tt);
+                    }
+                }
+            }
+        }
+
+        var textTracks = videoEl.textTracks;
+        if (textTracks && typeof textTracks.addEventListener === 'function') {
+            textTracks.addEventListener('change', onTrackEvent);
+            textTracks.addEventListener('addtrack', onTrackEvent);
+            textTracks.addEventListener('removetrack', onTrackEvent);
+        }
+        if (typeof videoEl.addEventListener === 'function') {
+            videoEl.addEventListener('loadedmetadata', onTrackEvent);
+        }
+        sync();
+
+        function destroy() {
+            if (destroyed) return;
+            destroyed = true;
+            if (textTracks && typeof textTracks.removeEventListener === 'function') {
+                try { textTracks.removeEventListener('change', onTrackEvent); } catch (_) {}
+                try { textTracks.removeEventListener('addtrack', onTrackEvent); } catch (_) {}
+                try { textTracks.removeEventListener('removetrack', onTrackEvent); } catch (_) {}
+            }
+            if (typeof videoEl.removeEventListener === 'function') {
+                try { videoEl.removeEventListener('loadedmetadata', onTrackEvent); } catch (_) {}
+            }
+            for (var i = 0; i < boundTrackEls.length; i++) {
+                try { boundTrackEls[i].removeEventListener('load', onTrackEvent); } catch (_) {}
+            }
+            boundTrackEls.length = 0;
+            for (var j = 0; j < boundTextTracks.length; j++) {
+                try { boundTextTracks[j].removeEventListener('cuechange', onTrackEvent); } catch (_) {}
+            }
+            boundTextTracks.length = 0;
+            if (videoEl.classList) {
+                videoEl.classList.remove(LOCKED_TRACK_CLASS);
+            }
+        }
+
+        return {
+            sync: sync,
+            destroy: destroy
+        };
     }
 
     function findStyleElement(doc) {
@@ -350,6 +490,7 @@
         STYLE_ELEMENT_ID: STYLE_ELEMENT_ID,
         STYLE_DATA_ATTR: STYLE_DATA_ATTR,
         DEFAULT_VIDEO_SELECTOR: DEFAULT_VIDEO_SELECTOR,
+        LOCKED_TRACK_CLASS: LOCKED_TRACK_CLASS,
         RELATIVE_SIZE_SELECTOR_QUERY: RELATIVE_SIZE_SELECTOR_QUERY,
         SIZE_UNSUPPORTED_MESSAGE: SIZE_UNSUPPORTED_MESSAGE,
         SIZE_PRESETS: SIZE_PRESETS,
@@ -364,6 +505,9 @@
         savePreferences: savePreferences,
         clearPreferences: clearPreferences,
         buildViewerCueStyleCss: buildViewerCueStyleCss,
+        hasManagedLockedCuesInTrack: hasManagedLockedCuesInTrack,
+        syncVideoLockedTrackClass: syncVideoLockedTrackClass,
+        attachLockedTrackObserver: attachLockedTrackObserver,
         applyPreferencesToDocument: applyPreferencesToDocument,
         removePreferencesFromDocument: removePreferencesFromDocument
     };
