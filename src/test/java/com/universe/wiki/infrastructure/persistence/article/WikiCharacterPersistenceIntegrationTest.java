@@ -311,7 +311,7 @@ class WikiCharacterPersistenceIntegrationTest {
 
         // 4. Lifecycle transition reflected immediately in both public and Admin contracts
         jdbcTemplate.update(
-                "UPDATE wiki_articles SET status = 'ARCHIVED' WHERE id = ?",
+                "UPDATE wiki_articles SET status = 'ARCHIVED', archived_by = '88888888-8888-8888-8888-888888888889', archived_at = CURRENT_TIMESTAMP(6), updated_by = '88888888-8888-8888-8888-888888888889', updated_at = CURRENT_TIMESTAMP(6), aggregate_version = aggregate_version + 1 WHERE id = ?",
                 eligibleId.toString()
         );
         assertThat(wikiCharacterPublicContract.findPublishedCharactersByIds(List.of(eligibleId))).isEmpty();
