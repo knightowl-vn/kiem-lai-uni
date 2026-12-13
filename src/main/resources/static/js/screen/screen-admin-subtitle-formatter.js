@@ -24,7 +24,10 @@
             require('./screen-video-subtitle-stage.js'),
             require('./screen-webvtt-editing-core.js'),
             require('./screen-webvtt-draft-store.js'),
-            require('./screen-webvtt-preset-store.js')
+            require('./screen-webvtt-preset-store.js'),
+            (function () {
+                try { return require('./screen-subtitle-layer-renderer.js'); } catch (_) { return null; }
+            })()
         );
     } else {
         root.ScreenAdminSubtitleFormatter = factory(
@@ -32,10 +35,11 @@
             root.ScreenVideoSubtitleStage,
             root.ScreenWebVttEditingCore,
             root.ScreenWebVttDraftStore,
-            root.ScreenWebVttPresetStore
+            root.ScreenWebVttPresetStore,
+            root.ScreenSubtitleLayerRenderer || null
         );
     }
-}(typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : this), function (Core, StageApi, EditingCore, DraftStore, PresetStore) {
+}(typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : this), function (Core, StageApi, EditingCore, DraftStore, PresetStore, LayerRenderer) {
     'use strict';
 
     var HLS_VENDOR_SCRIPT_URL = '/js/vendor/hls.js-1.5.18/hls.min.js';
@@ -579,6 +583,7 @@
         var FileReaderCtor = config.FileReaderCtor || (typeof FileReader !== 'undefined' ? FileReader : null);
         var urlApi = config.urlApi || (typeof URL !== 'undefined' ? URL : null);
         var hlsLoader = config.hlsLoader || ensureHlsJsLoaded;
+        var LayerRendererApi = config.LayerRenderer !== undefined ? config.LayerRenderer : LayerRenderer;
         var sectionRoot = doc.getElementById('hybridTracksSection');
         var scopeTitleId = config.titleId || (sectionRoot && sectionRoot.getAttribute('data-title-id')) || '';
         var scopeEntryId = config.entryId || (sectionRoot && sectionRoot.getAttribute('data-entry-id')) || '';
@@ -650,6 +655,7 @@
         var previewPipBtn = doc.getElementById('vttFmtPipBtn');
         var previewFullscreenBtn = doc.getElementById('vttFmtFullscreenBtn');
         var videoEl = doc.getElementById('vttFmtPreviewVideo');
+        var subtitleLayerStageEl = doc.getElementById('vttFmtSubtitleLayerStage');
         var previewStatusEl = doc.getElementById('vttFmtPreviewStatus');
         var seekBackBtn = doc.getElementById('vttFmtSeekBackBtn');
         var seekFwdBtn = doc.getElementById('vttFmtSeekFwdBtn');
@@ -660,6 +666,7 @@
         var visualPosReadoutEl = doc.getElementById('vttFmtVisualPosReadout');
         var posSnapToggle = doc.getElementById('vttFmtPosSnapToggle');
         var visualPosSeekCueBtn = doc.getElementById('vttFmtVisualPosSeekCueBtn');
+        var visualPosCycleLayerBtn = doc.getElementById('vttFmtVisualPosCycleLayerBtn');
         var visualPosWarnEl = doc.getElementById('vttFmtVisualPosWarn');
         var posOverlayEl = doc.getElementById('vttFmtPositionOverlay');
         var posFrameEl = doc.getElementById('vttFmtPosFrame');
@@ -806,6 +813,9 @@
             abortController: null,
             activeFileReader: null,
             previewController: null,
+            layerRenderer: null,
+            layerMode: 'native-fallback', // 'independent' | 'native-fallback'
+            layerEligibility: null,
             returnFocusEl: null,
             draft: {
                 tabId: tabId,
@@ -856,6 +866,9 @@
                 geometryValid: false,
                 lastGeometry: null,
                 handleMetrics: null,
+                handleBoundsSource: 'measured-fallback',
+                renderedBounds: null,
+                overlappingActiveCueKeys: [],
                 measureComputeCount: 0,
                 committedDragCount: 0,
                 pointerMoveCount: 0
@@ -913,6 +926,9 @@
             fontLoadEpoch++;
             invalidateHandleMeasureCache();
             if (session.open && !session.visualPositioning.dragging) {
+                if (session.layerMode === 'independent' && session.layerRenderer) {
+                    session.layerRenderer.setGeometry(resolveLiveVideoContentGeometry());
+                }
                 syncVisualPositionOverlay();
             }
         }
@@ -1787,6 +1803,62 @@
             return st;
         }
 
+        function buildLayerFallbackNotice(eligibility) {
+            if (!eligibility || eligibility.eligible || !Array.isArray(eligibility.reasons) || eligibility.reasons.length === 0) {
+                return '';
+            }
+            var parts = [];
+            if (eligibility.reasons.indexOf('FOREIGN_STYLE_BLOCK') >= 0) {
+                parts.push('khối STYLE tùy chỉnh bên ngoài');
+            }
+            if (eligibility.reasons.indexOf('UNSUPPORTED_SNAP_TO_LINES') >= 0) {
+                parts.push('định vị line theo dòng (snap-to-lines)');
+            }
+            if (eligibility.reasons.indexOf('UNSUPPORTED_VERTICAL_OR_REGION') >= 0) {
+                parts.push('REGION hoặc chữ dọc WebVTT');
+            }
+            if (parts.length === 0) {
+                return '';
+            }
+            return 'Tệp phụ đề chứa ' + parts.join(', ')
+                + '; bản xem trước đang dùng chế độ trình phát WebVTT gốc để giữ nguyên nội dung và tương thích.';
+        }
+
+        function evaluateAndApplyLayerMode() {
+            if (session.layerRenderer && session.sourceDoc
+                && LayerRendererApi && typeof LayerRendererApi.evaluateTrackLayerEligibility === 'function') {
+                var elig = LayerRendererApi.evaluateTrackLayerEligibility(session.sourceDoc, { policy: 'studio' });
+                session.layerEligibility = elig;
+                session.layerMode = elig.eligible ? 'independent' : 'native-fallback';
+            } else {
+                session.layerEligibility = null;
+                session.layerMode = 'native-fallback';
+            }
+            if (session.layerRenderer) {
+                if (session.layerMode !== 'independent') {
+                    session.layerRenderer.clear();
+                }
+                session.layerRenderer.setVisible(session.layerMode === 'independent');
+            }
+            return session.layerMode;
+        }
+
+        function syncLayerRendererDocument() {
+            if (!session.layerRenderer) return false;
+            if (session.layerMode !== 'independent' || !session.studio) {
+                session.layerRenderer.setVisible(false);
+                return false;
+            }
+            // Disable duplicate native <track> subtitle presentation in independent-layer mode
+            if (session.previewController && typeof session.previewController.clearSubtitleTrack === 'function') {
+                session.previewController.clearSubtitleTrack();
+            }
+            session.layerRenderer.setVisible(true);
+            session.layerRenderer.setGeometry(resolveLiveVideoContentGeometry());
+            session.layerRenderer.setStudioSource(session.studio);
+            return true;
+        }
+
         function attachStudioFromParsed(rawVtt, parsed, startDirty) {
             cancelVisualDrag({ skipOverlaySync: true });
             session.originalRawVtt = rawVtt;
@@ -1795,6 +1867,7 @@
             session.cueListWindowStart = 0;
             clearDraftFlags();
             syncFromStudio();
+            evaluateAndApplyLayerMode();
             ensureSelectedCueInWindow();
         }
 
@@ -2946,6 +3019,12 @@
 
         function refreshPreviewAndMeta(immediate) {
             if (!session.studio || !session.parsedDoc) return;
+            if (session.layerMode === 'independent' && session.layerRenderer) {
+                syncLayerRendererDocument();
+                syncVisualPositionOverlay();
+                renderCueList();
+                return;
+            }
             var vttText = session.originalRawVtt;
             if (!session.parsedDoc.hasUnsupportedConstructs) {
                 try {
@@ -2994,6 +3073,11 @@
         }
 
         function startPreviewController(capturedSessionId) {
+            if (session.layerRenderer) {
+                session.layerRenderer.clear();
+            }
+            session.layerMode = 'native-fallback';
+            session.layerEligibility = null;
             if (session.previewController) {
                 session.previewController.destroy();
                 session.previewController = null;
@@ -3022,6 +3106,9 @@
                         cancelVisualDrag({ skipOverlaySync: true });
                     }
                     if (session.open) {
+                        if (session.layerMode === 'independent' && session.layerRenderer) {
+                            session.layerRenderer.setGeometry(resolveLiveVideoContentGeometry());
+                        }
                         syncVisualPositionOverlay();
                     }
                 }
@@ -3067,7 +3154,12 @@
                             + '). Trình biên tập đã khóa chỉnh sửa để bảo vệ tệp gốc; bạn vẫn có thể xem trước hoặc xuất bản gốc.'
                         );
                     } else {
-                        showBanner('', '');
+                        var openFallbackNotice = buildLayerFallbackNotice(session.layerEligibility);
+                        if (openFallbackNotice) {
+                            showBanner('info', openFallbackNotice);
+                        } else {
+                            showBanner('', '');
+                        }
                     }
 
                     syncControlsFromState();
@@ -3225,7 +3317,12 @@
                             + '). Trình biên tập đã khóa chỉnh sửa; bạn vẫn có thể xem trước hoặc xuất bản gốc.'
                         );
                     } else {
-                        showBanner('info', 'Đã nạp "' + session.newDraftMeta.filename + '" (' + parsed.cues.length + ' câu). Chưa tải lên máy chủ — hãy xem trước, biên tập, định dạng và nhấn "Lưu thành phụ đề Bản nháp".');
+                        var newFallbackNotice = buildLayerFallbackNotice(session.layerEligibility);
+                        showBanner(
+                            'info',
+                            'Đã nạp "' + session.newDraftMeta.filename + '" (' + parsed.cues.length + ' câu). Chưa tải lên máy chủ — hãy xem trước, biên tập, định dạng và nhấn "Lưu thành phụ đề Bản nháp".'
+                                + (newFallbackNotice ? (' ' + newFallbackNotice) : '')
+                        );
                         scheduleDraftAutosave();
                     }
                 } catch (err) {
@@ -3290,6 +3387,11 @@
             handleMeasureCacheKeys = [];
             syncVisualPositionOverlay();
             session.presets.editingPresetId = null;
+            if (session.layerRenderer) {
+                session.layerRenderer.clear();
+            }
+            session.layerMode = 'native-fallback';
+            session.layerEligibility = null;
             if (session.previewController) {
                 session.previewController.destroy();
                 session.previewController = null;
@@ -3648,7 +3750,11 @@
             }
         }
         function onVideoGeometryMeta() {
-            if (session.open && session.visualPositioning.enabled) {
+            if (!session.open) return;
+            if (session.layerMode === 'independent' && session.layerRenderer) {
+                session.layerRenderer.setGeometry(resolveLiveVideoContentGeometry());
+            }
+            if (session.visualPositioning.enabled) {
                 syncVisualPositionOverlay();
             }
         }
@@ -4368,53 +4474,26 @@
             return metrics;
         }
 
-        function applyHandleVisualPosition(xPct, yPct, widthPct, placement, cueDisplayNum, handleMetrics, frameSize) {
+        function applyHandleVisualPosition(xPct, yPct, widthPct, placement, cueDisplayNum, handleMetrics, frameSize, renderedLayerBounds) {
             if (!posHandleEl) return;
+            var vp = session.visualPositioning;
             var anchor = resolveVisualAnchorTransform(placement);
             var safeW = widthPct != null ? widthPct : 88;
             var frameW = (frameSize && frameSize.width > 0) ? frameSize.width : 0;
             var frameH = (frameSize && frameSize.height > 0) ? frameSize.height : 0;
 
-            if (handleMetrics && frameW > 0 && frameH > 0) {
-                var boxW = Math.min(frameW, Math.max(1, Math.round(handleMetrics.widthPx)));
-                var boxH = Math.min(frameH, Math.max(1, Math.round(handleMetrics.heightPx)));
+            if (renderedLayerBounds && renderedLayerBounds.width > 0 && renderedLayerBounds.height > 0 && frameW > 0 && frameH > 0) {
+                // Follow exact rendered subtitle-layer DOM bounds (real geometry, not canvas approximation)
+                var pad = 2;
+                var boxW = Math.min(frameW, Math.max(20, Math.ceil(renderedLayerBounds.width + (pad * 2))));
+                var boxH = Math.min(frameH, Math.max(18, Math.ceil(renderedLayerBounds.height + (pad * 2))));
+                var clampedLeft = Math.max(0, Math.min(Math.max(0, frameW - boxW), renderedLayerBounds.left - pad));
+                var clampedTop = Math.max(0, Math.min(Math.max(0, frameH - boxH), renderedLayerBounds.top - pad));
                 var anchorX = (xPct / 100) * frameW;
                 var anchorY = (yPct / 100) * frameH;
 
-                // Mirror W3C WebVTT cue-box placement + text alignment inside the authored box width
-                // so the tight content-fitting handle actually surrounds the visible rendered text!
-                var authoredBoxW = Math.min(frameW, Math.max(boxW, (safeW / 100) * frameW));
-                var cueBoxW;
-                var cueBoxLeft;
-                if (anchor.hAnchor === 'line-left') {
-                    cueBoxW = Math.min(authoredBoxW, Math.max(boxW, frameW - anchorX));
-                    cueBoxLeft = Math.max(0, Math.min(frameW - cueBoxW, anchorX));
-                } else if (anchor.hAnchor === 'line-right') {
-                    cueBoxW = Math.min(authoredBoxW, Math.max(boxW, anchorX));
-                    cueBoxLeft = Math.max(0, anchorX - cueBoxW);
-                } else {
-                    var maxCenteredSpan = Math.max(boxW, 2 * Math.min(anchorX, frameW - anchorX));
-                    cueBoxW = Math.min(authoredBoxW, Math.min(frameW, maxCenteredSpan));
-                    cueBoxLeft = Math.max(0, Math.min(frameW - cueBoxW, anchorX - (cueBoxW / 2)));
-                }
-
-                var textAlign = (placement && placement.align) ? String(placement.align).toLowerCase() : 'center';
-                var rawLeft;
-                if (textAlign === 'start' || textAlign === 'left') {
-                    rawLeft = cueBoxLeft;
-                } else if (textAlign === 'end' || textAlign === 'right') {
-                    rawLeft = cueBoxLeft + cueBoxW - boxW;
-                } else {
-                    rawLeft = cueBoxLeft + ((cueBoxW - boxW) / 2);
-                }
-
-                var rawTop = anchor.vAnchor === 'start'
-                    ? anchorY
-                    : (anchor.vAnchor === 'center' ? (anchorY - (boxH / 2)) : (anchorY - boxH));
-                // Keep interaction box strictly inside video-content rectangle at extreme edges (mirrors native WebVTT viewport bounds)
-                var clampedLeft = Math.max(0, Math.min(Math.max(0, frameW - boxW), rawLeft));
-                var clampedTop = Math.max(0, Math.min(Math.max(0, frameH - boxH), rawTop));
-
+                vp.handleBoundsSource = 'rendered-layer';
+                vp.renderedBounds = renderedLayerBounds;
                 posHandleEl.style.left = Number(clampedLeft.toFixed(1)) + 'px';
                 posHandleEl.style.top = Number(clampedTop.toFixed(1)) + 'px';
                 posHandleEl.style.width = boxW + 'px';
@@ -4425,12 +4504,70 @@
                     posHandleEl.classList.toggle('is-tag-right', (clampedLeft + 125) > frameW);
                 }
                 if (posHandleDotEl) {
-                    var dotX = Math.max(0, Math.min(boxW, anchorX - clampedLeft));
-                    var dotY = Math.max(0, Math.min(boxH, anchorY - clampedTop));
+                    var rDotX = Math.max(0, Math.min(boxW, anchorX - clampedLeft));
+                    var rDotY = Math.max(0, Math.min(boxH, anchorY - clampedTop));
+                    posHandleDotEl.style.left = Number(rDotX.toFixed(1)) + 'px';
+                    posHandleDotEl.style.top = Number(rDotY.toFixed(1)) + 'px';
+                }
+            } else if (handleMetrics && frameW > 0 && frameH > 0) {
+                vp.handleBoundsSource = 'measured-fallback';
+                vp.renderedBounds = null;
+                var boxW2 = Math.min(frameW, Math.max(1, Math.round(handleMetrics.widthPx)));
+                var boxH2 = Math.min(frameH, Math.max(1, Math.round(handleMetrics.heightPx)));
+                var anchorX2 = (xPct / 100) * frameW;
+                var anchorY2 = (yPct / 100) * frameH;
+
+                // Mirror W3C WebVTT cue-box placement + text alignment inside the authored box width
+                // when selected cue is not active at playhead or running in non-layout DOM mocks.
+                var authoredBoxW = Math.min(frameW, Math.max(boxW2, (safeW / 100) * frameW));
+                var cueBoxW;
+                var cueBoxLeft;
+                if (anchor.hAnchor === 'line-left') {
+                    cueBoxW = Math.min(authoredBoxW, Math.max(boxW2, frameW - anchorX2));
+                    cueBoxLeft = Math.max(0, Math.min(frameW - cueBoxW, anchorX2));
+                } else if (anchor.hAnchor === 'line-right') {
+                    cueBoxW = Math.min(authoredBoxW, Math.max(boxW2, anchorX2));
+                    cueBoxLeft = Math.max(0, anchorX2 - cueBoxW);
+                } else {
+                    var maxCenteredSpan = Math.max(boxW2, 2 * Math.min(anchorX2, frameW - anchorX2));
+                    cueBoxW = Math.min(authoredBoxW, Math.min(frameW, maxCenteredSpan));
+                    cueBoxLeft = Math.max(0, Math.min(frameW - cueBoxW, anchorX2 - (cueBoxW / 2)));
+                }
+
+                var textAlign = (placement && placement.align) ? String(placement.align).toLowerCase() : 'center';
+                var rawLeft;
+                if (textAlign === 'start' || textAlign === 'left') {
+                    rawLeft = cueBoxLeft;
+                } else if (textAlign === 'end' || textAlign === 'right') {
+                    rawLeft = cueBoxLeft + cueBoxW - boxW2;
+                } else {
+                    rawLeft = cueBoxLeft + ((cueBoxW - boxW2) / 2);
+                }
+
+                var rawTop = anchor.vAnchor === 'start'
+                    ? anchorY2
+                    : (anchor.vAnchor === 'center' ? (anchorY2 - (boxH2 / 2)) : (anchorY2 - boxH2));
+                var clampedLeft2 = Math.max(0, Math.min(Math.max(0, frameW - boxW2), rawLeft));
+                var clampedTop2 = Math.max(0, Math.min(Math.max(0, frameH - boxH2), rawTop));
+
+                posHandleEl.style.left = Number(clampedLeft2.toFixed(1)) + 'px';
+                posHandleEl.style.top = Number(clampedTop2.toFixed(1)) + 'px';
+                posHandleEl.style.width = boxW2 + 'px';
+                posHandleEl.style.height = boxH2 + 'px';
+                posHandleEl.style.transform = 'none';
+                if (posHandleEl.classList) {
+                    posHandleEl.classList.toggle('is-tag-below', clampedTop2 < 22);
+                    posHandleEl.classList.toggle('is-tag-right', (clampedLeft2 + 125) > frameW);
+                }
+                if (posHandleDotEl) {
+                    var dotX = Math.max(0, Math.min(boxW2, anchorX2 - clampedLeft2));
+                    var dotY = Math.max(0, Math.min(boxH2, anchorY2 - clampedTop2));
                     posHandleDotEl.style.left = Number(dotX.toFixed(1)) + 'px';
                     posHandleDotEl.style.top = Number(dotY.toFixed(1)) + 'px';
                 }
             } else {
+                vp.handleBoundsSource = 'percent-fallback';
+                vp.renderedBounds = null;
                 posHandleEl.style.left = xPct + '%';
                 posHandleEl.style.top = yPct + '%';
                 posHandleEl.style.width = Math.max(8, safeW) + '%';
@@ -4545,13 +4682,35 @@
             var dispX = (vp.dragging && vp.draftX != null) ? vp.draftX : (effP.position != null ? effP.position : 50);
             var dispY = (vp.dragging && vp.draftY != null) ? vp.draftY : (effP.line != null ? effP.line : 88);
             var dispW = effP.size != null ? effP.size : 88;
-            var handleMetrics = vp.geometryValid ? measureCueHandleDimensions(cue, st, effP, geom) : null;
+            var liveLayerBounds = null;
+            var overlapKeys = [];
+            if (vp.geometryValid && session.layerMode === 'independent' && session.layerRenderer) {
+                if (!vp.dragging) {
+                    session.layerRenderer.setGeometry(geom);
+                    session.layerRenderer.renderAtTime(curSec >= 0 ? curSec : 0, false);
+                }
+                liveLayerBounds = session.layerRenderer.getRenderedCueBounds(cue.cueKey);
+                overlapKeys = session.layerRenderer.findOverlappingActiveCueKeys(cue.cueKey);
+            }
+            vp.overlappingActiveCueKeys = overlapKeys;
+            if (visualPosCycleLayerBtn) {
+                if (overlapKeys.length >= 2) {
+                    var activePos = overlapKeys.indexOf(cue.cueKey);
+                    visualPosCycleLayerBtn.style.display = 'inline-flex';
+                    visualPosCycleLayerBtn.textContent = 'Chuyển lớp chồng (' + (activePos >= 0 ? (activePos + 1) : 1) + '/' + overlapKeys.length + ')';
+                } else {
+                    visualPosCycleLayerBtn.style.display = 'none';
+                }
+            }
+            var handleMetrics = (vp.geometryValid && !liveLayerBounds)
+                ? measureCueHandleDimensions(cue, st, effP, geom)
+                : (vp.geometryValid ? measureCueHandleDimensions(cue, st, effP, geom) : null);
             vp.handleMetrics = handleMetrics;
             if (posHandleEl) {
                 posHandleEl.style.display = vp.geometryValid ? 'block' : 'none';
                 posHandleEl.classList.toggle('is-dragging', !!vp.dragging);
             }
-            applyHandleVisualPosition(dispX, dispY, dispW, effP, cueIdx + 1, handleMetrics, geom);
+            applyHandleVisualPosition(dispX, dispY, dispW, effP, cueIdx + 1, handleMetrics, geom, liveLayerBounds);
 
             // Render non-interactive peer markers for OTHER simultaneous active cues at playhead
             if (posPeerLayerEl) {
@@ -4592,11 +4751,47 @@
             }
         }
 
+        function cycleOverlappingLayer(pointClientX, pointClientY) {
+            if (!session.open || !session.studio || session.mode === 'preview' || session.saving
+                || session.layerMode !== 'independent' || !session.layerRenderer) {
+                return { ok: false, cycled: false };
+            }
+            var st = session.studio.getState();
+            var keys = (Number.isFinite(pointClientX) && Number.isFinite(pointClientY))
+                ? session.layerRenderer.findActiveCueKeysAtPoint(pointClientX, pointClientY)
+                : [];
+            if (keys.length < 2 && st.selectedCueKey) {
+                keys = session.layerRenderer.findOverlappingActiveCueKeys(st.selectedCueKey);
+            }
+            if (keys.length < 2) {
+                return { ok: false, cycled: false, candidates: keys };
+            }
+            var curIdx = st.selectedCueKey ? keys.indexOf(st.selectedCueKey) : -1;
+            var nextKey = keys[(curIdx + 1) % keys.length];
+            if (!nextKey || nextKey === st.selectedCueKey) {
+                return { ok: false, cycled: false, candidates: keys };
+            }
+            var flushRes = flushPendingEditorInputs({ discardInvalid: true });
+            if (flushRes.discardedInvalid) {
+                showBanner('warning', 'Chỉnh sửa không hợp lệ ở câu trước chưa được áp dụng; dữ liệu hợp lệ trước đó vẫn được giữ nguyên.');
+            }
+            session.studio.selectCueByKey(nextKey);
+            clearDraftFlags();
+            syncFromStudio();
+            ensureSelectedCueInWindow();
+            syncControlsFromState();
+            syncEditorInputsFromSelectedCue(true);
+            renderCueList({ skipAutoScroll: true });
+            syncVisualPositionOverlay();
+            return { ok: true, cycled: true, selectedCueKey: nextKey, candidates: keys };
+        }
+
         function cancelVisualDrag(cancelOpts) {
             cancelOpts = cancelOpts || {};
             var vp = session.visualPositioning;
             if (!vp.dragging) return false;
             var pid = vp.dragPointerId;
+            var prevDragCueKey = vp.dragCueKey;
             vp.dragging = false;
             vp.dragCueKey = null;
             vp.dragSessionId = null;
@@ -4617,6 +4812,9 @@
             vp.hasMoved = false;
             if (posHandleEl) posHandleEl.classList.remove('is-dragging');
             releaseDragPointerCapture(pid);
+            if (session.layerMode === 'independent' && session.layerRenderer && prevDragCueKey) {
+                session.layerRenderer.clearTransientCuePosition(prevDragCueKey);
+            }
             if (!cancelOpts.skipOverlaySync) {
                 syncVisualPositionOverlay();
             }
@@ -4630,6 +4828,13 @@
                 return;
             }
             if (ev && typeof ev.button === 'number' && ev.button !== 0) {
+                return;
+            }
+            // Alt+Click deterministically cycles overlapping cues under the cursor without moving any cue
+            if (ev && ev.altKey && session.layerMode === 'independent' && session.layerRenderer) {
+                if (typeof ev.preventDefault === 'function') ev.preventDefault();
+                if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
+                cycleOverlappingLayer(ev.clientX, ev.clientY);
                 return;
             }
             var st = session.studio.getState();
@@ -4698,7 +4903,14 @@
             }
             suspendPlaybackFollow('editing');
             if (posHandleEl) posHandleEl.classList.add('is-dragging');
-            applyHandleVisualPosition(vp.draftX, vp.draftY, effP.size != null ? effP.size : 88, effP, st.selectedCueIndex + 1, vp.dragHandleMetrics, vp.dragFrameSize);
+            var startLiveBounds = null;
+            if (session.layerMode === 'independent' && session.layerRenderer) {
+                if (vp.hasMoved) {
+                    session.layerRenderer.setTransientCuePosition(vp.dragCueKey, vp.draftX, vp.draftY, effP);
+                }
+                startLiveBounds = session.layerRenderer.getRenderedCueBounds(vp.dragCueKey);
+            }
+            applyHandleVisualPosition(vp.draftX, vp.draftY, effP.size != null ? effP.size : 88, effP, st.selectedCueIndex + 1, vp.dragHandleMetrics, vp.dragFrameSize, startLiveBounds);
         }
 
         function moveVisualDrag(ev) {
@@ -4737,10 +4949,16 @@
             if (Math.abs(computed.x - vp.startX) >= 0.1 || Math.abs(computed.y - vp.startY) >= 0.1) {
                 vp.hasMoved = true;
             }
-            // Lightweight O(1) visual-only update during pointermove: ZERO text measurement, ZERO getState(),
-            // ZERO serialization, ZERO Undo entry, ZERO IndexedDB write!
+            // Lightweight O(1) visual-only update during pointermove: moves the actual rendered
+            // subtitle layer & handle with ZERO text measurement, ZERO getState(), ZERO serialization,
+            // ZERO Undo entry, and ZERO IndexedDB write!
             var cachedP = vp.dragEffPlacement || {};
-            applyHandleVisualPosition(vp.draftX, vp.draftY, cachedP.size != null ? cachedP.size : 88, cachedP, vp.dragCueDisplayNum || 1, vp.dragHandleMetrics, vp.dragFrameSize);
+            var liveMovedBounds = null;
+            if (session.layerMode === 'independent' && session.layerRenderer && vp.dragCueKey) {
+                session.layerRenderer.setTransientCuePosition(vp.dragCueKey, vp.draftX, vp.draftY, cachedP);
+                liveMovedBounds = session.layerRenderer.getRenderedCueBounds(vp.dragCueKey);
+            }
+            applyHandleVisualPosition(vp.draftX, vp.draftY, cachedP.size != null ? cachedP.size : 88, cachedP, vp.dragCueDisplayNum || 1, vp.dragHandleMetrics, vp.dragFrameSize, liveMovedBounds);
         }
 
         function finishVisualDrag(ev) {
@@ -4790,6 +5008,9 @@
             releaseDragPointerCapture(pid);
 
             if (!didMove || !targetValid || !geomStillValid || !session.studio || !targetCueKey) {
+                if (session.layerMode === 'independent' && session.layerRenderer && targetCueKey) {
+                    session.layerRenderer.clearTransientCuePosition(targetCueKey);
+                }
                 syncVisualPositionOverlay();
                 return;
             }
@@ -4817,6 +5038,9 @@
                 refreshPreviewAndMeta(false);
                 scheduleDraftAutosave();
             } else {
+                if (session.layerMode === 'independent' && session.layerRenderer) {
+                    session.layerRenderer.clearTransientCuePosition(targetCueKey);
+                }
                 syncVisualPositionOverlay();
             }
         }
@@ -4896,6 +5120,27 @@
                 if (cue) {
                     seekPreviewToCue(cue);
                     syncVisualPositionOverlay();
+                }
+            });
+        }
+        function onCycleLayerBtnClick() {
+            cycleOverlappingLayer();
+        }
+        if (visualPosCycleLayerBtn) {
+            visualPosCycleLayerBtn.addEventListener('click', onCycleLayerBtnClick);
+        }
+        if (LayerRendererApi && typeof LayerRendererApi.createSubtitleLayerRenderer === 'function' && subtitleLayerStageEl) {
+            session.layerRenderer = LayerRendererApi.createSubtitleLayerRenderer({
+                stageEl: subtitleLayerStageEl,
+                videoEl: videoEl,
+                doc: doc,
+                win: win,
+                FormatterCore: Core,
+                getGeometry: resolveLiveVideoContentGeometry,
+                onActiveCuesChange: function () {
+                    if (session.open && !session.visualPositioning.dragging && session.visualPositioning.enabled) {
+                        syncVisualPositionOverlay();
+                    }
                 }
             });
         }
@@ -5241,7 +5486,12 @@
                     if (parsed.hasUnsupportedConstructs) {
                         showBanner('warning', 'Đã nạp "' + file.name + '" nhưng tệp chứa thẻ nâng cao. Lưu ghi đè bị khóa để bảo vệ bản gốc.');
                     } else {
-                        showBanner('success', 'Đã nhập tệp "' + file.name + '" (' + parsed.cues.length + ' câu). Chưa ghi lên máy chủ cho tới khi nhấn Lưu.');
+                        var importFallbackNotice = buildLayerFallbackNotice(session.layerEligibility);
+                        showBanner(
+                            importFallbackNotice ? 'info' : 'success',
+                            'Đã nhập tệp "' + file.name + '" (' + parsed.cues.length + ' câu). Chưa ghi lên máy chủ cho tới khi nhấn Lưu.'
+                                + (importFallbackNotice ? (' ' + importFallbackNotice) : '')
+                        );
                         scheduleDraftAutosave();
                     }
                     syncControlsFromState();
@@ -6369,6 +6619,13 @@
             if (posHandleEl && typeof posHandleEl.removeEventListener === 'function') {
                 try { posHandleEl.removeEventListener('keydown', onPosHandleKeyDown); } catch (_) {}
             }
+            if (visualPosCycleLayerBtn && typeof visualPosCycleLayerBtn.removeEventListener === 'function') {
+                try { visualPosCycleLayerBtn.removeEventListener('click', onCycleLayerBtnClick); } catch (_) {}
+            }
+            if (session.layerRenderer && typeof session.layerRenderer.destroy === 'function') {
+                session.layerRenderer.destroy();
+                session.layerRenderer = null;
+            }
             if (cueListEl && typeof cueListEl.removeEventListener === 'function') {
                 try { cueListEl.removeEventListener('wheel', onCueListManualPointerOrWheel); } catch (_) {}
                 try { cueListEl.removeEventListener('scroll', onCueListScroll); } catch (_) {}
@@ -6405,6 +6662,7 @@
             resumePlaybackFollow: resumePlaybackFollow,
             suspendPlaybackFollow: suspendPlaybackFollow,
             setVisualPositioningEnabled: setVisualPositioningEnabled,
+            cycleOverlappingLayer: cycleOverlappingLayer,
             cancelVisualDrag: cancelVisualDrag,
             syncVisualPositionOverlay: syncVisualPositionOverlay,
             applyQuickAnchor: applyQuickAnchor,

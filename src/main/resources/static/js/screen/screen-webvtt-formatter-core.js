@@ -1759,6 +1759,210 @@
         };
     }
 
+    function resolveEffectiveCueStyle(formattingState, cue, cueIndex) {
+        var def = createDefaultStyle();
+        var trackBase = (formattingState && formattingState.trackStyle)
+            ? Object.assign({}, def, clonePlain(formattingState.trackStyle))
+            : def;
+        trackBase.lineHeight = (trackBase.lineHeight !== undefined) ? trackBase.lineHeight : null;
+        trackBase.authorLock = Boolean(trackBase.authorLock);
+        if (!cue) return trackBase;
+        var ov = resolveCueOverride(formattingState, cue, cueIndex);
+        var merged = (ov && ov.style) ? Object.assign({}, trackBase, clonePlain(ov.style)) : trackBase;
+        merged.lineHeight = (merged.lineHeight !== undefined) ? merged.lineHeight : null;
+        merged.authorLock = Boolean(merged.authorLock);
+        return merged;
+    }
+
+    /**
+     * Authoritative shared placement resolver matching exact WebVTT serialization precedence:
+     * original cue.settingsMap -> trackPlacement -> cuePlacementOverride.
+     * Shared by EditingCore, Admin Studio, and ScreenSubtitleLayerRenderer (and future Public Watch).
+     * Never mutates inputs and never fabricates coordinates for default/unsupported tokens.
+     */
+    function resolveEffectiveCuePlacement(cue, trackPlacement, cuePlacementOverride) {
+        var eff = { preset: 'default', line: null, lineAlign: null, position: null, positionAlign: null, align: null, size: null };
+        var cmp = { preset: 'default', line: null, lineAlign: null, position: null, positionAlign: null, align: null, size: null };
+        var hasEffectiveLine = false;
+        var effectiveLineIsAuto = false;
+        var hasEffectivePosition = false;
+
+        var settings = (cue && cue.settingsMap && typeof cue.settingsMap === 'object') ? cue.settingsMap : null;
+        if (settings) {
+            var hasAnyOriginal = false;
+
+            if (settings.line !== undefined && settings.line !== null && String(settings.line).trim() !== '') {
+                hasAnyOriginal = true;
+                var rawLine = String(settings.line).trim();
+                var commaIdx = rawLine.indexOf(',');
+                var lineValPart = commaIdx >= 0 ? rawLine.slice(0, commaIdx).trim() : rawLine;
+                var lineAlignPart = commaIdx >= 0 ? rawLine.slice(commaIdx + 1).trim() : '';
+                if (lineValPart) {
+                    hasEffectiveLine = true;
+                    if (lineValPart.toLowerCase() === 'auto') {
+                        effectiveLineIsAuto = true;
+                        eff.line = null;
+                        cmp.line = 'raw:auto';
+                    } else {
+                        var linePctMatch = /^(\d+(?:\.\d+)?)%$/.exec(lineValPart);
+                        var linePct = linePctMatch ? parseFloat(linePctMatch[1]) : NaN;
+                        if (Number.isFinite(linePct) && linePct >= PLACEMENT_BOUNDS.lineMin && linePct <= PLACEMENT_BOUNDS.lineMax) {
+                            eff.line = normalizeDecimalPercent(linePct, PLACEMENT_BOUNDS.lineMin, PLACEMENT_BOUNDS.lineMax, 88);
+                            cmp.line = eff.line;
+                        } else {
+                            eff.line = null;
+                            cmp.line = 'raw:' + lineValPart;
+                        }
+                    }
+                }
+                if (lineAlignPart) {
+                    var normOrigAlign = normalizeLineAlign(lineAlignPart);
+                    if (normOrigAlign) {
+                        eff.lineAlign = normOrigAlign;
+                        cmp.lineAlign = normOrigAlign;
+                    } else {
+                        eff.lineAlign = null;
+                        cmp.lineAlign = 'raw:' + lineAlignPart;
+                    }
+                }
+            }
+
+            if (settings.position !== undefined && settings.position !== null && String(settings.position).trim() !== '') {
+                hasAnyOriginal = true;
+                var rawPos = String(settings.position).trim();
+                var posCommaIdx = rawPos.indexOf(',');
+                var posValPart = posCommaIdx >= 0 ? rawPos.slice(0, posCommaIdx).trim() : rawPos;
+                var posAlignPart = posCommaIdx >= 0 ? rawPos.slice(posCommaIdx + 1).trim() : '';
+                if (posValPart) {
+                    hasEffectivePosition = true;
+                    var posPctMatch = /^(\d+(?:\.\d+)?)%$/.exec(posValPart);
+                    var posPct = posPctMatch ? parseFloat(posPctMatch[1]) : NaN;
+                    if (Number.isFinite(posPct) && posPct >= PLACEMENT_BOUNDS.positionMin && posPct <= PLACEMENT_BOUNDS.positionMax) {
+                        eff.position = normalizeDecimalPercent(posPct, PLACEMENT_BOUNDS.positionMin, PLACEMENT_BOUNDS.positionMax, 50);
+                        cmp.position = eff.position;
+                    } else {
+                        eff.position = null;
+                        cmp.position = 'raw:' + posValPart;
+                    }
+                }
+                if (posAlignPart) {
+                    var normOrigPosAlign = normalizePositionAlign(posAlignPart);
+                    if (normOrigPosAlign) {
+                        eff.positionAlign = normOrigPosAlign;
+                        cmp.positionAlign = normOrigPosAlign;
+                    } else {
+                        eff.positionAlign = null;
+                        cmp.positionAlign = 'raw:' + posAlignPart;
+                    }
+                }
+            }
+
+            if (settings.size !== undefined && settings.size !== null && String(settings.size).trim() !== '') {
+                hasAnyOriginal = true;
+                var rawSize = String(settings.size).trim();
+                var sizePctMatch = /^(\d+(?:\.\d+)?)%$/.exec(rawSize);
+                var sizePct = sizePctMatch ? parseFloat(sizePctMatch[1]) : NaN;
+                if (Number.isFinite(sizePct) && sizePct >= PLACEMENT_BOUNDS.sizeMin && sizePct <= PLACEMENT_BOUNDS.sizeMax) {
+                    eff.size = normalizeDecimalPercent(sizePct, PLACEMENT_BOUNDS.sizeMin, PLACEMENT_BOUNDS.sizeMax, 88);
+                    cmp.size = eff.size;
+                } else {
+                    eff.size = null;
+                    cmp.size = 'raw:' + rawSize;
+                }
+            }
+
+            if (settings.align !== undefined && settings.align !== null && String(settings.align).trim() !== '') {
+                hasAnyOriginal = true;
+                var rawAlign = String(settings.align).trim().toLowerCase();
+                if (/^(?:start|center|end|left|right)$/.test(rawAlign)) {
+                    eff.align = rawAlign;
+                    cmp.align = rawAlign;
+                } else {
+                    eff.align = null;
+                    cmp.align = 'raw:' + String(settings.align).trim();
+                }
+            }
+
+            if (hasAnyOriginal) {
+                eff.preset = 'custom';
+                cmp.preset = 'custom';
+            }
+        }
+
+        function applyLayer(p) {
+            if (!p || typeof p !== 'object') return;
+            var explicitLineAlign = normalizeLineAlign(p.lineAlign);
+            var explicitPositionAlign = normalizePositionAlign(p.positionAlign);
+            if (p.preset === 'default' && p.line == null && explicitLineAlign == null
+                && p.position == null && explicitPositionAlign == null
+                && p.align == null && p.size == null) {
+                return;
+            }
+            var appliedField = false;
+            if (p.line !== null && p.line !== undefined && p.line !== '') {
+                var clampedLine = normalizeDecimalPercent(p.line, PLACEMENT_BOUNDS.lineMin, PLACEMENT_BOUNDS.lineMax, 88);
+                var resolvedLineAlign = explicitLineAlign;
+                if (!resolvedLineAlign) {
+                    if (p.preset === 'top') resolvedLineAlign = 'start';
+                    else if (p.preset === 'middle') resolvedLineAlign = 'center';
+                    else resolvedLineAlign = 'end';
+                }
+                eff.line = clampedLine;
+                cmp.line = clampedLine;
+                eff.lineAlign = resolvedLineAlign;
+                cmp.lineAlign = resolvedLineAlign;
+                hasEffectiveLine = true;
+                effectiveLineIsAuto = false;
+                appliedField = true;
+            } else if (explicitLineAlign && hasEffectiveLine && !effectiveLineIsAuto) {
+                eff.lineAlign = explicitLineAlign;
+                cmp.lineAlign = explicitLineAlign;
+                appliedField = true;
+            }
+            if (p.position !== null && p.position !== undefined && p.position !== '') {
+                var clampedPos = normalizeDecimalPercent(p.position, PLACEMENT_BOUNDS.positionMin, PLACEMENT_BOUNDS.positionMax, 50);
+                eff.position = clampedPos;
+                cmp.position = clampedPos;
+                hasEffectivePosition = true;
+                if (explicitPositionAlign) {
+                    eff.positionAlign = explicitPositionAlign;
+                    cmp.positionAlign = explicitPositionAlign;
+                } else if (Object.prototype.hasOwnProperty.call(p, 'positionAlign') && p.positionAlign === null) {
+                    eff.positionAlign = null;
+                    cmp.positionAlign = null;
+                }
+                appliedField = true;
+            } else if (explicitPositionAlign && hasEffectivePosition) {
+                eff.positionAlign = explicitPositionAlign;
+                cmp.positionAlign = explicitPositionAlign;
+                appliedField = true;
+            }
+            if (p.size !== null && p.size !== undefined && p.size !== '') {
+                var clampedSize = normalizeDecimalPercent(p.size, PLACEMENT_BOUNDS.sizeMin, PLACEMENT_BOUNDS.sizeMax, 88);
+                eff.size = clampedSize;
+                cmp.size = clampedSize;
+                appliedField = true;
+            }
+            if (p.align && /^(?:start|center|end|left|right)$/.test(p.align)) {
+                eff.align = p.align;
+                cmp.align = p.align;
+                appliedField = true;
+            }
+            if (typeof p.preset === 'string' && p.preset) {
+                eff.preset = p.preset;
+                cmp.preset = p.preset;
+            } else if (appliedField) {
+                eff.preset = 'custom';
+                cmp.preset = 'custom';
+            }
+        }
+
+        applyLayer(trackPlacement);
+        applyLayer(cuePlacementOverride);
+
+        return { placement: eff, compare: cmp };
+    }
+
     function applyPresetToState(formattingState, presetId) {
         var next = formattingState ? clonePlain(formattingState) : createDefaultFormattingState();
         var preset = null;
@@ -1812,6 +2016,9 @@
         formatPercentNumber: formatPercentNumber,
         parseCueLineSetting: parseCueLineSetting,
         parseCuePositionSetting: parseCuePositionSetting,
+        resolveCueOverride: resolveCueOverride,
+        resolveEffectiveCueStyle: resolveEffectiveCueStyle,
+        resolveEffectiveCuePlacement: resolveEffectiveCuePlacement,
         formatTimestampMs: formatTimestampMs,
         stripStyleTagsForDialogueComparison: stripStyleTagsForDialogueComparison,
         UNSAFE_PAYLOAD_RE: UNSAFE_PAYLOAD_RE,

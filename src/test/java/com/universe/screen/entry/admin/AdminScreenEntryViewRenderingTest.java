@@ -939,4 +939,20 @@ class AdminScreenEntryViewRenderingTest {
                 .andExpect(content().string(containsString("Cố định định dạng do Admin thiết lập")))
                 .andExpect(content().string(containsString("Giữ nguyên phong cách chữ đã biên tập, không cho tùy chỉnh phụ đề của người xem ghi đè.")));
     }
+
+    @Test
+    @WithMockUser(username = ADMIN_EMAIL, roles = {"ADMIN"})
+    @DisplayName("MS08-H7C0A Rendering: entry-detail loads shared subtitle layer renderer assets and mounts independent layer stage + overlap cycling button")
+    void shouldRenderSubtitleStudioH7C0AIndependentLayerStageAndControls() throws Exception {
+        when(getScreenTitleDetailUseCase.execute(TITLE_ID)).thenReturn(sampleTitle);
+        when(getScreenEntryDetailUseCase.execute(TITLE_ID, ENTRY_ID)).thenReturn(sampleEntry);
+
+        mockMvc.perform(get("/admin/screen/titles/{titleId}/entries/{entryId}", TITLE_ID, ENTRY_ID))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("/css/screen/screen-subtitle-layers.css")))
+                .andExpect(content().string(containsString("/js/screen/screen-subtitle-layer-renderer.js")))
+                .andExpect(content().string(containsString("id=\"vttFmtSubtitleLayerStage\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtVisualPosCycleLayerBtn\"")))
+                .andExpect(content().string(containsString("Chuyển lớp chồng")));
+    }
 }

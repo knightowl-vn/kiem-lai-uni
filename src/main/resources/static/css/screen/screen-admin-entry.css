@@ -1468,6 +1468,8 @@ body.vtt-fmt-modal-open {
 }
 
 .vtt-fmt-video-viewport video {
+    position: relative;
+    z-index: 1;
     display: block;
     width: 100%;
     height: 100%;
