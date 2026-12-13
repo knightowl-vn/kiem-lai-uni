@@ -142,6 +142,14 @@ public class ScreenEntryJpaEntity {
     )
     private Instant updatedAt;
 
+    @Column(
+            name = "character_revision",
+            nullable = false,
+            insertable = false,
+            updatable = false
+    )
+    private long characterRevision;
+
     public ScreenEntryJpaEntity() {
     }
 
@@ -431,5 +439,9 @@ public class ScreenEntryJpaEntity {
 
     public void setOutroEndSeconds(Long outroEndSeconds) {
         this.outroEndSeconds = outroEndSeconds;
+    }
+
+    public long getCharacterRevision() {
+        return characterRevision;
     }
 }
