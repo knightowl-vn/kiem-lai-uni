@@ -1075,6 +1075,38 @@ class ScreenWebVttSubtitleLifecycleTest {
                 .contains("NOTE kiemlai-independent-layers-v1")
                 .contains("line:24%,start position:18%,line-left align:start size:32%");
 
+        // H7C1: media-time-synchronized fade effects metadata stored in standard WebVTT NOTE kiemlai-effects-v1 block
+        String h7c1EffectsVtt = """
+                WEBVTT
+
+                NOTE kiemlai-independent-layers-v1
+
+                NOTE kiemlai-effects-v1
+                track fadeIn=300 fadeOut=300
+                cue 0 fadeIn=600 fadeOut=0
+                cue 1 fadeIn=0 fadeOut=0
+
+                00:04:17.000 --> 00:04:21.000 line:24%,start position:18%,line-left align:start size:32%
+                Trần
+                Bình
+                An
+
+                00:04:17.000 --> 00:04:21.000 line:88%,end position:50% align:center size:88%
+                Kiếm khí dài ba vạn dặm.
+                """;
+        byte[] h7c1Bytes = h7c1EffectsVtt.getBytes(StandardCharsets.UTF_8);
+        var h7c1Res = ScreenWebVttUploadValidator.validateAndPrepare(
+                new ByteArrayInputStream(h7c1Bytes), h7c1Bytes.length, "text/vtt", "ep1-h7c1-effects.vtt"
+        );
+        assertThat(h7c1Res.canonicalMimeType()).isEqualTo("text/vtt");
+        assertThat(h7c1Res.sizeBytes()).isEqualTo(h7c1Bytes.length);
+        assertThat(new String(h7c1Res.stream().readAllBytes(), StandardCharsets.UTF_8))
+                .contains("NOTE kiemlai-independent-layers-v1")
+                .contains("NOTE kiemlai-effects-v1")
+                .contains("track fadeIn=300 fadeOut=300")
+                .contains("cue 0 fadeIn=600 fadeOut=0")
+                .contains("cue 1 fadeIn=0 fadeOut=0");
+
         String unsafeFontUrlVtt = """
                 WEBVTT
 

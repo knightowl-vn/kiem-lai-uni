@@ -1769,6 +1769,40 @@
                     </div>
                 </div>
 
+                <div class="vtt-fmt-group" id="vttFmtEffectsGroup">
+                    <div class="vtt-fmt-effect-head">
+                        <div class="vtt-fmt-group-title">Hiệu ứng phụ đề</div>
+                        <button type="button" id="vttFmtEffectResetBtn" class="admin-secondary-button hls-btn-sm vtt-fmt-btn-xs" title="Đặt lại hiệu ứng về mặc định hoặc kế thừa từ toàn tệp">Đặt lại hiệu ứng</button>
+                    </div>
+                    <div class="vtt-fmt-control-grid">
+                        <div class="screen-field">
+                            <label for="vttFmtEffectMode">Kiểu hiệu ứng</label>
+                            <select id="vttFmtEffectMode">
+                                <option value="none">Không hiệu ứng</option>
+                                <option value="fade-in">Hiện dần</option>
+                                <option value="fade-out">Mờ dần</option>
+                                <option value="fade-in-out">Hiện dần và mờ dần</option>
+                            </select>
+                        </div>
+                        <div class="screen-field vtt-fmt-effect-field" id="vttFmtFadeInField">
+                            <label for="vttFmtFadeIn">Thời lượng hiện dần: <strong id="vttFmtFadeInValue">0 ms (tắt)</strong></label>
+                            <div class="vtt-fmt-num-row">
+                                <input type="range" id="vttFmtFadeIn" min="0" max="2000" step="50" value="0" disabled>
+                                <input type="number" id="vttFmtFadeInNum" class="vtt-fmt-coord-num" min="0" max="2000" step="50" value="0" disabled aria-label="Thời lượng hiện dần (mili-giây, từ 0 đến 2000)">
+                            </div>
+                        </div>
+                        <div class="screen-field vtt-fmt-effect-field" id="vttFmtFadeOutField">
+                            <label for="vttFmtFadeOut">Thời lượng mờ dần: <strong id="vttFmtFadeOutValue">0 ms (tắt)</strong></label>
+                            <div class="vtt-fmt-num-row">
+                                <input type="range" id="vttFmtFadeOut" min="0" max="2000" step="50" value="0" disabled>
+                                <input type="number" id="vttFmtFadeOutNum" class="vtt-fmt-coord-num" min="0" max="2000" step="50" value="0" disabled aria-label="Thời lượng mờ dần (mili-giây, từ 0 đến 2000)">
+                            </div>
+                        </div>
+                    </div>
+                    <div id="vttFmtEffectHint" class="vtt-fmt-small-label"></div>
+                    <div id="vttFmtEffectError" class="vtt-fmt-inline-error" style="display: none;" role="alert"></div>
+                </div>
+
                 <div class="vtt-fmt-group">
                     <div class="vtt-fmt-group-title">Vị trí hiển thị toàn khung (0–100%)</div>
                     <div class="vtt-fmt-control-grid">

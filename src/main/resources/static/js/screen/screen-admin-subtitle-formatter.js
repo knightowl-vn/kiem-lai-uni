@@ -734,6 +734,18 @@
         var bgOpacityRange = doc.getElementById('vttFmtBgOpacity');
         var bgOpacityValue = doc.getElementById('vttFmtBgOpacityValue');
         var shadowSelect = doc.getElementById('vttFmtShadowMode');
+        var effectModeSelect = doc.getElementById('vttFmtEffectMode');
+        var effectResetBtn = doc.getElementById('vttFmtEffectResetBtn');
+        var fadeInField = doc.getElementById('vttFmtFadeInField');
+        var fadeInRange = doc.getElementById('vttFmtFadeIn');
+        var fadeInNumInput = doc.getElementById('vttFmtFadeInNum');
+        var fadeInValue = doc.getElementById('vttFmtFadeInValue');
+        var fadeOutField = doc.getElementById('vttFmtFadeOutField');
+        var fadeOutRange = doc.getElementById('vttFmtFadeOut');
+        var fadeOutNumInput = doc.getElementById('vttFmtFadeOutNum');
+        var fadeOutValue = doc.getElementById('vttFmtFadeOutValue');
+        var effectHintEl = doc.getElementById('vttFmtEffectHint');
+        var effectErrorEl = doc.getElementById('vttFmtEffectError');
         var placementPresetSelect = doc.getElementById('vttFmtPlacementPreset');
         var lineRange = doc.getElementById('vttFmtLine');
         var lineNumInput = doc.getElementById('vttFmtLineNum');
@@ -1004,6 +1016,7 @@
             session.hasInvalidTimingDraft = false;
             setTimingError('');
             setTextError('');
+            setEffectError('');
         }
 
         // =====================================================================
@@ -2210,6 +2223,84 @@
             return base;
         }
 
+        function getEditableEffectTarget() {
+            var st = session.studio ? session.studio.getState() : null;
+            var fs = st ? st.formattingState : session.formattingState;
+            var cueKey = st ? st.selectedCueKey : session.selectedCueKey;
+            var scope = session.scope || (st ? st.scope : 'track');
+            if (scope === 'cue' && cueKey && session.studio && typeof session.studio.getEffectiveCueEffect === 'function') {
+                return session.studio.getEffectiveCueEffect(cueKey);
+            }
+            if (Core && typeof Core.resolveEffectiveCueEffect === 'function') {
+                return Core.resolveEffectiveCueEffect(fs, null, -1);
+            }
+            return { fadeInMs: 0, fadeOutMs: 0, mode: 'none', hasOverride: false };
+        }
+
+        function setEffectError(msg) {
+            if (!effectErrorEl) return;
+            if (!msg) {
+                effectErrorEl.style.display = 'none';
+                effectErrorEl.textContent = '';
+            } else {
+                effectErrorEl.style.display = 'block';
+                effectErrorEl.textContent = msg;
+            }
+        }
+
+        function mutateEffectFields(partialEffect, transient, gestureKey) {
+            if (!session.studio || session.sourceDoc.hasUnsupportedConstructs) return { ok: false };
+            var res;
+            if (session.scope === 'batch') {
+                var stBatch = session.studio.getState();
+                if (!stBatch.selectedCueKeys || stBatch.selectedCueKeys.length === 0) return { ok: false };
+                res = session.studio.batchUpdateEffectFields(stBatch.selectedCueKeys, partialEffect, {
+                    transient: !!transient,
+                    gestureKey: gestureKey || ('batch-effect:' + Object.keys(partialEffect || {}).join(','))
+                });
+            } else {
+                res = session.studio.updateEffectFields(session.scope, session.selectedCueKey, partialEffect, {
+                    transient: !!transient,
+                    gestureKey: gestureKey || ('effect:' + session.scope + ':' + (session.selectedCueKey || 'track'))
+                });
+            }
+            if (!res || !res.ok) {
+                if (res && res.error) setEffectError(res.error);
+                return res || { ok: false };
+            }
+            setEffectError('');
+            if (res.changed) {
+                session.editRevision++;
+                syncFromStudio();
+                syncControlsFromState();
+                refreshPreviewAndMeta(false);
+                scheduleDraftAutosave();
+            } else {
+                syncControlsFromState();
+            }
+            return res;
+        }
+
+        function handleResetEffectOverride() {
+            if (!session.studio || session.sourceDoc.hasUnsupportedConstructs || session.saving || session.mode === 'preview') return { ok: false };
+            var st = session.studio.getState();
+            var target = session.scope === 'batch' ? st.selectedCueKeys : st.selectedCueKey;
+            var res = session.studio.resetEffectOverride(session.scope, target);
+            if (!res || !res.ok) {
+                if (res && res.error) setEffectError(res.error);
+                return res || { ok: false };
+            }
+            setEffectError('');
+            if (res.changed) {
+                session.editRevision++;
+                syncFromStudio();
+                syncControlsFromState();
+                refreshPreviewAndMeta(false);
+                scheduleDraftAutosave();
+            }
+            return res;
+        }
+
         function handleFontFamilySelection(fontFamilyId) {
             if (!session.studio || session.sourceDoc.hasUnsupportedConstructs) return;
             var res;
@@ -2414,6 +2505,7 @@
                 : null;
             var style = getEditableStyleTarget();
             var placement = getEditablePlacementTarget();
+            var effect = getEditableEffectTarget();
 
             syncFollowPlaybackUi();
 
@@ -2587,6 +2679,59 @@
                 syncSelectWithMixed(shadowSelect, bs.shadowMode.mixed, bs.shadowMode.value, 'soft');
                 if (shadowSelect) shadowSelect.disabled = blocked;
 
+                var be = batchSummary.effect || {
+                    mode: { mixed: false, value: 'none' },
+                    fadeInMs: { mixed: false, value: 0 },
+                    fadeOutMs: { mixed: false, value: 0 }
+                };
+                syncSelectWithMixed(effectModeSelect, be.mode.mixed, be.mode.value, 'none');
+                if (effectModeSelect) effectModeSelect.disabled = blocked;
+                var batchFadeInInactive = !be.fadeInMs.mixed && !(be.fadeInMs.value > 0);
+                var batchFadeOutInactive = !be.fadeOutMs.mixed && !(be.fadeOutMs.value > 0);
+                if (fadeInField && fadeInField.classList) fadeInField.classList.toggle('is-inactive', batchFadeInInactive);
+                if (fadeOutField && fadeOutField.classList) fadeOutField.classList.toggle('is-inactive', batchFadeOutInactive);
+                if (fadeInRange) {
+                    if (!be.fadeInMs.mixed) fadeInRange.value = String(be.fadeInMs.value || 0);
+                    fadeInRange.disabled = blocked || batchFadeInInactive;
+                }
+                if (fadeInNumInput) {
+                    if (doc.activeElement !== fadeInNumInput) {
+                        fadeInNumInput.value = !be.fadeInMs.mixed ? String(be.fadeInMs.value || 0) : '';
+                    }
+                    fadeInNumInput.placeholder = be.fadeInMs.mixed ? 'Nhiều giá trị' : '0–2000';
+                    fadeInNumInput.disabled = blocked || batchFadeInInactive;
+                }
+                if (fadeInValue) {
+                    fadeInValue.textContent = be.fadeInMs.mixed
+                        ? 'Nhiều giá trị'
+                        : (be.fadeInMs.value > 0 ? (be.fadeInMs.value + ' ms') : '0 ms (tắt)');
+                }
+                if (fadeOutRange) {
+                    if (!be.fadeOutMs.mixed) fadeOutRange.value = String(be.fadeOutMs.value || 0);
+                    fadeOutRange.disabled = blocked || batchFadeOutInactive;
+                }
+                if (fadeOutNumInput) {
+                    if (doc.activeElement !== fadeOutNumInput) {
+                        fadeOutNumInput.value = !be.fadeOutMs.mixed ? String(be.fadeOutMs.value || 0) : '';
+                    }
+                    fadeOutNumInput.placeholder = be.fadeOutMs.mixed ? 'Nhiều giá trị' : '0–2000';
+                    fadeOutNumInput.disabled = blocked || batchFadeOutInactive;
+                }
+                if (fadeOutValue) {
+                    fadeOutValue.textContent = be.fadeOutMs.mixed
+                        ? 'Nhiều giá trị'
+                        : (be.fadeOutMs.value > 0 ? (be.fadeOutMs.value + ' ms') : '0 ms (tắt)');
+                }
+                if (effectResetBtn) {
+                    effectResetBtn.textContent = 'Xóa ghi đè hiệu ứng';
+                    effectResetBtn.disabled = blocked || !batchSummary.hasAnyEffectOverride;
+                }
+                if (effectHintEl) {
+                    effectHintEl.textContent = be.mode.mixed || be.fadeInMs.mixed || be.fadeOutMs.mixed
+                        ? 'Các câu đang chọn có nhiều thiết lập hiệu ứng khác nhau. Thay đổi kiểu hoặc thời lượng sẽ áp dụng cho toàn bộ nhóm đang chọn.'
+                        : 'Đang chỉnh hiệu ứng cho ' + batchCount + ' câu được chọn (1 thao tác Hoàn tác).';
+                }
+
                 syncSelectWithMixed(placementPresetSelect, bp.preset.mixed, bp.preset.value, 'default');
                 if (placementPresetSelect) placementPresetSelect.disabled = blocked;
                 if (lineRange) {
@@ -2688,6 +2833,67 @@
                 if (bgOpacityValue) { bgOpacityValue.textContent = (style.backgroundOpacity != null ? style.backgroundOpacity : 55) + '%'; }
                 syncSelectWithMixed(shadowSelect, false, style.shadowMode || 'soft', 'soft');
                 if (shadowSelect) shadowSelect.disabled = blocked;
+
+                var effModeVal = (effect && effect.mode) || 'none';
+                var effInVal = (effect && typeof effect.fadeInMs === 'number') ? effect.fadeInMs : 0;
+                var effOutVal = (effect && typeof effect.fadeOutMs === 'number') ? effect.fadeOutMs : 0;
+                var fadeInInactive = !(effInVal > 0);
+                var fadeOutInactive = !(effOutVal > 0);
+                syncSelectWithMixed(effectModeSelect, false, effModeVal, 'none');
+                if (effectModeSelect) effectModeSelect.disabled = blocked;
+                if (fadeInField && fadeInField.classList) fadeInField.classList.toggle('is-inactive', fadeInInactive);
+                if (fadeOutField && fadeOutField.classList) fadeOutField.classList.toggle('is-inactive', fadeOutInactive);
+                if (fadeInRange) {
+                    fadeInRange.value = String(effInVal);
+                    fadeInRange.disabled = blocked || fadeInInactive;
+                }
+                if (fadeInNumInput) {
+                    if (doc.activeElement !== fadeInNumInput) fadeInNumInput.value = String(effInVal);
+                    fadeInNumInput.placeholder = '0–2000';
+                    fadeInNumInput.disabled = blocked || fadeInInactive;
+                }
+                if (fadeInValue) {
+                    fadeInValue.textContent = effInVal > 0 ? (effInVal + ' ms') : '0 ms (tắt)';
+                }
+                if (fadeOutRange) {
+                    fadeOutRange.value = String(effOutVal);
+                    fadeOutRange.disabled = blocked || fadeOutInactive;
+                }
+                if (fadeOutNumInput) {
+                    if (doc.activeElement !== fadeOutNumInput) fadeOutNumInput.value = String(effOutVal);
+                    fadeOutNumInput.placeholder = '0–2000';
+                    fadeOutNumInput.disabled = blocked || fadeOutInactive;
+                }
+                if (fadeOutValue) {
+                    fadeOutValue.textContent = effOutVal > 0 ? (effOutVal + ' ms') : '0 ms (tắt)';
+                }
+                if (effectResetBtn) {
+                    if (session.scope === 'cue') {
+                        var cueEffOv = selectedCue && session.formattingState.cueOverridesByKey
+                            && session.formattingState.cueOverridesByKey[selectedCue.cueKey]
+                            && session.formattingState.cueOverridesByKey[selectedCue.cueKey].effect;
+                        effectResetBtn.textContent = 'Dùng mặc định tệp';
+                        effectResetBtn.disabled = blocked || !cueEffOv;
+                    } else {
+                        effectResetBtn.textContent = 'Đặt lại hiệu ứng';
+                        effectResetBtn.disabled = blocked || (effInVal === 0 && effOutVal === 0);
+                    }
+                }
+                if (effectHintEl) {
+                    var fallbackNote = (session.layerMode === 'native-fallback')
+                        ? ' Lưu ý: tệp đang xem ở chế độ WebVTT gốc nên hiệu ứng mờ không chạy trong chế độ dự phòng.'
+                        : '';
+                    if (session.scope === 'cue' && selectedCue) {
+                        var hasCueEffOv = Boolean(session.formattingState.cueOverridesByKey
+                            && session.formattingState.cueOverridesByKey[selectedCue.cueKey]
+                            && session.formattingState.cueOverridesByKey[selectedCue.cueKey].effect);
+                        effectHintEl.textContent = (hasCueEffOv
+                            ? 'Câu đang chọn có ghi đè hiệu ứng riêng (ưu tiên hơn mặc định toàn tệp).'
+                            : 'Câu đang chọn đang kế thừa hiệu ứng mặc định của toàn tệp.') + fallbackNote;
+                    } else {
+                        effectHintEl.textContent = 'Mặc định áp dụng cho toàn tệp; câu có ghi đè riêng (kể cả "Không hiệu ứng") sẽ giữ thiết lập riêng.' + fallbackNote;
+                    }
+                }
 
                 syncSelectWithMixed(placementPresetSelect, false, placement.preset || 'default', 'default');
                 if (placementPresetSelect) placementPresetSelect.disabled = blocked;
@@ -2947,7 +3153,7 @@
                         ovlBadge.textContent = 'Trùng giờ';
                         badgesWrap.appendChild(ovlBadge);
                     }
-                    if (ov && ((ov.style && Object.keys(ov.style).length > 0) || ov.placement || ov.lines)) {
+                    if (ov && ((ov.style && Object.keys(ov.style).length > 0) || ov.placement || (ov.effect && Object.keys(ov.effect).length > 0) || ov.lines)) {
                         var badge = doc.createElement('span');
                         badge.className = 'hls-badge hls-badge-info';
                         badge.textContent = 'Ghi đè';
@@ -4152,6 +4358,84 @@
             if (shadowSelect.value === '__mixed__') return;
             mutateStyleField('shadowMode', shadowSelect.value, false);
         });
+
+        function handleEffectModeSelectChange(nextMode) {
+            if (!nextMode || nextMode === '__mixed__') return;
+            var defDur = (Core && Core.EFFECT_BOUNDS) ? Core.EFFECT_BOUNDS.defaultDurationMs : 300;
+            var cur = getEditableEffectTarget();
+            var curIn = (cur && cur.fadeInMs > 0) ? cur.fadeInMs : defDur;
+            var curOut = (cur && cur.fadeOutMs > 0) ? cur.fadeOutMs : defDur;
+            var patch;
+            if (nextMode === 'none') {
+                patch = { fadeInMs: 0, fadeOutMs: 0 };
+            } else if (nextMode === 'fade-in') {
+                patch = { fadeInMs: curIn, fadeOutMs: 0 };
+            } else if (nextMode === 'fade-out') {
+                patch = { fadeInMs: 0, fadeOutMs: curOut };
+            } else if (nextMode === 'fade-in-out') {
+                patch = { fadeInMs: curIn, fadeOutMs: curOut };
+            } else {
+                return;
+            }
+            mutateEffectFields(patch, false, 'effect-mode:' + nextMode);
+        }
+
+        function commitEffectNumericInput(field, rawValue, labelVi) {
+            var trimmed = String(rawValue == null ? '' : rawValue).trim();
+            if (trimmed === '') {
+                setEffectError('');
+                syncControlsFromState();
+                return false;
+            }
+            var parsed = Number(trimmed);
+            var minMs = (Core && Core.EFFECT_BOUNDS) ? Core.EFFECT_BOUNDS.minMs : 0;
+            var maxMs = (Core && Core.EFFECT_BOUNDS) ? Core.EFFECT_BOUNDS.maxMs : 2000;
+            if (!Number.isFinite(parsed) || !Number.isInteger(parsed) || parsed < minMs || parsed > maxMs) {
+                setEffectError(labelVi + ' phải là số nguyên từ ' + minMs + ' đến ' + maxMs + ' ms.');
+                return false;
+            }
+            var patch = {};
+            patch[field] = parsed;
+            var res = mutateEffectFields(patch, false, 'effect-num:' + field);
+            return Boolean(res && res.ok);
+        }
+
+        if (effectModeSelect) {
+            effectModeSelect.addEventListener('change', function () {
+                handleEffectModeSelectChange(effectModeSelect.value);
+            });
+        }
+        if (fadeInRange) {
+            fadeInRange.addEventListener('input', function () {
+                var val = parseInt(fadeInRange.value, 10);
+                if (!Number.isFinite(val)) return;
+                mutateEffectFields({ fadeInMs: val }, true, 'effect:fadeInMs:' + session.scope + ':' + (session.selectedCueKey || 'track'));
+            });
+            fadeInRange.addEventListener('change', commitSliderGesture);
+        }
+        if (fadeInNumInput) {
+            fadeInNumInput.addEventListener('change', function () {
+                commitEffectNumericInput('fadeInMs', fadeInNumInput.value, 'Thời lượng hiện dần');
+            });
+        }
+        if (fadeOutRange) {
+            fadeOutRange.addEventListener('input', function () {
+                var val = parseInt(fadeOutRange.value, 10);
+                if (!Number.isFinite(val)) return;
+                mutateEffectFields({ fadeOutMs: val }, true, 'effect:fadeOutMs:' + session.scope + ':' + (session.selectedCueKey || 'track'));
+            });
+            fadeOutRange.addEventListener('change', commitSliderGesture);
+        }
+        if (fadeOutNumInput) {
+            fadeOutNumInput.addEventListener('change', function () {
+                commitEffectNumericInput('fadeOutMs', fadeOutNumInput.value, 'Thời lượng mờ dần');
+            });
+        }
+        if (effectResetBtn) {
+            effectResetBtn.addEventListener('click', function () {
+                handleResetEffectOverride();
+            });
+        }
 
         function setPlacementError(msg) {
             if (!placementErrorEl) return;
@@ -6159,15 +6443,16 @@
                     if (sourceMode === 'uniform') {
                         var uStyle = Object.keys(summary.uniformStyle).length > 0 ? summary.uniformStyle : null;
                         var uPlace = Object.keys(summary.uniformPlacement).length > 0 ? summary.uniformPlacement : null;
-                        if (!uStyle && !uPlace) {
+                        var uEffect = (summary.uniformEffect && Object.keys(summary.uniformEffect).length > 0) ? summary.uniformEffect : null;
+                        if (!uStyle && !uPlace && !uEffect) {
                             return {
                                 ok: false,
                                 error: 'Các câu đã chọn có tất cả thuộc tính khác nhau. Hãy chọn "Lấy từ câu chính đang chọn" để lưu mẫu rõ ràng.'
                             };
                         }
-                        return { ok: true, style: uStyle, placement: uPlace };
+                        return { ok: true, style: uStyle, placement: uPlace, effect: uEffect };
                     }
-                    // Explicitly capture from unambiguous primary cue (including imported WebVTT placement)!
+                    // Explicitly capture from unambiguous primary cue (including imported WebVTT placement & effect)!
                     var primaryKey = st.selectedCueKey;
                     var resolvedPrimaryStyle = (typeof session.studio.getEffectiveCueStyle === 'function')
                         ? session.studio.getEffectiveCueStyle(primaryKey)
@@ -6175,22 +6460,29 @@
                     var resolvedPrimaryPlacement = (typeof session.studio.getEffectiveCuePlacement === 'function')
                         ? session.studio.getEffectiveCuePlacement(primaryKey)
                         : Object.assign({}, st.formattingState.trackPlacement || Core.createDefaultPlacement(), ((primaryKey && st.formattingState.cueOverridesByKey && st.formattingState.cueOverridesByKey[primaryKey] && st.formattingState.cueOverridesByKey[primaryKey].placement) || {}));
+                    var resolvedPrimaryEffRaw = (typeof session.studio.getEffectiveCueEffect === 'function')
+                        ? session.studio.getEffectiveCueEffect(primaryKey)
+                        : { fadeInMs: 0, fadeOutMs: 0 };
                     return {
                         ok: true,
                         style: resolvedPrimaryStyle,
-                        placement: resolvedPrimaryPlacement
+                        placement: resolvedPrimaryPlacement,
+                        effect: { fadeInMs: resolvedPrimaryEffRaw.fadeInMs, fadeOutMs: resolvedPrimaryEffRaw.fadeOutMs }
                     };
                 }
                 return {
                     ok: true,
                     style: Object.assign({}, summary.uniformStyle),
-                    placement: Object.assign({}, summary.uniformPlacement)
+                    placement: Object.assign({}, summary.uniformPlacement),
+                    effect: summary.uniformEffect ? Object.assign({}, summary.uniformEffect) : { fadeInMs: 0, fadeOutMs: 0 }
                 };
             }
+            var effTarget = getEditableEffectTarget();
             return {
                 ok: true,
                 style: Object.assign({}, getEditableStyleTarget()),
-                placement: Object.assign({}, getEditablePlacementTarget())
+                placement: Object.assign({}, getEditablePlacementTarget()),
+                effect: { fadeInMs: effTarget.fadeInMs, fadeOutMs: effTarget.fadeOutMs }
             };
         }
 
@@ -6202,7 +6494,8 @@
             var st = session.studio.getState();
             var snapshot = {
                 style: preset.style || null,
-                placement: preset.placement || null
+                placement: preset.placement || null,
+                effect: preset.effect || null
             };
             var res;
             if (session.scope === 'batch' && st.selectedCueKeys && st.selectedCueKeys.length > 0) {
@@ -6372,7 +6665,8 @@
                 name: rawName,
                 description: explicitDescription || '',
                 style: captured.style,
-                placement: captured.placement
+                placement: captured.placement,
+                effect: captured.effect || null
             }, { allowOverwriteId: false }).then(function (res) {
                 if (session.open && sid !== session.sessionId) return res;
                 if (!res || !res.ok) {
@@ -6407,6 +6701,7 @@
                 description: existing ? existing.description : '',
                 style: captured.style,
                 placement: captured.placement,
+                effect: captured.effect || null,
                 createdAt: existing ? existing.createdAt : undefined
             }, { allowOverwriteId: true }).then(function (res) {
                 if (session.open && sid !== session.sessionId) return res;

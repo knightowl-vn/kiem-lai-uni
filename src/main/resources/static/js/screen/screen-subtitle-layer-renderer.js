@@ -278,8 +278,11 @@
         var hasForeignStyle = false;
         var hasManagedStyle = Boolean(parsedDoc.parsedManagedStyle);
         var hasManagedLayerIntent = Boolean(parsedDoc.hasManagedLayerIntent);
+        var hasManagedEffects = Boolean(parsedDoc.parsedManagedEffects);
         var layerIntentMarker = (DefaultFormatterCore && DefaultFormatterCore.MANAGED_LAYER_INTENT_MARKER)
             || 'NOTE kiemlai-independent-layers-v1';
+        var effectsHeader = (DefaultFormatterCore && DefaultFormatterCore.MANAGED_EFFECTS_NOTE_HEADER)
+            || 'NOTE kiemlai-effects-v1';
         var blocks = Array.isArray(parsedDoc.blocks) ? parsedDoc.blocks : [];
         for (var bi = 0; bi < blocks.length; bi++) {
             var blk = blocks[bi];
@@ -293,6 +296,10 @@
                 if (blk.managedLayerIntent
                     || (Array.isArray(blk.lines) && blk.lines.length === 1 && String(blk.lines[0]).trim() === layerIntentMarker)) {
                     hasManagedLayerIntent = true;
+                }
+                if (blk.managedEffects
+                    || (Array.isArray(blk.lines) && blk.lines.length > 0 && String(blk.lines[0]).trim() === effectsHeader)) {
+                    hasManagedEffects = true;
                 }
             }
         }
@@ -325,7 +332,7 @@
             reasons.push('FOREIGN_STYLE_BLOCK');
         }
 
-        var hasManagedAuthoring = hasManagedStyle || hasManagedLayerIntent;
+        var hasManagedAuthoring = hasManagedStyle || hasManagedLayerIntent || hasManagedEffects;
 
         if (policy === 'conservative' && !hasManagedAuthoring && !opts.allowUnmanagedStandard) {
             reasons.push('UNMANAGED_LEGACY_TRACK_OPT_OUT');
@@ -340,6 +347,7 @@
             hasForeignStyle: hasForeignStyle,
             hasManagedStyle: hasManagedStyle,
             hasManagedLayerIntent: hasManagedLayerIntent,
+            hasManagedEffects: hasManagedEffects,
             hasSnapToLines: hasSnapToLines
         };
     }
@@ -666,6 +674,135 @@
     }
 
     /**
+     * Pure media-time-synchronized linear fade envelope evaluator (MS08-H7C1).
+     * Deterministic from media time alone — independent of DOM node creation time,
+     * playback rate, pauses, or seeks. Proportionally normalizes effective runtime
+     * fade durations when fadeInMs + fadeOutMs > (endMs - startMs) without mutating
+     * authored durations.
+     */
+    function computeCueEffectOpacity(timeMsOrParams, startMsArg, endMsArg, fadeInMsArg, fadeOutMsArg, reducedMotionArg) {
+        var timeMs;
+        var startMs;
+        var endMs;
+        var fadeInMs;
+        var fadeOutMs;
+        var reducedMotion;
+        if (timeMsOrParams && typeof timeMsOrParams === 'object') {
+            timeMs = Number(timeMsOrParams.timeMs);
+            startMs = Number(timeMsOrParams.startMs);
+            endMs = Number(timeMsOrParams.endMs);
+            fadeInMs = timeMsOrParams.fadeInMs;
+            fadeOutMs = timeMsOrParams.fadeOutMs;
+            reducedMotion = Boolean(timeMsOrParams.reducedMotion);
+        } else {
+            timeMs = Number(timeMsOrParams);
+            startMs = Number(startMsArg);
+            endMs = Number(endMsArg);
+            fadeInMs = fadeInMsArg;
+            fadeOutMs = fadeOutMsArg;
+            reducedMotion = Boolean(reducedMotionArg);
+        }
+
+        if (!Number.isFinite(timeMs) || !Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) {
+            return {
+                active: false,
+                opacity: 0,
+                phase: 'inactive',
+                inTransition: false,
+                effectiveFadeInMs: 0,
+                effectiveFadeOutMs: 0,
+                nextTransitionMs: null
+            };
+        }
+
+        if (timeMs < startMs || timeMs > endMs) {
+            return {
+                active: false,
+                opacity: 0,
+                phase: 'inactive',
+                inTransition: false,
+                effectiveFadeInMs: 0,
+                effectiveFadeOutMs: 0,
+                nextTransitionMs: null
+            };
+        }
+
+        var maxMs = (DefaultFormatterCore && DefaultFormatterCore.EFFECT_BOUNDS)
+            ? DefaultFormatterCore.EFFECT_BOUNDS.maxMs
+            : 2000;
+        var rawIn = (typeof fadeInMs === 'number' && Number.isFinite(fadeInMs) && fadeInMs > 0)
+            ? Math.min(maxMs, fadeInMs)
+            : 0;
+        var rawOut = (typeof fadeOutMs === 'number' && Number.isFinite(fadeOutMs) && fadeOutMs > 0)
+            ? Math.min(maxMs, fadeOutMs)
+            : 0;
+
+        if (reducedMotion || (rawIn === 0 && rawOut === 0)) {
+            return {
+                active: true,
+                opacity: 1,
+                phase: 'static',
+                inTransition: false,
+                effectiveFadeInMs: 0,
+                effectiveFadeOutMs: 0,
+                nextTransitionMs: null
+            };
+        }
+
+        var durationMs = endMs - startMs;
+        var effIn = rawIn;
+        var effOut = rawOut;
+        var combined = rawIn + rawOut;
+        if (combined > durationMs) {
+            var scale = durationMs / combined;
+            effIn = rawIn * scale;
+            effOut = rawOut * scale;
+        }
+
+        var elapsed = timeMs - startMs;
+        var remaining = endMs - timeMs;
+        var inAlpha = effIn > 0 ? Math.max(0, Math.min(1, elapsed / effIn)) : 1;
+        var outAlpha = effOut > 0 ? Math.max(0, Math.min(1, remaining / effOut)) : 1;
+        var opacity = Math.max(0, Math.min(1, Math.min(inAlpha, outAlpha)));
+
+        var fadeInEndMs = startMs + effIn;
+        var fadeOutStartMs = endMs - effOut;
+        var phase;
+        var inTransition;
+        var nextTransitionMs = null;
+
+        if (effIn > 0 && timeMs < fadeInEndMs) {
+            phase = 'fade-in';
+            inTransition = true;
+            nextTransitionMs = fadeInEndMs;
+        } else if (effOut > 0 && timeMs >= fadeOutStartMs) {
+            phase = 'fade-out';
+            inTransition = timeMs < endMs;
+            nextTransitionMs = timeMs < endMs ? endMs : null;
+        } else {
+            phase = 'steady';
+            inTransition = false;
+            nextTransitionMs = effOut > 0 ? fadeOutStartMs : null;
+        }
+
+        return {
+            active: true,
+            opacity: opacity,
+            phase: phase,
+            inTransition: inTransition,
+            effectiveFadeInMs: effIn,
+            effectiveFadeOutMs: effOut,
+            nextTransitionMs: nextTransitionMs
+        };
+    }
+
+    function formatOpacityCss(opacity) {
+        if (!Number.isFinite(opacity) || opacity >= 0.9999) return '1';
+        if (opacity <= 0.0001) return '0';
+        return String(Math.round(opacity * 10000) / 10000);
+    }
+
+    /**
      * Deterministic document-order stacking (10 + docIndex) with an extensible hook
      * reserved for future H7C1 layer ordering without implementing H7C1 effects.
      */
@@ -725,20 +862,74 @@
         // Transient drag preview overrides keyed by cueKey: { xPct, yPct, placement }
         var transientPositions = Object.create(null);
 
-        // Boundary timer (scheduled ONLY while video is playing, zero continuous rAF!)
+        // Boundary timer (scheduled ONLY while video is playing, zero continuous idle rAF!)
         var boundaryTimerId = null;
+
+        // Bounded media-frame / rAF loop active ONLY while an active cue is inside a fade transition
+        var respectReducedMotion = opts.respectReducedMotion !== false;
+        var reducedMotionOverride = (typeof opts.reducedMotion === 'boolean') ? opts.reducedMotion : null;
+        var mediaQueryReducedMotion = null;
+        var systemReducedMotion = false;
+        if (respectReducedMotion && win && typeof win.matchMedia === 'function') {
+            try {
+                mediaQueryReducedMotion = win.matchMedia('(prefers-reduced-motion: reduce)');
+                systemReducedMotion = Boolean(mediaQueryReducedMotion && mediaQueryReducedMotion.matches);
+            } catch (_) {
+                mediaQueryReducedMotion = null;
+            }
+        }
+
+        var fadeLoopActive = false;
+        var fadeLoopKind = null; // 'rvfc' | 'raf' | null
+        var fadeLoopHandle = null;
+        var fadeLoopGeneration = 0;
+        var lastKnownNextCueBoundaryMs = null;
+        var lastRenderTimeMs = -1;
 
         var bufferingPaused = false;
         var stats = {
             reconcileCount: 0,
             transientMoveCount: 0,
-            overflowCount: 0
+            overflowCount: 0,
+            fadeFrameCount: 0,
+            opacityWriteCount: 0,
+            domNodeCreateCount: 0
         };
+
+        function isReducedMotionActive() {
+            if (!respectReducedMotion) return false;
+            if (reducedMotionOverride !== null) return reducedMotionOverride;
+            return systemReducedMotion;
+        }
+
+        function isDocumentHidden() {
+            var activeDoc = (stageEl && stageEl.ownerDocument) || doc;
+            return Boolean(activeDoc && activeDoc.hidden === true);
+        }
 
         function clearBoundaryTimer() {
             if (boundaryTimerId !== null) {
                 clearTimeout(boundaryTimerId);
                 boundaryTimerId = null;
+            }
+        }
+
+        function stopFadeFrameLoop() {
+            fadeLoopGeneration++;
+            if (!fadeLoopActive && fadeLoopHandle === null) {
+                return;
+            }
+            var handle = fadeLoopHandle;
+            var kind = fadeLoopKind;
+            fadeLoopActive = false;
+            fadeLoopKind = null;
+            fadeLoopHandle = null;
+            if (handle !== null) {
+                if (kind === 'rvfc' && videoEl && typeof videoEl.cancelVideoFrameCallback === 'function') {
+                    try { videoEl.cancelVideoFrameCallback(handle); } catch (_) {}
+                } else if (kind === 'raf' && win && typeof win.cancelAnimationFrame === 'function') {
+                    try { win.cancelAnimationFrame(handle); } catch (_) {}
+                }
             }
         }
 
@@ -749,24 +940,148 @@
             return lastTimeSec >= 0 ? lastTimeSec : 0;
         }
 
-        function scheduleNextBoundaryIfPlaying(curTimeMs) {
+        function applyLayerOpacity(rec, evalRes) {
+            if (!rec || !rec.el) return;
+            var op = evalRes ? evalRes.opacity : 1;
+            var opStr = formatOpacityCss(op);
+            var phase = evalRes ? evalRes.phase : 'static';
+            rec.lastOpacity = op;
+            rec.lastFadePhase = phase;
+            if (rec.lastOpacityStr !== opStr) {
+                rec.el.style.opacity = opStr === '1' ? '' : opStr;
+                rec.lastOpacityStr = opStr;
+                stats.opacityWriteCount++;
+            }
+        }
+
+        function scheduleNextBoundaryIfPlaying(curTimeMs, nextFadeTransitionMs) {
             clearBoundaryTimer();
-            if (destroyed || !visible || !videoEl || videoEl.paused || videoEl.ended || bufferingPaused) {
+            if (destroyed || !visible || !videoEl || videoEl.paused || videoEl.ended || bufferingPaused || isDocumentHidden()) {
                 return;
             }
             var nextBoundaryMs = findNextBoundaryTimeMs(intervalIndex, curTimeMs);
-            if (nextBoundaryMs === null) {
+            lastKnownNextCueBoundaryMs = nextBoundaryMs;
+            var targetMs = nextBoundaryMs;
+            if (typeof nextFadeTransitionMs === 'number' && Number.isFinite(nextFadeTransitionMs) && nextFadeTransitionMs > curTimeMs) {
+                if (targetMs === null || nextFadeTransitionMs < targetMs) {
+                    targetMs = nextFadeTransitionMs;
+                }
+            }
+            if (targetMs === null) {
                 return;
             }
             var rate = (typeof videoEl.playbackRate === 'number' && Number.isFinite(videoEl.playbackRate) && videoEl.playbackRate > 0)
                 ? videoEl.playbackRate
                 : 1;
-            var delayMs = Math.max(16, Math.min(30000, Math.ceil((nextBoundaryMs - curTimeMs) / rate) + 4));
+            var delayMs = Math.max(16, Math.min(30000, Math.ceil((targetMs - curTimeMs) / rate) + 4));
             boundaryTimerId = setTimeout(function () {
                 boundaryTimerId = null;
                 if (destroyed || !visible) return;
                 renderAtTime(readCurrentVideoTimeSec(), false);
             }, delayMs);
+        }
+
+        function onFadeFrameTick(myGen, metadata) {
+            if (destroyed || myGen !== fadeLoopGeneration || !visible || !currentGeometry || isReducedMotionActive()
+                || !videoEl || videoEl.paused || videoEl.ended || bufferingPaused || isDocumentHidden()) {
+                if (myGen === fadeLoopGeneration) {
+                    fadeLoopActive = false;
+                    fadeLoopKind = null;
+                    fadeLoopHandle = null;
+                }
+                return;
+            }
+            fadeLoopActive = false;
+            fadeLoopKind = null;
+            fadeLoopHandle = null;
+            stats.fadeFrameCount++;
+
+            var curSec = (metadata && typeof metadata.mediaTime === 'number' && Number.isFinite(metadata.mediaTime) && metadata.mediaTime >= 0)
+                ? metadata.mediaTime
+                : readCurrentVideoTimeSec();
+            var curMs = curSec * 1000;
+
+            // If we crossed a cue start/end boundary or jumped backward, run full reconcile
+            var crossedBoundary = (lastRenderTimeMs >= 0 && curMs < lastRenderTimeMs - 2)
+                || (lastKnownNextCueBoundaryMs !== null && curMs >= lastKnownNextCueBoundaryMs);
+            if (!crossedBoundary) {
+                for (var bi = 0; bi < activeLayerOrder.length; bi++) {
+                    var bRec = activeLayersByKey[activeLayerOrder[bi]];
+                    if (!bRec || curMs < bRec.startMs || curMs > bRec.endMs) {
+                        crossedBoundary = true;
+                        break;
+                    }
+                }
+            }
+            if (crossedBoundary) {
+                renderAtTime(curSec, false);
+                return;
+            }
+
+            // Hot path: update ONLY opacity on active layers (zero DOM creation, zero layout/geometry reads)
+            lastTimeSec = curSec;
+            lastRenderTimeMs = curMs;
+            var anyInTransition = false;
+            var earliestNextFadeMs = null;
+            for (var i = 0; i < activeLayerOrder.length; i++) {
+                var rec = activeLayersByKey[activeLayerOrder[i]];
+                if (!rec) continue;
+                var evalRes = computeCueEffectOpacity(
+                    curMs,
+                    rec.startMs,
+                    rec.endMs,
+                    rec.effFadeInMs,
+                    rec.effFadeOutMs,
+                    false
+                );
+                applyLayerOpacity(rec, evalRes);
+                if (evalRes.inTransition) {
+                    anyInTransition = true;
+                } else if (evalRes.nextTransitionMs !== null) {
+                    if (earliestNextFadeMs === null || evalRes.nextTransitionMs < earliestNextFadeMs) {
+                        earliestNextFadeMs = evalRes.nextTransitionMs;
+                    }
+                }
+            }
+
+            if (anyInTransition) {
+                scheduleFadeFrameIfNeeded(true);
+            } else {
+                scheduleNextBoundaryIfPlaying(curMs, earliestNextFadeMs);
+            }
+        }
+
+        function scheduleFadeFrameIfNeeded(hasActiveFadeTransition) {
+            if (!hasActiveFadeTransition || destroyed || !visible || !currentGeometry || isReducedMotionActive()
+                || !videoEl || videoEl.paused || videoEl.ended || bufferingPaused || isDocumentHidden()) {
+                stopFadeFrameLoop();
+                return;
+            }
+            if (fadeLoopActive) {
+                return;
+            }
+            var myGen = ++fadeLoopGeneration;
+            if (typeof videoEl.requestVideoFrameCallback === 'function') {
+                try {
+                    fadeLoopActive = true;
+                    fadeLoopKind = 'rvfc';
+                    fadeLoopHandle = videoEl.requestVideoFrameCallback(function (_now, metadata) {
+                        onFadeFrameTick(myGen, metadata);
+                    });
+                    return;
+                } catch (_) {
+                    fadeLoopActive = false;
+                    fadeLoopKind = null;
+                    fadeLoopHandle = null;
+                }
+            }
+            if (win && typeof win.requestAnimationFrame === 'function') {
+                fadeLoopActive = true;
+                fadeLoopKind = 'raf';
+                fadeLoopHandle = win.requestAnimationFrame(function () {
+                    onFadeFrameTick(myGen, null);
+                });
+            }
         }
 
         function computeTimingSignature(cues) {
@@ -844,6 +1159,16 @@
                 return Core.resolveEffectiveCueStyle(formattingState, cue, docIndex);
             }
             return Core && typeof Core.createDefaultStyle === 'function' ? Core.createDefaultStyle() : {};
+        }
+
+        function resolveEffectiveEffectForCue(cue, formattingState, docIndex, studio) {
+            if (studio && typeof studio.getEffectiveCueEffect === 'function' && cue.cueKey) {
+                return studio.getEffectiveCueEffect(cue.cueKey);
+            }
+            if (Core && typeof Core.resolveEffectiveCueEffect === 'function') {
+                return Core.resolveEffectiveCueEffect(formattingState, cue, docIndex);
+            }
+            return { fadeInMs: 0, fadeOutMs: 0, mode: 'none', hasOverride: false };
         }
 
         function applyStageGeometryToDom(geom) {
@@ -973,6 +1298,7 @@
             if (!visible) {
                 stageEl.hidden = true;
                 clearBoundaryTimer();
+                stopFadeFrameLoop();
                 return [];
             }
 
@@ -982,13 +1308,16 @@
             if (!currentGeometry) {
                 stageEl.hidden = true;
                 clearBoundaryTimer();
+                stopFadeFrameLoop();
                 return [];
             }
 
             var resolved = resolveCuesAndFormatting();
             ensureIntervalIndexFresh(resolved);
 
-            var timeMs = Math.round(safeSec * 1000);
+            var exactTimeMs = safeSec * 1000;
+            var timeMs = Math.round(exactTimeMs);
+            lastRenderTimeMs = exactTimeMs;
             var activeEntries = queryActiveCuesAtTimeMs(intervalIndex, timeMs);
             var layerEntries = activeEntries.length > maxActiveLayers
                 ? activeEntries.slice(0, maxActiveLayers)
@@ -1018,6 +1347,10 @@
             }
 
             var nextOrder = [];
+            var reducedMotionNow = isReducedMotionActive();
+            var anyActiveInFadeTransition = false;
+            var earliestNextFadeTransitionMs = null;
+
             for (var i = 0; i < layerEntries.length; i++) {
                 var entry = layerEntries[i];
                 var cue = entry.cue;
@@ -1035,6 +1368,7 @@
                 var anchorGeom = resolveAnchorGeometry(effectivePlacementForRender);
 
                 var effStyle = resolveEffectiveStyleForCue(cue, resolved.formattingState, docIdx, resolved.studio);
+                var effEffect = resolveEffectiveEffectForCue(cue, resolved.formattingState, docIdx, resolved.studio);
                 var renderedStyle = resolveRenderedCueStyle(effStyle, currentViewerPrefs, {
                     FormatterCore: Core,
                     SubtitlePreferences: Prefs,
@@ -1063,10 +1397,18 @@
                     contentEl.className = 'kl-sub-layer-content';
                     layerEl.appendChild(contentEl);
                     stageEl.appendChild(layerEl);
+                    stats.domNodeCreateCount++;
                     rec = {
                         cueKey: cueKey,
                         docIndex: docIdx,
                         zIndex: zIdx,
+                        startMs: entry.startMs,
+                        endMs: entry.endMs,
+                        effFadeInMs: 0,
+                        effFadeOutMs: 0,
+                        lastOpacity: 1,
+                        lastOpacityStr: '1',
+                        lastFadePhase: 'static',
                         el: layerEl,
                         contentEl: contentEl,
                         textSignature: null,
@@ -1080,6 +1422,10 @@
 
                 rec.docIndex = docIdx;
                 rec.zIndex = zIdx;
+                rec.startMs = entry.startMs;
+                rec.endMs = entry.endMs;
+                rec.effFadeInMs = effEffect ? effEffect.fadeInMs : 0;
+                rec.effFadeOutMs = effEffect ? effEffect.fadeOutMs : 0;
                 rec.anchorGeom = anchorGeom;
                 rec.el.setAttribute('data-cue-index', String(docIdx));
                 rec.el.style.zIndex = String(zIdx);
@@ -1097,6 +1443,23 @@
                     rec.styleSignature = styleSig;
                 }
 
+                var opacityEval = computeCueEffectOpacity(
+                    exactTimeMs,
+                    rec.startMs,
+                    rec.endMs,
+                    rec.effFadeInMs,
+                    rec.effFadeOutMs,
+                    reducedMotionNow
+                );
+                applyLayerOpacity(rec, opacityEval);
+                if (opacityEval.inTransition) {
+                    anyActiveInFadeTransition = true;
+                } else if (opacityEval.nextTransitionMs !== null) {
+                    if (earliestNextFadeTransitionMs === null || opacityEval.nextTransitionMs < earliestNextFadeTransitionMs) {
+                        earliestNextFadeTransitionMs = opacityEval.nextTransitionMs;
+                    }
+                }
+
                 nextOrder.push(cueKey);
             }
 
@@ -1112,7 +1475,8 @@
             activeLayerOrder = nextOrder;
             stats.reconcileCount++;
 
-            scheduleNextBoundaryIfPlaying(timeMs);
+            scheduleNextBoundaryIfPlaying(exactTimeMs, earliestNextFadeTransitionMs);
+            scheduleFadeFrameIfNeeded(anyActiveInFadeTransition);
 
             if (activeSetChanged && onActiveCuesChange) {
                 try {
@@ -1259,12 +1623,34 @@
         function onVideoBufferingOrStalled() {
             bufferingPaused = true;
             clearBoundaryTimer();
+            stopFadeFrameLoop();
         }
 
         function onVideoPauseOrEnded() {
             bufferingPaused = false;
             clearBoundaryTimer();
+            stopFadeFrameLoop();
             if (!destroyed && visible) {
+                renderAtTime(readCurrentVideoTimeSec(), false);
+            }
+        }
+
+        function onDocumentVisibilityChange() {
+            if (destroyed) return;
+            if (isDocumentHidden()) {
+                clearBoundaryTimer();
+                stopFadeFrameLoop();
+            } else if (visible) {
+                renderAtTime(readCurrentVideoTimeSec(), false);
+            }
+        }
+
+        function onReducedMotionMediaChange(ev) {
+            systemReducedMotion = Boolean(ev && ev.matches);
+            if (!destroyed && visible) {
+                if (isReducedMotionActive()) {
+                    stopFadeFrameLoop();
+                }
                 renderAtTime(readCurrentVideoTimeSec(), false);
             }
         }
@@ -1291,8 +1677,20 @@
         }
         bindVideoEvents();
 
+        if (doc && typeof doc.addEventListener === 'function') {
+            doc.addEventListener('visibilitychange', onDocumentVisibilityChange);
+        }
+        if (mediaQueryReducedMotion) {
+            if (typeof mediaQueryReducedMotion.addEventListener === 'function') {
+                mediaQueryReducedMotion.addEventListener('change', onReducedMotionMediaChange);
+            } else if (typeof mediaQueryReducedMotion.addListener === 'function') {
+                mediaQueryReducedMotion.addListener(onReducedMotionMediaChange);
+            }
+        }
+
         function setStudioSource(studio) {
             if (destroyed) return;
+            stopFadeFrameLoop();
             studioSource = studio || null;
             parsedDocSource = null;
             formattingStateSource = null;
@@ -1304,6 +1702,7 @@
 
         function setParsedDocument(parsedDoc, formattingState) {
             if (destroyed) return;
+            stopFadeFrameLoop();
             studioSource = null;
             parsedDocSource = parsedDoc || null;
             formattingStateSource = formattingState || null;
@@ -1329,6 +1728,17 @@
             }
         }
 
+        function setReducedMotion(nextOverride) {
+            if (destroyed) return;
+            reducedMotionOverride = (typeof nextOverride === 'boolean') ? nextOverride : null;
+            if (isReducedMotionActive()) {
+                stopFadeFrameLoop();
+            }
+            if (visible && currentGeometry) {
+                renderAtTime(readCurrentVideoTimeSec(), false);
+            }
+        }
+
         function setVisible(nextVisible) {
             if (destroyed) return;
             var next = Boolean(nextVisible);
@@ -1336,6 +1746,7 @@
             visible = next;
             if (!visible) {
                 clearBoundaryTimer();
+                stopFadeFrameLoop();
                 clearAllDomLayers();
                 if (stageEl) stageEl.hidden = true;
             } else {
@@ -1346,6 +1757,7 @@
 
         function clear() {
             clearBoundaryTimer();
+            stopFadeFrameLoop();
             transientPositions = Object.create(null);
             studioSource = null;
             parsedDocSource = null;
@@ -1353,6 +1765,8 @@
             intervalIndex = buildCueIntervalIndex([]);
             lastIndexRevision = null;
             lastIndexSignature = '';
+            lastKnownNextCueBoundaryMs = null;
+            lastRenderTimeMs = -1;
             clearAllDomLayers();
             if (stageEl) stageEl.hidden = true;
         }
@@ -1361,12 +1775,24 @@
             if (destroyed) return;
             destroyed = true;
             clearBoundaryTimer();
+            stopFadeFrameLoop();
             for (var i = 0; i < boundVideoListeners.length; i++) {
                 try {
                     videoEl.removeEventListener(boundVideoListeners[i][0], boundVideoListeners[i][1]);
                 } catch (_) {}
             }
             boundVideoListeners.length = 0;
+            if (doc && typeof doc.removeEventListener === 'function') {
+                try { doc.removeEventListener('visibilitychange', onDocumentVisibilityChange); } catch (_) {}
+            }
+            if (mediaQueryReducedMotion) {
+                if (typeof mediaQueryReducedMotion.removeEventListener === 'function') {
+                    try { mediaQueryReducedMotion.removeEventListener('change', onReducedMotionMediaChange); } catch (_) {}
+                } else if (typeof mediaQueryReducedMotion.removeListener === 'function') {
+                    try { mediaQueryReducedMotion.removeListener(onReducedMotionMediaChange); } catch (_) {}
+                }
+                mediaQueryReducedMotion = null;
+            }
             clearAllDomLayers();
             transientPositions = Object.create(null);
             studioSource = null;
@@ -1380,6 +1806,7 @@
             setParsedDocument: setParsedDocument,
             setGeometry: setGeometry,
             setViewerPreferences: setViewerPreferences,
+            setReducedMotion: setReducedMotion,
             setVisible: setVisible,
             renderAtTime: renderAtTime,
             setTransientCuePosition: setTransientCuePosition,
@@ -1394,6 +1821,9 @@
                         cueKey: k,
                         docIndex: rec ? rec.docIndex : -1,
                         zIndex: rec ? rec.zIndex : 10,
+                        opacity: rec ? rec.lastOpacity : 1,
+                        fadePhase: rec ? rec.lastFadePhase : 'static',
+                        effect: rec ? { fadeInMs: rec.effFadeInMs, fadeOutMs: rec.effFadeOutMs } : { fadeInMs: 0, fadeOutMs: 0 },
                         bounds: getRenderedCueBounds(k),
                         anchorGeom: rec ? rec.anchorGeom : null
                     };
@@ -1406,6 +1836,12 @@
                     overflowCount: lastOverflowCount,
                     reconcileCount: stats.reconcileCount,
                     transientMoveCount: stats.transientMoveCount,
+                    fadeFrameCount: stats.fadeFrameCount,
+                    opacityWriteCount: stats.opacityWriteCount,
+                    domNodeCreateCount: stats.domNodeCreateCount,
+                    fadeLoopActive: fadeLoopActive,
+                    fadeLoopKind: fadeLoopKind,
+                    reducedMotionActive: isReducedMotionActive(),
                     boundaryTimerActive: boundaryTimerId !== null,
                     visible: visible,
                     destroyed: destroyed
@@ -1428,6 +1864,7 @@
         findNextBoundaryTimeMs: findNextBoundaryTimeMs,
         resolveAnchorGeometry: resolveAnchorGeometry,
         resolveRenderedCueStyle: resolveRenderedCueStyle,
+        computeCueEffectOpacity: computeCueEffectOpacity,
         resolveLayerZIndex: resolveLayerZIndex,
         createSubtitleLayerRenderer: createSubtitleLayerRenderer
     };

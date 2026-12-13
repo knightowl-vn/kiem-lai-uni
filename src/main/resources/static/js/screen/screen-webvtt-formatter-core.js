@@ -23,6 +23,24 @@
     var MANAGED_STYLE_MARKER = '/* kiemlai-vtt-formatter-v1 */';
     var MANAGED_STYLE_MARKER_PREFIX = '/* kiemlai-vtt-formatter-v1';
     var MANAGED_LAYER_INTENT_MARKER = 'NOTE kiemlai-independent-layers-v1';
+    var MANAGED_EFFECTS_NOTE_HEADER = 'NOTE kiemlai-effects-v1';
+    var MANAGED_EFFECTS_HEADER_RE = /^NOTE[ \t]+kiemlai-effects-v(\d+)(?:[ \t]*)$/;
+    var MAX_MANAGED_EFFECTS_LINE_CHARS = 1000;
+    var MAX_MANAGED_EFFECTS_BLOCK_LINES = 400;
+
+    var EFFECT_BOUNDS = Object.freeze({
+        minMs: 0,
+        maxMs: 2000,
+        stepMs: 50,
+        defaultDurationMs: 300
+    });
+
+    var EFFECT_MODES = Object.freeze({
+        NONE: 'none',
+        FADE_IN: 'fade-in',
+        FADE_OUT: 'fade-out',
+        FADE_IN_OUT: 'fade-in-out'
+    });
 
     var LINE_HEIGHT_BOUNDS = Object.freeze({
         min: 0.9,
@@ -431,13 +449,37 @@
         return clonePlain(BUILT_IN_PRESETS[0].placement);
     }
 
+    function normalizeEffectDurationMs(value) {
+        if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+        if (!Number.isInteger(value)) return null;
+        if (value < EFFECT_BOUNDS.minMs || value > EFFECT_BOUNDS.maxMs) return null;
+        return value;
+    }
+
+    function createDefaultEffect() {
+        return {
+            fadeInMs: 0,
+            fadeOutMs: 0
+        };
+    }
+
+    function deriveEffectMode(fadeInMs, fadeOutMs) {
+        var fi = (typeof fadeInMs === 'number' && Number.isFinite(fadeInMs) && fadeInMs > 0) ? Math.round(fadeInMs) : 0;
+        var fo = (typeof fadeOutMs === 'number' && Number.isFinite(fadeOutMs) && fadeOutMs > 0) ? Math.round(fadeOutMs) : 0;
+        if (fi > 0 && fo > 0) return EFFECT_MODES.FADE_IN_OUT;
+        if (fi > 0) return EFFECT_MODES.FADE_IN;
+        if (fo > 0) return EFFECT_MODES.FADE_OUT;
+        return EFFECT_MODES.NONE;
+    }
+
     function createDefaultFormattingState() {
         return {
             presetId: 'none',
             trackStyleActive: false,
             trackStyle: createDefaultStyle(),
             trackPlacement: createDefaultPlacement(),
-            cueOverrides: {} // keyed by cue.index (0-based): { style?: PartialStyle, placement?: PartialPlacement, lines?: string[] }
+            trackEffect: createDefaultEffect(),
+            cueOverrides: {} // keyed by cue.index (0-based): { style?: PartialStyle, placement?: PartialPlacement, effect?: PartialEffect, lines?: string[] }
         };
     }
 
@@ -675,8 +717,8 @@
         return partial;
     }
 
-    function encodeCompactIndexRanges(indices) {
-        if (!Array.isArray(indices) || indices.length === 0) return '';
+    function encodeCompactIndexRangeParts(indices) {
+        if (!Array.isArray(indices) || indices.length === 0) return [];
         var sorted = indices.slice().sort(function (a, b) { return a - b; });
         var parts = [];
         var start = sorted[0];
@@ -693,7 +735,32 @@
             }
         }
         parts.push(start === prev ? String(start) : (start + '-' + prev));
-        return parts.join(',');
+        return parts;
+    }
+
+    function encodeCompactIndexRanges(indices) {
+        return encodeCompactIndexRangeParts(indices).join(',');
+    }
+
+    function encodeBoundedIndexRangeChunks(indices, maxRangeChars) {
+        var parts = encodeCompactIndexRangeParts(indices);
+        if (parts.length === 0) return [];
+        var limit = (typeof maxRangeChars === 'number' && maxRangeChars >= 32) ? Math.floor(maxRangeChars) : 900;
+        var chunks = [];
+        var current = '';
+        for (var i = 0; i < parts.length; i++) {
+            var part = parts[i];
+            if (!current) {
+                current = part;
+            } else if ((current.length + 1 + part.length) <= limit) {
+                current += ',' + part;
+            } else {
+                chunks.push(current);
+                current = part;
+            }
+        }
+        if (current) chunks.push(current);
+        return chunks;
     }
 
     function decodeCompactIndexRanges(raw, maxIndexLimit) {
@@ -701,7 +768,8 @@
         if (typeof raw !== 'string' || !raw.trim()) return result;
         var limit = typeof maxIndexLimit === 'number' && maxIndexLimit > 0 ? maxIndexLimit : 20000;
         var tokens = raw.trim().split(',');
-        if (tokens.length > 5000) return result;
+        var maxTokens = Math.max(5000, limit);
+        if (tokens.length > maxTokens) return result;
         var count = 0;
         for (var i = 0; i < tokens.length; i++) {
             var tok = tokens[i].trim();
@@ -850,6 +918,8 @@
         var cues = [];
         var unsupportedConstructs = [];
         var parsedManagedStyle = null;
+        var parsedManagedEffects = null;
+        var managedEffectsWarnings = [];
         var hasManagedLayerIntent = false;
 
         while (idx < lines.length) {
@@ -870,6 +940,14 @@
                 if (isManagedLayerIntent) {
                     hasManagedLayerIntent = true;
                     blocks.push({ kind: 'NOTE', lines: blockLines, managed: true, managedLayerIntent: true });
+                } else if (/^NOTE[ \t]+kiemlai-effects-v\d+(?:[ \t]|$)/.test(headTrim)) {
+                    var parsedEffectsBlock = parseManagedEffectsNoteBlock(blockLines, managedEffectsWarnings);
+                    if (parsedEffectsBlock && parsedEffectsBlock.supported) {
+                        parsedManagedEffects = mergeParsedManagedEffects(parsedManagedEffects, parsedEffectsBlock);
+                        blocks.push({ kind: 'NOTE', lines: blockLines, managed: true, managedEffects: true });
+                    } else {
+                        blocks.push({ kind: 'NOTE', lines: blockLines });
+                    }
                 } else {
                     blocks.push({ kind: 'NOTE', lines: blockLines });
                 }
@@ -987,9 +1065,200 @@
             unsupportedConstructs: unsupportedConstructs,
             hasUnsupportedConstructs: unsupportedConstructs.length > 0,
             parsedManagedStyle: parsedManagedStyle,
+            parsedManagedEffects: parsedManagedEffects,
+            managedEffectsWarnings: managedEffectsWarnings,
             hasManagedLayerIntent: hasManagedLayerIntent,
             rawText: rawText
         };
+    }
+
+    function parseEffectDirectivePairs(tokens, startIndex, warningsOut, rawLine) {
+        var partial = {};
+        var seen = {};
+        var hasAny = false;
+        for (var i = startIndex; i < tokens.length; i++) {
+            var tok = tokens[i];
+            if (!tok) continue;
+            var m = /^(fadeIn|fadeOut)=(\d+)$/.exec(tok);
+            if (!m) {
+                if (warningsOut) warningsOut.push({ code: 'MALFORMED_EFFECT_TOKEN', token: tok, line: rawLine });
+                return null;
+            }
+            var fieldKey = m[1] === 'fadeIn' ? 'fadeInMs' : 'fadeOutMs';
+            if (seen[fieldKey]) {
+                if (warningsOut) warningsOut.push({ code: 'DUPLICATE_EFFECT_TOKEN', token: tok, line: rawLine });
+                return null;
+            }
+            var parsedNum = parseInt(m[2], 10);
+            var norm = normalizeEffectDurationMs(parsedNum);
+            if (norm === null) {
+                if (warningsOut) warningsOut.push({ code: 'OUT_OF_RANGE_EFFECT_DURATION', token: tok, line: rawLine });
+                return null;
+            }
+            seen[fieldKey] = true;
+            partial[fieldKey] = norm;
+            hasAny = true;
+        }
+        return hasAny ? partial : null;
+    }
+
+    function parseManagedEffectsNoteBlock(blockLines, warningsOut) {
+        if (!Array.isArray(blockLines) || blockLines.length === 0) return null;
+        var headTrim = String(blockLines[0] || '').trim();
+        var headMatch = MANAGED_EFFECTS_HEADER_RE.exec(headTrim);
+        if (!headMatch) {
+            if (/^NOTE[ \t]+kiemlai-effects-v\d+/.test(headTrim)) {
+                if (warningsOut) warningsOut.push({ code: 'MALFORMED_EFFECTS_HEADER', line: headTrim });
+            }
+            return { recognized: true, supported: false, version: null };
+        }
+        var version = parseInt(headMatch[1], 10);
+        if (version !== 1) {
+            if (warningsOut) warningsOut.push({ code: 'UNSUPPORTED_EFFECTS_VERSION', version: version, line: headTrim });
+            return { recognized: true, supported: false, version: version };
+        }
+
+        var trackEffect = null;
+        var cueEffects = {};
+        for (var i = 1; i < blockLines.length; i++) {
+            var rawLine = String(blockLines[i] || '');
+            var trimmed = rawLine.trim();
+            if (!trimmed) continue;
+            if (trimmed.indexOf('-->') >= 0 || /[\0\r\n]/.test(rawLine)
+                || UNSAFE_PAYLOAD_RE.test(trimmed) || UNSAFE_STYLE_RE.test(trimmed)) {
+                if (warningsOut) warningsOut.push({ code: 'UNSAFE_EFFECT_LINE', line: trimmed });
+                continue;
+            }
+            var tokens = trimmed.split(/[ \t]+/);
+            var kind = tokens[0];
+            if (kind === 'track') {
+                var parsedTrack = parseEffectDirectivePairs(tokens, 1, warningsOut, trimmed);
+                if (!parsedTrack) continue;
+                trackEffect = Object.assign(trackEffect || {}, parsedTrack);
+            } else if (kind === 'cue') {
+                if (tokens.length < 3 || !/^\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*$/.test(tokens[1])) {
+                    if (warningsOut) warningsOut.push({ code: 'MALFORMED_CUE_EFFECT_RANGE', line: trimmed });
+                    continue;
+                }
+                var parsedCueEffect = parseEffectDirectivePairs(tokens, 2, warningsOut, trimmed);
+                if (!parsedCueEffect) continue;
+                var idxMap = decodeCompactIndexRanges(tokens[1], 25000);
+                var idxKeys = Object.keys(idxMap);
+                for (var k = 0; k < idxKeys.length; k++) {
+                    var cIdx = parseInt(idxKeys[k], 10);
+                    if (!Number.isInteger(cIdx) || cIdx < 0) continue;
+                    cueEffects[cIdx] = Object.assign(cueEffects[cIdx] || {}, parsedCueEffect);
+                }
+            } else {
+                if (warningsOut) warningsOut.push({ code: 'UNKNOWN_EFFECT_DIRECTIVE', line: trimmed });
+            }
+        }
+
+        return {
+            recognized: true,
+            supported: true,
+            version: 1,
+            trackEffect: trackEffect,
+            cueEffects: cueEffects
+        };
+    }
+
+    function mergeParsedManagedEffects(base, next) {
+        if (!next || !next.supported) return base;
+        var merged = base ? {
+            version: 1,
+            trackEffect: base.trackEffect ? Object.assign({}, base.trackEffect) : null,
+            cueEffects: clonePlain(base.cueEffects || {})
+        } : {
+            version: 1,
+            trackEffect: null,
+            cueEffects: {}
+        };
+        if (next.trackEffect) {
+            merged.trackEffect = Object.assign(merged.trackEffect || {}, next.trackEffect);
+        }
+        if (next.cueEffects) {
+            var keys = Object.keys(next.cueEffects);
+            for (var i = 0; i < keys.length; i++) {
+                var k = keys[i];
+                merged.cueEffects[k] = Object.assign(merged.cueEffects[k] || {}, next.cueEffects[k]);
+            }
+        }
+        return merged;
+    }
+
+    function buildManagedEffectsDirectiveLines(formattingState, orderedCues) {
+        var state = formattingState || {};
+        var trackRaw = state.trackEffect || {};
+        var trackIn = normalizeEffectDurationMs(trackRaw.fadeInMs);
+        var trackOut = normalizeEffectDurationMs(trackRaw.fadeOutMs);
+        var trackFadeIn = trackIn !== null ? trackIn : 0;
+        var trackFadeOut = trackOut !== null ? trackOut : 0;
+
+        var lines = [];
+        if (trackFadeIn > 0 || trackFadeOut > 0) {
+            var tParts = ['track'];
+            if (trackFadeIn > 0) tParts.push('fadeIn=' + trackFadeIn);
+            if (trackFadeOut > 0) tParts.push('fadeOut=' + trackFadeOut);
+            lines.push(tParts.join(' '));
+        }
+
+        var cueList = Array.isArray(orderedCues) ? orderedCues : [];
+        var groupsBySpec = Object.create(null);
+        var groupSpecsOrder = [];
+        for (var i = 0; i < cueList.length; i++) {
+            var ov = resolveCueOverride(state, cueList[i], i);
+            if (!ov || !ov.effect || typeof ov.effect !== 'object') continue;
+            var cParts = [];
+            if (Object.prototype.hasOwnProperty.call(ov.effect, 'fadeInMs') && ov.effect.fadeInMs !== undefined) {
+                var fi = normalizeEffectDurationMs(ov.effect.fadeInMs);
+                if (fi !== null) cParts.push('fadeIn=' + fi);
+            }
+            if (Object.prototype.hasOwnProperty.call(ov.effect, 'fadeOutMs') && ov.effect.fadeOutMs !== undefined) {
+                var fo = normalizeEffectDurationMs(ov.effect.fadeOutMs);
+                if (fo !== null) cParts.push('fadeOut=' + fo);
+            }
+            if (cParts.length === 0) continue;
+            var spec = cParts.join(' ');
+            if (!groupsBySpec[spec]) {
+                groupsBySpec[spec] = [];
+                groupSpecsOrder.push(spec);
+            }
+            groupsBySpec[spec].push(i);
+        }
+
+        for (var g = 0; g < groupSpecsOrder.length; g++) {
+            var gSpec = groupSpecsOrder[g];
+            // Reserve space for 'cue ' + ' ' + gSpec so every emitted line stays <= MAX_MANAGED_EFFECTS_LINE_CHARS
+            var maxRangeChars = Math.max(64, MAX_MANAGED_EFFECTS_LINE_CHARS - (5 + gSpec.length));
+            var rangeChunks = encodeBoundedIndexRangeChunks(groupsBySpec[gSpec], maxRangeChars);
+            for (var c = 0; c < rangeChunks.length; c++) {
+                lines.push('cue ' + rangeChunks[c] + ' ' + gSpec);
+            }
+        }
+
+        return lines;
+    }
+
+    function buildManagedEffectsNoteBlocks(formattingState, orderedCues) {
+        var directiveLines = buildManagedEffectsDirectiveLines(formattingState, orderedCues);
+        if (directiveLines.length === 0) {
+            return [];
+        }
+        var maxDirectivesPerBlock = Math.max(1, MAX_MANAGED_EFFECTS_BLOCK_LINES - 1);
+        var blocks = [];
+        for (var start = 0; start < directiveLines.length; start += maxDirectivesPerBlock) {
+            blocks.push([MANAGED_EFFECTS_NOTE_HEADER].concat(directiveLines.slice(start, start + maxDirectivesPerBlock)));
+        }
+        return blocks;
+    }
+
+    function buildManagedEffectsNoteLines(formattingState, orderedCues) {
+        var directiveLines = buildManagedEffectsDirectiveLines(formattingState, orderedCues);
+        if (directiveLines.length === 0) {
+            return null;
+        }
+        return [MANAGED_EFFECTS_NOTE_HEADER].concat(directiveLines);
     }
 
     function deriveInitialFormattingState(parsedDoc) {
@@ -1046,6 +1315,41 @@
                     state.cueOverrides[idx].style = clonePlain(cueStyles[k]);
                 }
             });
+        }
+
+        // Restore managed fade effects (NOTE kiemlai-effects-v1) safely within actual cue count bounds
+        if (parsedDoc.parsedManagedEffects) {
+            var pme = parsedDoc.parsedManagedEffects;
+            if (pme.trackEffect) {
+                var tIn = normalizeEffectDurationMs(pme.trackEffect.fadeInMs);
+                var tOut = normalizeEffectDurationMs(pme.trackEffect.fadeOutMs);
+                state.trackEffect = {
+                    fadeInMs: tIn !== null ? tIn : 0,
+                    fadeOutMs: tOut !== null ? tOut : 0
+                };
+            }
+            var cueEffMap = pme.cueEffects || {};
+            var cueCount = Array.isArray(parsedDoc.cues) ? parsedDoc.cues.length : 0;
+            var effKeys = Object.keys(cueEffMap);
+            for (var ei = 0; ei < effKeys.length; ei++) {
+                var eIdx = parseInt(effKeys[ei], 10);
+                if (!Number.isInteger(eIdx) || eIdx < 0 || eIdx >= cueCount) continue;
+                var rawCe = cueEffMap[effKeys[ei]];
+                if (!rawCe || typeof rawCe !== 'object') continue;
+                var cleanCe = {};
+                if (Object.prototype.hasOwnProperty.call(rawCe, 'fadeInMs')) {
+                    var cIn = normalizeEffectDurationMs(rawCe.fadeInMs);
+                    if (cIn !== null) cleanCe.fadeInMs = cIn;
+                }
+                if (Object.prototype.hasOwnProperty.call(rawCe, 'fadeOutMs')) {
+                    var cOut = normalizeEffectDurationMs(rawCe.fadeOutMs);
+                    if (cOut !== null) cleanCe.fadeOutMs = cOut;
+                }
+                if (Object.keys(cleanCe).length > 0) {
+                    state.cueOverrides[eIdx] = state.cueOverrides[eIdx] || {};
+                    state.cueOverrides[eIdx].effect = cleanCe;
+                }
+            }
         }
 
         // Preserve any existing placement settings on cues without overwriting unless user explicitly edits them
@@ -1713,8 +2017,13 @@
                 }
             }
         }
-        if (docHadLayerIntent || hasAuthoredPlacement) {
+        var managedEffectsBlocks = buildManagedEffectsNoteBlocks(state, orderedCues);
+        var hasAuthoredEffects = managedEffectsBlocks.length > 0;
+        if (docHadLayerIntent || hasAuthoredPlacement || hasAuthoredEffects) {
             sections.push(MANAGED_LAYER_INTENT_MARKER);
+        }
+        for (var eb = 0; eb < managedEffectsBlocks.length; eb++) {
+            sections.push(managedEffectsBlocks[eb].join(nl));
         }
 
         // 4. Preserved NOTE blocks & CUE blocks in exact document order
@@ -1724,7 +2033,9 @@
             var block = parsedDoc.blocks[j];
             if (block.kind === 'NOTE') {
                 if (block.managedLayerIntent
-                    || (Array.isArray(block.lines) && block.lines.length === 1 && String(block.lines[0]).trim() === MANAGED_LAYER_INTENT_MARKER)) {
+                    || block.managedEffects
+                    || (Array.isArray(block.lines) && block.lines.length === 1 && String(block.lines[0]).trim() === MANAGED_LAYER_INTENT_MARKER)
+                    || (Array.isArray(block.lines) && block.lines.length > 0 && MANAGED_EFFECTS_HEADER_RE.test(String(block.lines[0]).trim()) && parseInt(MANAGED_EFFECTS_HEADER_RE.exec(String(block.lines[0]).trim())[1], 10) === 1)) {
                     continue;
                 }
                 sections.push(block.lines.join(nl));
@@ -1740,7 +2051,7 @@
             }
             var currentOutIdx = outCueIndex++;
             var ov = resolveCueOverride(state, cue, currentOutIdx);
-            if (ov && (ov.style || ov.placement || ov.lines)) {
+            if (ov && (ov.style || ov.placement || ov.effect || ov.lines)) {
                 overriddenCueCount++;
             }
 
@@ -1816,6 +2127,44 @@
         merged.lineHeight = (merged.lineHeight !== undefined) ? merged.lineHeight : null;
         merged.authorLock = Boolean(merged.authorLock);
         return merged;
+    }
+
+    function resolveEffectiveCueEffect(formattingState, cue, cueIndex) {
+        var rawTrack = (formattingState && formattingState.trackEffect && typeof formattingState.trackEffect === 'object')
+            ? formattingState.trackEffect
+            : null;
+        var tIn = rawTrack ? normalizeEffectDurationMs(rawTrack.fadeInMs) : null;
+        var tOut = rawTrack ? normalizeEffectDurationMs(rawTrack.fadeOutMs) : null;
+        var effIn = tIn !== null ? tIn : 0;
+        var effOut = tOut !== null ? tOut : 0;
+        var hasOverride = false;
+
+        if (cue) {
+            var ov = resolveCueOverride(formattingState, cue, cueIndex);
+            if (ov && ov.effect && typeof ov.effect === 'object') {
+                if (Object.prototype.hasOwnProperty.call(ov.effect, 'fadeInMs') && ov.effect.fadeInMs !== undefined) {
+                    var cIn = normalizeEffectDurationMs(ov.effect.fadeInMs);
+                    if (cIn !== null) {
+                        effIn = cIn;
+                        hasOverride = true;
+                    }
+                }
+                if (Object.prototype.hasOwnProperty.call(ov.effect, 'fadeOutMs') && ov.effect.fadeOutMs !== undefined) {
+                    var cOut = normalizeEffectDurationMs(ov.effect.fadeOutMs);
+                    if (cOut !== null) {
+                        effOut = cOut;
+                        hasOverride = true;
+                    }
+                }
+            }
+        }
+
+        return {
+            fadeInMs: effIn,
+            fadeOutMs: effOut,
+            mode: deriveEffectMode(effIn, effOut),
+            hasOverride: hasOverride
+        };
     }
 
     /**
@@ -2041,6 +2390,11 @@
         MAX_WEBVTT_BYTES: MAX_WEBVTT_BYTES,
         MANAGED_STYLE_MARKER: MANAGED_STYLE_MARKER,
         MANAGED_LAYER_INTENT_MARKER: MANAGED_LAYER_INTENT_MARKER,
+        MANAGED_EFFECTS_NOTE_HEADER: MANAGED_EFFECTS_NOTE_HEADER,
+        MAX_MANAGED_EFFECTS_LINE_CHARS: MAX_MANAGED_EFFECTS_LINE_CHARS,
+        MAX_MANAGED_EFFECTS_BLOCK_LINES: MAX_MANAGED_EFFECTS_BLOCK_LINES,
+        EFFECT_BOUNDS: EFFECT_BOUNDS,
+        EFFECT_MODES: EFFECT_MODES,
         LINE_HEIGHT_BOUNDS: LINE_HEIGHT_BOUNDS,
         FONT_STACKS: FONT_STACKS,
         SHADOW_MODES: SHADOW_MODES,
@@ -2056,6 +2410,9 @@
         formatLineHeightNumber: formatLineHeightNumber,
         createDefaultStyle: createDefaultStyle,
         createDefaultPlacement: createDefaultPlacement,
+        normalizeEffectDurationMs: normalizeEffectDurationMs,
+        createDefaultEffect: createDefaultEffect,
+        deriveEffectMode: deriveEffectMode,
         createDefaultFormattingState: createDefaultFormattingState,
         normalizeDecimalPercent: normalizeDecimalPercent,
         formatPercentNumber: formatPercentNumber,
@@ -2064,6 +2421,10 @@
         resolveCueOverride: resolveCueOverride,
         resolveEffectiveCueStyle: resolveEffectiveCueStyle,
         resolveEffectiveCuePlacement: resolveEffectiveCuePlacement,
+        resolveEffectiveCueEffect: resolveEffectiveCueEffect,
+        parseManagedEffectsNoteBlock: parseManagedEffectsNoteBlock,
+        buildManagedEffectsNoteBlocks: buildManagedEffectsNoteBlocks,
+        buildManagedEffectsNoteLines: buildManagedEffectsNoteLines,
         formatTimestampMs: formatTimestampMs,
         stripStyleTagsForDialogueComparison: stripStyleTagsForDialogueComparison,
         UNSAFE_PAYLOAD_RE: UNSAFE_PAYLOAD_RE,

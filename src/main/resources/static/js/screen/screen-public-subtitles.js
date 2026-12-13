@@ -254,14 +254,18 @@
             preferenceUpdateCount: 0
         };
 
+        var win = opts.win || (doc && doc.defaultView) || (typeof window !== 'undefined' ? window : null);
         var layerRenderer = (stageEl && videoEl && LayerApi && typeof LayerApi.createSubtitleLayerRenderer === 'function')
             ? LayerApi.createSubtitleLayerRenderer({
                 stageEl: stageEl,
                 videoEl: videoEl,
                 doc: doc,
+                win: win,
                 FormatterCore: Core,
                 SubtitlePreferences: PrefsApi,
                 maxActiveLayers: opts.maxActiveLayers,
+                respectReducedMotion: opts.respectReducedMotion !== false,
+                reducedMotion: opts.reducedMotion,
                 getGeometry: function () {
                     if (currentGeometry && currentGeometry.width > 0 && currentGeometry.height > 0) {
                         return currentGeometry;
@@ -320,7 +324,7 @@
             var selectedTrack = (selectedIndex >= 0 && selectedIndex < tracks.length) ? tracks[selectedIndex] : null;
             var rendererStats = (layerRenderer && typeof layerRenderer.getStats === 'function')
                 ? layerRenderer.getStats()
-                : { activeCount: 0, renderedLayerCount: 0, overflowCount: 0, boundaryTimerActive: false };
+                : { activeCount: 0, renderedLayerCount: 0, overflowCount: 0, boundaryTimerActive: false, fadeLoopActive: false, fadeFrameCount: 0, reducedMotionActive: false };
             return {
                 mode: mode,
                 selectedIndex: selectedIndex,
@@ -354,6 +358,9 @@
                 renderedLayerCount: rendererStats.renderedLayerCount,
                 overflowCount: rendererStats.overflowCount,
                 boundaryTimerActive: rendererStats.boundaryTimerActive,
+                fadeLoopActive: Boolean(rendererStats.fadeLoopActive),
+                fadeFrameCount: rendererStats.fadeFrameCount || 0,
+                reducedMotionActive: Boolean(rendererStats.reducedMotionActive),
                 destroyed: destroyed
             };
         }

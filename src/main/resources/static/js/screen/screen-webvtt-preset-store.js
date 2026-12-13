@@ -154,6 +154,7 @@
             description: true,
             style: true,
             placement: true,
+            effect: true,
             createdAt: true,
             updatedAt: true
         };
@@ -213,8 +214,18 @@
             if (Object.keys(pCheck.value).length > 0) cleanPlacement = pCheck.value;
         }
 
-        if (!cleanStyle && !cleanPlacement) {
-            return { valid: false, error: 'Mẫu định dạng phải chứa ít nhất một thuộc tính kiểu chữ hoặc vị trí.' };
+        var cleanEffect = null;
+        if (rawPreset.effect !== undefined && rawPreset.effect !== null) {
+            if (typeof EditingCore.validateEffectFields !== 'function') {
+                return { valid: false, error: 'Thiếu bộ kiểm tra thuộc tính hiệu ứng từ EditingCore.' };
+            }
+            var eCheck = EditingCore.validateEffectFields(rawPreset.effect, true);
+            if (!eCheck.valid) return { valid: false, error: eCheck.error };
+            if (Object.keys(eCheck.value).length > 0) cleanEffect = eCheck.value;
+        }
+
+        if (!cleanStyle && !cleanPlacement && !cleanEffect) {
+            return { valid: false, error: 'Mẫu định dạng phải chứa ít nhất một thuộc tính kiểu chữ, vị trí hoặc hiệu ứng.' };
         }
 
         var now = Date.now();
@@ -235,6 +246,9 @@
             createdAt: createdAt,
             updatedAt: updatedAt
         };
+        if (cleanEffect) {
+            cleanPreset.effect = cleanEffect;
+        }
         if (forStorage) {
             cleanPreset.storageKey = storageKey;
             cleanPreset.accountId = accountId;
@@ -702,7 +716,8 @@
                     name: copyName,
                     description: found.description,
                     style: found.style ? clonePlain(found.style) : null,
-                    placement: found.placement ? clonePlain(found.placement) : null
+                    placement: found.placement ? clonePlain(found.placement) : null,
+                    effect: found.effect ? clonePlain(found.effect) : null
                 }, { allowOverwriteId: false });
             });
         }

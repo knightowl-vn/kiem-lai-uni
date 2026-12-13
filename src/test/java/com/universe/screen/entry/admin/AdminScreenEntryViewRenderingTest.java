@@ -955,4 +955,27 @@ class AdminScreenEntryViewRenderingTest {
                 .andExpect(content().string(containsString("id=\"vttFmtVisualPosCycleLayerBtn\"")))
                 .andExpect(content().string(containsString("Chuyển lớp chồng")));
     }
+
+    @Test
+    @WithMockUser(username = ADMIN_EMAIL, roles = {"ADMIN"})
+    @DisplayName("MS08-H7C1 Rendering: entry-detail renders Hiệu ứng phụ đề controls with four Vietnamese fade modes and duration inputs")
+    void shouldRenderSubtitleStudioH7C1EffectsControls() throws Exception {
+        when(getScreenTitleDetailUseCase.execute(TITLE_ID)).thenReturn(sampleTitle);
+        when(getScreenEntryDetailUseCase.execute(TITLE_ID, ENTRY_ID)).thenReturn(sampleEntry);
+
+        mockMvc.perform(get("/admin/screen/titles/{titleId}/entries/{entryId}", TITLE_ID, ENTRY_ID))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("id=\"vttFmtEffectsGroup\"")))
+                .andExpect(content().string(containsString("Hiệu ứng phụ đề")))
+                .andExpect(content().string(containsString("id=\"vttFmtEffectMode\"")))
+                .andExpect(content().string(containsString("Không hiệu ứng")))
+                .andExpect(content().string(containsString("Hiện dần")))
+                .andExpect(content().string(containsString("Mờ dần")))
+                .andExpect(content().string(containsString("Hiện dần và mờ dần")))
+                .andExpect(content().string(containsString("id=\"vttFmtFadeIn\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtFadeInNum\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtFadeOut\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtFadeOutNum\"")))
+                .andExpect(content().string(containsString("id=\"vttFmtEffectResetBtn\"")));
+    }
 }

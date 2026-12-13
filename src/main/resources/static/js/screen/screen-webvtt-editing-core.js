@@ -602,6 +602,41 @@
         return { valid: true, value: out };
     }
 
+    function validateEffectFields(rawEffect, partial) {
+        if (!isPlainObject(rawEffect)) {
+            return { valid: false, error: 'Cấu hình hiệu ứng phụ đề không hợp lệ.' };
+        }
+        var out = {};
+        var allowedKeys = { fadeInMs: true, fadeOutMs: true };
+        var rawKeys = Object.keys(rawEffect);
+        for (var k = 0; k < rawKeys.length; k++) {
+            var key = rawKeys[k];
+            if (DANGEROUS_KEYS[key] || !allowedKeys[key]) {
+                return { valid: false, error: 'Cấu hình hiệu ứng chứa thuộc tính không được hỗ trợ (' + key + ').' };
+            }
+        }
+        var minMs = (Core && Core.EFFECT_BOUNDS) ? Core.EFFECT_BOUNDS.minMs : 0;
+        var maxMs = (Core && Core.EFFECT_BOUNDS) ? Core.EFFECT_BOUNDS.maxMs : 2000;
+        var fields = ['fadeInMs', 'fadeOutMs'];
+        for (var i = 0; i < fields.length; i++) {
+            var f = fields[i];
+            if (hasOwn(rawEffect, f)) {
+                var val = rawEffect[f];
+                if (typeof val !== 'number' || !Number.isFinite(val) || !Number.isInteger(val)
+                    || val < minMs || val > maxMs) {
+                    return {
+                        valid: false,
+                        error: 'Thời lượng hiệu ứng (' + f + ') phải là số nguyên từ ' + minMs + ' đến ' + maxMs + ' ms.'
+                    };
+                }
+                out[f] = val;
+            } else if (!partial) {
+                out[f] = 0;
+            }
+        }
+        return { valid: true, value: out };
+    }
+
     function validateSingleLineSafe(text, label, maxLen) {
         if (typeof text !== 'string') {
             return { valid: false, error: label + ' phải là chuỗi văn bản hợp lệ.' };
@@ -842,7 +877,9 @@
                 cleanBlocks[bi] = {
                     kind: rb.kind,
                     lines: cleanBlockLines,
-                    managed: !!rb.managed
+                    managed: !!rb.managed,
+                    managedLayerIntent: !!rb.managedLayerIntent,
+                    managedEffects: !!rb.managedEffects
                 };
             }
         }
@@ -865,6 +902,12 @@
         if (!tsCheck.valid) return { valid: false, error: tsCheck.error };
         var tpCheck = validatePlacementFields(rfs.trackPlacement, false);
         if (!tpCheck.valid) return { valid: false, error: tpCheck.error };
+        var teValue = Core.createDefaultEffect();
+        if (hasOwn(rfs, 'trackEffect') && rfs.trackEffect !== undefined && rfs.trackEffect !== null) {
+            var teCheck = validateEffectFields(rfs.trackEffect, false);
+            if (!teCheck.valid) return { valid: false, error: teCheck.error };
+            teValue = teCheck.value;
+        }
 
         var cleanOverrides = {};
         if (rfs.cueOverridesByKey !== undefined) {
@@ -884,7 +927,7 @@
                 var bucketKeys = Object.keys(rawBucket);
                 for (var bk2 = 0; bk2 < bucketKeys.length; bk2++) {
                     var bKey = bucketKeys[bk2];
-                    if (DANGEROUS_KEYS[bKey] || (bKey !== 'style' && bKey !== 'placement' && bKey !== 'lines')) {
+                    if (DANGEROUS_KEYS[bKey] || (bKey !== 'style' && bKey !== 'placement' && bKey !== 'effect' && bKey !== 'lines')) {
                         return { valid: false, error: 'Định dạng riêng chứa trường không được hỗ trợ (' + bKey + ').' };
                     }
                 }
@@ -898,6 +941,11 @@
                     var cpCheck = validatePlacementFields(rawBucket.placement, true);
                     if (!cpCheck.valid) return { valid: false, error: 'Câu "' + ovKey + '": ' + cpCheck.error };
                     if (Object.keys(cpCheck.value).length > 0) cleanBucket.placement = cpCheck.value;
+                }
+                if (hasOwn(rawBucket, 'effect') && rawBucket.effect !== undefined && rawBucket.effect !== null) {
+                    var ceCheck = validateEffectFields(rawBucket.effect, true);
+                    if (!ceCheck.valid) return { valid: false, error: 'Câu "' + ovKey + '": ' + ceCheck.error };
+                    if (Object.keys(ceCheck.value).length > 0) cleanBucket.effect = ceCheck.value;
                 }
                 if (hasOwn(rawBucket, 'lines') && rawBucket.lines !== undefined && rawBucket.lines !== null) {
                     if (!Array.isArray(rawBucket.lines) || rawBucket.lines.length === 0
@@ -915,7 +963,7 @@
                     }
                     cleanBucket.lines = lbCheck.lines;
                 }
-                if (cleanBucket.style || cleanBucket.placement || cleanBucket.lines) {
+                if (cleanBucket.style || cleanBucket.placement || cleanBucket.effect || cleanBucket.lines) {
                     cleanOverrides[ovKey] = cleanBucket;
                 }
             }
@@ -926,6 +974,7 @@
             trackStyleActive: rfs.trackStyleActive,
             trackStyle: tsCheck.value,
             trackPlacement: tpCheck.value,
+            trackEffect: teValue,
             cueOverridesByKey: cleanOverrides
         };
 
@@ -1028,6 +1077,7 @@
             trackStyleActive: !!fs.trackStyleActive,
             trackStyle: clonePlain(fs.trackStyle || Core.createDefaultStyle()),
             trackPlacement: clonePlain(fs.trackPlacement || Core.createDefaultPlacement()),
+            trackEffect: clonePlain(fs.trackEffect || Core.createDefaultEffect()),
             cueOverridesByKey: overridesCopy
         };
     }
@@ -1037,6 +1087,7 @@
         var out = {};
         if (bucket.style) out.style = clonePlain(bucket.style);
         if (bucket.placement) out.placement = clonePlain(bucket.placement);
+        if (bucket.effect) out.effect = clonePlain(bucket.effect);
         if (Array.isArray(bucket.lines)) out.lines = bucket.lines.slice();
         return out;
     }
@@ -1045,8 +1096,9 @@
         if (!bucket) return true;
         var hasStyle = !!(bucket.style && Object.keys(bucket.style).length > 0);
         var hasPlacement = !!(bucket.placement && Object.keys(bucket.placement).length > 0);
+        var hasEffect = !!(bucket.effect && Object.keys(bucket.effect).length > 0);
         var hasLines = !!(Array.isArray(bucket.lines) && bucket.lines.length > 0);
-        return !hasStyle && !hasPlacement && !hasLines;
+        return !hasStyle && !hasPlacement && !hasEffect && !hasLines;
     }
 
     function deriveKeyedFormattingState(parsedDoc) {
@@ -1065,6 +1117,7 @@
             trackStyleActive: legacy.trackStyleActive,
             trackStyle: legacy.trackStyle,
             trackPlacement: legacy.trackPlacement,
+            trackEffect: legacy.trackEffect ? clonePlain(legacy.trackEffect) : Core.createDefaultEffect(),
             cueOverridesByKey: byKey
         };
     }
@@ -1239,17 +1292,30 @@
             var key = c.cueKey || ('cue-k-' + (idx + 1));
             return cloneCueObject(Object.assign({}, c, { cueKey: key }), idx);
         });
-        var initialBlocks = (sourceDoc.blocks || []).map(function (blk) {
+        // Omit recognized managed effects NOTE blocks from initialBlocks: formattingState is the
+        // canonical authoring store, and serializeWebVtt() always regenerates bounded NOTE kiemlai-effects-v1
+        // blocks from formattingState. This also lets pre-corrective legacy H7C1 files with >500-line or
+        // >4000-char managed effects NOTE blocks reopen and persist cleanly without weakening H5 limits.
+        var initialBlocks = [];
+        var rawSourceBlocks = sourceDoc.blocks || [];
+        for (var ib = 0; ib < rawSourceBlocks.length; ib++) {
+            var blk = rawSourceBlocks[ib];
             if (blk.kind === 'CUE') {
                 var resolved = initialCues[blk.cueIndex];
-                return { kind: 'CUE', cueKey: blk.cueKey || (resolved ? resolved.cueKey : null) };
+                initialBlocks.push({ kind: 'CUE', cueKey: blk.cueKey || (resolved ? resolved.cueKey : null) });
+                continue;
             }
-            return {
+            if (blk.kind === 'NOTE' && blk.managed && blk.managedEffects) {
+                continue;
+            }
+            initialBlocks.push({
                 kind: blk.kind,
                 lines: Array.isArray(blk.lines) ? blk.lines.slice() : [],
-                managed: !!blk.managed
-            };
-        });
+                managed: !!blk.managed,
+                managedLayerIntent: !!blk.managedLayerIntent,
+                managedEffects: !!blk.managedEffects
+            });
+        }
         var initialFormattingState = deriveKeyedFormattingState(sourceDoc);
         var initialSelectedKey = initialCues.length > 0 ? initialCues[0].cueKey : null;
 
@@ -1469,6 +1535,7 @@
                 unsupportedConstructs: sourceDoc.unsupportedConstructs,
                 hasUnsupportedConstructs: sourceDoc.hasUnsupportedConstructs,
                 parsedManagedStyle: sourceDoc.parsedManagedStyle,
+                parsedManagedEffects: sourceDoc.parsedManagedEffects || null,
                 hasManagedLayerIntent: Boolean(sourceDoc.hasManagedLayerIntent),
                 rawText: sourceDoc.rawText
             };
@@ -1717,6 +1784,15 @@
             return resolveEffectiveCuePlacement(cue, basePlacement, ov ? ov.placement : null).placement;
         }
 
+        function getEffectiveCueEffect(cueKey) {
+            if (!cueKey) {
+                return Core.resolveEffectiveCueEffect(current.formattingState, null, -1);
+            }
+            var idx = findCueIndexByKey(current.cues, cueKey);
+            var cue = idx >= 0 ? current.cues[idx] : null;
+            return Core.resolveEffectiveCueEffect(current.formattingState, cue, idx);
+        }
+
         /**
          * Computes truthful per-attribute effective formatting summary across a collection of cue keys.
          * Never normalizes or fabricates shared values when selected cues differ.
@@ -1725,9 +1801,11 @@
             var keys = Array.isArray(targetCueKeys) ? targetCueKeys : getSelectedCueKeys();
             var baseStyle = normalizeBaseStyle(current.formattingState.trackStyle);
             var basePlacement = current.formattingState.trackPlacement || Core.createDefaultPlacement();
+            var baseEffect = Core.resolveEffectiveCueEffect(current.formattingState, null, -1);
             var overrides = current.formattingState.cueOverridesByKey || {};
             var styleKeys = ['fontFamilyId', 'fontSizePercent', 'lineHeight', 'bold', 'italic', 'underline', 'color', 'backgroundColor', 'backgroundOpacity', 'shadowMode', 'authorLock'];
             var placementKeys = ['preset', 'line', 'lineAlign', 'position', 'positionAlign', 'align', 'size'];
+            var effectKeys = ['mode', 'fadeInMs', 'fadeOutMs'];
 
             var validCues = [];
             for (var k = 0; k < keys.length; k++) {
@@ -1739,10 +1817,13 @@
 
             var styleSummary = {};
             var placementSummary = {};
+            var effectSummary = {};
             var uniformStyle = {};
             var uniformPlacement = {};
+            var uniformEffect = {};
             var mixedFields = [];
             var hasAnyFormattingOverride = false;
+            var hasAnyEffectOverride = false;
 
             if (validCues.length === 0) {
                 for (var s0 = 0; s0 < styleKeys.length; s0++) {
@@ -1753,31 +1834,45 @@
                     placementSummary[placementKeys[p0]] = { mixed: false, value: basePlacement[placementKeys[p0]] };
                     uniformPlacement[placementKeys[p0]] = basePlacement[placementKeys[p0]];
                 }
+                for (var e0 = 0; e0 < effectKeys.length; e0++) {
+                    var ef0 = effectKeys[e0];
+                    effectSummary[ef0] = { mixed: false, value: baseEffect[ef0] };
+                    if (ef0 !== 'mode') uniformEffect[ef0] = baseEffect[ef0];
+                }
                 return {
                     count: 0,
                     style: styleSummary,
                     placement: placementSummary,
+                    effect: effectSummary,
                     uniformStyle: uniformStyle,
                     uniformPlacement: uniformPlacement,
+                    uniformEffect: uniformEffect,
                     hasAnyMixed: false,
                     mixedFields: mixedFields,
-                    hasAnyFormattingOverride: false
+                    hasAnyFormattingOverride: false,
+                    hasAnyEffectOverride: false
                 };
             }
 
             var effStyles = new Array(validCues.length);
             var effPlacements = new Array(validCues.length);
             var cmpPlacements = new Array(validCues.length);
+            var effEffects = new Array(validCues.length);
             for (var i = 0; i < validCues.length; i++) {
                 var cueItem = validCues[i];
                 var ov = overrides[cueItem.cueKey] || null;
-                if (ov && ((ov.style && Object.keys(ov.style).length > 0) || (ov.placement && Object.keys(ov.placement).length > 0))) {
+                var hasOvEffect = Boolean(ov && ov.effect && Object.keys(ov.effect).length > 0);
+                if (hasOvEffect) {
+                    hasAnyEffectOverride = true;
+                }
+                if (ov && ((ov.style && Object.keys(ov.style).length > 0) || (ov.placement && Object.keys(ov.placement).length > 0) || hasOvEffect)) {
                     hasAnyFormattingOverride = true;
                 }
                 effStyles[i] = (ov && ov.style) ? Object.assign({}, baseStyle, ov.style) : baseStyle;
                 var resolvedP = resolveEffectiveCuePlacement(cueItem, basePlacement, ov ? ov.placement : null);
                 effPlacements[i] = resolvedP.placement;
                 cmpPlacements[i] = resolvedP.compare;
+                effEffects[i] = Core.resolveEffectiveCueEffect(current.formattingState, cueItem, i);
             }
 
             for (var si = 0; si < styleKeys.length; si++) {
@@ -1817,15 +1912,36 @@
                 }
             }
 
+            for (var ei = 0; ei < effectKeys.length; ei++) {
+                var ef = effectKeys[ei];
+                var firstEVal = effEffects[0][ef];
+                var isEMixed = false;
+                for (var j3 = 1; j3 < effEffects.length; j3++) {
+                    if (effEffects[j3][ef] !== firstEVal) {
+                        isEMixed = true;
+                        break;
+                    }
+                }
+                effectSummary[ef] = isEMixed ? { mixed: true, value: undefined } : { mixed: false, value: firstEVal };
+                if (isEMixed) {
+                    mixedFields.push('effect.' + ef);
+                } else if (ef !== 'mode') {
+                    uniformEffect[ef] = firstEVal;
+                }
+            }
+
             return {
                 count: validCues.length,
                 style: styleSummary,
                 placement: placementSummary,
+                effect: effectSummary,
                 uniformStyle: uniformStyle,
                 uniformPlacement: uniformPlacement,
+                uniformEffect: uniformEffect,
                 hasAnyMixed: mixedFields.length > 0,
                 mixedFields: mixedFields,
-                hasAnyFormattingOverride: hasAnyFormattingOverride
+                hasAnyFormattingOverride: hasAnyFormattingOverride,
+                hasAnyEffectOverride: hasAnyEffectOverride
             };
         }
 
@@ -1946,6 +2062,7 @@
 
             var cleanStyle = null;
             var cleanPlacement = null;
+            var cleanEffect = null;
             if (presetSnapshot.style !== undefined && presetSnapshot.style !== null) {
                 var sCheck = validateStyleFields(presetSnapshot.style, true);
                 if (!sCheck.valid) return { ok: false, error: sCheck.error };
@@ -1956,8 +2073,13 @@
                 if (!pCheck.valid) return { ok: false, error: pCheck.error };
                 if (Object.keys(pCheck.value).length > 0) cleanPlacement = pCheck.value;
             }
-            if (!cleanStyle && !cleanPlacement) {
-                return { ok: false, error: 'Mẫu định dạng không chứa thuộc tính kiểu chữ hoặc vị trí hợp lệ.' };
+            if (presetSnapshot.effect !== undefined && presetSnapshot.effect !== null) {
+                var eCheck = validateEffectFields(presetSnapshot.effect, true);
+                if (!eCheck.valid) return { ok: false, error: eCheck.error };
+                if (Object.keys(eCheck.value).length > 0) cleanEffect = eCheck.value;
+            }
+            if (!cleanStyle && !cleanPlacement && !cleanEffect) {
+                return { ok: false, error: 'Mẫu định dạng không chứa thuộc tính kiểu chữ, vị trí hoặc hiệu ứng hợp lệ.' };
             }
 
             return applyCommittedMutation('batch-apply-preset', function (draft) {
@@ -1976,6 +2098,9 @@
                     if (cleanPlacement) {
                         nextBucket.placement = Object.assign({}, nextBucket.placement || {}, clonePlain(cleanPlacement));
                     }
+                    if (cleanEffect) {
+                        nextBucket.effect = Object.assign({}, nextBucket.effect || {}, clonePlain(cleanEffect));
+                    }
                     if (JSON.stringify(prevBucket || {}) !== JSON.stringify(nextBucket)) {
                         draft.formattingState.cueOverridesByKey[ck] = nextBucket;
                         changedCount++;
@@ -1987,7 +2112,7 @@
         }
 
         /**
-         * Atomically clears style and placement overrides on selected cues in ONE Undo transaction
+         * Atomically clears style, placement, and effect overrides on selected cues in ONE Undo transaction
          * while strictly preserving manual line breaks (`lines`), dialogue, and timestamps.
          */
         function applyTrackStylePreset(presetSnapshot) {
@@ -1996,6 +2121,7 @@
             }
             var cleanStyle = null;
             var cleanPlacement = null;
+            var cleanEffect = null;
             if (presetSnapshot.style !== undefined && presetSnapshot.style !== null) {
                 var sCheck = validateStyleFields(presetSnapshot.style, true);
                 if (!sCheck.valid) return { ok: false, error: sCheck.error };
@@ -2006,11 +2132,18 @@
                 if (!pCheck.valid) return { ok: false, error: pCheck.error };
                 if (Object.keys(pCheck.value).length > 0) cleanPlacement = pCheck.value;
             }
-            if (!cleanStyle && !cleanPlacement) {
-                return { ok: false, error: 'Mẫu định dạng không chứa thuộc tính kiểu chữ hoặc vị trí hợp lệ.' };
+            if (presetSnapshot.effect !== undefined && presetSnapshot.effect !== null) {
+                var eCheck = validateEffectFields(presetSnapshot.effect, true);
+                if (!eCheck.valid) return { ok: false, error: eCheck.error };
+                if (Object.keys(eCheck.value).length > 0) cleanEffect = eCheck.value;
+            }
+            if (!cleanStyle && !cleanPlacement && !cleanEffect) {
+                return { ok: false, error: 'Mẫu định dạng không chứa thuộc tính kiểu chữ, vị trí hoặc hiệu ứng hợp lệ.' };
             }
             return applyCommittedMutation('apply-user-preset-track', function (draft) {
-                draft.formattingState.presetId = 'custom';
+                if (cleanStyle || cleanPlacement) {
+                    draft.formattingState.presetId = 'custom';
+                }
                 if (cleanStyle) {
                     var onlyLockChange = Object.keys(cleanStyle).length === 1 && hasOwn(cleanStyle, 'authorLock');
                     if (!onlyLockChange) {
@@ -2020,6 +2153,9 @@
                 }
                 if (cleanPlacement) {
                     draft.formattingState.trackPlacement = Object.assign({}, draft.formattingState.trackPlacement, clonePlain(cleanPlacement));
+                }
+                if (cleanEffect) {
+                    draft.formattingState.trackEffect = Object.assign({}, Core.createDefaultEffect(), draft.formattingState.trackEffect || {}, clonePlain(cleanEffect));
                 }
                 draft.scope = 'track';
                 return { scope: 'track' };
@@ -2038,12 +2174,13 @@
                 for (var i = 0; i < innerCheck.keys.length; i++) {
                     var ck = innerCheck.keys[i];
                     var existingOv = draft.formattingState.cueOverridesByKey[ck];
-                    if (!existingOv || (!existingOv.style && !existingOv.placement)) {
+                    if (!existingOv || (!existingOv.style && !existingOv.placement && !existingOv.effect)) {
                         continue;
                     }
                     var nextBucket = cloneOverrideBucket(existingOv);
                     delete nextBucket.style;
                     delete nextBucket.placement;
+                    delete nextBucket.effect;
                     if (isOverrideBucketEmpty(nextBucket)) {
                         delete draft.formattingState.cueOverridesByKey[ck];
                     } else {
@@ -2054,6 +2191,170 @@
                 if (changedCount === 0) return { changed: false, affectedCount: 0 };
                 return { affectedCount: changedCount, targetCount: innerCheck.keys.length };
             });
+        }
+
+        function updateEffectFields(scope, cueKey, partialEffect, updateOpts) {
+            updateOpts = updateOpts || {};
+            if (scope === 'cue') {
+                if (!cueKey || findCueIndexByKey(current.cues, cueKey) < 0) {
+                    return { ok: false, error: 'Không tìm thấy câu phụ đề mục tiêu để cập nhật hiệu ứng.' };
+                }
+            } else if (scope !== 'track') {
+                return { ok: false, error: 'Phạm vi cập nhật hiệu ứng không hợp lệ.' };
+            }
+            var effCheck = validateEffectFields(partialEffect, true);
+            if (!effCheck.valid) {
+                return { ok: false, error: effCheck.error };
+            }
+            var fields = Object.keys(effCheck.value);
+            if (fields.length === 0) {
+                return { ok: false, error: 'Chưa có thuộc tính hiệu ứng nào được chỉ định.' };
+            }
+            var gestureName = updateOpts.gestureKey || ('effect:' + scope + ':' + (cueKey || 'track') + ':' + fields.join(','));
+            var runner = updateOpts.transient
+                ? function (fn) { return applyTransientMutation(gestureName, fn); }
+                : function (fn) { return applyCommittedMutation('update-effect:' + fields.join(','), fn); };
+
+            return runner(function (draft) {
+                if (scope === 'cue') {
+                    if (!cueKey || findCueIndexByKey(draft.cues, cueKey) < 0) {
+                        return { ok: false, error: 'Không tìm thấy câu phụ đề mục tiêu để cập nhật hiệu ứng.' };
+                    }
+                    var bucket = cloneOverrideBucket(draft.formattingState.cueOverridesByKey[cueKey]);
+                    if (!bucket.effect) bucket.effect = {};
+                    var cueChanged = false;
+                    for (var i = 0; i < fields.length; i++) {
+                        var f = fields[i];
+                        if (bucket.effect[f] !== effCheck.value[f]) {
+                            bucket.effect[f] = effCheck.value[f];
+                            cueChanged = true;
+                        }
+                    }
+                    if (!cueChanged) {
+                        return { changed: false, scope: scope };
+                    }
+                    draft.formattingState.cueOverridesByKey[cueKey] = bucket;
+                    return { fields: fields, scope: scope };
+                }
+
+                var trackEff = Object.assign({}, Core.createDefaultEffect(), draft.formattingState.trackEffect || {});
+                var trackChanged = false;
+                for (var t = 0; t < fields.length; t++) {
+                    var tf = fields[t];
+                    if (trackEff[tf] !== effCheck.value[tf]) {
+                        trackEff[tf] = effCheck.value[tf];
+                        trackChanged = true;
+                    }
+                }
+                if (!trackChanged) {
+                    return { changed: false, scope: scope };
+                }
+                draft.formattingState.trackEffect = trackEff;
+                return { fields: fields, scope: scope };
+            });
+        }
+
+        function batchUpdateEffectFields(cueKeys, partialEffect, updateOpts) {
+            updateOpts = updateOpts || {};
+            var keyCheck = validateTargetCueKeys(cueKeys, current.cues);
+            if (!keyCheck.valid) return { ok: false, error: keyCheck.error };
+
+            var effCheck = validateEffectFields(partialEffect, true);
+            if (!effCheck.valid) return { ok: false, error: effCheck.error };
+            var fields = Object.keys(effCheck.value);
+            if (fields.length === 0) {
+                return { ok: false, error: 'Chưa có thuộc tính hiệu ứng nào được chỉ định để áp dụng.' };
+            }
+
+            var gestureName = updateOpts.gestureKey || ('batch-effect:' + fields.join(','));
+            var runner = updateOpts.transient
+                ? function (fn) { return applyTransientMutation(gestureName, fn); }
+                : function (fn) { return applyCommittedMutation('batch-effect:' + fields.join(','), fn); };
+
+            return runner(function (draft) {
+                var innerCheck = validateTargetCueKeys(keyCheck.keys, draft.cues);
+                if (!innerCheck.valid) return { ok: false, error: innerCheck.error };
+                var changedCount = 0;
+                for (var i = 0; i < innerCheck.keys.length; i++) {
+                    var ck = innerCheck.keys[i];
+                    var existingOv = draft.formattingState.cueOverridesByKey[ck];
+                    var bucket = cloneOverrideBucket(existingOv);
+                    if (!bucket.effect) bucket.effect = {};
+                    var cueChanged = false;
+                    for (var f = 0; f < fields.length; f++) {
+                        var field = fields[f];
+                        if (bucket.effect[field] !== effCheck.value[field]) {
+                            bucket.effect[field] = effCheck.value[field];
+                            cueChanged = true;
+                        }
+                    }
+                    if (cueChanged) {
+                        draft.formattingState.cueOverridesByKey[ck] = bucket;
+                        changedCount++;
+                    }
+                }
+                if (changedCount === 0) return { changed: false, affectedCount: 0 };
+                return { affectedCount: changedCount, targetCount: innerCheck.keys.length };
+            });
+        }
+
+        function resetEffectOverride(scope, cueKeyOrKeys) {
+            if (scope === 'track') {
+                return applyCommittedMutation('reset-track-effect', function (draft) {
+                    var prev = Object.assign({}, Core.createDefaultEffect(), draft.formattingState.trackEffect || {});
+                    if (prev.fadeInMs === 0 && prev.fadeOutMs === 0) {
+                        return { changed: false, scope: 'track' };
+                    }
+                    draft.formattingState.trackEffect = Core.createDefaultEffect();
+                    return { scope: 'track' };
+                });
+            }
+            if (scope === 'cue') {
+                var targetKey = (typeof cueKeyOrKeys === 'string' && cueKeyOrKeys) ? cueKeyOrKeys : current.selectedCueKey;
+                if (!targetKey || findCueIndexByKey(current.cues, targetKey) < 0) {
+                    return { ok: false, error: 'Không tìm thấy câu phụ đề mục tiêu để xóa ghi đè hiệu ứng.' };
+                }
+                return applyCommittedMutation('reset-cue-effect', function (draft) {
+                    var existingOv = draft.formattingState.cueOverridesByKey[targetKey];
+                    if (!existingOv || !existingOv.effect) {
+                        return { changed: false, scope: 'cue' };
+                    }
+                    var nextBucket = cloneOverrideBucket(existingOv);
+                    delete nextBucket.effect;
+                    if (isOverrideBucketEmpty(nextBucket)) {
+                        delete draft.formattingState.cueOverridesByKey[targetKey];
+                    } else {
+                        draft.formattingState.cueOverridesByKey[targetKey] = nextBucket;
+                    }
+                    return { scope: 'cue', cueKey: targetKey };
+                });
+            }
+            if (scope === 'batch') {
+                var keys = Array.isArray(cueKeyOrKeys) ? cueKeyOrKeys : getSelectedCueKeys();
+                var keyCheck = validateTargetCueKeys(keys, current.cues);
+                if (!keyCheck.valid) return { ok: false, error: keyCheck.error };
+                return applyCommittedMutation('batch-reset-effect', function (draft) {
+                    var innerCheck = validateTargetCueKeys(keyCheck.keys, draft.cues);
+                    if (!innerCheck.valid) return { ok: false, error: innerCheck.error };
+                    var changedCount = 0;
+                    for (var i = 0; i < innerCheck.keys.length; i++) {
+                        var ck = innerCheck.keys[i];
+                        var existingOv = draft.formattingState.cueOverridesByKey[ck];
+                        if (!existingOv || !existingOv.effect) continue;
+                        var nextBucket = cloneOverrideBucket(existingOv);
+                        delete nextBucket.effect;
+                        if (isOverrideBucketEmpty(nextBucket)) {
+                            delete draft.formattingState.cueOverridesByKey[ck];
+                        } else {
+                            draft.formattingState.cueOverridesByKey[ck] = nextBucket;
+                        }
+                        changedCount++;
+                    }
+                    if (changedCount === 0) return { changed: false, affectedCount: 0 };
+                    return { affectedCount: changedCount, targetCount: innerCheck.keys.length, scope: 'batch' };
+                });
+            }
+            return { ok: false, error: 'Phạm vi đặt lại hiệu ứng không hợp lệ.' };
         }
 
         function buildNewCue(startMs, endMs, textLines, cueId) {
@@ -2637,6 +2938,7 @@
                     trackStyleActive: def.trackStyleActive,
                     trackStyle: def.trackStyle,
                     trackPlacement: def.trackPlacement,
+                    trackEffect: def.trackEffect || Core.createDefaultEffect(),
                     cueOverridesByKey: {}
                 };
                 draft.scope = 'track';
@@ -2732,12 +3034,20 @@
         function captureSnapshot() {
             // Multi-selection is transient across reloads; persist H5 schema-v1 compatible scope ('track' | 'cue')
             var snapshotScope = (current.scope === 'cue' && current.cues.length > 0) ? 'cue' : 'track';
+            var canonicalBlocks = [];
+            for (var bi = 0; bi < current.blocks.length; bi++) {
+                var b = current.blocks[bi];
+                if (b && b.kind === 'NOTE' && b.managed && b.managedEffects) {
+                    continue;
+                }
+                canonicalBlocks.push(b);
+            }
             return clonePlain({
                 version: SNAPSHOT_SCHEMA_VERSION,
                 headerLine: sourceDoc.headerLine,
                 headerMetaLines: sourceDoc.headerMetaLines,
                 cues: current.cues,
-                blocks: current.blocks,
+                blocks: canonicalBlocks,
                 formattingState: current.formattingState,
                 selectedCueKey: current.selectedCueKey,
                 scope: snapshotScope,
@@ -2824,6 +3134,7 @@
             setScope: setScope,
             getEffectiveCueStyle: getEffectiveCueStyle,
             getEffectiveCuePlacement: getEffectiveCuePlacement,
+            getEffectiveCueEffect: getEffectiveCueEffect,
             computeSelectionFormattingSummary: computeSelectionFormattingSummary,
             addCueBefore: addCueBefore,
             addCueAfter: addCueAfter,
@@ -2839,8 +3150,11 @@
             selectFontFamily: selectFontFamily,
             updatePlacement: updatePlacement,
             applyQuickAnchorPreset: applyQuickAnchorPreset,
+            updateEffectFields: updateEffectFields,
             batchUpdateStyleFields: batchUpdateStyleFields,
             batchUpdatePlacement: batchUpdatePlacement,
+            batchUpdateEffectFields: batchUpdateEffectFields,
+            resetEffectOverride: resetEffectOverride,
             batchApplyStylePreset: batchApplyStylePreset,
             applyTrackStylePreset: applyTrackStylePreset,
             batchResetFormatting: batchResetFormatting,
@@ -2875,6 +3189,7 @@
         validateCueTextEdit: validateCueTextEdit,
         validateStyleFields: validateStyleFields,
         validatePlacementFields: validatePlacementFields,
+        validateEffectFields: validateEffectFields,
         validateStudioSnapshot: validateStudioSnapshot,
         detectCueOverlaps: detectCueOverlaps,
         findActiveCuesAtTime: findActiveCuesAtTime,

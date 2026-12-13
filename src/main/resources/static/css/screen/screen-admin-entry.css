@@ -2327,6 +2327,22 @@ body.vtt-fmt-modal-open {
     color: #475569;
 }
 
+.vtt-fmt-effect-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 6px;
+}
+
+.vtt-fmt-effect-head .vtt-fmt-group-title {
+    margin-bottom: 0;
+}
+
+.vtt-fmt-effect-field.is-inactive {
+    opacity: 0.6;
+}
+
 @media (max-width: 860px) {
     .vtt-fmt-backdrop {
         padding: 8px;
