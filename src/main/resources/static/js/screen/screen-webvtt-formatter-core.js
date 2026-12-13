@@ -22,6 +22,7 @@
     var MAX_WEBVTT_BYTES = 2 * 1024 * 1024; // 2 MiB
     var MANAGED_STYLE_MARKER = '/* kiemlai-vtt-formatter-v1 */';
     var MANAGED_STYLE_MARKER_PREFIX = '/* kiemlai-vtt-formatter-v1';
+    var MANAGED_LAYER_INTENT_MARKER = 'NOTE kiemlai-independent-layers-v1';
 
     var LINE_HEIGHT_BOUNDS = Object.freeze({
         min: 0.9,
@@ -849,6 +850,7 @@
         var cues = [];
         var unsupportedConstructs = [];
         var parsedManagedStyle = null;
+        var hasManagedLayerIntent = false;
 
         while (idx < lines.length) {
             while (idx < lines.length && lines[idx].trim() === '') {
@@ -864,7 +866,13 @@
             var headTrim = blockLines[0].trim();
 
             if (headTrim === 'NOTE' || headTrim.indexOf('NOTE ') === 0 || headTrim.indexOf('NOTE\t') === 0) {
-                blocks.push({ kind: 'NOTE', lines: blockLines });
+                var isManagedLayerIntent = blockLines.length === 1 && headTrim === MANAGED_LAYER_INTENT_MARKER;
+                if (isManagedLayerIntent) {
+                    hasManagedLayerIntent = true;
+                    blocks.push({ kind: 'NOTE', lines: blockLines, managed: true, managedLayerIntent: true });
+                } else {
+                    blocks.push({ kind: 'NOTE', lines: blockLines });
+                }
                 continue;
             }
             if (headTrim === 'REGION' || headTrim.indexOf('REGION ') === 0 || headTrim.indexOf('REGION\t') === 0) {
@@ -979,6 +987,7 @@
             unsupportedConstructs: unsupportedConstructs,
             hasUnsupportedConstructs: unsupportedConstructs.length > 0,
             parsedManagedStyle: parsedManagedStyle,
+            hasManagedLayerIntent: hasManagedLayerIntent,
             rawText: rawText
         };
     }
@@ -1587,8 +1596,8 @@
             if (origForeignStyles.join('\n\n') !== nextForeignStyles.join('\n\n')) {
                 throw new Error('SEMANTIC_DRIFT_BLOCKED: Khối STYLE ngoài bị mất hoặc thay đổi.');
             }
-            var origNotes = collectNonCueBlockTexts(expectedDoc.blocks, 'NOTE', false);
-            var nextNotes = collectNonCueBlockTexts(reparsed.blocks, 'NOTE', false);
+            var origNotes = collectNonCueBlockTexts(expectedDoc.blocks, 'NOTE', true);
+            var nextNotes = collectNonCueBlockTexts(reparsed.blocks, 'NOTE', true);
             if (origNotes.join('\n\n') !== nextNotes.join('\n\n')) {
                 throw new Error('SEMANTIC_DRIFT_BLOCKED: Khối NOTE bị mất hoặc thay đổi.');
             }
@@ -1677,12 +1686,47 @@
             sections.push(managedStyleLines.join(nl));
         }
 
+        // 3b. Managed independent-layer intent marker (standard WebVTT NOTE comment):
+        // Emitted when the track already carries explicit independent-layer intent OR has any
+        // authored placement (track or per-cue), so placement-only authored tracks without a
+        // managed STYLE block remain reliably eligible for Public Watch independent rendering.
+        var hasAuthoredPlacement = Boolean(
+            state.trackPlacement && state.trackPlacement.preset && state.trackPlacement.preset !== 'default'
+        );
+        if (!hasAuthoredPlacement) {
+            for (var pc = 0; pc < orderedCues.length; pc++) {
+                var pcOv = resolveCueOverride(state, orderedCues[pc], pc);
+                if (pcOv && pcOv.placement && pcOv.placement.preset && pcOv.placement.preset !== 'default') {
+                    hasAuthoredPlacement = true;
+                    break;
+                }
+            }
+        }
+        var docHadLayerIntent = Boolean(parsedDoc.hasManagedLayerIntent);
+        if (!docHadLayerIntent && Array.isArray(parsedDoc.blocks)) {
+            for (var bi2 = 0; bi2 < parsedDoc.blocks.length; bi2++) {
+                var blk2 = parsedDoc.blocks[bi2];
+                if (blk2 && blk2.kind === 'NOTE'
+                    && (blk2.managedLayerIntent || (Array.isArray(blk2.lines) && blk2.lines.length === 1 && String(blk2.lines[0]).trim() === MANAGED_LAYER_INTENT_MARKER))) {
+                    docHadLayerIntent = true;
+                    break;
+                }
+            }
+        }
+        if (docHadLayerIntent || hasAuthoredPlacement) {
+            sections.push(MANAGED_LAYER_INTENT_MARKER);
+        }
+
         // 4. Preserved NOTE blocks & CUE blocks in exact document order
         var overriddenCueCount = 0;
         var outCueIndex = 0;
         for (var j = 0; j < parsedDoc.blocks.length; j++) {
             var block = parsedDoc.blocks[j];
             if (block.kind === 'NOTE') {
+                if (block.managedLayerIntent
+                    || (Array.isArray(block.lines) && block.lines.length === 1 && String(block.lines[0]).trim() === MANAGED_LAYER_INTENT_MARKER)) {
+                    continue;
+                }
                 sections.push(block.lines.join(nl));
                 continue;
             }
@@ -1996,6 +2040,7 @@
     return {
         MAX_WEBVTT_BYTES: MAX_WEBVTT_BYTES,
         MANAGED_STYLE_MARKER: MANAGED_STYLE_MARKER,
+        MANAGED_LAYER_INTENT_MARKER: MANAGED_LAYER_INTENT_MARKER,
         LINE_HEIGHT_BOUNDS: LINE_HEIGHT_BOUNDS,
         FONT_STACKS: FONT_STACKS,
         SHADOW_MODES: SHADOW_MODES,

@@ -264,20 +264,44 @@
         return created;
     }
 
-    function renderSubtitleOptions(doc, sectionEl, container, video) {
+    function renderSubtitleOptions(doc, sectionEl, container, video, playerController) {
         if (!doc || !container || !video) {
             return;
         }
-        var textTracks = video.textTracks;
+        var ctrl = playerController || (video && video._screenPlayerController) || null;
+        var managedState = (ctrl && typeof ctrl.getSubtitleState === 'function' && typeof ctrl.selectSubtitleTrack === 'function')
+            ? ctrl.getSubtitleState()
+            : null;
+        var useManagedSelection = Boolean(managedState && Array.isArray(managedState.tracks) && managedState.tracks.length > 0);
+
         var trackList = [];
-        if (textTracks && typeof textTracks.length === 'number') {
-            for (var i = 0; i < textTracks.length; i++) {
-                var tt = textTracks[i];
-                if (tt && (tt.kind === 'subtitles' || tt.kind === 'captions' || !tt.kind)) {
-                    trackList.push({ index: i, label: tt.label || tt.language || ('Phụ đề ' + (i + 1)), mode: tt.mode, ref: tt });
+        if (useManagedSelection) {
+            for (var m = 0; m < managedState.tracks.length; m++) {
+                var mt = managedState.tracks[m];
+                trackList.push({
+                    index: mt.index,
+                    label: mt.label || mt.language || ('Phụ đề ' + (m + 1)),
+                    isActive: managedState.selectedIndex === mt.index,
+                    ref: null
+                });
+            }
+        } else {
+            var textTracks = video.textTracks;
+            if (textTracks && typeof textTracks.length === 'number') {
+                for (var i = 0; i < textTracks.length; i++) {
+                    var tt = textTracks[i];
+                    if (tt && (tt.kind === 'subtitles' || tt.kind === 'captions' || !tt.kind)) {
+                        trackList.push({
+                            index: i,
+                            label: tt.label || tt.language || ('Phụ đề ' + (i + 1)),
+                            isActive: tt.mode === 'showing',
+                            ref: tt
+                        });
+                    }
                 }
             }
         }
+
         container.replaceChildren();
         if (trackList.length === 0) {
             setSectionHidden(sectionEl, true);
@@ -285,7 +309,7 @@
         }
         setSectionHidden(sectionEl, false);
 
-        var anyShowing = trackList.some(function (t) { return t.mode === 'showing'; });
+        var anyShowing = trackList.some(function (t) { return t.isActive; });
 
         var offBtn = doc.createElement('button');
         offBtn.type = 'button';
@@ -294,24 +318,32 @@
         offBtn.setAttribute('aria-checked', !anyShowing ? 'true' : 'false');
         offBtn.textContent = 'Tắt phụ đề';
         offBtn.addEventListener('click', function () {
-            trackList.forEach(function (t) { t.ref.mode = 'disabled'; });
-            renderSubtitleOptions(doc, sectionEl, container, video);
+            if (useManagedSelection) {
+                ctrl.selectSubtitleTrack(-1);
+            } else {
+                trackList.forEach(function (t) { if (t.ref) t.ref.mode = 'disabled'; });
+            }
+            renderSubtitleOptions(doc, sectionEl, container, video, ctrl);
         });
         container.appendChild(offBtn);
 
         trackList.forEach(function (item) {
             var btn = doc.createElement('button');
             btn.type = 'button';
-            var isShowing = item.mode === 'showing';
+            var isShowing = item.isActive;
             btn.className = 'screen-player-speed-option' + (isShowing ? ' is-active' : '');
             btn.setAttribute('role', 'menuitemradio');
             btn.setAttribute('aria-checked', isShowing ? 'true' : 'false');
             btn.textContent = item.label;
             btn.addEventListener('click', function () {
-                trackList.forEach(function (t) {
-                    t.ref.mode = (t.index === item.index) ? 'showing' : 'disabled';
-                });
-                renderSubtitleOptions(doc, sectionEl, container, video);
+                if (useManagedSelection) {
+                    ctrl.selectSubtitleTrack(item.index);
+                } else {
+                    trackList.forEach(function (t) {
+                        if (t.ref) t.ref.mode = (t.index === item.index) ? 'showing' : 'disabled';
+                    });
+                }
+                renderSubtitleOptions(doc, sectionEl, container, video, ctrl);
             });
             container.appendChild(btn);
         });
@@ -973,6 +1005,10 @@
             }
             ownPageHideHandler = null;
             ownPageShowHandler = null;
+            if (typeof unsubscribeSubtitleState === 'function') {
+                try { unsubscribeSubtitleState(); } catch (_) {}
+                unsubscribeSubtitleState = null;
+            }
             if (video._screenPlayerHlsController === lifecycleController) {
                 video._screenPlayerHlsController = null;
             }
@@ -996,6 +1032,14 @@
             return { mode: currentMode, destroy: destroy, retry: retryPlayback };
         }
 
+        var unsubscribeSubtitleState = (playerController && typeof playerController.onSubtitleStateChange === 'function')
+            ? playerController.onSubtitleStateChange(function () {
+                if (!destroyed) {
+                    renderSubtitleOptions(doc, subtitleSection, subtitleContainer, video, playerController);
+                }
+            })
+            : null;
+
         function attachTextTrackListener() {
             if (video.textTracks && typeof video.textTracks.addEventListener === 'function') {
                 if (textTrackChangeHandler && typeof video.textTracks.removeEventListener === 'function') {
@@ -1003,7 +1047,7 @@
                     video.textTracks.removeEventListener('change', textTrackChangeHandler);
                 }
                 textTrackChangeHandler = function () {
-                    renderSubtitleOptions(doc, subtitleSection, subtitleContainer, video);
+                    renderSubtitleOptions(doc, subtitleSection, subtitleContainer, video, playerController);
                 };
                 video.textTracks.addEventListener('addtrack', textTrackChangeHandler);
                 video.textTracks.addEventListener('change', textTrackChangeHandler);
@@ -1159,7 +1203,10 @@
 
             if (HlsCtor && typeof HlsCtor.isSupported === 'function' && HlsCtor.isSupported()) {
                 attachWebVttSubtitles(doc, video, cfg.subtitles);
-                renderSubtitleOptions(doc, subtitleSection, subtitleContainer, video);
+                if (playerController && typeof playerController.refreshSubtitleTracks === 'function') {
+                    playerController.refreshSubtitleTracks({ preserveOff: true });
+                }
+                renderSubtitleOptions(doc, subtitleSection, subtitleContainer, video, playerController);
                 attachTextTrackListener();
 
                 var inflightRefresh = {};
@@ -1417,7 +1464,10 @@
                 }
 
                 attachWebVttSubtitles(doc, video, cfg.subtitles);
-                renderSubtitleOptions(doc, subtitleSection, subtitleContainer, video);
+                if (playerController && typeof playerController.refreshSubtitleTracks === 'function') {
+                    playerController.refreshSubtitleTracks({ preserveOff: true });
+                }
+                renderSubtitleOptions(doc, subtitleSection, subtitleContainer, video, playerController);
                 attachTextTrackListener();
 
                 // Native Safari HLS does not expose manual ABR quality ladder -> never render fake quality choices

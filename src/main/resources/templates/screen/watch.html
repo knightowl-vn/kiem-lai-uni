@@ -17,6 +17,7 @@
     <link rel="stylesheet" th:href="@{/css/navbar.css}">
     <link rel="stylesheet" th:href="@{/css/screen/screen.css}">
     <link th:if="${watchView.isPlayable() and !watchView.subtitles.isEmpty()}" rel="stylesheet" th:href="@{/css/screen/screen-subtitle-fonts.css}">
+    <link th:if="${watchView.isPlayable() and !watchView.subtitles.isEmpty()}" rel="stylesheet" th:href="@{/css/screen/screen-subtitle-layers.css}">
     <link rel="stylesheet" th:href="@{/css/shared/comments.css}">
     <link rel="stylesheet" th:href="@{/css/shared/interaction-reactions.css}">
     <link rel="stylesheet" th:href="@{/css/shared/comment-report-modal.css}">
@@ -101,6 +102,13 @@
                            th:default="${sub.isDefault ? 'default' : null}">
                     Trình duyệt của bạn không hỗ trợ phát lại video HTML5.
                 </video>
+
+                <!-- Shared Independent Subtitle Layer Stage (MS08-H7C0B) -->
+                <div th:if="${!watchView.subtitles.isEmpty()}"
+                     class="kl-sub-layer-stage screen-watch-subtitle-layer-stage"
+                     id="screenWatchSubtitleLayerStage"
+                     aria-hidden="true"
+                     hidden></div>
 
                 <!-- Buffering / Stalled Status Indicator -->
                 <div class="screen-player-buffering" id="screenPlayerBuffering" role="status" aria-live="polite" hidden>
@@ -797,6 +805,9 @@
     <script th:src="@{/js/screen/screen-comments.js}"></script>
     <script th:src="@{/js/screen/screen-video-subtitle-stage.js}"></script>
     <script th:src="@{/js/screen/screen-subtitle-preferences.js}"></script>
+    <script th:if="${watchView.isPlayable() and !watchView.subtitles.isEmpty()}" th:src="@{/js/screen/screen-webvtt-formatter-core.js}"></script>
+    <script th:if="${watchView.isPlayable() and !watchView.subtitles.isEmpty()}" th:src="@{/js/screen/screen-subtitle-layer-renderer.js}"></script>
+    <script th:if="${watchView.isPlayable() and !watchView.subtitles.isEmpty()}" th:src="@{/js/screen/screen-public-subtitles.js}"></script>
     <script th:src="@{/js/screen/screen-player.js}"></script>
     <script th:src="@{/js/screen/screen-player-hls.js}"></script>
     <script>

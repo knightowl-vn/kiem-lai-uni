@@ -265,6 +265,7 @@
                 reasons: ['INVALID_DOCUMENT'],
                 hasForeignStyle: false,
                 hasManagedStyle: false,
+                hasManagedLayerIntent: false,
                 hasSnapToLines: false
             };
         }
@@ -276,6 +277,9 @@
         var hasRegionBlock = false;
         var hasForeignStyle = false;
         var hasManagedStyle = Boolean(parsedDoc.parsedManagedStyle);
+        var hasManagedLayerIntent = Boolean(parsedDoc.hasManagedLayerIntent);
+        var layerIntentMarker = (DefaultFormatterCore && DefaultFormatterCore.MANAGED_LAYER_INTENT_MARKER)
+            || 'NOTE kiemlai-independent-layers-v1';
         var blocks = Array.isArray(parsedDoc.blocks) ? parsedDoc.blocks : [];
         for (var bi = 0; bi < blocks.length; bi++) {
             var blk = blocks[bi];
@@ -285,6 +289,11 @@
             } else if (blk.kind === 'STYLE') {
                 if (blk.managed) hasManagedStyle = true;
                 else hasForeignStyle = true;
+            } else if (blk.kind === 'NOTE') {
+                if (blk.managedLayerIntent
+                    || (Array.isArray(blk.lines) && blk.lines.length === 1 && String(blk.lines[0]).trim() === layerIntentMarker)) {
+                    hasManagedLayerIntent = true;
+                }
             }
         }
 
@@ -316,7 +325,9 @@
             reasons.push('FOREIGN_STYLE_BLOCK');
         }
 
-        if (policy === 'conservative' && !hasManagedStyle && !opts.allowUnmanagedStandard) {
+        var hasManagedAuthoring = hasManagedStyle || hasManagedLayerIntent;
+
+        if (policy === 'conservative' && !hasManagedAuthoring && !opts.allowUnmanagedStandard) {
             reasons.push('UNMANAGED_LEGACY_TRACK_OPT_OUT');
         }
 
@@ -328,6 +339,7 @@
             reasons: reasons,
             hasForeignStyle: hasForeignStyle,
             hasManagedStyle: hasManagedStyle,
+            hasManagedLayerIntent: hasManagedLayerIntent,
             hasSnapToLines: hasSnapToLines
         };
     }
@@ -716,6 +728,7 @@
         // Boundary timer (scheduled ONLY while video is playing, zero continuous rAF!)
         var boundaryTimerId = null;
 
+        var bufferingPaused = false;
         var stats = {
             reconcileCount: 0,
             transientMoveCount: 0,
@@ -738,7 +751,7 @@
 
         function scheduleNextBoundaryIfPlaying(curTimeMs) {
             clearBoundaryTimer();
-            if (destroyed || !visible || !videoEl || videoEl.paused || videoEl.ended) {
+            if (destroyed || !visible || !videoEl || videoEl.paused || videoEl.ended || bufferingPaused) {
                 return;
             }
             var nextBoundaryMs = findNextBoundaryTimeMs(intervalIndex, curTimeMs);
@@ -890,30 +903,38 @@
             stats.overflowCount = 0;
         }
 
+        function getActiveDoc() {
+            return (stageEl && stageEl.ownerDocument) || doc;
+        }
+
         function renderOverflowContainer(overflowEntries, formattingState) {
-            if (!stageEl || !doc || !overflowEntries || overflowEntries.length === 0) {
+            var activeDoc = getActiveDoc();
+            if (!stageEl || !activeDoc || !overflowEntries || overflowEntries.length === 0) {
                 clearOverflowDom();
                 return;
             }
-            if (!overflowEl) {
-                overflowEl = doc.createElement('div');
+            if (!overflowEl || (overflowEl.ownerDocument && overflowEl.ownerDocument !== activeDoc)) {
+                if (overflowEl && overflowEl.parentNode) {
+                    overflowEl.parentNode.removeChild(overflowEl);
+                }
+                overflowEl = activeDoc.createElement('div');
                 overflowEl.className = 'kl-sub-overflow-layer';
                 overflowEl.setAttribute('data-kl-sub-overflow', 'true');
                 stageEl.appendChild(overflowEl);
             }
             overflowEl.replaceChildren();
-            var badge = doc.createElement('div');
+            var badge = activeDoc.createElement('div');
             badge.className = 'kl-sub-overflow-badge';
             badge.textContent = '+' + overflowEntries.length + ' phụ đề đồng thời vượt giới hạn lớp riêng (' + maxActiveLayers + ')';
             overflowEl.appendChild(badge);
 
-            var body = doc.createElement('div');
+            var body = activeDoc.createElement('div');
             for (var oi = 0; oi < overflowEntries.length; oi++) {
                 if (oi > 0) {
-                    body.appendChild(doc.createElement('br'));
+                    body.appendChild(activeDoc.createElement('br'));
                 }
                 var oLines = resolveCueLines(overflowEntries[oi].cue, formattingState, overflowEntries[oi].docIndex);
-                body.appendChild(renderSafeCueLinesToFragment(doc, oLines));
+                body.appendChild(renderSafeCueLinesToFragment(activeDoc, oLines));
             }
             overflowEl.appendChild(body);
             lastOverflowCount = overflowEntries.length;
@@ -1028,13 +1049,17 @@
                     + '|' + renderedStyle.color + '|' + renderedStyle.backgroundColor + '|' + renderedStyle.textShadow
                     + '|' + renderedStyle.authorLock;
 
+                var activeDoc = getActiveDoc();
                 var rec = activeLayersByKey[cueKey];
-                if (!rec) {
-                    var layerEl = doc.createElement('div');
+                if (!rec || (rec.el && rec.el.ownerDocument && rec.el.ownerDocument !== activeDoc)) {
+                    if (rec && rec.el && rec.el.parentNode) {
+                        rec.el.parentNode.removeChild(rec.el);
+                    }
+                    var layerEl = activeDoc.createElement('div');
                     layerEl.className = 'kl-sub-layer';
                     layerEl.setAttribute('data-cue-key', cueKey);
                     layerEl.setAttribute('data-cue-index', String(docIdx));
-                    var contentEl = doc.createElement('span');
+                    var contentEl = activeDoc.createElement('span');
                     contentEl.className = 'kl-sub-layer-content';
                     layerEl.appendChild(contentEl);
                     stageEl.appendChild(layerEl);
@@ -1060,7 +1085,7 @@
                 rec.el.style.zIndex = String(zIdx);
 
                 if (forceRefresh || rec.textSignature !== textSig) {
-                    rec.contentEl.replaceChildren(renderSafeCueLinesToFragment(doc, lines));
+                    rec.contentEl.replaceChildren(renderSafeCueLinesToFragment(activeDoc, lines));
                     rec.textSignature = textSig;
                 }
                 if (forceRefresh || rec.placementSignature !== placementSig) {
@@ -1226,7 +1251,18 @@
             renderAtTime(readCurrentVideoTimeSec(), false);
         }
 
+        function onVideoPlayingOrResume() {
+            bufferingPaused = false;
+            onVideoTimeEvent();
+        }
+
+        function onVideoBufferingOrStalled() {
+            bufferingPaused = true;
+            clearBoundaryTimer();
+        }
+
         function onVideoPauseOrEnded() {
+            bufferingPaused = false;
             clearBoundaryTimer();
             if (!destroyed && visible) {
                 renderAtTime(readCurrentVideoTimeSec(), false);
@@ -1240,8 +1276,11 @@
                 ['timeupdate', onVideoTimeEvent],
                 ['seeked', onVideoTimeEvent],
                 ['loadedmetadata', onVideoTimeEvent],
-                ['play', onVideoTimeEvent],
+                ['play', onVideoPlayingOrResume],
+                ['playing', onVideoPlayingOrResume],
                 ['ratechange', onVideoTimeEvent],
+                ['waiting', onVideoBufferingOrStalled],
+                ['stalled', onVideoBufferingOrStalled],
                 ['pause', onVideoPauseOrEnded],
                 ['ended', onVideoPauseOrEnded]
             ];

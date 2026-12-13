@@ -971,7 +971,7 @@ class ScreenWebVttSubtitleLifecycleTest {
     }
 
     @Test
-    void validatorAcceptsH7BManagedTypographyLineHeightAndAuthorStyleLockWhileRejectingUnsafeCss() {
+    void validatorAcceptsH7BManagedTypographyLineHeightAndAuthorStyleLockWhileRejectingUnsafeCss() throws Exception {
         String h7bVtt = """
                 WEBVTT
 
@@ -1047,6 +1047,33 @@ class ScreenWebVttSubtitleLifecycleTest {
         );
         assertThat(corrRes.canonicalMimeType()).isEqualTo("text/vtt");
         assertThat(corrRes.sizeBytes()).isEqualTo(corrBytes.length);
+
+        // H7C0B: placement-only independent-layer WebVTT using backward-compatible NOTE intent marker
+        String h7c0bPlacementOnlyVtt = """
+                WEBVTT
+
+                NOTE kiemlai-independent-layers-v1
+
+                00:04:17.000 --> 00:04:19.500 line:24%,start position:18%,line-left align:start size:32%
+                Trần
+                Bình
+                An
+
+                00:04:17.000 --> 00:04:19.500 line:24%,start position:18%,line-left align:start size:34%
+                Thiếu
+                niên
+                tiểu
+                trấn
+                """;
+        byte[] h7c0bBytes = h7c0bPlacementOnlyVtt.getBytes(StandardCharsets.UTF_8);
+        var h7c0bRes = ScreenWebVttUploadValidator.validateAndPrepare(
+                new ByteArrayInputStream(h7c0bBytes), h7c0bBytes.length, "text/vtt", "ep1-h7c0b-placement-only.vtt"
+        );
+        assertThat(h7c0bRes.canonicalMimeType()).isEqualTo("text/vtt");
+        assertThat(h7c0bRes.sizeBytes()).isEqualTo(h7c0bBytes.length);
+        assertThat(new String(h7c0bRes.stream().readAllBytes(), StandardCharsets.UTF_8))
+                .contains("NOTE kiemlai-independent-layers-v1")
+                .contains("line:24%,start position:18%,line-left align:start size:32%");
 
         String unsafeFontUrlVtt = """
                 WEBVTT

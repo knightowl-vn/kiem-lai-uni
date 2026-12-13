@@ -556,6 +556,11 @@ class PublicScreenWatchViewRenderingTest {
                 .andExpect(content().string(containsString("label=\"English\"")))
                 .andExpect(content().string(containsString("src=\"/media/assets/" + enSubId + "/content\"")))
                 .andExpect(content().string(containsString("/css/screen/screen-subtitle-fonts.css")))
+                .andExpect(content().string(containsString("/css/screen/screen-subtitle-layers.css")))
+                .andExpect(content().string(containsString("id=\"screenWatchSubtitleLayerStage\"")))
+                .andExpect(content().string(containsString("/js/screen/screen-webvtt-formatter-core.js")))
+                .andExpect(content().string(containsString("/js/screen/screen-subtitle-layer-renderer.js")))
+                .andExpect(content().string(containsString("/js/screen/screen-public-subtitles.js")))
                 .andExpect(content().string(not(containsString("<Chính thức>"))));
 
         // FEATURE with 0 subtitles emits zero <track> tags cleanly and avoids loading subtitle fonts CSS
@@ -574,7 +579,12 @@ class PublicScreenWatchViewRenderingTest {
         mockMvc.perform(get("/screen/kiem-lai-movie/watch/ban-chieu-chinh"))
                 .andExpect(status().isOk())
                 .andExpect(content().string(not(containsString("<track"))))
-                .andExpect(content().string(not(containsString("/css/screen/screen-subtitle-fonts.css"))));
+                .andExpect(content().string(not(containsString("/css/screen/screen-subtitle-fonts.css"))))
+                .andExpect(content().string(not(containsString("/css/screen/screen-subtitle-layers.css"))))
+                .andExpect(content().string(not(containsString("id=\"screenWatchSubtitleLayerStage\""))))
+                .andExpect(content().string(not(containsString("/js/screen/screen-webvtt-formatter-core.js"))))
+                .andExpect(content().string(not(containsString("/js/screen/screen-subtitle-layer-renderer.js"))))
+                .andExpect(content().string(not(containsString("/js/screen/screen-public-subtitles.js"))));
 
         // SPECIAL & TRAILER also render their published public subtitle <track> cleanly
         for (ScreenEntryType type : List.of(ScreenEntryType.SPECIAL, ScreenEntryType.TRAILER)) {

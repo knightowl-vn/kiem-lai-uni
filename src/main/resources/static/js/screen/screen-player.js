@@ -361,6 +361,7 @@
         var settingsSpeedBadge = context.querySelector('#screenPlayerSettingsSpeedBadge')
             || (settingsMenu && settingsMenu.querySelector ? settingsMenu.querySelector('.screen-player-settings-speed-badge') : null);
         var subtitleStyleSection = context.querySelector('#screenPlayerSubtitleStyleSettings');
+        var subtitleLayerStageEl = context.querySelector('#screenWatchSubtitleLayerStage');
         var subtitleStyleResetBtn = context.querySelector('#screenPlayerSubtitleStyleResetBtn');
         var subtitleSizeUnsupportedNote = context.querySelector('#screenPlayerSubtitleSizeUnsupportedNote');
         var subtitleSizeOptions = (subtitleStyleSection && typeof subtitleStyleSection.querySelectorAll === 'function')
@@ -1736,21 +1737,37 @@
             ? SubtitlePrefsApi.createDefaultPreferences()
             : { size: 'medium', font: 'default', appearance: 'default' };
         var lockedTrackObserver = null;
+        var PublicSubtitlesApi = opts.publicSubtitles
+            || (typeof self !== 'undefined' && self.ScreenPublicSubtitles)
+            || (typeof window !== 'undefined' && window.ScreenPublicSubtitles)
+            || (typeof globalThis !== 'undefined' && globalThis.ScreenPublicSubtitles)
+            || null;
+        var publicSubtitleController = null;
+        var subtitleStateListeners = [];
+        var fallbackNativePipBound = false;
+
+        function isEffectiveRelativeSizeSupported() {
+            return Boolean(
+                relativeSizeSupported
+                || (publicSubtitleController && publicSubtitleController.getMode() === 'independent')
+            );
+        }
 
         function syncSubtitleStyleUI(prefs) {
             var clean = (SubtitlePrefsApi && typeof SubtitlePrefsApi.sanitizePreferences === 'function')
                 ? SubtitlePrefsApi.sanitizePreferences(prefs)
                 : (prefs || { size: 'medium', font: 'default', appearance: 'default' });
+            var effectiveRelSize = isEffectiveRelativeSizeSupported();
             var i;
             for (i = 0; i < subtitleSizeOptions.length; i++) {
                 var sizeBtn = subtitleSizeOptions[i];
-                var sizeMatch = relativeSizeSupported
+                var sizeMatch = effectiveRelSize
                     && ((sizeBtn.getAttribute && sizeBtn.getAttribute('data-sub-size')) === clean.size);
-                sizeBtn.disabled = !relativeSizeSupported;
+                sizeBtn.disabled = !effectiveRelSize;
                 if (sizeBtn.classList) sizeBtn.classList.toggle('is-active', sizeMatch);
                 if (typeof sizeBtn.setAttribute === 'function') {
                     sizeBtn.setAttribute('aria-checked', sizeMatch ? 'true' : 'false');
-                    if (relativeSizeSupported) {
+                    if (effectiveRelSize) {
                         if (typeof sizeBtn.removeAttribute === 'function') {
                             sizeBtn.removeAttribute('aria-disabled');
                             sizeBtn.removeAttribute('aria-describedby');
@@ -1764,11 +1781,11 @@
                 }
             }
             if (subtitleSizeUnsupportedNote) {
-                if (!relativeSizeSupported && !subtitleSizeUnsupportedNote.textContent) {
+                if (!effectiveRelSize && !subtitleSizeUnsupportedNote.textContent) {
                     subtitleSizeUnsupportedNote.textContent = (SubtitlePrefsApi && SubtitlePrefsApi.SIZE_UNSUPPORTED_MESSAGE)
                         || 'Trình duyệt hiện tại chưa hỗ trợ thay đổi cỡ chữ phụ đề.';
                 }
-                setElementHidden(subtitleSizeUnsupportedNote, relativeSizeSupported);
+                setElementHidden(subtitleSizeUnsupportedNote, effectiveRelSize);
             }
             for (i = 0; i < subtitleFontOptions.length; i++) {
                 var fontBtn = subtitleFontOptions[i];
@@ -1784,7 +1801,7 @@
             }
             if (subtitleStyleResetBtn) {
                 var atDefault;
-                if (relativeSizeSupported) {
+                if (effectiveRelSize) {
                     atDefault = (SubtitlePrefsApi && typeof SubtitlePrefsApi.isDefaultPreferences === 'function')
                         ? SubtitlePrefsApi.isDefaultPreferences(clean)
                         : (clean.size === 'medium' && clean.font === 'default' && clean.appearance === 'default');
@@ -1796,6 +1813,9 @@
         }
 
         function applySubtitlePreferencesToActiveDocuments(prefs) {
+            if (publicSubtitleController && typeof publicSubtitleController.setViewerPreferences === 'function') {
+                publicSubtitleController.setViewerPreferences(prefs);
+            }
             if (!SubtitlePrefsApi || typeof SubtitlePrefsApi.applyPreferencesToDocument !== 'function') {
                 return '';
             }
@@ -1813,7 +1833,7 @@
 
         function setSubtitlePreferences(partialOrNext, persist) {
             var patch = partialOrNext ? Object.assign({}, partialOrNext) : {};
-            if (!relativeSizeSupported && Object.prototype.hasOwnProperty.call(patch, 'size')) {
+            if (!isEffectiveRelativeSizeSupported() && Object.prototype.hasOwnProperty.call(patch, 'size')) {
                 delete patch.size;
             }
             var next = Object.assign({}, currentSubtitlePrefs, patch);
@@ -1830,7 +1850,7 @@
         }
 
         function resetSubtitlePreferences() {
-            if (!relativeSizeSupported && currentSubtitlePrefs && currentSubtitlePrefs.size && currentSubtitlePrefs.size !== 'medium') {
+            if (!isEffectiveRelativeSizeSupported() && currentSubtitlePrefs && currentSubtitlePrefs.size && currentSubtitlePrefs.size !== 'medium') {
                 // Preserve valid stored size preference while resetting supported font & appearance overrides
                 var preservedSizeNext = {
                     size: currentSubtitlePrefs.size,
@@ -1855,6 +1875,12 @@
         }
 
         function syncSubtitleLockState() {
+            if (publicSubtitleController && publicSubtitleController.getMode() === 'independent') {
+                if (video.classList) {
+                    video.classList.remove('kl-has-locked-cues');
+                }
+                return false;
+            }
             if (lockedTrackObserver && typeof lockedTrackObserver.sync === 'function') {
                 return lockedTrackObserver.sync();
             }
@@ -1862,6 +1888,88 @@
                 return SubtitlePrefsApi.syncVideoLockedTrackClass(video);
             }
             return false;
+        }
+
+        function notifySubtitleStateListeners(stateSnap) {
+            for (var i = 0; i < subtitleStateListeners.length; i++) {
+                try { subtitleStateListeners[i](stateSnap); } catch (_) {}
+            }
+        }
+
+        function initPublicSubtitles() {
+            if (!subtitleLayerStageEl || !PublicSubtitlesApi || typeof PublicSubtitlesApi.createPublicSubtitleController !== 'function') {
+                return;
+            }
+            publicSubtitleController = PublicSubtitlesApi.createPublicSubtitleController({
+                videoEl: video,
+                stageEl: subtitleLayerStageEl,
+                doc: getOwnerDoc(),
+                FormatterCore: opts.formatterCore,
+                LayerRenderer: opts.layerRenderer,
+                SubtitlePreferences: SubtitlePrefsApi,
+                fetchFn: opts.subtitleFetchFn || opts.fetchFn,
+                AbortControllerCtor: opts.AbortControllerCtor,
+                maxCacheEntries: opts.subtitleCacheMaxEntries,
+                maxActiveLayers: opts.subtitleMaxActiveLayers,
+                initialPreferences: currentSubtitlePrefs,
+                getGeometry: function () {
+                    return videoSubtitleStage && typeof videoSubtitleStage.getGeometry === 'function'
+                        ? videoSubtitleStage.getGeometry()
+                        : null;
+                },
+                onNativeFallbackSync: function (nativeActive) {
+                    if (nativeActive) {
+                        syncSubtitleLockState();
+                    } else if (video.classList) {
+                        video.classList.remove('kl-has-locked-cues');
+                    }
+                },
+                onStateChange: function (snap) {
+                    syncSubtitleStyleUI(currentSubtitlePrefs);
+                    notifySubtitleStateListeners(snap);
+                }
+            });
+            publicSubtitleController.refreshTracks();
+        }
+
+        function selectSubtitleTrack(index) {
+            if (publicSubtitleController && typeof publicSubtitleController.selectTrack === 'function') {
+                return publicSubtitleController.selectTrack(index);
+            }
+            var ttList = video.textTracks;
+            if (ttList && typeof ttList.length === 'number') {
+                var subIdx = 0;
+                for (var i = 0; i < ttList.length; i++) {
+                    var tt = ttList[i];
+                    if (tt && (!tt.kind || tt.kind === 'subtitles' || tt.kind === 'captions')) {
+                        tt.mode = (subIdx === index) ? 'showing' : 'disabled';
+                        subIdx++;
+                    }
+                }
+            }
+            return Promise.resolve(null);
+        }
+
+        function refreshSubtitleTracks(refreshOpts) {
+            if (publicSubtitleController && typeof publicSubtitleController.refreshTracks === 'function') {
+                return publicSubtitleController.refreshTracks(refreshOpts);
+            }
+            return Promise.resolve(null);
+        }
+
+        function getSubtitleState() {
+            return publicSubtitleController && typeof publicSubtitleController.getState === 'function'
+                ? publicSubtitleController.getState()
+                : null;
+        }
+
+        function onSubtitleStateChange(listener) {
+            if (typeof listener !== 'function') return function () {};
+            subtitleStateListeners.push(listener);
+            return function () {
+                var idx = subtitleStateListeners.indexOf(listener);
+                if (idx >= 0) subtitleStateListeners.splice(idx, 1);
+            };
         }
 
         function initSubtitlePreferences() {
@@ -1879,7 +1987,7 @@
         function onSubtitleSizeOptionClick(e) {
             if (e && typeof e.preventDefault === 'function') e.preventDefault();
             if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
-            if (!relativeSizeSupported) return;
+            if (!isEffectiveRelativeSizeSupported()) return;
             var btn = (e && (e.currentTarget || e.target)) || null;
             var val = btn && typeof btn.getAttribute === 'function' ? btn.getAttribute('data-sub-size') : null;
             if (val) setSubtitlePreferences({ size: val }, true);
@@ -1939,7 +2047,12 @@
                 containerEl: playerWrap,
                 videoEl: video,
                 win: typeof window !== 'undefined' ? window : null,
-                doc: getOwnerDoc()
+                doc: getOwnerDoc(),
+                onGeometryChange: function (geom) {
+                    if (publicSubtitleController && typeof publicSubtitleController.setGeometry === 'function') {
+                        publicSubtitleController.setGeometry(geom);
+                    }
+                }
             })
             : null;
         var documentPipController = null;
@@ -2016,6 +2129,18 @@
             }
             setElementHidden(expandIcon, active);
             setElementHidden(compressIcon, !active);
+            if (publicSubtitleController && typeof publicSubtitleController.setSurfaceOverride === 'function') {
+                var fsDoc = getOwnerDoc();
+                var isNativeVideoFs = Boolean(
+                    video.webkitDisplayingFullscreen
+                    || (fsDoc && (fsDoc.fullscreenElement === video || fsDoc.webkitFullscreenElement === video))
+                );
+                if (isNativeVideoFs) {
+                    publicSubtitleController.setSurfaceOverride('native-fullscreen');
+                } else if (publicSubtitleController.getState().surfaceOverride === 'native-fullscreen') {
+                    publicSubtitleController.setSurfaceOverride(null);
+                }
+            }
             if (videoSubtitleStage && typeof videoSubtitleStage.scheduleUpdate === 'function') {
                 videoSubtitleStage.scheduleUpdate();
             }
@@ -2059,6 +2184,19 @@
             syncFullscreenUI();
         }
 
+        function onFallbackNativeEnterPip() {
+            if (publicSubtitleController && typeof publicSubtitleController.setSurfaceOverride === 'function') {
+                publicSubtitleController.setSurfaceOverride('native-pip');
+            }
+        }
+
+        function onFallbackNativeLeavePip() {
+            if (publicSubtitleController && typeof publicSubtitleController.setSurfaceOverride === 'function'
+                && publicSubtitleController.getState().surfaceOverride === 'native-pip') {
+                publicSubtitleController.setSurfaceOverride(null);
+            }
+        }
+
         function initPipSupport() {
             if (!pipBtn) {
                 return;
@@ -2079,6 +2217,14 @@
                         if (st && st.active && st.mode === 'DOCUMENT_PIP') {
                             applySubtitlePreferencesToActiveDocuments(currentSubtitlePrefs);
                         }
+                        if (publicSubtitleController && typeof publicSubtitleController.setSurfaceOverride === 'function') {
+                            if (st && st.active && st.mode === 'NATIVE_PIP') {
+                                publicSubtitleController.setSurfaceOverride('native-pip');
+                            } else if ((!st || !st.active || st.mode === 'DOCUMENT_PIP')
+                                && publicSubtitleController.getState().surfaceOverride === 'native-pip') {
+                                publicSubtitleController.setSurfaceOverride(null);
+                            }
+                        }
                         if (pipBtn && typeof pipBtn.setAttribute === 'function') {
                             pipBtn.setAttribute('aria-pressed', (st && st.active) ? 'true' : 'false');
                         }
@@ -2086,6 +2232,11 @@
                 });
                 setElementHidden(pipBtn, !documentPipController.isSupported());
                 return;
+            }
+            if (typeof video.addEventListener === 'function' && !fallbackNativePipBound) {
+                video.addEventListener('enterpictureinpicture', onFallbackNativeEnterPip);
+                video.addEventListener('leavepictureinpicture', onFallbackNativeLeavePip);
+                fallbackNativePipBound = true;
             }
             var supported = Boolean(
                 doc
@@ -3414,6 +3565,10 @@
             ownerDoc.addEventListener('visibilitychange', onPageLifecycleSave);
             ownerDoc.addEventListener('click', onDocumentClick);
         }
+        if (typeof video.addEventListener === 'function') {
+            video.addEventListener('webkitbeginfullscreen', syncFullscreenUI);
+            video.addEventListener('webkitendfullscreen', syncFullscreenUI);
+        }
         var globalWin = typeof window !== 'undefined' ? window : null;
         if (globalWin && typeof globalWin.addEventListener === 'function') {
             globalWin.addEventListener('pagehide', onPageHide);
@@ -3425,6 +3580,7 @@
         initSavedSpeed();
         initPipSupport();
         initSubtitlePreferences();
+        initPublicSubtitles();
         initAudioPreferences();
         updateTimeline();
         evaluateInitialResume();
@@ -3591,6 +3747,15 @@
                 ownerDoc.removeEventListener('visibilitychange', onPageLifecycleSave);
                 ownerDoc.removeEventListener('click', onDocumentClick);
             }
+            if (typeof video.removeEventListener === 'function') {
+                video.removeEventListener('webkitbeginfullscreen', syncFullscreenUI);
+                video.removeEventListener('webkitendfullscreen', syncFullscreenUI);
+                if (fallbackNativePipBound) {
+                    video.removeEventListener('enterpictureinpicture', onFallbackNativeEnterPip);
+                    video.removeEventListener('leavepictureinpicture', onFallbackNativeLeavePip);
+                    fallbackNativePipBound = false;
+                }
+            }
             if (globalWin && typeof globalWin.removeEventListener === 'function') {
                 globalWin.removeEventListener('pagehide', onPageHide);
                 globalWin.removeEventListener('pageshow', onPageShow);
@@ -3604,6 +3769,11 @@
             if (isMiniPlayer) {
                 setMiniPlayerActive(false);
             }
+            if (publicSubtitleController && typeof publicSubtitleController.destroy === 'function') {
+                try { publicSubtitleController.destroy(); } catch (_) {}
+            }
+            publicSubtitleController = null;
+            subtitleStateListeners.length = 0;
             if (documentPipController && typeof documentPipController.destroy === 'function') {
                 try { documentPipController.destroy(); } catch (_) {}
             }
@@ -3703,7 +3873,11 @@
             getPipMode: function () { return documentPipController ? documentPipController.getMode() : 'NONE'; },
             getVideoSubtitleGeometry: function () { return videoSubtitleStage ? videoSubtitleStage.getGeometry() : null; },
             getSubtitlePreferences: function () { return Object.assign({}, currentSubtitlePrefs); },
-            isSubtitleRelativeSizeSupported: function () { return relativeSizeSupported; },
+            isSubtitleRelativeSizeSupported: isEffectiveRelativeSizeSupported,
+            selectSubtitleTrack: selectSubtitleTrack,
+            refreshSubtitleTracks: refreshSubtitleTracks,
+            getSubtitleState: getSubtitleState,
+            onSubtitleStateChange: onSubtitleStateChange,
             syncSubtitleLockState: syncSubtitleLockState,
             setSubtitlePreferences: setSubtitlePreferences,
             resetSubtitlePreferences: resetSubtitlePreferences,

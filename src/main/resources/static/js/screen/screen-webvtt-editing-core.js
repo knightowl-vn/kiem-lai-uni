@@ -1469,6 +1469,7 @@
                 unsupportedConstructs: sourceDoc.unsupportedConstructs,
                 hasUnsupportedConstructs: sourceDoc.hasUnsupportedConstructs,
                 parsedManagedStyle: sourceDoc.parsedManagedStyle,
+                hasManagedLayerIntent: Boolean(sourceDoc.hasManagedLayerIntent),
                 rawText: sourceDoc.rawText
             };
         }
