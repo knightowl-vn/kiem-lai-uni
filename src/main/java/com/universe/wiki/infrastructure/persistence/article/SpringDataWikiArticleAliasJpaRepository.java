@@ -97,4 +97,61 @@ public interface SpringDataWikiArticleAliasJpaRepository
             @Param("escapedFoldedQuery") String escapedFoldedQuery,
             Pageable pageable
     );
+
+    /**
+     * Tra cứu ứng viên alias của bài viết nhân vật (CHARACTER) đã xuất bản theo alias gập Đ/đ.
+     * Lọc CHARACTER + PUBLISHED tại DB trước khi phân nhóm theo bài viết và áp dụng giới hạn.
+     */
+    @Query(
+            value = """
+                    WITH ranked_aliases AS (
+                        SELECT
+                            a.article_id AS article_id,
+                            a.alias AS alias,
+                            CASE
+                                WHEN LOWER(REPLACE(REPLACE(a.normalized_alias, 'Đ', 'd'), 'đ', 'd')) = LOWER(:foldedQuery) THEN 1
+                                WHEN LOWER(REPLACE(REPLACE(a.normalized_alias, 'Đ', 'd'), 'đ', 'd')) LIKE LOWER(CONCAT(:escapedFoldedQuery, '%')) ESCAPE '\\\\' THEN 2
+                                ELSE 3
+                            END AS alias_rank,
+                            ROW_NUMBER() OVER (
+                                PARTITION BY a.article_id
+                                ORDER BY
+                                    CASE
+                                        WHEN LOWER(REPLACE(REPLACE(a.normalized_alias, 'Đ', 'd'), 'đ', 'd')) = LOWER(:foldedQuery) THEN 1
+                                        WHEN LOWER(REPLACE(REPLACE(a.normalized_alias, 'Đ', 'd'), 'đ', 'd')) LIKE LOWER(CONCAT(:escapedFoldedQuery, '%')) ESCAPE '\\\\' THEN 2
+                                        ELSE 3
+                                    END ASC,
+                                    a.alias ASC
+                            ) AS rn
+                        FROM wiki_article_aliases a
+                        JOIN wiki_articles art ON art.id = a.article_id
+                        WHERE art.status = 'PUBLISHED'
+                          AND art.article_type = 'CHARACTER'
+                          AND LOWER(REPLACE(REPLACE(a.normalized_alias, 'Đ', 'd'), 'đ', 'd'))
+                              LIKE LOWER(CONCAT('%', :escapedFoldedQuery, '%')) ESCAPE '\\\\'
+                    )
+                    SELECT
+                        art.id AS articleId,
+                        art.title AS title,
+                        art.slug AS slug,
+                        art.article_type AS articleType,
+                        art.status AS status,
+                        ra.alias AS alias,
+                        art.cover_media_asset_id AS coverMediaAssetId,
+                        art.cover_position_x AS coverPositionX,
+                        art.cover_position_y AS coverPositionY
+                    FROM ranked_aliases ra
+                    JOIN wiki_articles art ON art.id = ra.article_id
+                    WHERE ra.rn = 1
+                    ORDER BY
+                        ra.alias_rank ASC,
+                        art.id ASC
+                    """,
+            nativeQuery = true
+    )
+    List<WikiCharacterAliasSearchMatchProjection> findPublishedCharacterAliasSearchCandidates(
+            @Param("foldedQuery") String foldedQuery,
+            @Param("escapedFoldedQuery") String escapedFoldedQuery,
+            Pageable pageable
+    );
 }

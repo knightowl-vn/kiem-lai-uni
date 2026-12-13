@@ -1,5 +1,8 @@
 package com.universe.wiki.application.ports;
 
+import com.universe.wiki.application.article.query.character.WikiCharacterAliasCandidateRecord;
+import com.universe.wiki.application.article.query.character.WikiCharacterDiagnosticRecord;
+import com.universe.wiki.application.article.query.character.WikiCharacterSummaryRecord;
 import com.universe.wiki.application.article.query.search.WikiArticleAliasSearchMatchDTO;
 import com.universe.wiki.contracts.dto.PublishedWikiArticleDTO;
 import com.universe.wiki.contracts.dto.WikiArticleDTO;
@@ -132,5 +135,46 @@ public interface WikiArticleQueryPort {
             String foldedQuery,
             String escapedFoldedQuery,
             int maxCandidates
+    );
+
+    /**
+     * Tra cứu ứng viên bài viết nhân vật (CHARACTER) đã xuất bản theo tiêu đề gập dấu/Đ.
+     * Lọc article_type = CHARACTER và status = PUBLISHED trực tiếp tại DB trước khi giới hạn số lượng.
+     */
+    List<WikiCharacterSummaryRecord> findPublishedCharacterTitleSearchCandidates(
+            String foldedQuery,
+            String escapedFoldedQuery,
+            int maxCandidates
+    );
+
+    /**
+     * Tra cứu ứng viên bài viết nhân vật (CHARACTER) đã xuất bản theo alias gập dấu/Đ.
+     * Lọc article_type = CHARACTER và status = PUBLISHED trực tiếp tại DB trước khi phân nhóm và giới hạn.
+     */
+    List<WikiCharacterAliasCandidateRecord> findPublishedCharacterAliasSearchCandidates(
+            String foldedQuery,
+            String escapedFoldedQuery,
+            int maxCandidates
+    );
+
+    /**
+     * Tra cứu hàng loạt thông tin rút gọn của các bài viết nhân vật (CHARACTER) đã xuất bản theo tập UUID.
+     */
+    List<WikiCharacterSummaryRecord> findPublishedCharacterSummariesByIds(
+            Set<UUID> articleIds
+    );
+
+    /**
+     * Tra cứu hàng loạt tập UUID hiện thỏa mãn điều kiện bài viết nhân vật (CHARACTER) đã xuất bản (PUBLISHED).
+     */
+    Set<UUID> findPublishedCharacterIdsByIds(
+            Set<UUID> articleIds
+    );
+
+    /**
+     * Tra cứu hàng loạt thông tin chẩn đoán tối giản (id, title, articleType, status) theo tập UUID.
+     */
+    Map<UUID, WikiCharacterDiagnosticRecord> findCharacterDiagnosticsByIds(
+            Set<UUID> articleIds
     );
 }
