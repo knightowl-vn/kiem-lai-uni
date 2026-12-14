@@ -2599,6 +2599,8 @@
                 showDiscussionError('Bạn không còn quyền xóa bình luận này.', d);
             } else if (res && res.status === 404) {
                 await loadDiscussionFeed(0, false, d);
+            } else if (res && res.status === 409) {
+                showDiscussionError('Không thể xóa bình luận đã có phản hồi.', d);
             } else {
                 showDiscussionError('Không thể xóa bình luận. Vui lòng thử lại sau.', d);
             }
@@ -2693,7 +2695,7 @@
         return modal.open({
             commentId: cleanCommentId,
             submitUrl: submitUrl,
-            contextLabel: 'wiki',
+            contextLabel: 'bình luận',
             triggerEl: triggerEl || null,
             onSuccess: function (result) {
                 showDiscussionSuccess('Báo cáo của bạn đã được gửi thành công.', d);

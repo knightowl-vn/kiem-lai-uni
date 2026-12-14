@@ -396,7 +396,6 @@
         }
         var speedOptions = collectSpeedOptions();
 
-        var miniBtn = context.querySelector('#screenPlayerMiniBtn');
         var pipBtn = context.querySelector('#screenPlayerPipBtn');
         var fullscreenBtn = context.querySelector('#screenPlayerFullscreenBtn');
         var expandIcon = fullscreenBtn && fullscreenBtn.querySelector ? fullscreenBtn.querySelector('.screen-player-icon--expand') : null;
@@ -2056,65 +2055,9 @@
             })
             : null;
         var documentPipController = null;
-        var isMiniPlayer = false;
-        var miniPlaceholderEl = null;
-
-        function setMiniPlayerActive(active) {
-            var next = Boolean(active);
-            if (!playerWrap || isMiniPlayer === next) {
-                return;
-            }
-            if (next && (isFullscreenActive() || (documentPipController && documentPipController.isActive()))) {
-                return;
-            }
-            isMiniPlayer = next;
-            var doc = getOwnerDoc();
-            if (playerWrap.classList) {
-                if (next) {
-                    playerWrap.classList.add('is-mini-player');
-                } else {
-                    playerWrap.classList.remove('is-mini-player');
-                }
-            }
-            if (next) {
-                if (doc && typeof doc.createElement === 'function' && playerWrap.parentNode && !miniPlaceholderEl) {
-                    miniPlaceholderEl = doc.createElement('div');
-                    miniPlaceholderEl.className = 'screen-player-mini-placeholder';
-                    var miniLabel = doc.createElement('span');
-                    miniLabel.textContent = 'Video đang phát ở chế độ trình phát thu nhỏ.';
-                    var expandBtn = doc.createElement('button');
-                    expandBtn.type = 'button';
-                    expandBtn.className = 'screen-player-pip-return-btn';
-                    expandBtn.textContent = 'Mở rộng trình phát';
-                    expandBtn.addEventListener('click', function () {
-                        setMiniPlayerActive(false);
-                    });
-                    miniPlaceholderEl.appendChild(miniLabel);
-                    miniPlaceholderEl.appendChild(expandBtn);
-                    playerWrap.parentNode.insertBefore(miniPlaceholderEl, playerWrap);
-                }
-            } else if (miniPlaceholderEl && miniPlaceholderEl.parentNode) {
-                miniPlaceholderEl.parentNode.removeChild(miniPlaceholderEl);
-                miniPlaceholderEl = null;
-            }
-            if (miniBtn && typeof miniBtn.setAttribute === 'function') {
-                miniBtn.setAttribute('aria-pressed', next ? 'true' : 'false');
-                miniBtn.setAttribute('aria-label', next ? 'Mở rộng trình phát' : 'Trình phát thu nhỏ');
-            }
-            if (videoSubtitleStage && typeof videoSubtitleStage.scheduleUpdate === 'function') {
-                videoSubtitleStage.scheduleUpdate();
-            }
-        }
-
-        function toggleMiniPlayer() {
-            setMiniPlayerActive(!isMiniPlayer);
-        }
 
         function syncFullscreenUI() {
             var active = isFullscreenActive();
-            if (active && isMiniPlayer) {
-                setMiniPlayerActive(false);
-            }
             setSpeedMenuOpen(false);
             setSettingsMenuOpen(false);
             if (playerWrap && playerWrap.classList) {
@@ -2211,9 +2154,6 @@
                     win: win,
                     doc: doc,
                     onStateChange: function (st) {
-                        if (st && st.active && isMiniPlayer) {
-                            setMiniPlayerActive(false);
-                        }
                         if (st && st.active && st.mode === 'DOCUMENT_PIP') {
                             applySubtitlePreferencesToActiveDocuments(currentSubtitlePrefs);
                         }
@@ -2248,9 +2188,6 @@
         }
 
         function togglePip() {
-            if (isMiniPlayer) {
-                setMiniPlayerActive(false);
-            }
             if (documentPipController) {
                 documentPipController.toggle();
                 return;
@@ -2986,18 +2923,7 @@
                 toggleMute();
                 return true;
             }
-            if (key === 'i' || key === 'I') {
-                if (typeof e.preventDefault === 'function') {
-                    e.preventDefault();
-                }
-                toggleMiniPlayer();
-                return true;
-            }
             if (key === 'Escape') {
-                if (isMiniPlayer) {
-                    setMiniPlayerActive(false);
-                    return true;
-                }
                 if (speedMenu && !speedMenu.hidden) {
                     setSpeedMenuOpen(false);
                     if (speedBtn && typeof speedBtn.focus === 'function') {
@@ -3410,13 +3336,6 @@
             toggleFullscreen();
         }
 
-        function onMiniBtnClick(e) {
-            if (e && typeof e.preventDefault === 'function') {
-                e.preventDefault();
-            }
-            toggleMiniPlayer();
-        }
-
         function onPipBtnClick(e) {
             if (e && typeof e.preventDefault === 'function') {
                 e.preventDefault();
@@ -3524,9 +3443,6 @@
         }
         if (fullscreenBtn && typeof fullscreenBtn.addEventListener === 'function') {
             fullscreenBtn.addEventListener('click', onFullscreenBtnClick);
-        }
-        if (miniBtn && typeof miniBtn.addEventListener === 'function') {
-            miniBtn.addEventListener('click', onMiniBtnClick);
         }
         if (pipBtn && typeof pipBtn.addEventListener === 'function') {
             pipBtn.addEventListener('click', onPipBtnClick);
@@ -3709,9 +3625,6 @@
             if (fullscreenBtn && typeof fullscreenBtn.removeEventListener === 'function') {
                 fullscreenBtn.removeEventListener('click', onFullscreenBtnClick);
             }
-            if (miniBtn && typeof miniBtn.removeEventListener === 'function') {
-                miniBtn.removeEventListener('click', onMiniBtnClick);
-            }
             if (pipBtn && typeof pipBtn.removeEventListener === 'function') {
                 pipBtn.removeEventListener('click', onPipBtnClick);
             }
@@ -3766,9 +3679,6 @@
                 posterImgEl.removeEventListener('load', onPosterImgLoad);
             }
 
-            if (isMiniPlayer) {
-                setMiniPlayerActive(false);
-            }
             if (publicSubtitleController && typeof publicSubtitleController.destroy === 'function') {
                 try { publicSubtitleController.destroy(); } catch (_) {}
             }
@@ -3865,11 +3775,8 @@
             settingsMenu: settingsMenu,
             setSettingsMenuOpen: setSettingsMenuOpen,
             isSettingsMenuOpen: function () { return settingsMenu ? !settingsMenu.hidden : false; },
-            miniBtn: miniBtn,
             pipBtn: pipBtn,
             fullscreenBtn: fullscreenBtn,
-            toggleMiniPlayer: toggleMiniPlayer,
-            isMiniPlayerActive: function () { return isMiniPlayer; },
             getPipMode: function () { return documentPipController ? documentPipController.getMode() : 'NONE'; },
             getVideoSubtitleGeometry: function () { return videoSubtitleStage ? videoSubtitleStage.getGeometry() : null; },
             getSubtitlePreferences: function () { return Object.assign({}, currentSubtitlePrefs); },

@@ -214,6 +214,7 @@ class PublicScreenWatchViewRenderingTest {
                 .andExpect(content().string(containsString("aria-label=\"Cài đặt\"")))
                 .andExpect(content().string(containsString("id=\"screenPlayerSettingsMenu\"")))
                 .andExpect(content().string(containsString("id=\"screenPlayerSettingsSpeedBadge\"")))
+                .andExpect(content().string(not(containsString("id=\"screenPlayerMiniBtn\""))))
                 .andExpect(content().string(containsString("id=\"screenPlayerPipBtn\"")))
                 .andExpect(content().string(containsString("id=\"screenPlayerFullscreenBtn\"")))
                 .andExpect(content().string(containsString("id=\"screenPlayerResumeModal\"")))

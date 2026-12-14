@@ -1001,6 +1001,19 @@
     // MODAL LIFECYCLE & FORM INTERACTION
     // =========================================================
 
+    function syncContributionTypePills(selectedValue) {
+        const grid = document.getElementById('wikiContributionTypeGrid');
+        if (!grid || typeof grid.querySelectorAll !== 'function') return;
+        const pills = grid.querySelectorAll('.wiki-contribution-type-pill');
+        for (let i = 0; i < pills.length; i++) {
+            const pill = pills[i];
+            const val = pill.getAttribute('data-contribution-type');
+            const isSelected = Boolean(selectedValue && val === selectedValue);
+            pill.classList.toggle('is-selected', isSelected);
+            pill.setAttribute('aria-checked', isSelected ? 'true' : 'false');
+        }
+    }
+
     function bindModalEvents() {
         const modal = document.getElementById('wikiContributionModal');
         if (!modal) return;
@@ -1011,10 +1024,32 @@
         const form = document.getElementById('wikiContributionForm');
         const messageInput = document.getElementById('wikiContributionMessageInput');
         const addSourceBtn = document.getElementById('wikiContributionAddSourceBtn');
+        const typeSelect = document.getElementById('wikiContributionTypeSelect');
+        const typeGrid = document.getElementById('wikiContributionTypeGrid');
 
         if (closeBtn) closeBtn.addEventListener('click', closeModal);
         if (cancelBtn) cancelBtn.addEventListener('click', closeModal);
         if (backdrop) backdrop.addEventListener('click', closeModal);
+
+        if (typeGrid) {
+            typeGrid.addEventListener('click', function (e) {
+                const pill = e.target && typeof e.target.closest === 'function'
+                    ? e.target.closest('.wiki-contribution-type-pill')
+                    : null;
+                if (!pill) return;
+                const val = pill.getAttribute('data-contribution-type') || '';
+                if (typeSelect) {
+                    typeSelect.value = val;
+                }
+                syncContributionTypePills(val);
+            });
+        }
+
+        if (typeSelect) {
+            typeSelect.addEventListener('change', function () {
+                syncContributionTypePills(typeSelect.value);
+            });
+        }
 
         if (messageInput) {
             messageInput.addEventListener('input', updateMessageCounter);
@@ -1073,6 +1108,7 @@
         if (typeSelect) {
             typeSelect.value = '';
         }
+        syncContributionTypePills('');
         if (sourcesList) {
             sourcesList.innerHTML = '';
         }

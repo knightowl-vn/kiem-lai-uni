@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="vi" xmlns:th="http://www.thymeleaf.org"
+<html lang="vi" data-module="wiki" xmlns:th="http://www.thymeleaf.org"
 	xmlns:sec="http://www.thymeleaf.org/extras/spring-security">
 
 <head>
@@ -40,655 +40,693 @@
 
 	<div th:replace="~{fragments/navbar :: navbar(activeNav='wiki')}"></div>
 
-	<main class="container py-5 wiki-public-main">
+	<main class="wiki-public-main">
 
+		<div class="wiki-detail-container">
 
-		<!-- ================================================= -->
-		<!-- UTILITY ROW: BACK LINK & READING SETTINGS TRIGGER -->
-		<!-- ================================================= -->
+			<!-- ================================================= -->
+			<!-- BREADCRUMB & PERSONAL UTILITY BAR (Figma 232:1218) -->
+			<!-- ================================================= -->
+			<div class="wiki-public-utility-row">
 
-		<div class="wiki-public-utility-row">
+				<nav class="wiki-public-back wiki-detail-breadcrumb" aria-label="Breadcrumb">
+					<a th:href="@{/wiki}" class="wiki-breadcrumb-link">
+						<span class="wiki-back-label-desktop kl-sr-only">← Quay lại Wiki</span>
+						<span class="wiki-back-label-mobile kl-sr-only">← Quay lại</span>
+						<span aria-hidden="true">Wiki</span>
+					</a>
+					<span class="wiki-breadcrumb-sep" aria-hidden="true">/</span>
+					<a th:href="@{/wiki(type=${articleTypePath})}" class="wiki-breadcrumb-link wiki-breadcrumb-category">
+						<th:block th:switch="${article.articleType}">
+							<span th:case="'CHARACTER'">Nhân vật</span>
+							<span th:case="'REALM'">Cảnh giới</span>
+							<span th:case="'CULTIVATION_PATH'">Con đường tu hành</span>
+							<span th:case="'FACTION'">Thế lực</span>
+							<span th:case="'ITEM'">Vật phẩm</span>
+							<span th:case="'TECHNIQUE'">Công pháp</span>
+							<span th:case="'LOCATION'">Địa danh</span>
+							<span th:case="'WORLD'">Thế giới</span>
+							<span th:case="'TIMELINE_EVENT'">Sự kiện</span>
+							<span th:case="*" th:text="${#strings.replace(article.articleType, '_', ' ')}">Wiki</span>
+						</th:block>
+					</a>
+					<span class="wiki-breadcrumb-sep wiki-breadcrumb-sep--title" aria-hidden="true">/</span>
+					<span class="wiki-breadcrumb-current" aria-current="page" th:text="${article.title}">Trần Bình An</span>
+				</nav>
 
-			<div class="wiki-public-back">
-				<a th:href="@{/wiki}">
-					<span class="wiki-back-label-desktop">← Quay lại Wiki</span>
-					<span class="wiki-back-label-mobile">← Quay lại</span>
-				</a>
-			</div>
+				<div class="wiki-public-utility-actions">
 
-			<div class="wiki-public-utility-actions">
+					<!-- 1. Save Wiki Article Button (Transparent Circular Icon-Only) -->
+					<button type="button"
+						class="wiki-save-btn"
+						id="wikiSaveArticleBtn"
+						th:attr="data-article-id=${article.id},
+						         data-save-url=@{/wiki/articles/{id}/save(id=${article.id})},
+						         data-saved=${isSaved ? 'true' : 'false'},
+						         data-authenticated=${#authorization.expression('isAuthenticated()') ? 'true' : 'false'},
+						         data-login-url=@{/login(returnTo=${'/wiki/' + articleTypePath + '/' + article.slug})},
+						         data-csrf-token=${_csrf != null ? _csrf.token : ''},
+						         data-csrf-header=${_csrf != null ? _csrf.headerName : ''}"
+						th:classappend="${isSaved} ? ' is-saved' : ''"
+						th:aria-pressed="${isSaved ? 'true' : 'false'}"
+						th:aria-label="${isSaved ? 'Bỏ lưu bài viết' : 'Lưu bài viết'}"
+						th:title="${isSaved ? 'Bỏ lưu bài viết' : 'Lưu bài viết'}">
+						<svg class="wiki-save-icon wiki-save-icon-outline"
+							xmlns="http://www.w3.org/2000/svg"
+							viewBox="0 0 24 24"
+							width="18"
+							height="18"
+							fill="none"
+							stroke="currentColor"
+							stroke-width="1.9"
+							stroke-linecap="round"
+							stroke-linejoin="round"
+							aria-hidden="true">
+							<path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"></path>
+						</svg>
+						<svg class="wiki-save-icon wiki-save-icon-filled"
+							xmlns="http://www.w3.org/2000/svg"
+							viewBox="0 0 24 24"
+							width="18"
+							height="18"
+							fill="currentColor"
+							stroke="currentColor"
+							stroke-width="1.9"
+							stroke-linecap="round"
+							stroke-linejoin="round"
+							aria-hidden="true">
+							<path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"></path>
+						</svg>
+						<span class="wiki-save-btn-text wiki-save-label-desktop kl-sr-only" th:text="${isSaved ? 'Đã lưu' : 'Lưu bài viết'}">Lưu bài viết</span>
+						<span class="wiki-save-btn-text-mobile wiki-save-label-mobile kl-sr-only" th:text="${isSaved ? 'Đã lưu' : 'Lưu'}">Lưu</span>
+					</button>
 
-				<!-- Save Wiki Article Button -->
-				<button type="button"
-					class="wiki-save-btn"
-					id="wikiSaveArticleBtn"
-					th:attr="data-article-id=${article.id},
-					         data-save-url=@{/wiki/articles/{id}/save(id=${article.id})},
-					         data-saved=${isSaved ? 'true' : 'false'},
-					         data-authenticated=${#authorization.expression('isAuthenticated()') ? 'true' : 'false'},
-					         data-login-url=@{/login(returnTo=${'/wiki/' + articleTypePath + '/' + article.slug})},
-					         data-csrf-token=${_csrf != null ? _csrf.token : ''},
-					         data-csrf-header=${_csrf != null ? _csrf.headerName : ''}"
-					th:classappend="${isSaved} ? ' is-saved' : ''"
-					th:aria-label="${isSaved ? 'Bỏ lưu bài viết' : 'Lưu bài viết'}"
-					th:title="${isSaved ? 'Bỏ lưu bài viết' : 'Lưu bài viết'}">
-					<svg class="wiki-save-icon wiki-save-icon-outline"
-						xmlns="http://www.w3.org/2000/svg"
-						viewBox="0 0 24 24"
-						width="18"
-						height="18"
-						fill="none"
-						stroke="currentColor"
-						stroke-width="2"
-						stroke-linecap="round"
-						stroke-linejoin="round"
-						aria-hidden="true">
-						<path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"></path>
-					</svg>
-					<svg class="wiki-save-icon wiki-save-icon-filled"
-						xmlns="http://www.w3.org/2000/svg"
-						viewBox="0 0 24 24"
-						width="18"
-						height="18"
-						fill="currentColor"
-						stroke="currentColor"
-						stroke-width="2"
-						stroke-linecap="round"
-						stroke-linejoin="round"
-						aria-hidden="true">
-						<path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"></path>
-					</svg>
-					<span class="wiki-save-btn-text wiki-save-label-desktop" th:text="${isSaved ? 'Đã lưu' : 'Lưu bài viết'}">Lưu bài viết</span>
-					<span class="wiki-save-btn-text-mobile wiki-save-label-mobile" th:text="${isSaved ? 'Đã lưu' : 'Lưu'}">Lưu</span>
-				</button>
+					<!-- 2. Contribute Wiki Article Button (Transparent Circular Icon-Only) -->
+					<button type="button"
+						class="wiki-contribute-btn"
+						id="wikiTopContributionBtn"
+						th:attr="data-article-id=${article.id},
+						         data-content-version=${article.contentVersion},
+						         data-authenticated=${#authorization.expression('isAuthenticated()') ? 'true' : 'false'},
+						         data-login-url=@{/login(returnTo=${'/wiki/' + articleTypePath + '/' + article.slug})},
+						         data-csrf-token=${_csrf != null ? _csrf.token : ''},
+						         data-csrf-header=${_csrf != null ? _csrf.headerName : ''}"
+						aria-label="Góp ý bài viết"
+						title="Góp ý bài viết">
+						<svg class="wiki-contribute-icon"
+							xmlns="http://www.w3.org/2000/svg"
+							viewBox="0 0 24 24"
+							width="18"
+							height="18"
+							fill="none"
+							stroke="currentColor"
+							stroke-width="1.9"
+							stroke-linecap="round"
+							stroke-linejoin="round"
+							aria-hidden="true">
+							<path d="M12 20h9"></path>
+							<path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
+						</svg>
+						<span class="wiki-contribute-btn-text wiki-contribute-label-desktop kl-sr-only">Góp ý</span>
+						<span class="wiki-contribute-btn-text-mobile wiki-contribute-label-mobile kl-sr-only">Đóng góp</span>
+					</button>
 
-				<!-- Contribute Wiki Article Button -->
-				<button type="button"
-					class="wiki-contribute-btn"
-					id="wikiTopContributionBtn"
-					th:attr="data-article-id=${article.id},
-					         data-content-version=${article.contentVersion},
-					         data-authenticated=${#authorization.expression('isAuthenticated()') ? 'true' : 'false'},
-					         data-login-url=@{/login(returnTo=${'/wiki/' + articleTypePath + '/' + article.slug})},
-					         data-csrf-token=${_csrf != null ? _csrf.token : ''},
-					         data-csrf-header=${_csrf != null ? _csrf.headerName : ''}"
-					aria-label="Góp ý bài viết"
-					title="Góp ý bài viết">
-					<svg class="wiki-contribute-icon"
-						xmlns="http://www.w3.org/2000/svg"
-						viewBox="0 0 24 24"
-						width="18"
-						height="18"
-						fill="none"
-						stroke="currentColor"
-						stroke-width="2"
-						stroke-linecap="round"
-						stroke-linejoin="round"
-						aria-hidden="true">
-						<path d="M12 20h9"></path>
-						<path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
-					</svg>
-					<span class="wiki-contribute-btn-text wiki-contribute-label-desktop">Góp ý</span>
-					<span class="wiki-contribute-btn-text-mobile wiki-contribute-label-mobile">Đóng góp</span>
-				</button>
+					<!-- 3. Aa Reading Settings Trigger & Popover/Sheet (Figma 232:1218 / 274:4317) -->
+					<div class="wiki-reading-settings-wrapper">
 
-				<div class="wiki-reading-settings-wrapper">
+						<button type="button"
+							class="wiki-reading-settings-trigger"
+							id="wikiReadingSettingsTrigger"
+							data-reading-settings-trigger
+							aria-expanded="false"
+							aria-haspopup="dialog"
+							aria-controls="wikiReadingSettingsPopover"
+							aria-label="Cài đặt đọc"
+							title="Cài đặt đọc">
+							<svg class="wiki-reading-settings-gear-icon"
+								xmlns="http://www.w3.org/2000/svg"
+								viewBox="0 0 24 20"
+								width="22"
+								height="19"
+								aria-hidden="true">
+								<text x="12" y="15.5"
+									text-anchor="middle"
+									font-family="var(--kl-font-editorial, 'Source Serif 4', Georgia, serif)"
+									font-size="15.5"
+									font-weight="600"
+									fill="currentColor">Aa</text>
+							</svg>
+						</button>
 
-				<button type="button"
-					class="wiki-reading-settings-trigger"
-					id="wikiReadingSettingsTrigger"
-					data-reading-settings-trigger
-					aria-expanded="false"
-					aria-haspopup="dialog"
-					aria-controls="wikiReadingSettingsPopover"
-					aria-label="Cài đặt đọc">
-					<svg class="wiki-reading-settings-gear-icon"
-						xmlns="http://www.w3.org/2000/svg"
-						viewBox="0 0 24 24"
-						width="20"
-						height="20"
-						fill="none"
-						stroke="currentColor"
-						stroke-width="2"
-						stroke-linecap="round"
-						stroke-linejoin="round"
-						aria-hidden="true">
-						<circle cx="12" cy="12" r="3"></circle>
-						<path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
-					</svg>
-				</button>
+						<div class="wiki-reading-settings-popover"
+							id="wikiReadingSettingsPopover"
+							data-reading-settings-popover
+							role="dialog"
+							aria-label="Cài đặt đọc"
+							hidden>
 
-				<div class="wiki-reading-settings-popover"
-					id="wikiReadingSettingsPopover"
-					data-reading-settings-popover
-					role="dialog"
-					aria-label="Cài đặt đọc"
-					hidden>
+							<div class="wiki-reading-popover-header">
+								<span class="wiki-reading-popover-title">Cài đặt đọc</span>
+								<button type="button"
+									class="wiki-reading-popover-close"
+									id="wikiReadingSettingsCloseBtn"
+									aria-label="Đóng cài đặt đọc">
+									<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+										<line x1="18" y1="6" x2="6" y2="18"></line>
+										<line x1="6" y1="6" x2="18" y2="18"></line>
+									</svg>
+								</button>
+							</div>
 
-					<div class="wiki-reading-popover-header">
-						<span class="wiki-reading-popover-title">Cài đặt đọc</span>
-					</div>
+							<div class="wiki-reading-popover-section">
+								<span id="wikiReadingSizeLabel"
+									class="wiki-reading-popover-label">Cỡ chữ</span>
 
-					<div class="wiki-reading-popover-section">
-						<span id="wikiReadingSizeLabel"
-							class="wiki-reading-popover-label">Cỡ chữ</span>
+								<div class="wiki-public-font-controls" role="group"
+									aria-labelledby="wikiReadingSizeLabel">
 
-						<div class="wiki-public-font-controls" role="group"
-							aria-labelledby="wikiReadingSizeLabel">
+									<button type="button" class="wiki-public-font-button"
+										data-reading-font-action="decrease" aria-label="Giảm cỡ chữ">
+										A−</button>
 
-							<button type="button" class="wiki-public-font-button"
-								data-reading-font-action="decrease" aria-label="Giảm cỡ chữ">
-								A−</button>
+									<button type="button" class="wiki-public-font-button wiki-public-font-button--readout"
+										data-reading-font-action="reset"
+										aria-label="Khôi phục cỡ chữ mặc định">
+										<span data-reading-font-size-display>16px</span>
+									</button>
 
-							<button type="button" class="wiki-public-font-button"
-								data-reading-font-action="reset"
-								aria-label="Khôi phục cỡ chữ mặc định">A</button>
+									<button type="button" class="wiki-public-font-button"
+										data-reading-font-action="increase" aria-label="Tăng cỡ chữ">
+										A+</button>
 
-							<button type="button" class="wiki-public-font-button"
-								data-reading-font-action="increase" aria-label="Tăng cỡ chữ">
-								A+</button>
+								</div>
+							</div>
+
+							<div class="wiki-reading-popover-section">
+								<span id="wikiReadingFamilyLabel"
+									class="wiki-reading-popover-label">Kiểu chữ</span>
+
+								<div class="wiki-public-font-controls" role="group"
+									aria-labelledby="wikiReadingFamilyLabel">
+
+									<button type="button" class="wiki-public-font-button wiki-public-font-button--family wiki-public-font-button--serif"
+										data-reading-font-family="serif"
+										aria-pressed="true"
+										aria-label="Phông chữ có chân (Serif)">
+										Aa Serif</button>
+
+									<button type="button" class="wiki-public-font-button wiki-public-font-button--family wiki-public-font-button--sans"
+										data-reading-font-family="sans"
+										aria-pressed="false"
+										aria-label="Phông chữ không chân (Sans)">
+										Aa Sans</button>
+
+								</div>
+							</div>
 
 						</div>
-					</div>
 
-					<div class="wiki-reading-popover-section">
-						<span id="wikiReadingFamilyLabel"
-							class="wiki-reading-popover-label">Kiểu chữ</span>
-
-						<div class="wiki-public-font-controls" role="group"
-							aria-labelledby="wikiReadingFamilyLabel">
-
-							<button type="button" class="wiki-public-font-button wiki-public-font-button--family"
-								data-reading-font-family="serif"
-								aria-pressed="true"
-								aria-label="Phông chữ có chân (Serif)">
-								Serif</button>
-
-							<button type="button" class="wiki-public-font-button wiki-public-font-button--family"
-								data-reading-font-family="sans"
-								aria-pressed="false"
-								aria-label="Phông chữ không chân (Sans)">
-								Sans</button>
-
-						</div>
 					</div>
 
 				</div>
 
 			</div>
 
-			</div>
+			<!-- ================================================= -->
+			<!-- ARTICLE OVERVIEW HERO (Open Editorial Canvas)     -->
+			<!-- ================================================= -->
+			<article class="card wiki-public-article">
 
-		</div>
+				<div class="card-body wiki-public-article-inner">
 
-		<!-- ================================================= -->
-		<!-- ARTICLE HERO                                      -->
-		<!-- ================================================= -->
+					<header class="wiki-public-article-header wiki-public-profile-header">
 
-		<article class="card wiki-public-article">
+						<!-- PROFILE BODY: 4:5 PORTRAIT (LEFT / MOBILE FLOAT-WRAP) + INFO & APPRECIATION -->
+						<div class="wiki-public-profile-body"
+							th:classappend="${article.coverMediaAssetId == null ? ' has-no-cover' : ''}">
 
-			<div class="card-body wiki-public-article-inner">
-
-				<header class="wiki-public-article-header wiki-public-profile-header">
-
-					<!-- TOPBAR: TYPE BADGE (LEFT) & TIMESTAMPS (RIGHT) -->
-					<div class="wiki-public-profile-topbar">
-						<span class="wiki-public-type-badge"
-							th:text="${#strings.replace(
-	                        article.articleType,
-	                        '_',
-	                        ' '
-	                    )}">
-							CHARACTER
-						</span>
-
-						<div class="wiki-public-meta wiki-public-profile-meta">
-							<span th:if="${article.publishedAt != null}">
-								<span class="wiki-public-meta-label"> Xuất bản </span>
-								<strong><time
-									data-relative-time
-									th:datetime="${article.publishedAt}"
-									th:text="${#temporals.format(
-	                                article.publishedAt,
-	                                'dd/MM/yyyy HH:mm'
-	                            )}">14/08/2026 18:38</time></strong>
-							</span>
-							<span th:if="${article.publishedAt != null and article.updatedAt != null}"
-								class="wiki-public-meta-separator" aria-hidden="true"> • </span>
-							<span th:if="${article.updatedAt != null}">
-								<span class="wiki-public-meta-label"> Cập nhật </span>
-								<strong><time
-									data-relative-time
-									th:datetime="${article.updatedAt}"
-									th:text="${#temporals.format(
-	                                article.updatedAt,
-	                                'dd/MM/yyyy HH:mm'
-	                            )}">14/08/2026 19:38</time></strong>
-							</span>
-							<div th:if="${attributionLine != null}" class="wiki-public-attribution-line" style="font-size: 13px; color: var(--text-muted, #64748b); margin-top: 4px;" th:text="${attributionLine}">
-								Cập nhật bởi Admin
+							<!-- PERMANENT 4:5 COVER / PLACEHOLDER SLOT -->
+							<div class="wiki-public-cover-wrapper">
+								<img th:if="${article.coverMediaAssetId != null}"
+									class="wiki-public-cover-image"
+									th:src="${article.displayCoverImageUrl()}"
+									th:data-fallback-src="${article.fallbackCoverImageUrl()}"
+									th:alt="${article.title}"
+									th:style="'object-position: ' + ${article.coverObjectPosition()}"
+									onerror="if (!this.getAttribute('data-tried-fallback') &amp;&amp; this.getAttribute('data-fallback-src') &amp;&amp; this.getAttribute('src') !== this.getAttribute('data-fallback-src')) { this.setAttribute('data-tried-fallback', 'true'); this.src = this.getAttribute('data-fallback-src'); } else { this.style.display='none'; if (this.nextElementSibling) this.nextElementSibling.style.display='flex'; }">
+								<div class="wiki-public-cover-placeholder"
+									th:style="${article.coverMediaAssetId != null ? 'display: none;' : ''}"
+									aria-hidden="true">
+									<svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+										<path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1-2.5-2.5Z"/>
+										<path d="M8 7h8"/>
+										<path d="M8 11h8"/>
+										<path d="M8 15h5"/>
+									</svg>
+								</div>
 							</div>
-						</div>
-					</div>
 
-					<!-- PROFILE BODY: 4:5 HERO PORTRAIT (LEFT) + INFO & APPRECIATION (RIGHT) -->
-					<div class="wiki-public-profile-body" th:classappend="${article.coverMediaAssetId == null ? ' has-no-cover' : ''}">
+							<div class="wiki-public-profile-info">
+								<div class="wiki-public-profile-text">
+									<!-- TITLE (Justified when multiline per Stage03D.3F §8) -->
+									<h1 class="wiki-public-title" th:text="${article.title}">Trần Bình An</h1>
 
-						<!-- COVER IMAGE -->
-						<div th:if="${article.coverMediaAssetId != null}" class="wiki-public-cover-wrapper">
-							<img class="wiki-public-cover-image"
-								th:src="${article.displayCoverImageUrl()}"
-								th:data-fallback-src="${article.fallbackCoverImageUrl()}"
-								th:alt="${article.title}"
-								th:style="'object-position: ' + ${article.coverObjectPosition()}"
-								onerror="if (!this.getAttribute('data-tried-fallback') &amp;&amp; this.getAttribute('data-fallback-src') &amp;&amp; this.getAttribute('src') !== this.getAttribute('data-fallback-src')) { this.setAttribute('data-tried-fallback', 'true'); this.src = this.getAttribute('data-fallback-src'); } else { this.parentElement.style.display='none'; }">
-						</div>
-
-						<div class="wiki-public-profile-info">
-							<!-- TITLE -->
-							<h1 class="wiki-public-title" th:text="${article.title}">Trần Bình An</h1>
-
-							<!-- SUMMARY -->
-							<p th:if="${article.summary != null and !#strings.isEmpty(#strings.trim(article.summary))}"
-								class="wiki-public-summary" th:text="${article.summary}">Nhân vật chính của Kiếm Lai.</p>
-
-							<!-- ================================================= -->
-							<!-- WIKI APPRECIATION (CHARACTER & FACTION ONLY)       -->
-							<!-- ================================================= -->
-							<div th:if="${isAppreciationEligible and appreciationState != null}"
-								class="wiki-appreciation-widget"
-								id="wikiAppreciationWidget"
-								th:attr="data-article-id=${article.id},
-								         data-appreciation-url=@{/api/wiki/articles/{id}/appreciation(id=${article.id})},
-								         data-viewer-value=${appreciationState.viewerValue != null ? appreciationState.viewerValue : ''},
-								         data-authenticated=${#authorization.expression('isAuthenticated()') ? 'true' : 'false'},
-								         data-login-url=@{/login(returnTo=${'/wiki/' + articleTypePath + '/' + article.slug})},
-								         data-csrf-token=${_csrf != null ? _csrf.token : ''},
-								         data-csrf-header=${_csrf != null ? _csrf.headerName : ''}">
-								<div class="wiki-appreciation-label">Mức độ yêu thích</div>
-								<div class="wiki-appreciation-body">
-									<div class="wiki-appreciation-stars" role="group" aria-label="Đánh giá mức độ yêu thích từ 1 đến 5 sao">
-									<!-- Star 1: 1.0 (Full star semantic target) -->
-									<div class="wiki-star-slot">
+									<!-- SUMMARY (Justified + Mobile Dynamic Xem thêm / Thu gọn) -->
+									<div th:if="${article.summary != null and !#strings.isEmpty(#strings.trim(article.summary))}"
+										class="wiki-public-summary-wrap"
+										id="wikiArticleSummaryWrap">
+										<p class="wiki-public-summary"
+											id="wikiArticleSummary"
+											th:text="${article.summary}">Nhân vật chính của Kiếm Lai.</p>
 										<button type="button"
-											class="wiki-star-btn wiki-star-btn--full"
-											data-star-value="1.0"
-											th:classappend="${appreciationState.viewerValue != null and appreciationState.viewerValue >= 1.0} ? ' is-active' : ''"
-											th:aria-pressed="${appreciationState.viewerValue != null and appreciationState.viewerValue == 1.0 ? 'true' : 'false'}"
-											aria-label="Yêu thích 1 trên 5"
-											title="1 sao">
-											<svg class="wiki-star-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true">
-												<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
-											</svg>
-										</button>
-									</div>
-
-									<!-- Star 2: Split 1.5 (Left) and 2.0 (Right) -->
-									<div class="wiki-star-slot wiki-star-slot--split">
-										<button type="button"
-											class="wiki-star-btn wiki-star-btn--half-left"
-											data-star-value="1.5"
-											th:classappend="${appreciationState.viewerValue != null and appreciationState.viewerValue >= 1.5} ? ' is-active' : ''"
-											th:aria-pressed="${appreciationState.viewerValue != null and appreciationState.viewerValue == 1.5 ? 'true' : 'false'}"
-											aria-label="Yêu thích 1.5 trên 5"
-											title="1.5 sao">
-											<svg class="wiki-star-icon wiki-star-icon--half-left" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 24" width="11" height="22" fill="currentColor" aria-hidden="true">
-												<path d="M12 2 L12 17.77 L5.82 21.02 L7 14.14 L2 9.27 L8.91 8.26 Z"/>
-											</svg>
-										</button>
-										<button type="button"
-											class="wiki-star-btn wiki-star-btn--half-right"
-											data-star-value="2.0"
-											th:classappend="${appreciationState.viewerValue != null and appreciationState.viewerValue >= 2.0} ? ' is-active' : ''"
-											th:aria-pressed="${appreciationState.viewerValue != null and appreciationState.viewerValue == 2.0 ? 'true' : 'false'}"
-											aria-label="Yêu thích 2 trên 5"
-											title="2 sao">
-											<svg class="wiki-star-icon wiki-star-icon--half-right" xmlns="http://www.w3.org/2000/svg" viewBox="12 0 12 24" width="11" height="22" fill="currentColor" aria-hidden="true">
-												<path d="M12 2 L15.09 8.26 L22 9.27 L17 14.14 L18.18 21.02 L12 17.77 Z"/>
-											</svg>
-										</button>
-									</div>
-
-									<!-- Star 3: Split 2.5 (Left) and 3.0 (Right) -->
-									<div class="wiki-star-slot wiki-star-slot--split">
-										<button type="button"
-											class="wiki-star-btn wiki-star-btn--half-left"
-											data-star-value="2.5"
-											th:classappend="${appreciationState.viewerValue != null and appreciationState.viewerValue >= 2.5} ? ' is-active' : ''"
-											th:aria-pressed="${appreciationState.viewerValue != null and appreciationState.viewerValue == 2.5 ? 'true' : 'false'}"
-											aria-label="Yêu thích 2.5 trên 5"
-											title="2.5 sao">
-											<svg class="wiki-star-icon wiki-star-icon--half-left" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 24" width="11" height="22" fill="currentColor" aria-hidden="true">
-												<path d="M12 2 L12 17.77 L5.82 21.02 L7 14.14 L2 9.27 L8.91 8.26 Z"/>
-											</svg>
-										</button>
-										<button type="button"
-											class="wiki-star-btn wiki-star-btn--half-right"
-											data-star-value="3.0"
-											th:classappend="${appreciationState.viewerValue != null and appreciationState.viewerValue >= 3.0} ? ' is-active' : ''"
-											th:aria-pressed="${appreciationState.viewerValue != null and appreciationState.viewerValue == 3.0 ? 'true' : 'false'}"
-											aria-label="Yêu thích 3 trên 5"
-											title="3 sao">
-											<svg class="wiki-star-icon wiki-star-icon--half-right" xmlns="http://www.w3.org/2000/svg" viewBox="12 0 12 24" width="11" height="22" fill="currentColor" aria-hidden="true">
-												<path d="M12 2 L15.09 8.26 L22 9.27 L17 14.14 L18.18 21.02 L12 17.77 Z"/>
-											</svg>
-										</button>
-									</div>
-
-									<!-- Star 4: Split 3.5 (Left) and 4.0 (Right) -->
-									<div class="wiki-star-slot wiki-star-slot--split">
-										<button type="button"
-											class="wiki-star-btn wiki-star-btn--half-left"
-											data-star-value="3.5"
-											th:classappend="${appreciationState.viewerValue != null and appreciationState.viewerValue >= 3.5} ? ' is-active' : ''"
-											th:aria-pressed="${appreciationState.viewerValue != null and appreciationState.viewerValue == 3.5 ? 'true' : 'false'}"
-											aria-label="Yêu thích 3.5 trên 5"
-											title="3.5 sao">
-											<svg class="wiki-star-icon wiki-star-icon--half-left" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 24" width="11" height="22" fill="currentColor" aria-hidden="true">
-												<path d="M12 2 L12 17.77 L5.82 21.02 L7 14.14 L2 9.27 L8.91 8.26 Z"/>
-											</svg>
-										</button>
-										<button type="button"
-											class="wiki-star-btn wiki-star-btn--half-right"
-											data-star-value="4.0"
-											th:classappend="${appreciationState.viewerValue != null and appreciationState.viewerValue >= 4.0} ? ' is-active' : ''"
-											th:aria-pressed="${appreciationState.viewerValue != null and appreciationState.viewerValue == 4.0 ? 'true' : 'false'}"
-											aria-label="Yêu thích 4 trên 5"
-											title="4 sao">
-											<svg class="wiki-star-icon wiki-star-icon--half-right" xmlns="http://www.w3.org/2000/svg" viewBox="12 0 12 24" width="11" height="22" fill="currentColor" aria-hidden="true">
-												<path d="M12 2 L15.09 8.26 L22 9.27 L17 14.14 L18.18 21.02 L12 17.77 Z"/>
-											</svg>
-										</button>
-									</div>
-
-									<!-- Star 5: Split 4.5 (Left) and 5.0 (Right) -->
-									<div class="wiki-star-slot wiki-star-slot--split">
-										<button type="button"
-											class="wiki-star-btn wiki-star-btn--half-left"
-											data-star-value="4.5"
-											th:classappend="${appreciationState.viewerValue != null and appreciationState.viewerValue >= 4.5} ? ' is-active' : ''"
-											th:aria-pressed="${appreciationState.viewerValue != null and appreciationState.viewerValue == 4.5 ? 'true' : 'false'}"
-											aria-label="Yêu thích 4.5 trên 5"
-											title="4.5 sao">
-											<svg class="wiki-star-icon wiki-star-icon--half-left" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 24" width="11" height="22" fill="currentColor" aria-hidden="true">
-												<path d="M12 2 L12 17.77 L5.82 21.02 L7 14.14 L2 9.27 L8.91 8.26 Z"/>
-											</svg>
-										</button>
-										<button type="button"
-											class="wiki-star-btn wiki-star-btn--half-right"
-											data-star-value="5.0"
-											th:classappend="${appreciationState.viewerValue != null and appreciationState.viewerValue >= 5.0} ? ' is-active' : ''"
-											th:aria-pressed="${appreciationState.viewerValue != null and appreciationState.viewerValue == 5.0 ? 'true' : 'false'}"
-											aria-label="Yêu thích 5 trên 5"
-											title="5 sao">
-											<svg class="wiki-star-icon wiki-star-icon--half-right" xmlns="http://www.w3.org/2000/svg" viewBox="12 0 12 24" width="11" height="22" fill="currentColor" aria-hidden="true">
-												<path d="M12 2 L15.09 8.26 L22 9.27 L17 14.14 L18.18 21.02 L12 17.77 Z"/>
+											class="wiki-summary-toggle-btn"
+											id="wikiSummaryToggleBtn"
+											aria-expanded="false"
+											aria-controls="wikiArticleSummary"
+											hidden>
+											<span class="wiki-summary-toggle-label">Xem thêm</span>
+											<svg class="wiki-summary-toggle-chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+												<polyline points="6 9 12 15 18 9"></polyline>
 											</svg>
 										</button>
 									</div>
 								</div>
-								<div class="wiki-appreciation-stats" id="wikiAppreciationStats" aria-live="polite">
-									<div class="wiki-appreciation-score-line">
-										<span class="wiki-appreciation-average" id="wikiAppreciationAverage"
-											th:hidden="${appreciationState.count == 0 or appreciationState.average == null}"
-											th:text="${appreciationState.count > 0 and appreciationState.average != null ? appreciationState.displayAverage() : ''}">4.7</span>
-										<span class="wiki-appreciation-separator"
-											th:hidden="${appreciationState.count == 0 or appreciationState.average == null}">/ 5</span>
+
+								<!-- ================================================= -->
+								<!-- WIKI APPRECIATION (CHARACTER & FACTION ONLY)       -->
+								<!-- ================================================= -->
+								<div th:if="${isAppreciationEligible and appreciationState != null}"
+									class="wiki-appreciation-widget"
+									id="wikiAppreciationWidget"
+									th:attr="data-article-id=${article.id},
+									         data-appreciation-url=@{/api/wiki/articles/{id}/appreciation(id=${article.id})},
+									         data-viewer-value=${appreciationState.viewerValue != null ? appreciationState.viewerValue : ''},
+									         data-authenticated=${#authorization.expression('isAuthenticated()') ? 'true' : 'false'},
+									         data-login-url=@{/login(returnTo=${'/wiki/' + articleTypePath + '/' + article.slug})},
+									         data-csrf-token=${_csrf != null ? _csrf.token : ''},
+									         data-csrf-header=${_csrf != null ? _csrf.headerName : ''}">
+									<div class="wiki-appreciation-label kl-sr-only">Mức độ yêu thích</div>
+									<div class="wiki-appreciation-body">
+										<div class="wiki-appreciation-stars" role="group" aria-label="Đánh giá mức độ yêu thích từ 1 đến 5 sao">
+											<!-- Star 1: 1.0 -->
+											<div class="wiki-star-slot">
+												<button type="button"
+													class="wiki-star-btn wiki-star-btn--full"
+													data-star-value="1.0"
+													th:classappend="${appreciationState.viewerValue != null and appreciationState.viewerValue >= 1.0} ? ' is-active' : ''"
+													th:aria-pressed="${appreciationState.viewerValue != null and appreciationState.viewerValue == 1.0 ? 'true' : 'false'}"
+													aria-label="Yêu thích 1 trên 5"
+													title="1 sao">
+													<svg class="wiki-star-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true">
+														<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
+													</svg>
+												</button>
+											</div>
+
+											<!-- Star 2: Split 1.5 / 2.0 -->
+											<div class="wiki-star-slot wiki-star-slot--split">
+												<button type="button"
+													class="wiki-star-btn wiki-star-btn--half-left"
+													data-star-value="1.5"
+													th:classappend="${appreciationState.viewerValue != null and appreciationState.viewerValue >= 1.5} ? ' is-active' : ''"
+													th:aria-pressed="${appreciationState.viewerValue != null and appreciationState.viewerValue == 1.5 ? 'true' : 'false'}"
+													aria-label="Yêu thích 1.5 trên 5"
+													title="1.5 sao">
+													<svg class="wiki-star-icon wiki-star-icon--half-left" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 24" width="11" height="22" fill="currentColor" aria-hidden="true">
+														<path d="M12 2 L12 17.77 L5.82 21.02 L7 14.14 L2 9.27 L8.91 8.26 Z"/>
+													</svg>
+												</button>
+												<button type="button"
+													class="wiki-star-btn wiki-star-btn--half-right"
+													data-star-value="2.0"
+													th:classappend="${appreciationState.viewerValue != null and appreciationState.viewerValue >= 2.0} ? ' is-active' : ''"
+													th:aria-pressed="${appreciationState.viewerValue != null and appreciationState.viewerValue == 2.0 ? 'true' : 'false'}"
+													aria-label="Yêu thích 2 trên 5"
+													title="2 sao">
+													<svg class="wiki-star-icon wiki-star-icon--half-right" xmlns="http://www.w3.org/2000/svg" viewBox="12 0 12 24" width="11" height="22" fill="currentColor" aria-hidden="true">
+														<path d="M12 2 L15.09 8.26 L22 9.27 L17 14.14 L18.18 21.02 L12 17.77 Z"/>
+													</svg>
+												</button>
+											</div>
+
+											<!-- Star 3: Split 2.5 / 3.0 -->
+											<div class="wiki-star-slot wiki-star-slot--split">
+												<button type="button"
+													class="wiki-star-btn wiki-star-btn--half-left"
+													data-star-value="2.5"
+													th:classappend="${appreciationState.viewerValue != null and appreciationState.viewerValue >= 2.5} ? ' is-active' : ''"
+													th:aria-pressed="${appreciationState.viewerValue != null and appreciationState.viewerValue == 2.5 ? 'true' : 'false'}"
+													aria-label="Yêu thích 2.5 trên 5"
+													title="2.5 sao">
+													<svg class="wiki-star-icon wiki-star-icon--half-left" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 24" width="11" height="22" fill="currentColor" aria-hidden="true">
+														<path d="M12 2 L12 17.77 L5.82 21.02 L7 14.14 L2 9.27 L8.91 8.26 Z"/>
+													</svg>
+												</button>
+												<button type="button"
+													class="wiki-star-btn wiki-star-btn--half-right"
+													data-star-value="3.0"
+													th:classappend="${appreciationState.viewerValue != null and appreciationState.viewerValue >= 3.0} ? ' is-active' : ''"
+													th:aria-pressed="${appreciationState.viewerValue != null and appreciationState.viewerValue == 3.0 ? 'true' : 'false'}"
+													aria-label="Yêu thích 3 trên 5"
+													title="3 sao">
+													<svg class="wiki-star-icon wiki-star-icon--half-right" xmlns="http://www.w3.org/2000/svg" viewBox="12 0 12 24" width="11" height="22" fill="currentColor" aria-hidden="true">
+														<path d="M12 2 L15.09 8.26 L22 9.27 L17 14.14 L18.18 21.02 L12 17.77 Z"/>
+													</svg>
+												</button>
+											</div>
+
+											<!-- Star 4: Split 3.5 / 4.0 -->
+											<div class="wiki-star-slot wiki-star-slot--split">
+												<button type="button"
+													class="wiki-star-btn wiki-star-btn--half-left"
+													data-star-value="3.5"
+													th:classappend="${appreciationState.viewerValue != null and appreciationState.viewerValue >= 3.5} ? ' is-active' : ''"
+													th:aria-pressed="${appreciationState.viewerValue != null and appreciationState.viewerValue == 3.5 ? 'true' : 'false'}"
+													aria-label="Yêu thích 3.5 trên 5"
+													title="3.5 sao">
+													<svg class="wiki-star-icon wiki-star-icon--half-left" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 24" width="11" height="22" fill="currentColor" aria-hidden="true">
+														<path d="M12 2 L12 17.77 L5.82 21.02 L7 14.14 L2 9.27 L8.91 8.26 Z"/>
+													</svg>
+												</button>
+												<button type="button"
+													class="wiki-star-btn wiki-star-btn--half-right"
+													data-star-value="4.0"
+													th:classappend="${appreciationState.viewerValue != null and appreciationState.viewerValue >= 4.0} ? ' is-active' : ''"
+													th:aria-pressed="${appreciationState.viewerValue != null and appreciationState.viewerValue == 4.0 ? 'true' : 'false'}"
+													aria-label="Yêu thích 4 trên 5"
+													title="4 sao">
+													<svg class="wiki-star-icon wiki-star-icon--half-right" xmlns="http://www.w3.org/2000/svg" viewBox="12 0 12 24" width="11" height="22" fill="currentColor" aria-hidden="true">
+														<path d="M12 2 L15.09 8.26 L22 9.27 L17 14.14 L18.18 21.02 L12 17.77 Z"/>
+													</svg>
+												</button>
+											</div>
+
+											<!-- Star 5: Split 4.5 / 5.0 -->
+											<div class="wiki-star-slot wiki-star-slot--split">
+												<button type="button"
+													class="wiki-star-btn wiki-star-btn--half-left"
+													data-star-value="4.5"
+													th:classappend="${appreciationState.viewerValue != null and appreciationState.viewerValue >= 4.5} ? ' is-active' : ''"
+													th:aria-pressed="${appreciationState.viewerValue != null and appreciationState.viewerValue == 4.5 ? 'true' : 'false'}"
+													aria-label="Yêu thích 4.5 trên 5"
+													title="4.5 sao">
+													<svg class="wiki-star-icon wiki-star-icon--half-left" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 24" width="11" height="22" fill="currentColor" aria-hidden="true">
+														<path d="M12 2 L12 17.77 L5.82 21.02 L7 14.14 L2 9.27 L8.91 8.26 Z"/>
+													</svg>
+												</button>
+												<button type="button"
+													class="wiki-star-btn wiki-star-btn--half-right"
+													data-star-value="5.0"
+													th:classappend="${appreciationState.viewerValue != null and appreciationState.viewerValue >= 5.0} ? ' is-active' : ''"
+													th:aria-pressed="${appreciationState.viewerValue != null and appreciationState.viewerValue == 5.0 ? 'true' : 'false'}"
+													aria-label="Yêu thích 5 trên 5"
+													title="5 sao">
+													<svg class="wiki-star-icon wiki-star-icon--half-right" xmlns="http://www.w3.org/2000/svg" viewBox="12 0 12 24" width="11" height="22" fill="currentColor" aria-hidden="true">
+														<path d="M12 2 L15.09 8.26 L22 9.27 L17 14.14 L18.18 21.02 L12 17.77 Z"/>
+													</svg>
+												</button>
+											</div>
+										</div>
+										<div class="wiki-appreciation-stats" id="wikiAppreciationStats" aria-live="polite">
+											<div class="wiki-appreciation-score-line">
+												<span class="wiki-appreciation-average" id="wikiAppreciationAverage"
+													th:hidden="${appreciationState.count == 0 or appreciationState.average == null}"
+													th:text="${appreciationState.count > 0 and appreciationState.average != null ? appreciationState.displayAverage() : ''}">4.7</span>
+												<span class="wiki-appreciation-separator"
+													th:hidden="${appreciationState.count == 0 or appreciationState.average == null}">/ 5</span>
+											</div>
+											<span class="wiki-appreciation-dot"
+												th:hidden="${appreciationState.count == 0 or appreciationState.average == null}"
+												aria-hidden="true">·</span>
+											<span class="wiki-appreciation-count" id="wikiAppreciationCount"
+												th:text="${appreciationState.count > 0 ? (appreciationState.count + ' lượt đánh giá') : 'Chưa có đánh giá'}">Chưa có đánh giá</span>
+										</div>
 									</div>
-									<span class="wiki-appreciation-dot"
-										th:hidden="${appreciationState.count == 0 or appreciationState.average == null}"
-										aria-hidden="true">·</span>
-									<span class="wiki-appreciation-count" id="wikiAppreciationCount"
-										th:text="${appreciationState.count > 0 ? (appreciationState.count + ' lượt đánh giá') : 'Chưa có đánh giá'}">Chưa có đánh giá</span>
+									<div class="wiki-appreciation-feedback" id="wikiAppreciationFeedback" role="status" aria-live="polite"></div>
 								</div>
 							</div>
-							<div class="wiki-appreciation-feedback" id="wikiAppreciationFeedback" role="status" aria-live="polite"></div>
 						</div>
-					</div>
 
-				</header>
+					</header>
 
-			</div>
-
-		</article>
-
-		<!-- ================================================= -->
-		<!-- READING WORKSPACE                                 -->
-		<!-- ================================================= -->
-
-		<div class="wiki-public-reading-layout"
-			th:classappend="${#lists.isEmpty(
-        renderedContent.tableOfContents
-    )} ? ' has-no-toc' : ''">
-
-
-			<!-- ARTICLE -->
-
-			<article class="wiki-public-reading-content">
-
-				<section class="wiki-article-content"
-					th:attr="data-article-id=${article.id}, data-content-version=${article.contentVersion}"
-					th:utext="${renderedContent.html}"></section>
+				</div>
 
 			</article>
 
+			<!-- ================================================= -->
+			<!-- READING WORKSPACE (780px + 48px + 292px)          -->
+			<!-- ================================================= -->
+			<div class="wiki-public-reading-layout"
+				th:classappend="${(#lists.isEmpty(renderedContent.tableOfContents) ? ' has-no-toc' : '') + (#lists.isEmpty(renderedContent.tableOfContents) and (publicContributors == null or #lists.isEmpty(publicContributors)) ? ' has-no-sidebar' : '')}">
 
-			<!-- TOC & SIDEBAR -->
+				<!-- ARTICLE BODY + BOTTOM METADATA BAR -->
+				<article class="wiki-public-reading-content">
 
-			<aside class="wiki-public-reading-sidebar"
-				th:if="${!#lists.isEmpty(renderedContent.tableOfContents) or (publicContributors != null and !#lists.isEmpty(publicContributors))}">
+					<section class="wiki-article-content"
+						th:attr="data-article-id=${article.id}, data-content-version=${article.contentVersion}"
+						th:utext="${renderedContent.html}"></section>
 
-				<!-- ================================================= -->
-				<!-- MOBILE TOC TOGGLE                                 -->
-				<!-- ================================================= -->
+					<!-- Scholarly Footer Metadata (Figma 234:1139 / 261:2212) -->
+					<footer class="wiki-public-meta wiki-article-footer-meta">
+						<span th:if="${article.publishedAt != null}" class="wiki-article-meta-item">
+							<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+								<rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+								<line x1="16" y1="2" x2="16" y2="6"></line>
+								<line x1="8" y1="2" x2="8" y2="6"></line>
+								<line x1="3" y1="10" x2="21" y2="10"></line>
+							</svg>
+							<span class="wiki-public-meta-label">Xuất bản</span>
+							<time data-relative-time
+								th:datetime="${article.publishedAt}"
+								th:text="${#temporals.format(article.publishedAt, 'dd/MM/yyyy')}">14/08/2026</time>
+						</span>
+						<span th:if="${article.updatedAt != null}" class="wiki-article-meta-item">
+							<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+								<circle cx="12" cy="12" r="10"></circle>
+								<polyline points="12 6 12 12 16 14"></polyline>
+							</svg>
+							<span class="wiki-public-meta-label">Cập nhật</span>
+							<time data-relative-time
+								th:datetime="${article.updatedAt}"
+								th:text="${#temporals.format(article.updatedAt, 'dd/MM/yyyy')}">14/08/2026</time>
+						</span>
+						<span th:if="${attributionLine != null}" class="wiki-article-meta-item wiki-public-attribution-line">
+							<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+								<path d="M12 20h9"></path>
+								<path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
+							</svg>
+							<span th:text="${attributionLine}">Cập nhật bởi Biên tập viên</span>
+						</span>
+					</footer>
 
-				<button type="button" class="wiki-public-toc-toggle"
-					th:if="${!#lists.isEmpty(renderedContent.tableOfContents)}"
-					aria-expanded="false" aria-controls="wikiPublicToc"
-					data-wiki-toc-toggle>
+				</article>
 
-					<span class="wiki-public-toc-toggle-main"> <span
-						class="wiki-public-toc-toggle-label"> Mục lục </span> <span
-						class="wiki-public-toc-count"
-						th:text="${#lists.size(
-                renderedContent.tableOfContents
-            )}">
-							7 </span>
+				<!-- STICKY TOC RAIL & CONTRIBUTORS SIDEBAR -->
+				<aside class="wiki-public-reading-sidebar"
+					th:if="${!#lists.isEmpty(renderedContent.tableOfContents) or (publicContributors != null and !#lists.isEmpty(publicContributors))}">
 
-					</span> <span class="wiki-public-toc-toggle-icon" aria-hidden="true">
-						▾ </span>
+					<!-- MOBILE COLLAPSIBLE TOC TRIGGER -->
+					<button type="button" class="wiki-public-toc-toggle"
+						th:if="${!#lists.isEmpty(renderedContent.tableOfContents)}"
+						aria-expanded="false" aria-controls="wikiPublicToc"
+						data-wiki-toc-toggle>
 
-				</button>
-				<nav id="wikiPublicToc" class="wiki-table-of-contents"
-					th:if="${!#lists.isEmpty(renderedContent.tableOfContents)}"
-					aria-label="Mục lục bài viết">
+						<span class="wiki-public-toc-toggle-main">
+							<svg class="wiki-toc-toggle-list-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+								<line x1="8" y1="6" x2="21" y2="6"></line>
+								<line x1="8" y1="12" x2="21" y2="12"></line>
+								<line x1="8" y1="18" x2="21" y2="18"></line>
+								<line x1="3" y1="6" x2="3.01" y2="6"></line>
+								<line x1="3" y1="12" x2="3.01" y2="12"></line>
+								<line x1="3" y1="18" x2="3.01" y2="18"></line>
+							</svg>
+							<span class="wiki-public-toc-toggle-label">Mục lục</span>
+							<span class="wiki-toc-toggle-sep" aria-hidden="true">·</span>
+							<span class="wiki-public-toc-count"
+								th:text="${#lists.size(renderedContent.tableOfContents) + ' mục'}">6 mục</span>
+						</span>
+						<span class="wiki-public-toc-toggle-icon" aria-hidden="true">
+							<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+								<polyline points="6 9 12 15 18 9"></polyline>
+							</svg>
+						</span>
 
-					<div class="wiki-toc-header">
+					</button>
 
-						<div>
+					<!-- TOC CARD (Figma KL / Wiki TOC Rail 232:1500) -->
+					<nav id="wikiPublicToc" class="wiki-table-of-contents"
+						th:if="${!#lists.isEmpty(renderedContent.tableOfContents)}"
+						aria-label="Mục lục bài viết">
 
-							<span class="wiki-toc-eyebrow"> NỘI DUNG </span>
-
+						<div class="wiki-toc-header">
 							<h2>Mục lục</h2>
-
 						</div>
 
-					</div>
+						<ol class="wiki-toc-list">
+							<li th:each="tocItem : ${renderedContent.tableOfContents}"
+								th:classappend="${tocItem.level == 3 ? ' wiki-toc-level-3' : ' wiki-toc-level-2'}">
+								<a th:href="${'#' + tocItem.anchor}" th:text="${tocItem.title}">Tổng quan</a>
+							</li>
+						</ol>
 
+					</nav>
 
-					<ol class="wiki-toc-list">
+					<a class="wiki-public-back-to-top"
+						th:if="${!#lists.isEmpty(renderedContent.tableOfContents)}"
+						href="#">↑ Đầu trang</a>
 
-						<li
-							th:each="tocItem :
-                        ${renderedContent.tableOfContents}"
-							th:classappend="${tocItem.level == 3
-                        ? ' wiki-toc-level-3'
-                        : ' wiki-toc-level-2'}">
+					<!-- DESKTOP PUBLIC CONTRIBUTORS SIDEBAR CARD -->
+					<section th:if="${publicContributors != null and !#lists.isEmpty(publicContributors)}"
+						class="wiki-public-contributors-sidebar-card"
+						aria-labelledby="wikiDesktopContributorsHeading">
+						<div class="wiki-public-contributors-sidebar-header">
+							<h3 id="wikiDesktopContributorsHeading" class="wiki-public-contributors-sidebar-title">
+								<span>Người đóng góp</span>
+								<span class="wiki-public-contributors-count-badge"
+									th:text="${(publicContributorsLimitReached != null and publicContributorsLimitReached and #lists.size(publicContributors) == 50) ? '50+' : #lists.size(publicContributors)}">1</span>
+							</h3>
+						</div>
+						<button type="button"
+							class="wiki-public-contributors-trigger"
+							data-wiki-contributors-modal-trigger
+							aria-haspopup="dialog"
+							aria-controls="wikiContributorsModal"
+							aria-label="Xem danh sách người đóng góp">
+							<p class="wiki-public-contributors-sidebar-help">Đã giúp cải thiện bài viết</p>
+							<div class="wiki-public-contributors-avatar-stack">
+								<th:block th:each="contributor, iterStat : ${publicContributors}">
+									<div th:if="${iterStat.index < 5}"
+										class="wiki-public-contributor-avatar-wrap"
+										th:title="${contributor.displayName}">
+										<img th:if="${contributor.avatarUrl != null and !contributor.avatarUrl.isBlank()}"
+											th:src="${contributor.avatarUrl}"
+											th:alt="${contributor.displayName}"
+											class="wiki-public-contributor-avatar"
+											referrerpolicy="no-referrer"
+											onerror="this.onerror=null;this.src='/images/default_avatar.jpg';">
+										<span th:unless="${contributor.avatarUrl != null and !contributor.avatarUrl.isBlank()}"
+											class="wiki-public-contributor-avatar wiki-public-contributor-avatar--initial"
+											th:text="${#strings.substring(contributor.displayName, 0, 1)}"
+											aria-hidden="true">U</span>
+									</div>
+								</th:block>
+								<span th:if="${#lists.size(publicContributors) > 5}"
+									class="wiki-public-contributors-more-badge"
+									th:text="${'+' + (#lists.size(publicContributors) - 5)}">+3</span>
+							</div>
+						</button>
+					</section>
 
-							<a th:href="${'#' + tocItem.anchor}" th:text="${tocItem.title}">
+				</aside>
 
-								Tổng quan </a>
+			</div>
 
-						</li>
-
-					</ol>
-
-				</nav>
-
-
-				<a class="wiki-public-back-to-top"
-					th:if="${!#lists.isEmpty(renderedContent.tableOfContents)}"
-					href="#"> ↑ Đầu trang </a>
-
-				<!-- ================================================= -->
-				<!-- DESKTOP PUBLIC CONTRIBUTORS SIDEBAR CARD          -->
-				<!-- ================================================= -->
-				<section th:if="${publicContributors != null and !#lists.isEmpty(publicContributors)}"
-					class="wiki-public-contributors-sidebar-card"
-					aria-labelledby="wikiDesktopContributorsHeading">
-					<div class="wiki-public-contributors-sidebar-header">
-						<h3 id="wikiDesktopContributorsHeading" class="wiki-public-contributors-sidebar-title">
+			<!-- ================================================= -->
+			<!-- MOBILE PUBLIC CONTRIBUTORS CARD                   -->
+			<!-- ================================================= -->
+			<section th:if="${publicContributors != null and !#lists.isEmpty(publicContributors)}"
+				class="wiki-public-contributors-mobile-card"
+				aria-labelledby="wikiMobileContributorsHeading">
+				<button type="button"
+					class="wiki-public-contributors-mobile-btn"
+					data-wiki-contributors-modal-trigger
+					aria-haspopup="dialog"
+					aria-controls="wikiContributorsModal"
+					aria-label="Xem danh sách người đóng góp">
+					<div class="wiki-public-contributors-mobile-left">
+						<h3 id="wikiMobileContributorsHeading" class="wiki-public-contributors-mobile-title">
 							<span>Người đóng góp</span>
 							<span class="wiki-public-contributors-count-badge"
 								th:text="${(publicContributorsLimitReached != null and publicContributorsLimitReached and #lists.size(publicContributors) == 50) ? '50+' : #lists.size(publicContributors)}">1</span>
 						</h3>
+						<p class="wiki-public-contributors-mobile-help">Đã giúp cải thiện bài viết</p>
 					</div>
-					<button type="button"
-						class="wiki-public-contributors-trigger"
-						data-wiki-contributors-modal-trigger
-						aria-haspopup="dialog"
-						aria-controls="wikiContributorsModal"
-						aria-label="Xem danh sách người đóng góp">
-						<div class="wiki-public-contributors-avatar-stack">
-							<th:block th:each="contributor, iterStat : ${publicContributors}">
-								<div th:if="${iterStat.index < 5}"
-									class="wiki-public-contributor-avatar-wrap"
-									th:title="${contributor.displayName}">
-									<img th:if="${contributor.avatarUrl != null and !contributor.avatarUrl.isBlank()}"
-										th:src="${contributor.avatarUrl}"
-										th:alt="${contributor.displayName}"
-										class="wiki-public-contributor-avatar"
-										referrerpolicy="no-referrer"
-										onerror="this.onerror=null;this.src='/images/default_avatar.jpg';">
-									<span th:unless="${contributor.avatarUrl != null and !contributor.avatarUrl.isBlank()}"
-										class="wiki-public-contributor-avatar wiki-public-contributor-avatar--initial"
-										th:text="${#strings.substring(contributor.displayName, 0, 1)}"
-										aria-hidden="true">U</span>
-								</div>
-							</th:block>
-							<span th:if="${#lists.size(publicContributors) > 5}"
-								class="wiki-public-contributors-more-badge"
-								th:text="${'+' + (#lists.size(publicContributors) - 5)}">+3</span>
-						</div>
-						<p class="wiki-public-contributors-sidebar-help">Đã giúp cải thiện bài viết</p>
-					</button>
-				</section>
+					<div class="wiki-public-contributors-avatar-stack">
+						<th:block th:each="contributor, iterStat : ${publicContributors}">
+							<div th:if="${iterStat.index < 3}"
+								class="wiki-public-contributor-avatar-wrap"
+								th:title="${contributor.displayName}">
+								<img th:if="${contributor.avatarUrl != null and !contributor.avatarUrl.isBlank()}"
+									th:src="${contributor.avatarUrl}"
+									th:alt="${contributor.displayName}"
+									class="wiki-public-contributor-avatar"
+									referrerpolicy="no-referrer"
+									onerror="this.onerror=null;this.src='/images/default_avatar.jpg';">
+								<span th:unless="${contributor.avatarUrl != null and !contributor.avatarUrl.isBlank()}"
+									class="wiki-public-contributor-avatar wiki-public-contributor-avatar--initial"
+									th:text="${#strings.substring(contributor.displayName, 0, 1)}"
+									aria-hidden="true">U</span>
+							</div>
+						</th:block>
+						<span th:if="${#lists.size(publicContributors) > 3}"
+							class="wiki-public-contributors-more-badge"
+							th:text="${'+' + (#lists.size(publicContributors) - 3)}">+3</span>
+					</div>
+				</button>
+			</section>
 
-			</aside>
+			<!-- ================================================= -->
+			<!-- ARTICLE DISCUSSION (Figma 28A/28B Wiki Sage)      -->
+			<!-- ================================================= -->
+			<section id="wikiDiscussion"
+				class="wiki-discussion-section"
+				aria-labelledby="wikiDiscussionHeading"
+				th:attr="data-article-id=${article.id},
+				         data-authenticated=${#authorization.expression('isAuthenticated()') ? 'true' : 'false'},
+				         data-login-url=@{/login(returnTo=${'/wiki/' + articleTypePath + '/' + article.slug + '#wikiDiscussion'})},
+				         data-csrf-token=${_csrf != null ? _csrf.token : ''},
+				         data-csrf-header=${_csrf != null ? _csrf.headerName : ''}">
+
+				<header class="wiki-discussion-header">
+					<div class="wiki-discussion-heading-row">
+						<h2 id="wikiDiscussionHeading" class="wiki-discussion-title">
+							Bình luận
+						</h2>
+						<span class="wiki-discussion-count-badge" id="wikiDiscussionCountBadge" aria-live="polite">
+							0 bình luận
+						</span>
+					</div>
+				</header>
+
+				<!-- ROOT COMMENT COMPOSER (Unified 12px Card) -->
+				<div class="kl-comment-composer wiki-comment-composer wiki-comment-composer--root" id="wikiRootComposer">
+					<form class="kl-comment-composer__form wiki-comment-composer-form" id="wikiRootComposerForm">
+						<label for="wikiRootComposerInput" class="visually-hidden">Viết bình luận</label>
+						<textarea id="wikiRootComposerInput"
+							class="kl-comment-composer__input wiki-comment-textarea"
+							rows="2"
+							placeholder="Viết bình luận…"
+							maxlength="2000"></textarea>
+						<div class="kl-comment-composer__footer wiki-comment-composer-footer">
+							<span class="kl-comment-composer__status kl-comment-composer__error wiki-comment-composer-error" id="wikiRootComposerError" role="alert" aria-live="polite" hidden></span>
+							<div class="kl-comment-composer__actions wiki-comment-composer-actions">
+								<button type="submit" class="kl-comment-composer__submit wiki-comment-btn wiki-comment-btn--primary" id="wikiRootComposerSubmit">
+									Gửi
+								</button>
+							</div>
+						</div>
+					</form>
+				</div>
+
+				<!-- STATUS & ERROR REGION -->
+				<div id="wikiDiscussionStatus" class="wiki-discussion-status" role="status" aria-live="polite"></div>
+
+				<!-- THREAD LIST -->
+				<div id="wikiDiscussionThreadList" class="wiki-discussion-thread-list" role="feed" aria-busy="false" aria-label="Danh sách bình luận"></div>
+
+				<!-- LOAD MORE CONTAINER -->
+				<div class="wiki-discussion-footer" id="wikiDiscussionFooter" hidden>
+					<button type="button" class="wiki-comment-btn wiki-comment-btn--secondary" id="wikiDiscussionLoadMoreBtn">
+						Xem thêm bình luận
+					</button>
+				</div>
+
+			</section>
 
 		</div>
 
-		<!-- ================================================= -->
-		<!-- MOBILE PUBLIC CONTRIBUTORS CARD                   -->
-		<!-- ================================================= -->
-		<section th:if="${publicContributors != null and !#lists.isEmpty(publicContributors)}"
-			class="wiki-public-contributors-mobile-card"
-			aria-labelledby="wikiMobileContributorsHeading">
-			<button type="button"
-				class="wiki-public-contributors-mobile-btn"
-				data-wiki-contributors-modal-trigger
-				aria-haspopup="dialog"
-				aria-controls="wikiContributorsModal"
-				aria-label="Xem danh sách người đóng góp">
-				<div class="wiki-public-contributors-mobile-left">
-					<h3 id="wikiMobileContributorsHeading" class="wiki-public-contributors-mobile-title">
-						<span>Người đóng góp</span>
-						<span class="wiki-public-contributors-count-badge"
-							th:text="${(publicContributorsLimitReached != null and publicContributorsLimitReached and #lists.size(publicContributors) == 50) ? '50+' : #lists.size(publicContributors)}">1</span>
-					</h3>
-					<p class="wiki-public-contributors-mobile-help">Đã giúp cải thiện bài viết</p>
-				</div>
-				<div class="wiki-public-contributors-avatar-stack">
-					<th:block th:each="contributor, iterStat : ${publicContributors}">
-						<div th:if="${iterStat.index < 3}"
-							class="wiki-public-contributor-avatar-wrap"
-							th:title="${contributor.displayName}">
-							<img th:if="${contributor.avatarUrl != null and !contributor.avatarUrl.isBlank()}"
-								th:src="${contributor.avatarUrl}"
-								th:alt="${contributor.displayName}"
-								class="wiki-public-contributor-avatar"
-								referrerpolicy="no-referrer"
-								onerror="this.onerror=null;this.src='/images/default_avatar.jpg';">
-							<span th:unless="${contributor.avatarUrl != null and !contributor.avatarUrl.isBlank()}"
-								class="wiki-public-contributor-avatar wiki-public-contributor-avatar--initial"
-								th:text="${#strings.substring(contributor.displayName, 0, 1)}"
-								aria-hidden="true">U</span>
-						</div>
-					</th:block>
-					<span th:if="${#lists.size(publicContributors) > 3}"
-						class="wiki-public-contributors-more-badge"
-						th:text="${'+' + (#lists.size(publicContributors) - 3)}">+3</span>
-				</div>
-			</button>
-		</section>
-
-		<!-- ================================================= -->
-		<!-- ARTICLE DISCUSSION                                -->
-		<!-- ================================================= -->
-		<section id="wikiDiscussion"
-			class="wiki-discussion-section"
-			aria-labelledby="wikiDiscussionHeading"
-			th:attr="data-article-id=${article.id},
-			         data-authenticated=${#authorization.expression('isAuthenticated()') ? 'true' : 'false'},
-			         data-login-url=@{/login(returnTo=${'/wiki/' + articleTypePath + '/' + article.slug + '#wikiDiscussion'})},
-			         data-csrf-token=${_csrf != null ? _csrf.token : ''},
-			         data-csrf-header=${_csrf != null ? _csrf.headerName : ''}">
-
-			<header class="wiki-discussion-header">
-				<div class="wiki-discussion-heading-row">
-					<h2 id="wikiDiscussionHeading" class="wiki-discussion-title">
-						Bình luận
-					</h2>
-					<span class="wiki-discussion-count-badge" id="wikiDiscussionCountBadge" aria-live="polite">
-						0 bình luận
-					</span>
-				</div>
-			</header>
-
-			<!-- ROOT COMMENT COMPOSER -->
-			<div class="kl-comment-composer wiki-comment-composer wiki-comment-composer--root" id="wikiRootComposer">
-				<form class="kl-comment-composer__form wiki-comment-composer-form" id="wikiRootComposerForm">
-					<label for="wikiRootComposerInput" class="visually-hidden">Viết bình luận</label>
-					<textarea id="wikiRootComposerInput"
-						class="kl-comment-composer__input wiki-comment-textarea"
-						rows="3"
-						placeholder="Chia sẻ ý kiến của bạn về bài viết này..."
-						maxlength="2000"></textarea>
-					<div class="kl-comment-composer__footer wiki-comment-composer-footer">
-						<span class="kl-comment-composer__status kl-comment-composer__error wiki-comment-composer-error" id="wikiRootComposerError" role="alert" aria-live="polite" hidden></span>
-						<div class="kl-comment-composer__actions wiki-comment-composer-actions">
-							<button type="submit" class="kl-comment-composer__submit wiki-comment-btn wiki-comment-btn--primary" id="wikiRootComposerSubmit">
-								Gửi
-							</button>
-						</div>
-					</div>
-				</form>
-			</div>
-
-			<!-- STATUS & ERROR REGION -->
-			<div id="wikiDiscussionStatus" class="wiki-discussion-status" role="status" aria-live="polite"></div>
-
-			<!-- THREAD LIST -->
-			<div id="wikiDiscussionThreadList" class="wiki-discussion-thread-list" role="feed" aria-busy="false" aria-label="Danh sách bình luận"></div>
-
-			<!-- LOAD MORE CONTAINER -->
-			<div class="wiki-discussion-footer" id="wikiDiscussionFooter" hidden>
-				<button type="button" class="wiki-comment-btn wiki-comment-btn--secondary" id="wikiDiscussionLoadMoreBtn">
-					Tải thêm bình luận
-				</button>
-			</div>
-
-		</section>
+		<!-- Mobile Reading Settings Backdrop -->
+		<div id="wikiReadingSettingsBackdrop" class="wiki-reading-settings-backdrop" hidden aria-hidden="true"></div>
 
 		<!-- ================================================= -->
 		<!-- WIKI TEXT SELECTION TOOLBAR                       -->
@@ -735,7 +773,7 @@
 		</div>
 
 		<!-- ================================================= -->
-		<!-- WIKI CONTRIBUTION MODAL                           -->
+		<!-- WIKI CONTRIBUTION MODAL (Figma 301:6567 / 301:6738)-->
 		<!-- ================================================= -->
 		<div id="wikiContributionModal"
 			class="wiki-contribution-modal"
@@ -746,10 +784,17 @@
 			<div class="wiki-contribution-backdrop" id="wikiContributionBackdrop"></div>
 			<div class="wiki-contribution-dialog">
 				<div class="wiki-contribution-content">
+					<div class="wiki-contribution-sheet-handle" aria-hidden="true"></div>
 					<div class="wiki-contribution-header">
-						<h2 id="wikiContributionModalTitle" class="wiki-contribution-title">Góp ý bài viết</h2>
+						<div class="wiki-contribution-header-text">
+							<h2 id="wikiContributionModalTitle" class="wiki-contribution-title">Góp ý bài viết</h2>
+							<p class="wiki-contribution-subtitle"
+								th:text="${article.title + ' · Phiên bản ' + article.contentVersion}">
+								Trần Bình An · Phiên bản 1
+							</p>
+						</div>
 						<button type="button" class="wiki-contribution-close-btn" id="wikiContributionCloseBtn" aria-label="Đóng cửa sổ">
-							<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+							<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 								<line x1="18" y1="6" x2="6" y2="18"></line>
 								<line x1="6" y1="6" x2="18" y2="18"></line>
 							</svg>
@@ -759,15 +804,23 @@
 						<div class="wiki-contribution-body">
 							<!-- Selection preview block (visible only in TEXT_SELECTION mode) -->
 							<div id="wikiContributionSelectionPreview" class="wiki-contribution-selection-preview" hidden>
-								<div class="wiki-contribution-preview-label">Đoạn văn bản đã chọn:</div>
+								<div class="wiki-contribution-preview-label">Đoạn văn bản đã chọn</div>
 								<blockquote id="wikiContributionSelectedText" class="wiki-contribution-blockquote"></blockquote>
 								<div id="wikiContributionAnchorHint" class="wiki-contribution-anchor-hint" hidden></div>
 							</div>
 
-							<!-- Contribution type select -->
+							<!-- Contribution type 2x3 Sage Pill Grid + Synced Contract Select -->
 							<div class="wiki-contribution-field">
-								<label for="wikiContributionTypeSelect" class="wiki-contribution-label">Loại góp ý <span class="text-danger">*</span></label>
-								<select id="wikiContributionTypeSelect" class="wiki-contribution-select" required>
+								<label for="wikiContributionTypeSelect" class="wiki-contribution-label">Loại đóng góp <span class="wiki-required-mark">*</span></label>
+								<div id="wikiContributionTypeGrid" class="wiki-contribution-type-grid" role="radiogroup" aria-label="Chọn loại đóng góp">
+									<button type="button" class="wiki-contribution-type-pill" data-contribution-type="INCORRECT_INFORMATION" role="radio" aria-checked="false">Thông tin sai</button>
+									<button type="button" class="wiki-contribution-type-pill" data-contribution-type="MISSING_INFORMATION" role="radio" aria-checked="false">Thiếu thông tin</button>
+									<button type="button" class="wiki-contribution-type-pill" data-contribution-type="OUTDATED_INFORMATION" role="radio" aria-checked="false">Thông tin đã lỗi thời</button>
+									<button type="button" class="wiki-contribution-type-pill" data-contribution-type="WORDING" role="radio" aria-checked="false">Câu chữ / cách diễn đạt</button>
+									<button type="button" class="wiki-contribution-type-pill" data-contribution-type="SOURCE_REFERENCE" role="radio" aria-checked="false">Nguồn tham khảo</button>
+									<button type="button" class="wiki-contribution-type-pill" data-contribution-type="OTHER" role="radio" aria-checked="false">Khác</button>
+								</div>
+								<select id="wikiContributionTypeSelect" class="wiki-contribution-select kl-sr-only" required tabindex="-1" aria-hidden="true">
 									<option value="" disabled selected>Chọn loại góp ý</option>
 									<option value="INCORRECT_INFORMATION">Thông tin sai</option>
 									<option value="MISSING_INFORMATION">Thiếu thông tin</option>
@@ -781,15 +834,15 @@
 							<!-- Message textarea -->
 							<div class="wiki-contribution-field">
 								<div class="wiki-contribution-field-header">
-									<label for="wikiContributionMessageInput" class="wiki-contribution-label">Nội dung góp ý <span class="text-danger">*</span></label>
-									<span id="wikiContributionMessageCounter" class="wiki-contribution-counter">0/5000</span>
+									<label for="wikiContributionMessageInput" class="wiki-contribution-label">Nội dung góp ý <span class="wiki-required-mark">*</span></label>
+									<span id="wikiContributionMessageCounter" class="wiki-contribution-counter">0 / 5000</span>
 								</div>
 								<textarea id="wikiContributionMessageInput"
 									class="wiki-contribution-textarea"
 									rows="4"
 									minlength="20"
 									maxlength="5000"
-									placeholder="Mô tả chi tiết nội dung cần bổ sung, chỉnh sửa hoặc góp ý (tối thiểu 20 ký tự)..."
+									placeholder="Mô tả chi tiết nội dung cần bổ sung, chỉnh sửa hoặc góp ý (tối thiểu 20 ký tự)…"
 									required></textarea>
 								<span id="wikiContributionMessageHint" class="wiki-contribution-hint">Tối thiểu 20 ký tự, tối đa 5000 ký tự.</span>
 							</div>
@@ -797,14 +850,17 @@
 							<!-- Sources list -->
 							<div class="wiki-contribution-field">
 								<div class="wiki-contribution-field-header">
-									<label class="wiki-contribution-label">Nguồn tham khảo (tối đa 5 nguồn)</label>
-									<span id="wikiContributionSourceCounter" class="wiki-contribution-counter">0/5</span>
+									<span class="wiki-contribution-label">Nguồn tham khảo (<span id="wikiContributionSourceCounter" class="wiki-contribution-counter">0/5</span>)</span>
+									<button type="button" id="wikiContributionAddSourceBtn" class="wiki-contribution-add-source-btn">
+										+ Thêm nguồn
+									</button>
 								</div>
 								<div id="wikiContributionSourcesList" class="wiki-contribution-sources-list"></div>
-								<button type="button" id="wikiContributionAddSourceBtn" class="wiki-contribution-add-source-btn">
-									+ Thêm nguồn tham khảo
-								</button>
 							</div>
+
+							<p class="wiki-contribution-editorial-note">
+								Đóng góp sẽ được ban biên tập xem xét trước khi cập nhật bài viết.
+							</p>
 
 							<!-- Status alert -->
 							<div id="wikiContributionStatus" class="wiki-contribution-status" role="status" aria-live="polite" hidden></div>
@@ -812,7 +868,7 @@
 
 						<div class="wiki-contribution-footer">
 							<button type="button" id="wikiContributionCancelBtn" class="wiki-contribution-btn wiki-contribution-btn--secondary">Hủy</button>
-							<button type="submit" id="wikiContributionSubmitBtn" class="wiki-contribution-btn wiki-contribution-btn--primary">Gửi góp ý</button>
+							<button type="submit" id="wikiContributionSubmitBtn" class="wiki-contribution-btn wiki-contribution-btn--primary">Gửi đóng góp</button>
 						</div>
 					</form>
 				</div>
@@ -846,7 +902,7 @@
 							id="wikiContributorsModalCloseBtn"
 							data-wiki-contributors-modal-close
 							aria-label="Đóng cửa sổ">
-							<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+							<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 								<line x1="18" y1="6" x2="6" y2="18"></line>
 								<line x1="6" y1="6" x2="18" y2="18"></line>
 							</svg>
@@ -903,4 +959,4 @@
 	<script th:src="@{/js/wiki/wiki-contribution.js}" defer></script>
 	<script th:src="@{/js/wiki/wiki-contributors.js}" defer></script>
 </body>
-</html>
+</html>

@@ -16,12 +16,12 @@
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" th:href="@{/css/theme.css}">
     <link rel="stylesheet" th:href="@{/css/navbar.css}">
-    <link rel="stylesheet" th:href="@{/css/screen/screen.css}">
-    <link th:if="${watchView.isPlayable() and !watchView.subtitles.isEmpty()}" rel="stylesheet" th:href="@{/css/screen/screen-subtitle-fonts.css}">
-    <link th:if="${watchView.isPlayable() and !watchView.subtitles.isEmpty()}" rel="stylesheet" th:href="@{/css/screen/screen-subtitle-layers.css}">
     <link rel="stylesheet" th:href="@{/css/shared/comments.css}">
     <link rel="stylesheet" th:href="@{/css/shared/interaction-reactions.css}">
     <link rel="stylesheet" th:href="@{/css/shared/comment-report-modal.css}">
+    <link rel="stylesheet" th:href="@{/css/screen/screen.css}">
+    <link th:if="${watchView.isPlayable() and !watchView.subtitles.isEmpty()}" rel="stylesheet" th:href="@{/css/screen/screen-subtitle-fonts.css}">
+    <link th:if="${watchView.isPlayable() and !watchView.subtitles.isEmpty()}" rel="stylesheet" th:href="@{/css/screen/screen-subtitle-layers.css}">
 </head>
 
 <body>
@@ -491,18 +491,6 @@
                             </div>
 
                             <button type="button"
-                                    class="screen-player-btn screen-player-mini-btn"
-                                    id="screenPlayerMiniBtn"
-                                    aria-label="Trình phát thu nhỏ"
-                                    aria-pressed="false"
-                                    title="Trình phát thu nhỏ (Phím I)">
-                                <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                    <rect x="2" y="4" width="20" height="16" rx="2"></rect>
-                                    <rect x="11" y="12" width="9" height="6" rx="1" fill="currentColor"></rect>
-                                </svg>
-                            </button>
-
-                            <button type="button"
                                     class="screen-player-btn screen-player-pip-btn"
                                     id="screenPlayerPipBtn"
                                     aria-label="Hình trong hình"
@@ -582,10 +570,41 @@
             </div>
         </section>
 
-        <!-- Lower Editorial Band: Adaptive 1040px Main + 303px Character Rail when MS08-K3 Characters exist; full width otherwise -->
+        <!-- Lower Editorial Band: Adaptive Main + 303px Character Rail (Figma 190:7429 / 152:219) -->
         <div class="screen-watch-lower-layout"
-             th:classappend="${watchCharacters != null} ? ' has-watch-characters' : ''">
-            <div class="screen-watch-lower-main">
+             th:classappend="${watchCharacters != null and watchCharacters.hasCharacters()} ? ' has-watch-characters' : ''">
+            <div class="screen-watch-lower-primary">
+
+        <!-- Compact Title Context Strip (Real SSR fields from PublicScreenWatchView — Figma 190:7429) -->
+        <section class="screen-watch-title-overview" aria-label="Thông tin tác phẩm đang xem">
+            <a th:if="${watchView.isPlayable() and watchView.posterMediaAssetId != null}"
+               th:href="@{/screen/{slug}(slug=${watchView.titleSlug})}"
+               class="screen-watch-overview-poster-link"
+               tabindex="-1"
+               aria-hidden="true">
+                <img class="screen-watch-overview-poster"
+                     th:src="${watchView.displayPosterUrl()}"
+                     th:data-fallback-src="${watchView.fallbackPosterUrl()}"
+                     alt=""
+                     loading="lazy"
+                     onerror="if (!this.getAttribute('data-tried-fallback') &amp;&amp; this.getAttribute('data-fallback-src') &amp;&amp; this.getAttribute('src') !== this.getAttribute('data-fallback-src')) { this.setAttribute('data-tried-fallback', 'true'); this.src = this.getAttribute('data-fallback-src'); } else { this.style.display='none'; }">
+            </a>
+            <div class="screen-watch-overview-body">
+                <a th:href="@{/screen/{slug}(slug=${watchView.titleSlug})}" class="screen-watch-overview-title-link">
+                    <span th:text="${watchView.titleDisplayName}">Kiếm Lai Phần 1</span>
+                    <span class="screen-watch-overview-chevron" aria-hidden="true">&rsaquo;</span>
+                </a>
+                <div class="screen-watch-overview-meta">
+                    <span th:text="${watchView.titleStructure.name() == 'FEATURE' ? 'Phim lẻ' : 'Phim bộ'}">Phim bộ</span>
+                    <span aria-hidden="true">&middot;</span>
+                    <span th:text="${watchView.displayHeading()}">Tập 1</span>
+                    <th:block th:if="${watchView.formattedDuration() != null}">
+                        <span aria-hidden="true">&middot;</span>
+                        <span th:text="${watchView.formattedDuration()}">26:00</span>
+                    </th:block>
+                </div>
+            </div>
+        </section>
 
         <!-- Sequential Previous / Next Episode Navigation (SERIES EPISODEs) -->
         <nav th:if="${watchView.titleStructure.name() == 'SERIES' and (watchView.hasPrevious() or watchView.hasNext())}"
@@ -724,6 +743,62 @@
             <p class="screen-watch-synopsis-text" th:text="${watchView.entrySynopsis}">Nội dung tóm tắt...</p>
         </article>
 
+            </div>
+
+            <!-- Current-Entry Characters Rail (Bounded SSR Enrichment — MS08-K3 reconciled with Figma Sec 24 §9.6) -->
+            <aside th:if="${watchCharacters != null}" class="screen-watch-lower-rail">
+                <section id="screenWatchCharacters"
+                         class="screen-watch-characters-section"
+                         aria-labelledby="screenWatchCharactersHeading">
+                    <div class="screen-watch-characters-header">
+                        <h2 id="screenWatchCharactersHeading"
+                            class="screen-watch-characters-title"
+                            th:text="${watchCharacters.watchSectionHeading(watchView.entryType)}">Nhân vật trong tập này</h2>
+                    </div>
+
+                    <ul th:if="${watchCharacters.hasCharacters()}"
+                        class="screen-character-grid screen-character-grid--compact"
+                        aria-label="Danh sách nhân vật xuất hiện">
+                        <li th:each="character : ${watchCharacters.items}" class="screen-character-grid-item">
+                            <a th:href="${character.canonicalUrl}"
+                               class="screen-character-card"
+                               th:attr="data-wiki-article-id=${character.wikiArticleId}">
+                                <div class="screen-character-avatar">
+                                    <img th:if="${character.hasCoverImage()}"
+                                         class="screen-character-avatar-img"
+                                         th:src="${character.primaryCoverImageUrl}"
+                                         th:attr="data-fallback-src=${character.fallbackCoverImageUrl}"
+                                         th:alt="${'Ảnh nhân vật ' + character.title}"
+                                         th:style="${'object-position: ' + character.coverObjectPosition + ';'}"
+                                         loading="lazy"
+                                         decoding="async"
+                                         onerror="if (!this.getAttribute('data-fallback-tried') &amp;&amp; this.getAttribute('data-fallback-src') &amp;&amp; this.getAttribute('src') !== this.getAttribute('data-fallback-src')) { this.setAttribute('data-fallback-tried', '1'); this.src = this.getAttribute('data-fallback-src'); } else { this.style.display='none'; if (this.nextElementSibling) this.nextElementSibling.style.display='flex'; }">
+                                    <span class="screen-character-avatar-fallback"
+                                          th:style="${character.hasCoverImage() ? 'display: none;' : ''}"
+                                          aria-hidden="true"
+                                          th:text="${character.initials}">TA</span>
+                                </div>
+                                <span class="screen-character-card-body">
+                                    <span class="screen-character-card-name" th:text="${character.title}">Trần Bình An</span>
+                                </span>
+                            </a>
+                        </li>
+                    </ul>
+
+                    <p th:if="${watchCharacters.unavailable}"
+                       class="screen-watch-characters-notice screen-watch-characters-notice--unavailable"
+                       role="status">
+                        Thông tin nhân vật hiện tạm thời không khả dụng.
+                    </p>
+
+                    <p th:if="${watchCharacters.isEmptyAvailable()}"
+                       class="screen-watch-characters-notice screen-watch-characters-notice--empty"
+                       th:text="${watchCharacters.watchEmptyMessage(watchView.entryType)}">
+                        Chưa có nhân vật nào được liên kết cho tập phim này.
+                    </p>
+                </section>
+            </aside>
+
         <!-- Discussion / Comments: Shared Interaction Comments -->
         <section id="screenDiscussion"
                  class="screen-section-card screen-discussion-section"
@@ -801,61 +876,6 @@
             </div>
         </section>
 
-            </div>
-
-            <!-- Current-Entry Characters Rail (Bounded SSR Enrichment — MS08-K3 reconciled with Figma Sec 24 §9.6) -->
-            <aside th:if="${watchCharacters != null}" class="screen-watch-lower-rail">
-                <section id="screenWatchCharacters"
-                         class="screen-watch-characters-section"
-                         aria-labelledby="screenWatchCharactersHeading">
-                    <div class="screen-watch-characters-header">
-                        <h2 id="screenWatchCharactersHeading"
-                            class="screen-watch-characters-title"
-                            th:text="${watchCharacters.watchSectionHeading(watchView.entryType)}">Nhân vật trong tập này</h2>
-                    </div>
-
-                    <ul th:if="${watchCharacters.hasCharacters()}"
-                        class="screen-character-grid screen-character-grid--compact"
-                        aria-label="Danh sách nhân vật xuất hiện">
-                        <li th:each="character : ${watchCharacters.items}" class="screen-character-grid-item">
-                            <a th:href="${character.canonicalUrl}"
-                               class="screen-character-card"
-                               th:attr="data-wiki-article-id=${character.wikiArticleId}">
-                                <div class="screen-character-avatar">
-                                    <img th:if="${character.hasCoverImage()}"
-                                         class="screen-character-avatar-img"
-                                         th:src="${character.primaryCoverImageUrl}"
-                                         th:attr="data-fallback-src=${character.fallbackCoverImageUrl}"
-                                         th:alt="${'Ảnh nhân vật ' + character.title}"
-                                         th:style="${'object-position: ' + character.coverObjectPosition + ';'}"
-                                         loading="lazy"
-                                         decoding="async"
-                                         onerror="if (!this.getAttribute('data-fallback-tried') &amp;&amp; this.getAttribute('data-fallback-src') &amp;&amp; this.getAttribute('src') !== this.getAttribute('data-fallback-src')) { this.setAttribute('data-fallback-tried', '1'); this.src = this.getAttribute('data-fallback-src'); } else { this.style.display='none'; if (this.nextElementSibling) this.nextElementSibling.style.display='flex'; }">
-                                    <span class="screen-character-avatar-fallback"
-                                          th:style="${character.hasCoverImage() ? 'display: none;' : ''}"
-                                          aria-hidden="true"
-                                          th:text="${character.initials}">TA</span>
-                                </div>
-                                <span class="screen-character-card-body">
-                                    <span class="screen-character-card-name" th:text="${character.title}">Trần Bình An</span>
-                                </span>
-                            </a>
-                        </li>
-                    </ul>
-
-                    <p th:if="${watchCharacters.unavailable}"
-                       class="screen-watch-characters-notice screen-watch-characters-notice--unavailable"
-                       role="status">
-                        Thông tin nhân vật hiện tạm thời không khả dụng.
-                    </p>
-
-                    <p th:if="${watchCharacters.isEmptyAvailable()}"
-                       class="screen-watch-characters-notice screen-watch-characters-notice--empty"
-                       th:text="${watchCharacters.watchEmptyMessage(watchView.entryType)}">
-                        Chưa có nhân vật nào được liên kết cho tập phim này.
-                    </p>
-                </section>
-            </aside>
         </div>
 
     </main>

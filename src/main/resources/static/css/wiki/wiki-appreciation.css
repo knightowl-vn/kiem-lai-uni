@@ -301,3 +301,114 @@
         min-height: 0;
     }
 }
+
+
+/* =========================================================
+   STAGE04.6 — SCHOLARLY ORIENTAL EDITORIAL APPRECIATION
+   Figma KL / Wiki Appreciation Control (232:1441 / 234:1139)
+   ========================================================= */
+
+html[data-module="wiki"] .wiki-appreciation-widget {
+    width: 100%;
+    max-width: 100%;
+    margin-top: auto;
+    padding-top: 14px;
+    border-top: 1px solid var(--kl-border, #e3e0d8);
+    gap: 6px;
+}
+
+html[data-module="wiki"] .wiki-appreciation-body {
+    flex-direction: row-reverse;
+    width: 100%;
+    gap: 12px;
+}
+
+html[data-module="wiki"] .wiki-appreciation-stars {
+    margin-left: auto;
+    gap: 2px;
+}
+
+html[data-module="wiki"] .wiki-appreciation-stats {
+    color: var(--kl-fg-secondary, #5a5853);
+    font-family: var(--kl-font-ui, "Be Vietnam Pro", system-ui, sans-serif);
+    font-size: 13.5px;
+    gap: 5px;
+}
+
+html[data-module="wiki"] .wiki-appreciation-average {
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--kl-fg-primary, #1d1c1a);
+    font-variant-numeric: tabular-nums;
+}
+
+html[data-module="wiki"] .wiki-appreciation-separator {
+    font-size: 13px;
+    color: var(--kl-fg-muted, #6b6861);
+    opacity: 1;
+}
+
+html[data-module="wiki"] .wiki-appreciation-dot {
+    color: var(--kl-fg-muted, #6b6861);
+    opacity: 0.7;
+}
+
+html[data-module="wiki"] .wiki-appreciation-count {
+    font-size: 13px;
+    color: var(--kl-fg-muted, #6b6861);
+}
+
+html[data-module="wiki"] .wiki-star-btn {
+    color: var(--kl-border-strong, #ccc8bd);
+}
+
+html[data-module="wiki"] .wiki-star-btn.is-active,
+html[data-module="wiki"] .wiki-star-btn:hover:not(:disabled),
+html[data-module="wiki"] .wiki-star-btn.is-hover-preview {
+    color: #d99b26;
+}
+
+html[data-module="wiki"][data-theme="dark"] .wiki-star-btn.is-active,
+html[data-module="wiki"][data-theme="dark"] .wiki-star-btn:hover:not(:disabled),
+html[data-module="wiki"][data-theme="dark"] .wiki-star-btn.is-hover-preview {
+    color: #eab308;
+}
+
+html[data-module="wiki"] .wiki-star-btn:focus-visible {
+    outline: 2px solid var(--kl-focus, #456b5b);
+    outline-offset: 2px;
+}
+
+html[data-module="wiki"] .wiki-appreciation-feedback {
+    font-size: 12.5px;
+    color: var(--kl-danger-fg, #b42318);
+}
+
+html[data-module="wiki"] .wiki-appreciation-feedback.is-success {
+    color: var(--kl-accent, #456b5b);
+}
+
+@media (max-width: 767.98px) {
+    html[data-module="wiki"] .wiki-appreciation-widget {
+        margin-top: 14px;
+        padding-top: 12px;
+        align-items: stretch;
+        text-align: left;
+    }
+
+    html[data-module="wiki"] .wiki-appreciation-body {
+        flex-direction: row-reverse;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+    }
+
+    html[data-module="wiki"] .wiki-appreciation-stars {
+        margin-left: auto;
+        gap: 1px;
+    }
+
+    html[data-module="wiki"] .wiki-appreciation-feedback {
+        text-align: left;
+    }
+}

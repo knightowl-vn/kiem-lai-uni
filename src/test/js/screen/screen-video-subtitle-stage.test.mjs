@@ -392,7 +392,7 @@ test('VRS-16, VRS-19, VRS-22, VRS-27: AdminVideoPreviewController disables nativ
     assert.equal(videoEl.style.width, '');
 });
 
-test('VRS-16: Public ScreenPlayer toggles in-page mini-player cleanly without duplicating video or HLS', () => {
+test('UD-12 / ODC-01: Public ScreenPlayer fits stage cleanly, removes in-page mini-player and I shortcut, and preserves PiP', () => {
     const parent = createEventHost();
     const wrap = createEventHost({
         id: 'screenPlayerWrap',
@@ -410,7 +410,7 @@ test('VRS-16: Public ScreenPlayer toggles in-page mini-player cleanly without du
     });
     const errorEl = createEventHost({ id: 'screenPlayerError', hidden: true, querySelector: () => null });
     const controlsEl = createEventHost({ id: 'screenPlayerControls' });
-    const miniBtn = createEventHost({ id: 'screenPlayerMiniBtn' });
+    const pipBtn = createEventHost({ id: 'screenPlayerPipBtn', hidden: true });
     parent.appendChild(wrap);
 
     const bySelector = {
@@ -418,7 +418,7 @@ test('VRS-16: Public ScreenPlayer toggles in-page mini-player cleanly without du
         '#screenPlayerError': errorEl,
         '#screenPlayerWrap': wrap,
         '#screenPlayerControls': controlsEl,
-        '#screenPlayerMiniBtn': miniBtn
+        '#screenPlayerPipBtn': pipBtn
     };
     const fakeDoc = createEventHost({
         querySelector: (sel) => bySelector[sel] || null,
@@ -431,17 +431,20 @@ test('VRS-16: Public ScreenPlayer toggles in-page mini-player cleanly without du
     assert.equal(video.style.width, '960px');
     assert.equal(video.style.height, '402px');
 
-    // Toggle mini-player ON
-    player.toggleMiniPlayer();
-    assert.equal(player.isMiniPlayerActive(), true);
-    assert.equal(wrap.classList.contains('is-mini-player'), true);
-    assert.equal(parent.children.length, 2, 'Placeholder inserted before mini-player wrap');
+    // UD-12: In-page Mini-player API and shortcut are completely removed
+    assert.equal(player.miniBtn, undefined);
+    assert.equal(player.toggleMiniPlayer, undefined);
+    assert.equal(player.isMiniPlayerActive, undefined);
+    assert.equal(player.pipBtn, pipBtn, 'Single PiP control remains wired');
 
-    // Escape exits mini-player cleanly
-    player.handleKeyDown({ key: 'Escape', preventDefault() {} });
-    assert.equal(player.isMiniPlayerActive(), false);
+    let preventCalled = false;
+    const iHandled = player.handleKeyDown({ key: 'i', preventDefault() { preventCalled = true; } });
+    assert.equal(iHandled, false, 'Lowercase i shortcut must no longer activate mini-player');
+    assert.equal(preventCalled, false);
+    const upperIHandled = player.handleKeyDown({ key: 'I', preventDefault() { preventCalled = true; } });
+    assert.equal(upperIHandled, false, 'Uppercase I shortcut must no longer activate mini-player');
     assert.equal(wrap.classList.contains('is-mini-player'), false);
-    assert.equal(parent.children.length, 1);
+    assert.equal(parent.children.length, 1, 'No mini-player placeholder inserted');
 
     player.destroy();
     assert.equal(video.style.width, '');

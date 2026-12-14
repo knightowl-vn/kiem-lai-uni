@@ -590,9 +590,9 @@
 
 .screen-detail-hero.has-backdrop .screen-action-btn--disabled,
 .screen-detail-hero.has-backdrop .screen-action-btn[disabled] {
-    background: var(--surface-secondary, #f1f3f5) !important;
-    color: var(--text-secondary, #6c757d) !important;
-    border-color: var(--border-color, #e5e7eb) !important;
+    background: var(--surface-secondary, #f1f3f5);
+    color: var(--text-secondary, #6c757d);
+    border-color: var(--border-color, #e5e7eb);
 }
 
 .screen-detail-hero.has-backdrop .screen-detail-poster-wrap {
@@ -686,9 +686,9 @@ html[data-theme="dark"] .screen-detail-hero.has-backdrop .screen-action-btn--sec
 
 html[data-theme="dark"] .screen-detail-hero.has-backdrop .screen-action-btn--disabled,
 html[data-theme="dark"] .screen-detail-hero.has-backdrop .screen-action-btn[disabled] {
-    background: rgba(255, 255, 255, 0.1) !important;
-    color: rgba(255, 255, 255, 0.6) !important;
-    border-color: rgba(255, 255, 255, 0.15) !important;
+    background: rgba(255, 255, 255, 0.08);
+    color: rgba(255, 255, 255, 0.56);
+    border-color: rgba(255, 255, 255, 0.14);
 }
 
 html[data-theme="dark"] .screen-detail-hero.has-backdrop .screen-detail-poster-wrap {
@@ -2480,7 +2480,7 @@ video.screen-watch-video::cue {
 }
 
 .screen-watch-unavailable-icon {
-    color: #93c5fd;
+    color: var(--kl-accent, #D4A14B);
     flex-shrink: 0;
     display: flex;
     align-items: center;
@@ -2690,11 +2690,11 @@ video.screen-watch-video::cue {
 
 .screen-watch-grid .screen-episode-chip.is-current,
 .screen-watch-chip.is-current {
-    background: var(--accent-color, #1a73e8) !important;
-    border-color: var(--accent-color, #1a73e8) !important;
-    color: #ffffff !important;
+    background: var(--kl-accent, #D4A14B);
+    border-color: var(--kl-accent, #D4A14B);
+    color: var(--kl-accent-fg, #101215);
     cursor: default;
-    box-shadow: 0 2px 6px rgba(26, 115, 232, 0.35);
+    box-shadow: none;
 }
 
 .screen-watch-subgroup {
@@ -2790,29 +2790,7 @@ video.screen-watch-video::cue {
     background: #000000;
 }
 
-/* In-page Mini-Player & Document Picture-in-Picture (VRS-16, VRS-17) */
-.screen-watch-player-wrap.is-mini-player {
-    position: fixed;
-    right: 16px;
-    bottom: 16px;
-    width: min(380px, calc(100vw - 24px));
-    max-height: 45vh;
-    z-index: 950;
-    border-radius: 12px;
-    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
-}
-
-.screen-watch-player-wrap.is-mini-player .screen-player-controls {
-    padding: 8px 10px 6px;
-}
-
-.screen-watch-player-wrap.is-mini-player .screen-player-volume-slider,
-.screen-watch-player-wrap.is-mini-player .screen-player-next-ep-label,
-.screen-watch-player-wrap.is-mini-player .screen-player-speed-wrap {
-    display: none;
-}
-
-.screen-player-mini-placeholder,
+/* Document Picture-in-Picture (VRS-17; In-page Mini-Player removed per UD-12 / ODC-01) */
 .screen-player-pip-placeholder {
     display: flex;
     flex-direction: column;
@@ -2961,10 +2939,12 @@ video.screen-watch-video::cue {
 
 .screen-player-big-play:hover,
 .screen-player-big-play:focus-visible {
-    background: rgba(26, 115, 232, 0.92);
-    border-color: rgba(255, 255, 255, 0.65);
+    background: var(--kl-color-screen-gold-400, #D4A14B);
+    border-color: rgba(255, 255, 255, 0.72);
+    color: #101215;
     transform: translate(-50%, -50%) scale(1.06);
-    outline: none;
+    outline: 2px solid var(--kl-color-screen-gold-400, #D4A14B);
+    outline-offset: 3px;
 }
 
 .screen-watch-player-wrap.is-playing .screen-player-big-play {
@@ -2992,7 +2972,7 @@ video.screen-watch-video::cue {
     width: 28px;
     height: 28px;
     border: 3px solid rgba(255, 255, 255, 0.25);
-    border-top-color: #60a5fa;
+    border-top-color: var(--kl-color-screen-gold-400, #D4A14B);
     border-radius: 50%;
     animation: screenPlayerSpin 0.8s linear infinite;
 }
@@ -3549,7 +3529,7 @@ video.screen-watch-video::cue {
 .screen-player-substyle-chip:focus-visible,
 .screen-player-substyle-swatch:focus-visible,
 .screen-player-substyle-reset-btn:focus-visible {
-    outline: 2px solid #93c5fd;
+    outline: 2px solid var(--kl-color-screen-gold-400, #D4A14B);
     outline-offset: 1px;
 }
 
@@ -4458,12 +4438,13 @@ video.screen-watch-video::cue {
 
 html[data-module="screen"],
 html[data-module="screen"][data-theme="dark"] {
-    /* Bridge all legacy Screen & shared-discussion CSS variables onto canonical Screen tokens */
+    /* Bridge all legacy Screen & shared-discussion/reaction/report-modal CSS variables onto canonical Screen tokens */
     --page-bg: var(--kl-bg-page);
     --bg-color: var(--kl-bg-page);
     --surface-bg: var(--kl-bg-surface);
     --card-bg: var(--kl-bg-surface);
     --surface-secondary: var(--kl-bg-surface-alt);
+    --surface-hover: var(--kl-bg-surface-alt);
     --text-primary: var(--kl-fg-primary);
     --text-secondary: var(--kl-fg-secondary);
     --text-muted: var(--kl-fg-muted);
@@ -4474,10 +4455,36 @@ html[data-module="screen"][data-theme="dark"] {
     --accent-hover: var(--kl-accent-hover);
     --primary-color: var(--kl-accent);
     --shadow-color: rgba(5, 6, 8, 0.14);
+
+    /* Bridge shared comments.css & comment-report-modal.css (--reader-* / --theme-*) */
+    --reader-surface: var(--kl-bg-surface);
+    --reader-surface-soft: var(--kl-bg-surface-alt);
+    --reader-text: var(--kl-fg-primary);
+    --reader-text-muted: var(--kl-fg-secondary);
+    --reader-border: var(--kl-border);
+    --reader-primary: var(--kl-accent);
+    --theme-surface: var(--kl-bg-surface);
+    --theme-surface-soft: var(--kl-bg-surface-alt);
+    --theme-text: var(--kl-fg-primary);
+    --theme-text-muted: var(--kl-fg-secondary);
+    --theme-border: var(--kl-border);
+    --theme-primary: var(--kl-accent);
+
+    /* Bridge shared interaction-reactions.css (--kl-* legacy aliases) */
+    --kl-text-main: var(--kl-fg-primary);
+    --kl-text-muted: var(--kl-fg-secondary);
+    --kl-primary-text: var(--kl-accent);
+    --kl-surface-card: var(--kl-bg-surface);
+    --kl-surface-hover: var(--kl-bg-surface-alt);
+    --kl-border-subtle: var(--kl-border);
+    --kl-primary-subtle: var(--kl-accent-subtle);
+    --kl-primary-border: var(--kl-accent);
+    --color-danger: var(--kl-danger-fg, #DC2626);
 }
 
 html[data-module="screen"][data-theme="dark"] {
-    --shadow-color: rgba(0, 0, 0, 0.45);
+    --shadow-color: rgba(0, 0, 0, 0.48);
+    --color-danger: var(--kl-danger-fg, #F87171);
 }
 
 html[data-module="screen"] body,
@@ -4492,9 +4499,9 @@ html[data-module="screen"][data-theme="dark"] body {
    ---------------------------------------------------------------------------- */
 
 html[data-module="screen"] .screen-catalog-container {
-    max-width: 1360px;
+    max-width: 1440px;
     margin: 0 auto;
-    padding: 32px 24px 64px;
+    padding: 36px 60px 56px;
 }
 
 html[data-module="screen"] .screen-catalog-hero {
@@ -4503,10 +4510,10 @@ html[data-module="screen"] .screen-catalog-hero {
 
 html[data-module="screen"] .screen-catalog-title {
     font-family: var(--kl-font-ui);
-    font-size: clamp(1.375rem, 2vw, 1.75rem);
+    font-size: 1.375rem;
     font-weight: 700;
     letter-spacing: -0.02em;
-    line-height: 1.25;
+    line-height: 1.27;
     margin: 0;
     color: var(--kl-fg-primary);
 }
@@ -4514,7 +4521,7 @@ html[data-module="screen"] .screen-catalog-title {
 html[data-module="screen"] .screen-catalog-grid {
     display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));
-    gap: 24px 20px;
+    gap: 28px 20px;
     margin-bottom: 40px;
 }
 
@@ -4562,7 +4569,7 @@ html[data-module="screen"] .screen-card-episode-badge {
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
 }
 
-/* Left-aligned 2-line title clamp (replaces centered single-line marquee jump) */
+/* Left-aligned 2-line title clamp (neutralizes legacy 0,4,0 hover-marquee jump cleanly) */
 html[data-module="screen"] .screen-card-info {
     padding-top: 10px;
     text-align: left;
@@ -4583,10 +4590,13 @@ html[data-module="screen"] .screen-card-title {
     text-overflow: ellipsis;
 }
 
-html[data-module="screen"] .screen-card-title .screen-card-title-text {
+html[data-module="screen"] .screen-card-title .screen-card-title-text,
+html[data-module="screen"] .screen-card-title.is-overflowing:hover .screen-card-title-text,
+html[data-module="screen"] .screen-card-link:hover .screen-card-title.is-overflowing .screen-card-title-text {
     display: inline;
     white-space: normal;
     transform: none;
+    transition: none;
     animation: none;
 }
 
@@ -4605,9 +4615,12 @@ html[data-module="screen"] .screen-card-original-title {
     text-overflow: ellipsis;
 }
 
-html[data-module="screen"] .screen-card-original-title .screen-card-title-text {
+html[data-module="screen"] .screen-card-original-title .screen-card-title-text,
+html[data-module="screen"] .screen-card-original-title.is-overflowing:hover .screen-card-title-text,
+html[data-module="screen"] .screen-card-link:hover .screen-card-original-title.is-overflowing .screen-card-title-text {
     display: inline;
     transform: none;
+    transition: none;
     animation: none;
 }
 
@@ -4616,12 +4629,12 @@ html[data-module="screen"] .screen-pagination {
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 12px;
+    gap: 10px;
     margin-top: 16px;
 }
 
 html[data-module="screen"] .screen-pagination-btn {
-    min-height: 40px;
+    min-height: 38px;
     padding: 0 14px;
     display: inline-flex;
     align-items: center;
@@ -4631,7 +4644,7 @@ html[data-module="screen"] .screen-pagination-btn {
     border: 1px solid var(--kl-border);
     background: var(--kl-bg-surface);
     color: var(--kl-fg-primary);
-    font-size: 0.875rem;
+    font-size: 0.84375rem;
     font-weight: 600;
     text-decoration: none;
     transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
@@ -4656,10 +4669,10 @@ html[data-module="screen"] .screen-pagination-btn.is-disabled {
 }
 
 html[data-module="screen"] .screen-pagination-status {
-    font-size: 0.875rem;
+    font-size: 0.84375rem;
     color: var(--kl-fg-secondary);
     font-variant-numeric: tabular-nums;
-    padding: 0 4px;
+    padding: 0 6px;
 }
 
 html[data-module="screen"] .screen-pagination-status strong {
@@ -4692,6 +4705,12 @@ html[data-module="screen"] .screen-out-of-range-btn:hover {
     color: var(--kl-accent-fg);
 }
 
+@media (max-width: 1279.98px) {
+    html[data-module="screen"] .screen-catalog-container {
+        padding: 28px 24px 56px;
+    }
+}
+
 @media (max-width: 1199.98px) {
     html[data-module="screen"] .screen-catalog-grid {
         grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -4713,6 +4732,14 @@ html[data-module="screen"] .screen-out-of-range-btn:hover {
     html[data-module="screen"] .screen-catalog-grid {
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 16px 12px;
+    }
+
+    html[data-module="screen"] .screen-card-episode-badge {
+        top: 8px;
+        left: 8px;
+        font-size: 0.6875rem;
+        padding: 3px 6px;
+        border-radius: 5px;
     }
 
     html[data-module="screen"] .screen-pagination-btn {
@@ -4748,7 +4775,7 @@ html[data-module="screen"] .screen-detail-breadcrumb {
     margin: 20px auto 16px;
 }
 
-/* When atmospheric backdrop is present, float breadcrumb pill cleanly over upper-left of flush backdrop (Figma 190:6069 / 6348) */
+/* Float breadcrumb pill cleanly over upper-left of flush backdrop (Figma 190:6069 / 6348) */
 html[data-module="screen"] .screen-detail-container:has(.screen-detail-hero.has-backdrop) > .screen-detail-breadcrumb {
     position: absolute;
     top: 20px;
@@ -4785,7 +4812,7 @@ html[data-module="screen"] .screen-detail-container:has(.screen-detail-hero.has-
 
 html[data-module="screen"][data-theme="dark"] .screen-detail-container:has(.screen-detail-hero.has-backdrop) .screen-detail-back-link {
     background: rgba(13, 15, 19, 0.72);
-    border-color: rgba(255, 255, 255, 0.18);
+    border-color: rgba(255, 255, 255, 0.16);
     color: #F4F5F7;
 }
 
@@ -4821,7 +4848,7 @@ html[data-module="screen"][data-theme="dark"] .screen-detail-hero.has-backdrop {
     width: 100%;
     max-width: none;
     margin: 0 0 28px;
-    padding: 268px 0 28px;
+    padding: 312px 0 32px;
     grid-template-columns: minmax(24px, 1fr) 220px 32px minmax(0, 948px) minmax(24px, 1fr);
     gap: 0;
     border-radius: 0;
@@ -4856,14 +4883,14 @@ html[data-module="screen"][data-theme="dark"] .screen-detail-backdrop {
     width: 100%;
     height: 100%;
     object-fit: cover;
-    object-position: center 22%;
+    object-position: center 20%;
     filter: none;
     transform: none;
-    opacity: 0.80;
+    opacity: 0.84;
 }
 
 html[data-module="screen"][data-theme="dark"] .screen-detail-backdrop {
-    opacity: 0.88;
+    opacity: 0.90;
 }
 
 html[data-module="screen"] .screen-detail-backdrop-overlay {
@@ -4871,11 +4898,11 @@ html[data-module="screen"] .screen-detail-backdrop-overlay {
     inset: 0;
     background: linear-gradient(
         180deg,
-        rgba(245, 246, 248, 0.03) 0%,
-        rgba(245, 246, 248, 0.14) 38%,
-        rgba(245, 246, 248, 0.72) 55%,
-        rgba(245, 246, 248, 0.96) 68%,
-        var(--kl-bg-page) 82%,
+        rgba(245, 246, 248, 0.02) 0%,
+        rgba(245, 246, 248, 0.12) 42%,
+        rgba(245, 246, 248, 0.68) 60%,
+        rgba(245, 246, 248, 0.96) 76%,
+        var(--kl-bg-page) 88%,
         var(--kl-bg-page) 100%
     );
 }
@@ -4883,16 +4910,18 @@ html[data-module="screen"] .screen-detail-backdrop-overlay {
 html[data-module="screen"][data-theme="dark"] .screen-detail-backdrop-overlay {
     background: linear-gradient(
         180deg,
-        rgba(13, 15, 19, 0.03) 0%,
-        rgba(13, 15, 19, 0.16) 42%,
-        rgba(13, 15, 19, 0.68) 60%,
-        rgba(13, 15, 19, 0.95) 76%,
-        var(--kl-bg-page) 89%,
+        rgba(13, 15, 19, 0.02) 0%,
+        rgba(13, 15, 19, 0.14) 44%,
+        rgba(13, 15, 19, 0.64) 64%,
+        rgba(13, 15, 19, 0.94) 80%,
+        var(--kl-bg-page) 92%,
         var(--kl-bg-page) 100%
     );
 }
 
-html[data-module="screen"] .screen-detail-poster-wrap {
+html[data-module="screen"] .screen-detail-poster-wrap,
+html[data-module="screen"] .screen-detail-hero.has-backdrop .screen-detail-poster-wrap,
+html[data-module="screen"][data-theme="dark"] .screen-detail-hero.has-backdrop .screen-detail-poster-wrap {
     position: relative;
     z-index: 2;
     width: 220px;
@@ -4901,7 +4930,11 @@ html[data-module="screen"] .screen-detail-poster-wrap {
     overflow: hidden;
     border: 1px solid var(--kl-border);
     background: var(--kl-bg-surface-alt);
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.38);
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.42);
+}
+
+html[data-module="screen"][data-theme="dark"] .screen-detail-hero.has-backdrop .screen-detail-poster-wrap {
+    border-color: rgba(255, 255, 255, 0.14);
 }
 
 html[data-module="screen"] .screen-detail-info {
@@ -4910,7 +4943,7 @@ html[data-module="screen"] .screen-detail-info {
     min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 12px;
 }
 
 html[data-module="screen"] .screen-detail-title-row {
@@ -4939,37 +4972,60 @@ html[data-module="screen"] .screen-detail-original-title,
 html[data-module="screen"] .screen-detail-hero.has-backdrop .screen-detail-original-title,
 html[data-module="screen"][data-theme="dark"] .screen-detail-hero.has-backdrop .screen-detail-original-title {
     margin: 4px 0 0;
-    font-size: 0.9375rem;
+    font-size: 0.90625rem;
     color: var(--kl-fg-secondary);
 }
 
+/* Figma 190:6348 / 190:6069 clean inline dot-separated metadata hierarchy (replaces noisy gray pill boxes) */
 html[data-module="screen"] .screen-detail-badges {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
-    margin: 0;
+    gap: 4px 0;
+    margin: -2px 0 2px;
 }
 
-html[data-module="screen"] .screen-badge,
-html[data-module="screen"] .screen-detail-hero.has-backdrop .screen-badge,
-html[data-module="screen"][data-theme="dark"] .screen-detail-hero.has-backdrop .screen-badge {
+html[data-module="screen"] .screen-detail-badges .screen-badge,
+html[data-module="screen"] .screen-detail-hero.has-backdrop .screen-detail-badges .screen-badge,
+html[data-module="screen"][data-theme="dark"] .screen-detail-hero.has-backdrop .screen-detail-badges .screen-badge {
     display: inline-flex;
     align-items: center;
-    padding: 4px 10px;
-    border-radius: 999px;
-    font-size: 0.78125rem;
-    font-weight: 600;
-    line-height: 1.3;
-    background: var(--kl-bg-surface-alt);
-    border: 1px solid var(--kl-border);
+    padding: 0;
+    border-radius: 0;
+    background: transparent;
+    border: 0;
+    font-size: 0.875rem;
+    font-weight: 500;
+    line-height: 1.4;
     color: var(--kl-fg-secondary);
+}
+
+html[data-module="screen"] .screen-detail-badges .screen-badge + .screen-badge::before {
+    content: "\00b7";
+    margin: 0 9px;
+    color: var(--kl-fg-muted);
+    font-weight: 700;
+}
+
+html[data-module="screen"] .screen-detail-badges .screen-badge--highlight,
+html[data-module="screen"] .screen-detail-hero.has-backdrop .screen-detail-badges .screen-badge--highlight,
+html[data-module="screen"][data-theme="dark"] .screen-detail-hero.has-backdrop .screen-detail-badges .screen-badge--highlight {
+    color: var(--kl-accent);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
 }
 
 html[data-module="screen"] .screen-badge--airing,
 html[data-module="screen"] .screen-detail-hero.has-backdrop .screen-badge--airing {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    line-height: 1.3;
     background: rgba(22, 163, 74, 0.14);
-    border-color: rgba(22, 163, 74, 0.36);
+    border: 1px solid rgba(22, 163, 74, 0.36);
     color: #15803D;
 }
 
@@ -4980,22 +5036,13 @@ html[data-module="screen"][data-theme="dark"] .screen-detail-hero.has-backdrop .
     color: #4ADE80;
 }
 
-html[data-module="screen"] .screen-badge--highlight,
-html[data-module="screen"] .screen-detail-hero.has-backdrop .screen-badge--highlight,
-html[data-module="screen"][data-theme="dark"] .screen-detail-hero.has-backdrop .screen-badge--highlight {
-    background: var(--kl-accent-subtle);
-    border-color: var(--kl-accent);
-    color: var(--kl-accent);
-    font-variant-numeric: tabular-nums;
-}
-
 /* Primary CTA Row (KL / Screen Primary CTA 106:1150) */
 html[data-module="screen"] .screen-detail-actions {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 10px;
-    margin: 2px 0;
+    margin: 4px 0 2px;
 }
 
 html[data-module="screen"] .screen-action-btn {
@@ -5007,7 +5054,7 @@ html[data-module="screen"] .screen-action-btn {
     padding: 11px 22px;
     border-radius: 8px;
     font-family: var(--kl-font-ui);
-    font-size: 0.84375rem;
+    font-size: 0.875rem;
     font-weight: 600;
     line-height: 1.25;
     text-decoration: none;
@@ -5016,7 +5063,9 @@ html[data-module="screen"] .screen-action-btn {
     transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, transform 140ms ease;
 }
 
-html[data-module="screen"] .screen-action-btn--primary {
+html[data-module="screen"] .screen-action-btn--primary,
+html[data-module="screen"] .screen-detail-hero.has-backdrop .screen-action-btn--primary,
+html[data-module="screen"][data-theme="dark"] .screen-detail-hero.has-backdrop .screen-action-btn--primary {
     background: var(--kl-accent);
     color: var(--kl-accent-fg);
     border: 1px solid transparent;
@@ -5027,14 +5076,23 @@ html[data-module="screen"] .screen-action-btn--primary:hover:not(.screen-action-
     color: var(--kl-accent-fg);
 }
 
-html[data-module="screen"] .screen-action-btn--secondary {
+html[data-module="screen"] .screen-action-btn--secondary,
+html[data-module="screen"] .screen-detail-hero.has-backdrop .screen-action-btn--secondary,
+html[data-module="screen"][data-theme="dark"] .screen-detail-hero.has-backdrop .screen-action-btn--secondary {
     background: var(--kl-bg-surface);
-    color: var(--kl-fg-secondary);
+    color: var(--kl-fg-primary);
     border: 1px solid var(--kl-border);
 }
 
-html[data-module="screen"] .screen-action-btn--disabled {
-    opacity: 0.52;
+html[data-module="screen"] .screen-action-btn--disabled,
+html[data-module="screen"] .screen-detail-hero.has-backdrop .screen-action-btn--disabled,
+html[data-module="screen"][data-theme="dark"] .screen-detail-hero.has-backdrop .screen-action-btn--disabled,
+html[data-module="screen"] .screen-detail-hero.has-backdrop .screen-action-btn[disabled],
+html[data-module="screen"][data-theme="dark"] .screen-detail-hero.has-backdrop .screen-action-btn[disabled] {
+    background: var(--kl-bg-surface);
+    color: var(--kl-fg-secondary);
+    border: 1px solid var(--kl-border);
+    opacity: 0.56;
     cursor: not-allowed;
 }
 
@@ -5051,10 +5109,11 @@ html[data-module="screen"] .screen-mobile-info-toggle {
 html[data-module="screen"] .screen-detail-info-body {
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    gap: 14px;
 }
 
 html[data-module="screen"] .screen-detail-synopsis,
+html[data-module="screen"] .screen-detail-hero.has-backdrop .screen-detail-synopsis,
 html[data-module="screen"][data-theme="dark"] .screen-detail-hero.has-backdrop .screen-detail-synopsis {
     margin: 0;
     padding: 0;
@@ -5062,27 +5121,43 @@ html[data-module="screen"][data-theme="dark"] .screen-detail-hero.has-backdrop .
     max-width: 760px;
 }
 
+/* Visually quiet semantic heading on Desktop (Figma 190:6348 editorial synopsis flow; accessible & SSR-intact) */
 html[data-module="screen"] .screen-detail-synopsis-label,
+html[data-module="screen"] .screen-detail-hero.has-backdrop .screen-detail-synopsis-label,
 html[data-module="screen"][data-theme="dark"] .screen-detail-hero.has-backdrop .screen-detail-synopsis-label {
-    font-size: 0.78125rem;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--kl-fg-secondary);
-    margin: 0 0 6px;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
 }
 
 html[data-module="screen"] .screen-detail-synopsis-text,
+html[data-module="screen"] .screen-detail-hero.has-backdrop .screen-detail-synopsis-text,
 html[data-module="screen"][data-theme="dark"] .screen-detail-hero.has-backdrop .screen-detail-synopsis-text {
     margin: 0;
     font-size: 0.90625rem;
     line-height: 1.65;
-    color: var(--kl-fg-primary);
-    text-align: justify;
-    text-align-last: left;
+    color: var(--kl-fg-secondary);
+    text-align: left;
 }
 
-html[data-module="screen"] .screen-detail-metadata-list {
+html[data-module="screen"] .screen-detail-synopsis-empty,
+html[data-module="screen"] .screen-detail-hero.has-backdrop .screen-detail-synopsis-empty,
+html[data-module="screen"][data-theme="dark"] .screen-detail-hero.has-backdrop .screen-detail-synopsis-empty {
+    margin: 0;
+    font-size: 0.875rem;
+    color: var(--kl-fg-muted);
+    font-style: italic;
+}
+
+html[data-module="screen"] .screen-detail-metadata-list,
+html[data-module="screen"] .screen-detail-hero.has-backdrop .screen-detail-metadata-list,
+html[data-module="screen"][data-theme="dark"] .screen-detail-hero.has-backdrop .screen-detail-metadata-list {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px 28px;
@@ -5094,20 +5169,22 @@ html[data-module="screen"] .screen-detail-metadata-list {
 
 html[data-module="screen"] .screen-meta-row {
     display: grid;
-    grid-template-columns: 116px minmax(0, 1fr);
+    grid-template-columns: 112px minmax(0, 1fr);
     gap: 8px;
     align-items: baseline;
     font-size: 0.84375rem;
 }
 
 html[data-module="screen"] .screen-meta-label,
+html[data-module="screen"] .screen-detail-hero.has-backdrop .screen-meta-label,
 html[data-module="screen"][data-theme="dark"] .screen-detail-hero.has-backdrop .screen-meta-label {
-    color: var(--kl-fg-secondary);
+    color: var(--kl-fg-muted);
     font-weight: 500;
     margin: 0;
 }
 
 html[data-module="screen"] .screen-meta-value,
+html[data-module="screen"] .screen-detail-hero.has-backdrop .screen-meta-value,
 html[data-module="screen"][data-theme="dark"] .screen-detail-hero.has-backdrop .screen-meta-value {
     color: var(--kl-fg-primary);
     font-weight: 600;
@@ -5129,6 +5206,8 @@ html[data-module="screen"] .screen-franchise-section .screen-section-header {
     flex-wrap: wrap;
     gap: 8px 12px;
     margin-bottom: 10px;
+    padding-bottom: 0;
+    border-bottom: 0;
 }
 
 html[data-module="screen"] .screen-franchise-section .screen-section-title {
@@ -5195,7 +5274,7 @@ html[data-module="screen"] .screen-content-tabs-section {
     background: var(--kl-bg-surface);
     border: 1px solid var(--kl-border);
     border-radius: 14px;
-    padding: 20px 24px 24px;
+    padding: 18px 24px 24px;
     margin-bottom: 24px;
     box-shadow: none;
 }
@@ -5240,6 +5319,10 @@ html[data-module="screen"] .screen-tab-btn:focus-visible {
     border-radius: 4px;
 }
 
+html[data-module="screen"] .screen-entry-subgroup {
+    border-top: 1px solid var(--kl-border);
+}
+
 html[data-module="screen"] .screen-episode-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
@@ -5247,7 +5330,8 @@ html[data-module="screen"] .screen-episode-grid {
 }
 
 html[data-module="screen"] .screen-episode-chip,
-html[data-module="screen"] .screen-feature-chip {
+html[data-module="screen"] .screen-feature-chip,
+html[data-module="screen"] .screen-watch-grid .screen-episode-chip {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -5263,21 +5347,25 @@ html[data-module="screen"] .screen-feature-chip {
     font-weight: 600;
     text-decoration: none;
     font-variant-numeric: tabular-nums;
+    box-shadow: none;
     transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
 }
 
 html[data-module="screen"] .screen-episode-chip:hover,
-html[data-module="screen"] .screen-feature-chip:hover {
+html[data-module="screen"] .screen-feature-chip:hover,
+html[data-module="screen"] .screen-watch-grid .screen-episode-chip:hover:not(.is-current) {
     border-color: var(--kl-accent);
     background: var(--kl-accent-subtle);
     color: var(--kl-accent);
 }
 
-html[data-module="screen"] .screen-episode-chip.is-current {
+html[data-module="screen"] .screen-episode-chip.is-current,
+html[data-module="screen"] .screen-watch-grid .screen-episode-chip.is-current {
     background: var(--kl-accent);
     border-color: var(--kl-accent);
     color: var(--kl-accent-fg);
     font-weight: 700;
+    box-shadow: none;
 }
 
 html[data-module="screen"] .screen-episode-chip:focus-visible,
@@ -5345,7 +5433,9 @@ html[data-module="screen"] .screen-feature-chip:focus-visible {
         border-radius: 0;
     }
 
-    html[data-module="screen"] .screen-detail-poster-wrap {
+    html[data-module="screen"] .screen-detail-poster-wrap,
+    html[data-module="screen"] .screen-detail-hero.has-backdrop .screen-detail-poster-wrap,
+    html[data-module="screen"][data-theme="dark"] .screen-detail-hero.has-backdrop .screen-detail-poster-wrap {
         width: 132px;
     }
 
@@ -5398,12 +5488,13 @@ html[data-module="screen"] .screen-feature-chip:focus-visible {
     }
 
     html[data-module="screen"] .screen-detail-info-body {
-        padding: 0 14px 14px;
+        padding: 12px 14px 14px;
         border-top: 1px solid var(--kl-border);
-        padding-top: 12px;
     }
 
-    html[data-module="screen"] .screen-detail-metadata-list {
+    html[data-module="screen"] .screen-detail-metadata-list,
+    html[data-module="screen"] .screen-detail-hero.has-backdrop .screen-detail-metadata-list,
+    html[data-module="screen"][data-theme="dark"] .screen-detail-hero.has-backdrop .screen-detail-metadata-list {
         grid-template-columns: minmax(0, 1fr);
         gap: 6px;
     }
@@ -5417,8 +5508,8 @@ html[data-module="screen"] .screen-feature-chip:focus-visible {
     }
 
     html[data-module="screen"] .screen-episode-grid {
-        grid-template-columns: repeat(5, minmax(0, 1fr));
-        gap: 6px;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 8px;
     }
 
     html[data-module="screen"] .screen-episode-chip {
@@ -5429,39 +5520,65 @@ html[data-module="screen"] .screen-feature-chip:focus-visible {
 
 @media (max-width: 359.98px) {
     html[data-module="screen"] .screen-episode-grid {
-        grid-template-columns: repeat(4, minmax(0, 1fr));
+        grid-template-columns: repeat(3, minmax(0, 1fr));
     }
 }
 
 /* ----------------------------------------------------------------------------
    04.4C — WATCH EXPERIENCE & VIDEO PLAYER (Figma W1 190:7143 / 7429 / 7715 / 7957)
+   UD-12 / ODC-01: In-page Mini-player removed; single PiP + separate Fullscreen.
    ---------------------------------------------------------------------------- */
 
 html[data-module="screen"] .screen-watch-container {
     max-width: 1440px;
     margin: 0 auto;
-    padding: 14px clamp(16px, 2vw, 32px) 64px;
+    padding: 12px clamp(16px, 2vw, 32px) 64px;
 }
 
+/* Compact borderless inline breadcrumb header (Figma 190:7429 / 190:7957) */
 html[data-module="screen"] .screen-watch-header-bar {
     display: flex;
     align-items: center;
-    flex-wrap: wrap;
-    gap: 10px 14px;
-    margin-bottom: 12px;
+    flex-wrap: nowrap;
+    gap: 10px;
+    min-height: 36px;
+    margin-bottom: 10px;
 }
 
 html[data-module="screen"] .screen-watch-top-nav {
     margin: 0;
+    flex-shrink: 0;
+}
+
+html[data-module="screen"] .screen-watch-top-nav .screen-detail-back-link {
+    min-height: 32px;
+    padding: 4px 10px 4px 0;
+    border: 0;
+    border-right: 1px solid var(--kl-border);
+    border-radius: 0;
+    background: transparent;
+    color: var(--kl-fg-secondary);
+    font-size: 0.84375rem;
+    font-weight: 500;
+    white-space: nowrap;
+}
+
+html[data-module="screen"] .screen-watch-top-nav .screen-detail-back-link:hover {
+    color: var(--kl-accent);
+    background: transparent;
 }
 
 html[data-module="screen"] .screen-watch-now-playing-title {
     margin: 0;
+    min-width: 0;
     font-family: var(--kl-font-ui);
     font-size: 0.9375rem;
     font-weight: 600;
     color: var(--kl-fg-primary);
     line-height: 1.35;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 /* Fluid Adaptive Wide Cinema Stage (Locked Obsidian #050608 in BOTH Light & Dark) */
@@ -5469,22 +5586,29 @@ html[data-module="screen"] .screen-watch-stage {
     margin-bottom: 20px;
 }
 
-html[data-module="screen"] .screen-watch-player-wrap:not(.is-mini-player):not(.is-fullscreen):not(:fullscreen):not(.is-doc-pip),
+html[data-module="screen"] .screen-watch-player-wrap:not(.is-fullscreen):not(:fullscreen):not(.is-doc-pip),
 html[data-module="screen"] .screen-watch-stage-unavailable {
     background: var(--kl-screen-cinema-stage, #050608);
     border: 1px solid var(--kl-border);
     border-radius: 12px;
     max-height: min(78vh, 1080px);
-    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.36);
-}
-
-html[data-module="screen"] .screen-watch-player-wrap.is-mini-player {
-    background: var(--kl-screen-cinema-stage, #050608);
-    border-color: var(--kl-border);
+    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.38);
 }
 
 html[data-module="screen"] .screen-watch-video {
     background: var(--kl-screen-cinema-stage, #050608);
+}
+
+html[data-module="screen"] .screen-player-poster {
+    z-index: 2;
+    background: var(--kl-screen-cinema-stage, #050608);
+}
+
+html[data-module="screen"] .screen-player-poster-img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center 22%;
 }
 
 /* Keep controls visible for keyboard focus or open settings without shifting video geometry (0px WebVTT stability) */
@@ -5495,22 +5619,69 @@ html[data-module="screen"] .screen-watch-player-wrap.is-settings-open .screen-pl
 }
 
 html[data-module="screen"] .screen-player-controls {
+    padding: 28px 16px 12px;
     background: linear-gradient(180deg, rgba(5, 6, 8, 0) 0%, rgba(5, 6, 8, 0.72) 55%, rgba(5, 6, 8, 0.94) 100%);
     transition: opacity 160ms ease;
 }
 
-/* Screen Gold Player Accents (Replaces legacy blue #1a73e8) */
+/* Figma 172:4510 Timeline Track with Screen Gold Circular Thumb Knob */
+html[data-module="screen"] .screen-player-timeline-row {
+    height: 22px;
+    margin-bottom: 6px;
+}
+
+html[data-module="screen"] .screen-player-timeline-track {
+    height: 4px;
+    background: rgba(255, 255, 255, 0.24);
+    overflow: visible;
+}
+
+html[data-module="screen"] .screen-player-timeline-row:hover .screen-player-timeline-track,
+html[data-module="screen"] .screen-player-timeline-row:focus-within .screen-player-timeline-track {
+    height: 6px;
+}
+
+html[data-module="screen"] .screen-player-buffered-bar {
+    background: rgba(244, 245, 247, 0.30);
+}
+
 html[data-module="screen"] .screen-player-played-bar {
     background: var(--kl-color-screen-gold-400, #D4A14B);
+}
+
+html[data-module="screen"] .screen-player-played-bar::after {
+    content: "";
+    position: absolute;
+    right: -6px;
+    top: 50%;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: var(--kl-color-screen-gold-400, #D4A14B);
+    border: 2px solid #FFFFFF;
+    box-shadow: 0 1px 6px rgba(0, 0, 0, 0.55);
+    transform: translateY(-50%) scale(0.92);
+    transition: transform 140ms ease;
+    pointer-events: none;
+}
+
+html[data-module="screen"] .screen-player-timeline-row:hover .screen-player-played-bar::after,
+html[data-module="screen"] .screen-player-timeline-row:focus-within .screen-player-played-bar::after {
+    transform: translateY(-50%) scale(1.12);
 }
 
 html[data-module="screen"] .screen-player-volume-slider {
     accent-color: var(--kl-color-screen-gold-400, #D4A14B);
 }
 
+/* Figma 172:4510 Right Controls: Speed lives cleanly inside Settings Hub (DOM preserved for contracts) */
+html[data-module="screen"] .screen-player-speed-wrap {
+    display: none;
+}
+
 html[data-module="screen"] .screen-player-next-ep-btn {
     background: rgba(255, 255, 255, 0.08);
-    border-color: rgba(255, 255, 255, 0.2);
+    border-color: rgba(255, 255, 255, 0.18);
     color: #F4F5F7;
 }
 
@@ -5522,7 +5693,7 @@ html[data-module="screen"] .screen-player-next-ep-btn:hover {
 
 html[data-module="screen"] .screen-player-settings-speed-badge {
     color: var(--kl-color-screen-gold-400, #D4A14B);
-    background: rgba(212, 161, 75, 0.2);
+    background: rgba(212, 161, 75, 0.20);
 }
 
 html[data-module="screen"] .screen-player-next-up {
@@ -5532,10 +5703,6 @@ html[data-module="screen"] .screen-player-next-up {
 html[data-module="screen"] .screen-player-next-up-eyebrow,
 html[data-module="screen"] .screen-player-next-up-link:hover {
     color: var(--kl-color-screen-gold-400, #D4A14B);
-}
-
-html[data-module="screen"] .screen-player-buffered-bar {
-    background: rgba(244, 245, 247, 0.28);
 }
 
 html[data-module="screen"] .screen-player-time {
@@ -5551,6 +5718,7 @@ html[data-module="screen"] .screen-player-volume-slider:focus-visible,
 html[data-module="screen"] .screen-player-speed-option:focus-visible,
 html[data-module="screen"] .screen-player-substyle-chip:focus-visible,
 html[data-module="screen"] .screen-player-substyle-swatch:focus-visible,
+html[data-module="screen"] .screen-player-substyle-reset-btn:focus-visible,
 html[data-module="screen"] .screen-player-resume-btn:focus-visible,
 html[data-module="screen"] .screen-player-skip-outro-btn:focus-visible {
     outline: 2px solid var(--kl-color-screen-gold-400, #D4A14B);
@@ -5563,21 +5731,31 @@ html[data-module="screen"] .screen-player-big-play {
     color: var(--kl-color-screen-gold-400, #D4A14B);
 }
 
-html[data-module="screen"] .screen-player-big-play:hover {
+html[data-module="screen"] .screen-player-big-play:hover,
+html[data-module="screen"] .screen-player-big-play:focus-visible {
     background: var(--kl-color-screen-gold-400, #D4A14B);
     color: #101215;
+    border-color: var(--kl-color-screen-gold-400, #D4A14B);
 }
 
+/* Figma 174:5204 Settings Hub Panel Polish */
 html[data-module="screen"] .screen-player-settings-menu,
 html[data-module="screen"] .screen-player-speed-menu,
 html[data-module="screen"] .screen-player-resume-card,
 html[data-module="screen"] .screen-player-next-up {
     background: rgba(15, 18, 24, 0.96);
     border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 12px;
     color: #F4F5F7;
 }
 
+html[data-module="screen"] .screen-player-settings-menu {
+    min-width: 264px;
+    padding: 12px 14px;
+}
+
 html[data-module="screen"] .screen-player-speed-option.is-active,
+html[data-module="screen"] .screen-player-settings-speed-options .screen-player-speed-option.is-active,
 html[data-module="screen"] .screen-player-substyle-chip.is-active,
 html[data-module="screen"] .screen-player-substyle-swatch.is-active {
     background: rgba(212, 161, 75, 0.22);
@@ -5609,27 +5787,114 @@ html[data-module="screen"] .screen-player-skip-outro-btn:hover {
     border-color: var(--kl-color-screen-gold-400, #D4A14B);
 }
 
-/* Lower Watch Editorial Layout: Full-Width Main OR 1040px Main + 303px Editorial Character Rail */
+/* Lower Watch Editorial Layout: CSS Grid Named Areas
+   Desktop (>=1024px) with Characters: [Primary / Discussion (1fr)] | [303px Character Rail]
+   Mobile/Tablet (<1024px): Primary -> Character Rail -> Discussion */
 html[data-module="screen"] .screen-watch-lower-layout {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: 24px;
+    grid-template-areas:
+        "primary"
+        "rail"
+        "discussion";
+    gap: 20px;
     align-items: start;
 }
 
 html[data-module="screen"] .screen-watch-lower-layout.has-watch-characters {
     grid-template-columns: minmax(0, 1fr) 303px;
-    gap: 28px;
+    grid-template-rows: auto 1fr;
+    grid-template-areas:
+        "primary rail"
+        "discussion rail";
+    gap: 0 28px;
 }
 
-html[data-module="screen"] .screen-watch-lower-main {
+html[data-module="screen"] .screen-watch-lower-primary {
+    grid-area: primary;
     min-width: 0;
 }
 
 html[data-module="screen"] .screen-watch-lower-rail {
+    grid-area: rail;
     min-width: 0;
+}
+
+html[data-module="screen"] .screen-watch-lower-layout.has-watch-characters .screen-watch-lower-rail {
     padding-left: 24px;
     border-left: 1px solid var(--kl-border);
+}
+
+html[data-module="screen"] .screen-watch-lower-layout > #screenDiscussion {
+    grid-area: discussion;
+    min-width: 0;
+    margin-top: 8px;
+}
+
+/* Compact Title Context Strip above Episode Grid (Figma 190:7429) */
+html[data-module="screen"] .screen-watch-title-overview {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 0 0 18px;
+    margin-bottom: 18px;
+    border-bottom: 1px solid var(--kl-border);
+}
+
+html[data-module="screen"] .screen-watch-overview-poster-link {
+    display: block;
+    flex-shrink: 0;
+    width: 48px;
+    aspect-ratio: 2 / 3;
+    border-radius: 6px;
+    overflow: hidden;
+    border: 1px solid var(--kl-border);
+    background: var(--kl-bg-surface-alt);
+}
+
+html[data-module="screen"] .screen-watch-overview-poster {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+html[data-module="screen"] .screen-watch-overview-body {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+html[data-module="screen"] .screen-watch-overview-title-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--kl-fg-primary);
+    font-size: 1rem;
+    font-weight: 700;
+    line-height: 1.3;
+    text-decoration: none;
+    transition: color 140ms ease;
+}
+
+html[data-module="screen"] .screen-watch-overview-title-link:hover {
+    color: var(--kl-accent);
+}
+
+html[data-module="screen"] .screen-watch-overview-chevron {
+    color: var(--kl-fg-muted);
+    font-weight: 500;
+}
+
+html[data-module="screen"] .screen-watch-overview-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.8125rem;
+    color: var(--kl-fg-secondary);
+    font-variant-numeric: tabular-nums;
 }
 
 html[data-module="screen"] .screen-watch-episode-nav {
@@ -5658,16 +5923,27 @@ html[data-module="screen"] .screen-watch-nav-btn:hover:not(.screen-watch-nav-btn
     background: var(--kl-accent-subtle);
 }
 
+html[data-module="screen"] .screen-watch-nav-btn.screen-watch-nav-btn--disabled {
+    opacity: 0.48;
+    cursor: not-allowed;
+    background: var(--kl-bg-surface-alt);
+    color: var(--kl-fg-secondary);
+    border-color: var(--kl-border);
+}
+
 /* 6-column Watch Episode Grid (Figma W1 190:7143 / 190:7429) */
 html[data-module="screen"] .screen-watch-playlist-section {
-    margin-bottom: 24px;
+    margin-bottom: 20px;
 }
 
 html[data-module="screen"] .screen-watch-playlist-header {
     display: flex;
     align-items: center;
+    justify-content: flex-start;
     gap: 10px;
     margin-bottom: 12px;
+    padding-bottom: 0;
+    border-bottom: 0;
 }
 
 html[data-module="screen"] .screen-watch-playlist-title {
@@ -5680,7 +5956,7 @@ html[data-module="screen"] .screen-watch-playlist-title {
 html[data-module="screen"] .screen-watch-playlist-count {
     font-size: 0.75rem;
     font-weight: 600;
-    padding: 2px 8px;
+    padding: 2px 9px;
     border-radius: 999px;
     background: var(--kl-accent-subtle);
     color: var(--kl-accent);
@@ -5694,11 +5970,10 @@ html[data-module="screen"] .screen-watch-grid--episodes {
 }
 
 html[data-module="screen"] .screen-watch-synopsis-section {
-    margin-bottom: 24px;
+    margin-bottom: 20px;
     padding: 16px 0;
     border: 0;
     border-top: 1px solid var(--kl-border);
-    border-bottom: 1px solid var(--kl-border);
     background: transparent;
     border-radius: 0;
     box-shadow: none;
@@ -5717,18 +5992,21 @@ html[data-module="screen"] .screen-watch-synopsis-text {
     font-size: 0.875rem;
     line-height: 1.65;
     color: var(--kl-fg-secondary);
-    text-align: justify;
-    text-align-last: left;
+    text-align: left;
 }
 
-/* Editorial Character Rail & Title Detail Characters (MS08-K3 + Figma Sec 24 §9.6) */
+/* Editorial Character Rail & Title Detail Characters (MS08-K3 + Figma Sec 24 §9.6 152:219) */
 html[data-module="screen"] .screen-watch-characters-section {
     background: transparent;
     border: 0;
     border-radius: 0;
     padding: 0;
-    margin-bottom: 24px;
+    margin-bottom: 20px;
     box-shadow: none;
+}
+
+html[data-module="screen"] .screen-watch-characters-header {
+    margin-bottom: 12px;
 }
 
 html[data-module="screen"] .screen-watch-characters-title {
@@ -5741,7 +6019,7 @@ html[data-module="screen"] .screen-watch-characters-title {
 html[data-module="screen"] .screen-watch-lower-rail .screen-character-grid--compact {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 16px 10px;
+    gap: 14px 10px;
 }
 
 html[data-module="screen"] .screen-watch-lower-rail .screen-character-card {
@@ -5799,10 +6077,15 @@ html[data-module="screen"] .screen-character-card:focus-visible {
 @media (max-width: 1023.98px) {
     html[data-module="screen"] .screen-watch-lower-layout.has-watch-characters {
         grid-template-columns: minmax(0, 1fr);
-        gap: 20px;
+        grid-template-rows: auto auto auto;
+        grid-template-areas:
+            "primary"
+            "rail"
+            "discussion";
+        gap: 16px;
     }
 
-    html[data-module="screen"] .screen-watch-lower-rail {
+    html[data-module="screen"] .screen-watch-lower-layout.has-watch-characters .screen-watch-lower-rail {
         padding-left: 0;
         padding-top: 16px;
         border-left: 0;
@@ -5850,6 +6133,7 @@ html[data-module="screen"] .screen-character-card:focus-visible {
         min-width: 0;
         font-size: 0.875rem;
         line-height: 1.3;
+        white-space: normal;
         display: -webkit-box;
         -webkit-line-clamp: 2;
         -webkit-box-orient: vertical;
@@ -5862,7 +6146,7 @@ html[data-module="screen"] .screen-character-card:focus-visible {
         padding-right: 16px;
     }
 
-    html[data-module="screen"] .screen-watch-player-wrap:not(.is-mini-player):not(.is-fullscreen):not(:fullscreen):not(.is-doc-pip),
+    html[data-module="screen"] .screen-watch-player-wrap:not(.is-fullscreen):not(:fullscreen):not(.is-doc-pip),
     html[data-module="screen"] .screen-watch-stage-unavailable {
         border-radius: 0;
         border-left: 0;
@@ -5870,7 +6154,7 @@ html[data-module="screen"] .screen-character-card:focus-visible {
     }
 
     /* Relax forced mobile 16:9 lock when video aspect is fitted (prevents artificial vertical shrinking) */
-    html[data-module="screen"] .screen-watch-player-wrap.has-fitted-video-stage:not(.is-mini-player):not(.is-fullscreen):not(:fullscreen):not(.is-doc-pip) {
+    html[data-module="screen"] .screen-watch-player-wrap.has-fitted-video-stage:not(.is-fullscreen):not(:fullscreen):not(.is-doc-pip) {
         aspect-ratio: auto;
     }
 
@@ -5879,20 +6163,20 @@ html[data-module="screen"] .screen-character-card:focus-visible {
     }
 
     html[data-module="screen"] .screen-watch-grid--episodes {
-        grid-template-columns: repeat(6, minmax(0, 1fr));
-        gap: 6px;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 8px;
     }
 
     html[data-module="screen"] .screen-watch-grid--episodes .screen-episode-chip {
         min-height: 44px;
-        padding: 6px 2px;
-        font-size: 0.78125rem;
+        padding: 6px 4px;
+        font-size: 0.8125rem;
     }
 }
 
 @media (max-width: 440px) {
-    /* Mobile Portrait Settings Bottom Sheet (Figma Sec 30 177:5531) — inline portrait only; never hijacks mini-player/doc-pip/fullscreen */
-    html[data-module="screen"] .screen-watch-player-wrap:not(.is-mini-player):not(.is-doc-pip):not(.is-fullscreen):not(:fullscreen) .screen-player-settings-menu:not([hidden]) {
+    /* Mobile Portrait Settings Bottom Sheet (Figma Sec 30 177:5531) — inline portrait only; never hijacks doc-pip/fullscreen */
+    html[data-module="screen"] .screen-watch-player-wrap:not(.is-doc-pip):not(.is-fullscreen):not(:fullscreen) .screen-player-settings-menu:not([hidden]) {
         position: fixed;
         left: 0;
         right: 0;
@@ -5910,18 +6194,18 @@ html[data-module="screen"] .screen-character-card:focus-visible {
         z-index: 1080;
     }
 
-    html[data-module="screen"] .screen-watch-player-wrap:not(.is-mini-player):not(.is-doc-pip) .screen-player-settings-menu .screen-player-speed-option,
-    html[data-module="screen"] .screen-watch-player-wrap:not(.is-mini-player):not(.is-doc-pip) .screen-player-settings-menu .screen-player-substyle-chip,
-    html[data-module="screen"] .screen-watch-player-wrap:not(.is-mini-player):not(.is-doc-pip) .screen-player-settings-menu .screen-player-substyle-swatch,
-    html[data-module="screen"] .screen-watch-player-wrap:not(.is-mini-player):not(.is-doc-pip) .screen-player-settings-menu .screen-player-substyle-reset-btn {
+    html[data-module="screen"] .screen-watch-player-wrap:not(.is-doc-pip) .screen-player-settings-menu .screen-player-speed-option,
+    html[data-module="screen"] .screen-watch-player-wrap:not(.is-doc-pip) .screen-player-settings-menu .screen-player-substyle-chip,
+    html[data-module="screen"] .screen-watch-player-wrap:not(.is-doc-pip) .screen-player-settings-menu .screen-player-substyle-swatch,
+    html[data-module="screen"] .screen-watch-player-wrap:not(.is-doc-pip) .screen-player-settings-menu .screen-player-substyle-reset-btn {
         min-height: 44px;
     }
 }
 
 @media (max-height: 500px) and (orientation: landscape) {
-    /* Mobile Landscape Fullscreen Side Drawer Settings (Figma Sec 32 183:5913) — never alters desktop 1280x400 inline or mini-player */
-    html[data-module="screen"] .screen-watch-player-wrap.is-fullscreen:not(.is-mini-player):not(.is-doc-pip) .screen-player-settings-menu:not([hidden]),
-    html[data-module="screen"] .screen-watch-player-wrap:fullscreen:not(.is-mini-player):not(.is-doc-pip) .screen-player-settings-menu:not([hidden]) {
+    /* Mobile Landscape Fullscreen Side Drawer Settings (Figma Sec 32 183:5913) — never alters desktop 1280x400 inline */
+    html[data-module="screen"] .screen-watch-player-wrap.is-fullscreen:not(.is-doc-pip) .screen-player-settings-menu:not([hidden]),
+    html[data-module="screen"] .screen-watch-player-wrap:fullscreen:not(.is-doc-pip) .screen-player-settings-menu:not([hidden]) {
         position: fixed;
         top: 56px;
         right: 0;
@@ -5937,7 +6221,7 @@ html[data-module="screen"] .screen-character-card:focus-visible {
         z-index: 1080;
     }
 
-    html[data-module="screen"] .screen-watch-player-wrap:fullscreen:not(.is-mini-player):not(.is-doc-pip) .screen-player-settings-menu:not([hidden]) {
+    html[data-module="screen"] .screen-watch-player-wrap:fullscreen:not(.is-doc-pip) .screen-player-settings-menu:not([hidden]) {
         top: 0;
         max-height: 100dvh;
     }
@@ -5945,7 +6229,7 @@ html[data-module="screen"] .screen-character-card:focus-visible {
 
 @media (max-height: 500px) and (orientation: landscape) and (hover: none) and (pointer: coarse) {
     /* Mobile Landscape Touch Inline Side Drawer Settings (clears sticky navbar cleanly) */
-    html[data-module="screen"] .screen-watch-player-wrap:not(.is-mini-player):not(.is-doc-pip):not(:fullscreen) .screen-player-settings-menu:not([hidden]) {
+    html[data-module="screen"] .screen-watch-player-wrap:not(.is-doc-pip):not(:fullscreen) .screen-player-settings-menu:not([hidden]) {
         position: fixed;
         top: 56px;
         right: 0;
@@ -5964,37 +6248,170 @@ html[data-module="screen"] .screen-character-card:focus-visible {
 
 @media (max-width: 359.98px) {
     html[data-module="screen"] .screen-watch-grid--episodes {
-        grid-template-columns: repeat(4, minmax(0, 1fr));
+        grid-template-columns: repeat(3, minmax(0, 1fr));
     }
 }
 
-/* Shared Discussion Surface — KL / Interaction Context = Screen (328:5) */
+/* ============================================================================
+   SHARED DISCUSSION SURFACE — Figma 72:2629 / 72:2771 / 72:2799 / 202:9049
+   Borderless Editorial Thread Feed, Unified Composer, Header Sort, Gold Reactions
+   ============================================================================ */
+
 html[data-module="screen"] #screenDiscussion.screen-discussion-section {
     background: transparent;
     border: 0;
     border-top: 1px solid var(--kl-border);
     border-radius: 0;
     padding: 24px 0 0;
+    margin-top: 24px;
     box-shadow: none;
 }
 
+/* Header Row: Bình luận + Compact Pill (Left) | Sort Dropdown (Right) */
+html[data-module="screen"] #screenDiscussion .screen-discussion-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px 16px;
+    margin-bottom: 16px;
+}
+
+html[data-module="screen"] #screenDiscussion .screen-discussion-heading-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
 html[data-module="screen"] #screenDiscussion .screen-discussion-title {
-    font-size: 1rem;
+    font-size: 1.0625rem;
     font-weight: 700;
+    letter-spacing: -0.01em;
     color: var(--kl-fg-primary);
+    margin: 0;
 }
 
 html[data-module="screen"] #screenDiscussion .screen-discussion-count-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 10px;
+    border-radius: 999px;
     background: var(--kl-bg-surface-alt);
     border: 1px solid var(--kl-border);
     color: var(--kl-fg-secondary);
+    font-size: 0.78125rem;
+    font-weight: 600;
+    line-height: 1.4;
     font-variant-numeric: tabular-nums;
 }
 
+/* Header-Aligned Sort Dropdown (CSS Chevron + Checkmark — Zero FontAwesome Dependency) */
+html[data-module="screen"] #screenDiscussion .kl-sort-dropdown {
+    margin: 0;
+    position: relative;
+}
+
+html[data-module="screen"] #screenDiscussion .kl-sort-dropdown__trigger {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 34px;
+    padding: 5px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--kl-border);
+    background: var(--kl-bg-surface);
+    color: var(--kl-fg-primary);
+    font-family: var(--kl-font-ui);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+html[data-module="screen"] #screenDiscussion .kl-sort-dropdown__trigger:hover,
+html[data-module="screen"] #screenDiscussion .kl-sort-dropdown__trigger[aria-expanded="true"] {
+    border-color: var(--kl-accent);
+    color: var(--kl-accent);
+    background: var(--kl-bg-surface-alt);
+}
+
+html[data-module="screen"] #screenDiscussion .kl-sort-dropdown__trigger:focus-visible {
+    outline: 2px solid var(--kl-focus);
+    outline-offset: 2px;
+}
+
+html[data-module="screen"] #screenDiscussion .kl-sort-dropdown__chevron {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    border-right: 1.75px solid currentColor;
+    border-bottom: 1.75px solid currentColor;
+    transform: translateY(-2px) rotate(45deg);
+    transition: transform 150ms ease;
+    font-style: normal;
+}
+
+html[data-module="screen"] #screenDiscussion .kl-sort-dropdown__trigger[aria-expanded="true"] .kl-sort-dropdown__chevron {
+    transform: translateY(1px) rotate(-135deg);
+}
+
+html[data-module="screen"] #screenDiscussion .kl-sort-dropdown__menu {
+    background: var(--kl-bg-surface);
+    border: 1px solid var(--kl-border);
+    border-radius: 10px;
+    box-shadow: 0 10px 28px var(--shadow-color);
+    padding: 4px;
+    min-width: 148px;
+}
+
+html[data-module="screen"] #screenDiscussion .kl-sort-dropdown__item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 8px 10px;
+    border-radius: 6px;
+    color: var(--kl-fg-primary);
+    font-size: 0.8125rem;
+    font-weight: 500;
+}
+
+html[data-module="screen"] #screenDiscussion .kl-sort-dropdown__item:hover,
+html[data-module="screen"] #screenDiscussion .kl-sort-dropdown__item:focus-visible {
+    background: var(--kl-bg-surface-alt);
+    color: var(--kl-accent);
+}
+
+html[data-module="screen"] #screenDiscussion .kl-sort-dropdown__item.is-selected {
+    color: var(--kl-accent);
+    font-weight: 600;
+    background: var(--kl-accent-subtle);
+}
+
+html[data-module="screen"] #screenDiscussion .kl-sort-dropdown__check {
+    display: inline-block;
+    width: 10px;
+    height: 6px;
+    border-left: 1.8px solid currentColor;
+    border-bottom: 1.8px solid currentColor;
+    transform: translateY(-1px) rotate(-45deg);
+    opacity: 0;
+    font-style: normal;
+}
+
+html[data-module="screen"] #screenDiscussion .kl-sort-dropdown__item.is-selected .kl-sort-dropdown__check {
+    opacity: 1;
+}
+
+/* Unified Single-Box Comment Composer (Figma 72:2799 — resets --input-bg locally so theme.css never double-boxes) */
 html[data-module="screen"] #screenDiscussion .kl-comment-composer {
+    --input-bg: transparent;
     background: var(--kl-bg-surface);
     border: 1px solid var(--kl-border);
     border-radius: 12px;
+    padding: 12px 14px 10px;
+    margin: 0 0 20px;
+    transition: border-color 140ms ease, box-shadow 140ms ease;
 }
 
 html[data-module="screen"] #screenDiscussion .kl-comment-composer:focus-within {
@@ -6002,11 +6419,53 @@ html[data-module="screen"] #screenDiscussion .kl-comment-composer:focus-within {
     box-shadow: var(--kl-focus-ring);
 }
 
+html[data-module="screen"] #screenDiscussion .kl-comment-composer__input,
+html[data-module="screen"] #screenDiscussion .screen-comment-textarea {
+    width: 100%;
+    min-height: 68px;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: var(--kl-fg-primary);
+    font-family: var(--kl-font-ui);
+    font-size: 0.875rem;
+    line-height: 1.55;
+    resize: none;
+    box-shadow: none;
+}
+
+html[data-module="screen"] #screenDiscussion .kl-comment-composer__input::placeholder,
+html[data-module="screen"] #screenDiscussion .screen-comment-textarea::placeholder {
+    color: var(--kl-fg-muted);
+}
+
+html[data-module="screen"] #screenDiscussion .kl-comment-composer__input:focus,
+html[data-module="screen"] #screenDiscussion .screen-comment-textarea:focus {
+    outline: none;
+    box-shadow: none;
+}
+
+html[data-module="screen"] #screenDiscussion .kl-comment-composer__footer,
+html[data-module="screen"] #screenDiscussion .screen-comment-composer-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px solid var(--kl-border);
+}
+
 html[data-module="screen"] #screenDiscussion .kl-comment-composer__submit,
 html[data-module="screen"] #screenDiscussion .screen-comment-btn--primary {
+    min-height: 34px;
+    padding: 6px 18px;
+    border-radius: 8px;
     background: var(--kl-accent);
     color: var(--kl-accent-fg);
-    border-color: transparent;
+    border: 1px solid transparent;
+    font-size: 0.84375rem;
     font-weight: 600;
 }
 
@@ -6016,6 +6475,170 @@ html[data-module="screen"] #screenDiscussion .screen-comment-btn--primary:hover:
     color: var(--kl-accent-fg);
 }
 
+html[data-module="screen"] #screenDiscussion .kl-comment-composer__cancel,
+html[data-module="screen"] #screenDiscussion .screen-comment-btn--secondary {
+    background: var(--kl-bg-surface-alt);
+    color: var(--kl-fg-primary);
+    border: 1px solid var(--kl-border);
+    border-radius: 8px;
+}
+
+html[data-module="screen"] #screenDiscussion .screen-comment-composer-error,
+html[data-module="screen"] #screenDiscussion .screen-discussion-status--error {
+    color: var(--color-danger);
+}
+
+/* Borderless Editorial Thread Feed (Figma 72:2771) */
+html[data-module="screen"] #screenDiscussion .screen-discussion-thread-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+}
+
+html[data-module="screen"] #screenDiscussion .screen-thread {
+    padding: 18px 0;
+    background: transparent;
+    border: 0;
+    border-bottom: 1px solid var(--kl-border);
+    border-radius: 0;
+}
+
+html[data-module="screen"] #screenDiscussion .screen-thread + .screen-thread {
+    border-top: 0;
+}
+
+html[data-module="screen"] #screenDiscussion .screen-thread:last-child {
+    border-bottom: 0;
+}
+
+/* Comment Header: 28px avatar, safe flex-wrap so mobile author name NEVER collapses to 0px */
+html[data-module="screen"] #screenDiscussion .kl-comment__header {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 8px;
+}
+
+html[data-module="screen"] #screenDiscussion .kl-comment__avatar,
+html[data-module="screen"] #screenDiscussion .kl-comment__avatar--fallback {
+    width: 28px;
+    height: 28px;
+    border: 1px solid var(--kl-border);
+    background-color: var(--kl-bg-surface-alt);
+    color: var(--kl-fg-secondary);
+}
+
+html[data-module="screen"] #screenDiscussion .kl-comment__author {
+    font-size: 0.84375rem;
+    font-weight: 600;
+    color: var(--kl-fg-primary);
+    flex-shrink: 0;
+    max-width: 100%;
+}
+
+html[data-module="screen"] #screenDiscussion .kl-comment__time {
+    font-size: 0.75rem;
+    color: var(--kl-fg-muted);
+    opacity: 1;
+}
+
+html[data-module="screen"] #screenDiscussion .kl-comment__edited {
+    font-size: 0.75rem;
+    color: var(--kl-fg-muted);
+    opacity: 1;
+}
+
+html[data-module="screen"] #screenDiscussion .kl-comment__body {
+    font-size: 0.875rem;
+    line-height: 1.58;
+    color: var(--kl-fg-primary);
+    padding-left: 36px;
+}
+
+html[data-module="screen"] #screenDiscussion .kl-comment__actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding-left: 36px;
+    margin-top: 4px;
+}
+
+html[data-module="screen"] #screenDiscussion .kl-comment__primary-action {
+    font-size: 0.78125rem;
+    font-weight: 600;
+    color: var(--kl-fg-secondary);
+    padding: 4px 8px;
+    border-radius: 6px;
+}
+
+html[data-module="screen"] #screenDiscussion .kl-comment__primary-action:hover {
+    color: var(--kl-accent);
+    background: var(--kl-accent-subtle);
+}
+
+html[data-module="screen"] #screenDiscussion .kl-comment__menu {
+    background: var(--kl-bg-surface);
+    border: 1px solid var(--kl-border);
+    border-radius: 10px;
+    box-shadow: 0 10px 28px var(--shadow-color);
+}
+
+html[data-module="screen"] #screenDiscussion .kl-comment__menu-item:hover,
+html[data-module="screen"] #screenDiscussion .kl-comment__menu-item:focus-visible {
+    background: var(--kl-bg-surface-alt);
+    color: var(--kl-accent);
+}
+
+html[data-module="screen"] #screenDiscussion .screen-comment-origin-badge {
+    margin-left: 0;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 0.71875rem;
+    font-weight: 600;
+    background: var(--kl-accent-subtle);
+    border: 1px solid var(--kl-accent);
+    color: var(--kl-accent);
+    text-decoration: none;
+}
+
+html[data-module="screen"] #screenDiscussion a.screen-comment-origin-badge:hover {
+    background: var(--kl-accent);
+    border-color: var(--kl-accent);
+    color: var(--kl-accent-fg);
+}
+
+html[data-module="screen"] #screenDiscussion .screen-comment-reply-mention {
+    color: var(--kl-accent);
+}
+
+/* Reaction Bar (Figma 72:2629 — targets actual .has-reaction state set by interaction-reactions.js) */
+html[data-module="screen"] #screenDiscussion .kl-reaction-trigger {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 30px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--kl-border);
+    background: var(--kl-bg-surface);
+    color: var(--kl-fg-secondary);
+    font-size: 0.78125rem;
+    font-weight: 600;
+    transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+html[data-module="screen"] #screenDiscussion .kl-reaction-trigger:hover {
+    border-color: var(--kl-accent);
+    color: var(--kl-accent);
+    background: var(--kl-accent-subtle);
+}
+
+html[data-module="screen"] #screenDiscussion .kl-reaction-trigger.has-reaction,
 html[data-module="screen"] #screenDiscussion .kl-reaction-trigger.is-active,
 html[data-module="screen"] #screenDiscussion .kl-reaction-trigger[aria-pressed="true"] {
     background: var(--kl-accent-subtle);
@@ -6023,10 +6646,63 @@ html[data-module="screen"] #screenDiscussion .kl-reaction-trigger[aria-pressed="
     color: var(--kl-accent);
 }
 
-html[data-module="screen"] #screenDiscussion .screen-comment-origin-badge {
+html[data-module="screen"] #screenDiscussion .kl-reaction-trigger:focus-visible,
+html[data-module="screen"] #screenDiscussion .kl-reaction-option:focus-visible {
+    outline: 2px solid var(--kl-focus);
+    outline-offset: 2px;
+}
+
+html[data-module="screen"] #screenDiscussion .kl-reaction-palette {
+    background: var(--kl-bg-surface);
+    border: 1px solid var(--kl-border);
+    box-shadow: 0 10px 28px var(--shadow-color);
+}
+
+html[data-module="screen"] #screenDiscussion .kl-reaction-option.is-active {
     background: var(--kl-accent-subtle);
-    border: 1px solid var(--kl-accent);
-    color: var(--kl-accent);
+    border-color: var(--kl-accent);
+}
+
+/* Lightweight Borderless Reply Rail (Figma 202:9049) */
+html[data-module="screen"] #screenDiscussion .screen-thread-replies {
+    margin-top: 12px;
+    margin-left: 14px;
+    padding-left: 16px;
+    border-left: 2px solid var(--kl-border);
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+html[data-module="screen"] #screenDiscussion .screen-thread-replies:empty {
+    display: none;
+}
+
+html[data-module="screen"] #screenDiscussion .screen-inline-composer {
+    margin-top: 10px;
+    margin-left: 36px;
+    margin-bottom: 4px;
+}
+
+@media (max-width: 639.98px) {
+    html[data-module="screen"] #screenDiscussion .kl-comment__body,
+    html[data-module="screen"] #screenDiscussion .kl-comment__actions {
+        padding-left: 0;
+    }
+
+    html[data-module="screen"] #screenDiscussion .screen-inline-composer {
+        margin-left: 0;
+    }
+
+    html[data-module="screen"] #screenDiscussion .screen-thread-replies {
+        margin-left: 6px;
+        padding-left: 12px;
+    }
+
+    html[data-module="screen"] #screenDiscussion .kl-reaction-trigger {
+        min-height: 36px;
+        padding: 4px 12px;
+    }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -6036,6 +6712,7 @@ html[data-module="screen"] #screenDiscussion .screen-comment-origin-badge {
     html[data-module="screen"] .screen-episode-chip,
     html[data-module="screen"] .screen-franchise-item,
     html[data-module="screen"] .screen-player-controls,
+    html[data-module="screen"] .screen-player-played-bar::after,
     html[data-module="screen"] .screen-disclosure-chevron {
         transition-duration: 0.01ms;
         transform: none;

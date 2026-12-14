@@ -115,7 +115,27 @@ test('screen-comments.js runtime verify: 409 Conflict surfaces server message or
     assert.equal(withFallback, 'Không thể xóa bình luận đã có phản hồi.');
 });
 
-test('CORRECTIVE01: Stage04.4 player-wrap max-height excludes mini-player, fullscreen, and doc-pip without !important', () => {
+test('UD-12 / ODC-01: Mini-player completely removed across template, CSS, and JS while preserving PiP and Fullscreen', () => {
+    const screenPlayerJsPath = path.join(REPO_ROOT, 'src', 'main', 'resources', 'static', 'js', 'screen', 'screen-player.js');
+    const screenPlayerJs = fs.readFileSync(screenPlayerJsPath, 'utf8');
+
+    assert.doesNotMatch(watchHtml, /id="screenPlayerMiniBtn"/, 'watch.html must not render removed Mini-player button');
+    assert.doesNotMatch(watchHtml, /screen-player-mini-btn/, 'watch.html must not contain Mini-player button class');
+    assert.match(watchHtml, /id="screenPlayerPipBtn"/, 'watch.html must retain the single Picture-in-Picture button');
+    assert.match(watchHtml, /id="screenPlayerFullscreenBtn"/, 'watch.html must retain the separate Fullscreen button');
+
+    assert.doesNotMatch(screenCss, /\.is-mini-player\b/, 'screen.css must not retain obsolete .is-mini-player rules');
+    assert.doesNotMatch(screenCss, /\.screen-player-mini-placeholder\b/, 'screen.css must not retain obsolete mini-player placeholder');
+    assert.match(screenCss, /\.screen-player-pip-placeholder\b/, 'screen.css must preserve Document PiP placeholder');
+    assert.match(screenCss, /\.screen-watch-player-wrap\.is-doc-pip\b/, 'screen.css must preserve Document PiP stage geometry');
+
+    assert.doesNotMatch(screenPlayerJs, /\bsetMiniPlayerActive\b|\btoggleMiniPlayer\b|\bisMiniPlayer\b|screenPlayerMiniBtn/,
+        'screen-player.js must not retain obsolete Mini-player state, toggle, or shortcut code');
+    assert.match(screenPlayerJs, /\btogglePip\b/, 'screen-player.js must preserve PiP toggle');
+    assert.match(screenPlayerJs, /\btoggleFullscreen\b/, 'screen-player.js must preserve Fullscreen toggle');
+});
+
+test('CORRECTIVE01 + VISUAL-FIDELITY: Stage04.4 player-wrap excludes fullscreen/doc-pip without !important and bridges shared discussion tokens', () => {
     const marker = 'UIUX-STAGE04.4 — PUBLIC SCREEN CINEMATIC PREMIUM DESIGN SYSTEM OVERLAY';
     const commentStart = screenCss.lastIndexOf('/*', screenCss.indexOf(marker));
     const stage044Decls = screenCss.slice(commentStart).replace(/\/\*[\s\S]*?\*\//g, '');
@@ -123,8 +143,8 @@ test('CORRECTIVE01: Stage04.4 player-wrap max-height excludes mini-player, fulls
     assert.doesNotMatch(stage044Decls, /!important/i, 'Stage04.4 CSS must not rely on blanket !important overrides');
     assert.match(
         stage044Decls,
-        /html\[data-module="screen"\]\s+\.screen-watch-player-wrap:not\(\.is-mini-player\):not\(\.is-fullscreen\):not\(:fullscreen\):not\(\.is-doc-pip\)/,
-        'Normal inline player max-height rule must explicitly exclude mini-player, fullscreen, and doc-pip states'
+        /html\[data-module="screen"\]\s+\.screen-watch-player-wrap:not\(\.is-fullscreen\):not\(:fullscreen\):not\(\.is-doc-pip\)/,
+        'Normal inline player max-height rule must explicitly exclude fullscreen and doc-pip states'
     );
     assert.doesNotMatch(
         stage044Decls,
@@ -133,13 +153,21 @@ test('CORRECTIVE01: Stage04.4 player-wrap max-height excludes mini-player, fulls
     );
     assert.match(
         stage044Decls,
-        /@media\s*\(max-width:\s*440px\)[\s\S]*?\.screen-watch-player-wrap:not\(\.is-mini-player\):not\(\.is-doc-pip\):not\(\.is-fullscreen\):not\(:fullscreen\)\s+\.screen-player-settings-menu:not\(\[hidden\]\)/,
-        'Portrait settings bottom sheet must exclude mini-player, doc-pip, and fullscreen'
+        /@media\s*\(max-width:\s*440px\)[\s\S]*?\.screen-watch-player-wrap:not\(\.is-doc-pip\):not\(\.is-fullscreen\):not\(:fullscreen\)\s+\.screen-player-settings-menu:not\(\[hidden\]\)/,
+        'Portrait settings bottom sheet must exclude doc-pip and fullscreen'
     );
     assert.match(
         stage044Decls,
-        /@media\s*\(max-height:\s*500px\)\s+and\s+\(orientation:\s*landscape\)[\s\S]*?\.screen-watch-player-wrap\.is-fullscreen:not\(\.is-mini-player\):not\(\.is-doc-pip\)/,
-        'Landscape settings side drawer must not hijack desktop fine-pointer short windows or mini-player'
+        /@media\s*\(max-height:\s*500px\)\s+and\s+\(orientation:\s*landscape\)[\s\S]*?\.screen-watch-player-wrap\.is-fullscreen:not\(\.is-doc-pip\)/,
+        'Landscape settings side drawer must not hijack desktop fine-pointer short windows'
+    );
+    assert.match(stage044Decls, /--reader-surface:\s*var\(--kl-bg-surface\)/, 'Must bridge shared comments.css --reader-surface token');
+    assert.match(stage044Decls, /\.kl-reaction-trigger\.has-reaction/, 'Must style actual .has-reaction state set by interaction-reactions.js');
+    assert.match(stage044Decls, /\.screen-thread-replies:empty\s*\{\s*display:\s*none;/, 'Must suppress empty reply container gap');
+    assert.match(stage044Decls, /grid-template-areas:[\s\S]*?"primary rail"[\s\S]*?"discussion rail"/, 'Desktop Watch lower band uses named grid areas for rail alignment');
+    assert.ok(
+        watchHtml.indexOf('/css/shared/comments.css') < watchHtml.indexOf('/css/screen/screen.css'),
+        'watch.html must load screen.css after shared comments.css so Screen overrides take effect cleanly'
     );
 });
 
