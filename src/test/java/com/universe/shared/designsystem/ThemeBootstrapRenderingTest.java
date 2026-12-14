@@ -1,0 +1,252 @@
+package com.universe.shared.designsystem;
+
+import com.universe.configuration.SecurityBeanConfig;
+import com.universe.identity.application.ports.CurrentUserQueryPort;
+import com.universe.identity.contracts.interfaces.UserIdentityContract;
+import com.universe.identity.entry.web.IdentityPageController;
+import com.universe.identity.infrastructure.security.AccountStatusFilter;
+import com.universe.identity.infrastructure.security.CustomAuthenticationFailureHandler;
+import com.universe.identity.infrastructure.security.GoogleOAuthSuccessHandler;
+import com.universe.novel.application.reader.GetContinueReadingUseCase;
+import com.universe.novel.application.reader.GetReaderNovelLandingUseCase;
+import com.universe.novel.contracts.dto.reader.ReaderNovelLandingDTO;
+import com.universe.novel.contracts.dto.reader.ReaderNovelOverviewDTO;
+import com.universe.novel.entry.reader.ReaderNovelPageController;
+import com.universe.shared.security.AuthenticatedEmailResolver;
+import com.universe.wiki.application.appreciation.GetWikiAppreciationDetailStateUseCase;
+import com.universe.wiki.application.appreciation.GetWikiAppreciationSummariesUseCase;
+import com.universe.wiki.application.article.query.contributor.GetWikiArticlePublicContributorsUseCase;
+import com.universe.wiki.application.article.query.published.GetPublicWikiArticleDetailUseCase;
+import com.universe.wiki.application.article.query.published.GetPublicWikiCatalogOverviewQuery;
+import com.universe.wiki.application.article.query.published.GetPublicWikiCatalogOverviewUseCase;
+import com.universe.wiki.application.article.query.published.GetPublishedWikiArticleUseCase;
+import com.universe.wiki.application.article.query.published.ListPublishedWikiArticlesUseCase;
+import com.universe.wiki.application.article.query.published.PublicWikiCatalogOverviewResult;
+import com.universe.wiki.application.article.query.published.PublicWikiCatalogOverviewTimings;
+import com.universe.wiki.application.article.render.WikiMarkdownRenderer;
+import com.universe.wiki.application.ports.WikiPublicCoverImageDeliveryPort;
+import com.universe.wiki.application.saved.IsWikiArticleSavedUseCase;
+import com.universe.wiki.contracts.dto.PublishedWikiArticlePageDTO;
+import com.universe.wiki.contracts.path.ArticleTypePathMapper;
+import com.universe.wiki.entry.web.PublicWikiController;
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletRequest;
+import jakarta.servlet.ServletResponse;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.context.annotation.Import;
+import org.springframework.security.core.userdetails.UserDetailsService;
+import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
+import org.springframework.security.test.context.support.WithAnonymousUser;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+
+import java.util.List;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@WebMvcTest(controllers = {
+        IdentityPageController.class,
+        PublicWikiController.class,
+        ReaderNovelPageController.class
+})
+@Import({
+        SecurityBeanConfig.class,
+        AuthenticatedEmailResolver.class
+})
+@TestPropertySource(properties = {
+        "security.remember-me.key=test-remember-me-key-for-theme-bootstrap-12345",
+        "security.remember-me.secure-cookie=false"
+})
+class ThemeBootstrapRenderingTest {
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @MockBean
+    private UserDetailsService userDetailsService;
+
+    @MockBean
+    private GoogleOAuthSuccessHandler googleOAuthSuccessHandler;
+
+    @MockBean
+    private CustomAuthenticationFailureHandler customAuthenticationFailureHandler;
+
+    @MockBean
+    private CurrentUserQueryPort currentUserQueryPort;
+
+    @MockBean
+    private AccountStatusFilter accountStatusFilter;
+
+    @MockBean
+    private ClientRegistrationRepository clientRegistrationRepository;
+
+    @MockBean
+    private ListPublishedWikiArticlesUseCase listPublishedArticlesUseCase;
+
+    @MockBean
+    private GetPublishedWikiArticleUseCase getPublishedArticleUseCase;
+
+    @MockBean
+    private ArticleTypePathMapper articleTypePathMapper;
+
+    @MockBean
+    private WikiMarkdownRenderer wikiMarkdownRenderer;
+
+    @MockBean
+    private IsWikiArticleSavedUseCase isWikiArticleSavedUseCase;
+
+    @MockBean
+    private GetReaderNovelLandingUseCase getReaderNovelLandingUseCase;
+
+    @MockBean
+    private GetContinueReadingUseCase getContinueReadingUseCase;
+
+    @MockBean
+    private UserIdentityContract userIdentityContract;
+
+    @MockBean
+    private GetWikiAppreciationDetailStateUseCase getWikiAppreciationDetailStateUseCase;
+
+    @MockBean
+    private GetWikiAppreciationSummariesUseCase getWikiAppreciationSummariesUseCase;
+
+    @MockBean
+    private GetWikiArticlePublicContributorsUseCase getWikiArticlePublicContributorsUseCase;
+
+    @MockBean
+    private WikiPublicCoverImageDeliveryPort wikiPublicCoverImageDeliveryPort;
+
+    @MockBean
+    private GetPublicWikiCatalogOverviewUseCase getPublicWikiCatalogOverviewUseCase;
+
+    @MockBean
+    private GetPublicWikiArticleDetailUseCase getPublicWikiArticleDetailUseCase;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        doAnswer(invocation -> {
+            ServletRequest request = invocation.getArgument(0);
+            ServletResponse response = invocation.getArgument(1);
+            FilterChain chain = invocation.getArgument(2);
+            chain.doFilter(request, response);
+            return null;
+        }).when(accountStatusFilter).doFilter(any(), any(), any());
+    }
+
+    @Test
+    @WithAnonymousUser
+    @DisplayName("Rendered /home HTML places pre-paint theme bootstrap once in <head> before stylesheets and keeps fonts inactive")
+    void renderedHomePlacesBootstrapBeforeStylesheets() throws Exception {
+        MvcResult result = mockMvc.perform(get("/home"))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        assertRenderedThemeAwareDocument(result.getResponse().getContentAsString(), "/home");
+    }
+
+    @Test
+    @WithAnonymousUser
+    @DisplayName("Rendered /wiki HTML places pre-paint theme bootstrap once in <head> before stylesheets and keeps fonts inactive")
+    void renderedWikiPlacesBootstrapBeforeStylesheets() throws Exception {
+        when(getPublicWikiCatalogOverviewUseCase.execute(any(GetPublicWikiCatalogOverviewQuery.class)))
+                .thenReturn(new PublicWikiCatalogOverviewResult(
+                        new PublishedWikiArticlePageDTO(List.of(), 0, 20, 0L, 0, true, true),
+                        Map.of(),
+                        Map.of(),
+                        PublicWikiCatalogOverviewTimings.empty()
+                ));
+
+        MvcResult result = mockMvc.perform(get("/wiki"))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        assertRenderedThemeAwareDocument(result.getResponse().getContentAsString(), "/wiki");
+    }
+
+    @Test
+    @WithAnonymousUser
+    @DisplayName("Rendered /novel HTML places pre-paint theme bootstrap once in <head> before stylesheets and keeps fonts inactive")
+    void renderedNovelPlacesBootstrapBeforeStylesheets() throws Exception {
+        when(getReaderNovelLandingUseCase.execute())
+                .thenReturn(new ReaderNovelLandingDTO(
+                        new ReaderNovelOverviewDTO("Kiếm Lai", "kiem-lai", "Phong Hỏa Hí Chư Hầu", "Giới thiệu", null, "ONGOING"),
+                        List.of()
+                ));
+
+        MvcResult result = mockMvc.perform(get("/novel"))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        assertRenderedThemeAwareDocument(result.getResponse().getContentAsString(), "/novel");
+    }
+
+    @Test
+    @WithAnonymousUser
+    @DisplayName("Rendered /login HTML remains deliberately excluded from pre-paint dark bootstrap and kl-ds-tokens.css")
+    void renderedLoginRemainsExcludedFromThemeBootstrap() throws Exception {
+        MvcResult result = mockMvc.perform(get("/login"))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        String html = result.getResponse().getContentAsString();
+        assertThat(html)
+                .doesNotContain("kiemlai-theme")
+                .doesNotContain("kl-ds-tokens.css")
+                .doesNotContain("kl-ds-fonts.css");
+    }
+
+    private static void assertRenderedThemeAwareDocument(String html, String route) {
+        String lower = html.toLowerCase();
+        int headStart = lower.indexOf("<head");
+        int headEnd = lower.indexOf("</head>");
+        assertThat(headStart).as("%s must render <head>", route).isGreaterThan(-1);
+        assertThat(headEnd).as("%s must render </head>", route).isGreaterThan(headStart);
+
+        String head = html.substring(headStart, headEnd);
+
+        // Exactly one pre-paint bootstrap script in <head>
+        int firstBootstrap = head.indexOf("kiemlai-theme");
+        int lastBootstrap = head.lastIndexOf("kiemlai-theme");
+        assertThat(firstBootstrap)
+                .as("%s <head> must render pre-paint theme bootstrap", route)
+                .isGreaterThan(-1)
+                .isEqualTo(lastBootstrap);
+
+        assertThat(head)
+                .contains("dataset.theme")
+                .contains("dataset.bsTheme")
+                .contains("/css/kl-ds-tokens.css");
+
+        int tokensCssIdx = head.indexOf("/css/kl-ds-tokens.css");
+        int bootstrapCssIdx = head.indexOf("bootstrap@5.3.2");
+        int themeCssIdx = head.indexOf("/css/theme.css");
+
+        assertThat(firstBootstrap)
+                .as("%s bootstrap script must precede kl-ds-tokens.css, Bootstrap CSS, and theme.css", route)
+                .isLessThan(tokensCssIdx)
+                .isLessThan(bootstrapCssIdx)
+                .isLessThan(themeCssIdx);
+
+        assertThat(tokensCssIdx)
+                .as("%s kl-ds-tokens.css must precede theme.css", route)
+                .isLessThan(themeCssIdx);
+
+        // Typography activation remains strictly inactive
+        assertThat(html)
+                .as("%s must not activate kl-ds-fonts.css or WOFF2 assets in Stage04.1B", route)
+                .doesNotContain("kl-ds-fonts.css")
+                .doesNotContain(".woff2");
+    }
+}

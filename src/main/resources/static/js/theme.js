@@ -1,149 +1,251 @@
-(function () {
+(function (globalScope) {
+    "use strict";
+
     const STORAGE_KEY = "kiemlai-theme";
 
-    function getStoredTheme() {
-        const storedTheme =
-            localStorage.getItem(STORAGE_KEY);
+    function isValidTheme(value) {
+        return value === "dark" || value === "light";
+    }
 
-        if (
-            storedTheme === "dark"
-            || storedTheme === "light"
-        ) {
-            return storedTheme;
+    function getStoredTheme(win) {
+        try {
+            if (!win || !win.localStorage) {
+                return null;
+            }
+            const storedTheme = win.localStorage.getItem(STORAGE_KEY);
+            return isValidTheme(storedTheme) ? storedTheme : null;
+        } catch (e) {
+            return null;
         }
-
-        return null;
     }
 
-    function getSystemTheme() {
-        return window.matchMedia(
-            "(prefers-color-scheme: dark)"
-        ).matches
-            ? "dark"
-            : "light";
+    function getSystemTheme(win) {
+        try {
+            if (win && typeof win.matchMedia === "function") {
+                return win.matchMedia("(prefers-color-scheme: dark)").matches
+                    ? "dark"
+                    : "light";
+            }
+        } catch (e) {
+            // Fall back deterministically when matchMedia is unavailable or throws.
+        }
+        return "light";
     }
 
-    function getInitialTheme() {
-        return getStoredTheme() || getSystemTheme();
+    function resolveTheme(win) {
+        return getStoredTheme(win) || getSystemTheme(win);
     }
 
-    function updateCheckbox(theme) {
-        const checkbox =
-            document.getElementById(
-                "themeToggleCheckbox"
-            );
+    function persistTheme(win, theme) {
+        if (!isValidTheme(theme)) {
+            return false;
+        }
+        try {
+            if (win && win.localStorage) {
+                win.localStorage.setItem(STORAGE_KEY, theme);
+                return true;
+            }
+        } catch (e) {
+            if (typeof console !== "undefined" && typeof console.warn === "function") {
+                console.warn("Không thể lưu theme.", e);
+            }
+        }
+        return false;
+    }
 
+    function updateCheckbox(doc, theme) {
+        if (!doc || typeof doc.getElementById !== "function") {
+            return;
+        }
+        const checkbox = doc.getElementById("themeToggleCheckbox");
         if (checkbox) {
             checkbox.checked = theme === "dark";
         }
     }
 
-    function updateThemeButtons(theme) {
-        const themeButtons = document.querySelectorAll("[data-theme-set]");
-        themeButtons.forEach(button => {
+    function updateThemeButtons(doc, theme) {
+        if (!doc || typeof doc.querySelectorAll !== "function") {
+            return;
+        }
+        const themeButtons = doc.querySelectorAll("[data-theme-set]");
+        themeButtons.forEach(function (button) {
             const targetTheme = button.getAttribute("data-theme-set");
             const isActive = targetTheme === theme;
-            button.classList.toggle("is-active", isActive);
-            button.setAttribute("aria-pressed", String(isActive));
+            if (button.classList && typeof button.classList.toggle === "function") {
+                button.classList.toggle("is-active", isActive);
+            }
+            if (typeof button.setAttribute === "function") {
+                button.setAttribute("aria-pressed", String(isActive));
+            }
         });
     }
 
-    function applyTheme(theme) {
-        document.documentElement.setAttribute(
-            "data-theme",
-            theme
-        );
-
-        /*
-         * Có thể đặt thêm thuộc tính Bootstrap.
-         */
-        document.documentElement.setAttribute(
-            "data-bs-theme",
-            theme
-        );
-
-        updateCheckbox(theme);
-        updateThemeButtons(theme);
+    function syncRootAttributes(doc, theme) {
+        const root = doc && doc.documentElement;
+        if (!root) {
+            return;
+        }
+        if (root.getAttribute("data-theme") !== theme) {
+            root.setAttribute("data-theme", theme);
+        }
+        if (root.getAttribute("data-bs-theme") !== theme) {
+            root.setAttribute("data-bs-theme", theme);
+        }
     }
 
-    /*
-     * Áp dụng ngay khi theme.js được tải.
-     */
-    applyTheme(getInitialTheme());
+    function applyTheme(doc, theme) {
+        const safeTheme = isValidTheme(theme) ? theme : "light";
+        syncRootAttributes(doc, safeTheme);
+        updateCheckbox(doc, safeTheme);
+        updateThemeButtons(doc, safeTheme);
+        return safeTheme;
+    }
 
-    document.addEventListener(
-        "DOMContentLoaded",
-        function () {
-            const checkbox =
-                document.getElementById(
-                    "themeToggleCheckbox"
-                );
+    function isLocalStorageEvent(win, event) {
+        if (!win || !event) {
+            return false;
+        }
+        let localStore = null;
+        try {
+            localStore = win.localStorage;
+        } catch (e) {
+            return false;
+        }
+        if (!localStore) {
+            return false;
+        }
+        return event.storageArea === localStore;
+    }
 
-            const currentTheme =
-                document.documentElement.getAttribute(
-                    "data-theme"
-                ) || getInitialTheme();
+    function resolveStorageEventTheme(win, event) {
+        if (!isLocalStorageEvent(win, event)) {
+            return null;
+        }
+        if (event.key === null) {
+            return getSystemTheme(win);
+        }
+        if (event.key !== STORAGE_KEY) {
+            return null;
+        }
+        return isValidTheme(event.newValue)
+            ? event.newValue
+            : getSystemTheme(win);
+    }
 
-            applyTheme(currentTheme);
+    function initThemeController(win, doc) {
+        if (!win || !doc) {
+            return null;
+        }
 
-            if (checkbox) {
-                checkbox.addEventListener(
-                    "change",
-                    function () {
-                        const nextTheme =
-                            checkbox.checked
-                                ? "dark"
-                                : "light";
+        if (win.__klThemeController) {
+            return win.__klThemeController;
+        }
 
-                        try {
-                            localStorage.setItem(
-                                STORAGE_KEY,
-                                nextTheme
-                            );
-                        } catch (e) {
-                            console.warn("Không thể lưu theme.", e);
-                        }
+        function getCurrentOrResolvedTheme() {
+            const root = doc.documentElement;
+            const currentAttr = root && typeof root.getAttribute === "function"
+                ? root.getAttribute("data-theme")
+                : null;
+            return isValidTheme(currentAttr) ? currentAttr : resolveTheme(win);
+        }
 
-                        applyTheme(nextTheme);
-                    }
-                );
+        // Preserve the pre-paint theme unless an authoritative stored preference requires updating it,
+        // without performing redundant attribute writes during hydration.
+        const initialTheme = getStoredTheme(win) || getCurrentOrResolvedTheme();
+        applyTheme(doc, initialTheme);
+
+        let domBound = false;
+        let boundCheckbox = null;
+
+        function bindDomControls() {
+            if (domBound) {
+                return;
+            }
+            domBound = true;
+
+            const currentTheme = getCurrentOrResolvedTheme();
+            applyTheme(doc, currentTheme);
+
+            const checkbox = typeof doc.getElementById === "function"
+                ? doc.getElementById("themeToggleCheckbox")
+                : null;
+
+            if (checkbox && checkbox !== boundCheckbox && typeof checkbox.addEventListener === "function") {
+                boundCheckbox = checkbox;
+                checkbox.addEventListener("change", function () {
+                    const nextTheme = checkbox.checked ? "dark" : "light";
+                    persistTheme(win, nextTheme);
+                    applyTheme(doc, nextTheme);
+                });
             }
 
-            // Bind click on [data-theme-set="light|dark"] buttons
-            document.addEventListener("click", function (event) {
-                const target = event.target;
-                if (!(target instanceof Element)) {
-                    return;
-                }
-                const themeBtn = target.closest("[data-theme-set]");
-                if (themeBtn) {
-                    const nextTheme = themeBtn.getAttribute("data-theme-set");
-                    if (nextTheme === "light" || nextTheme === "dark") {
-                        try {
-                            localStorage.setItem(STORAGE_KEY, nextTheme);
-                        } catch (e) {
-                            console.warn("Không thể lưu theme.", e);
-                        }
-                        applyTheme(nextTheme);
+            if (typeof doc.addEventListener === "function") {
+                doc.addEventListener("click", function (event) {
+                    const target = event && event.target;
+                    if (!target || typeof target.closest !== "function") {
+                        return;
                     }
+                    const themeBtn = target.closest("[data-theme-set]");
+                    if (themeBtn && typeof themeBtn.getAttribute === "function") {
+                        const nextTheme = themeBtn.getAttribute("data-theme-set");
+                        if (isValidTheme(nextTheme)) {
+                            persistTheme(win, nextTheme);
+                            applyTheme(doc, nextTheme);
+                        }
+                    }
+                });
+            }
+        }
+
+        if (doc.readyState === "loading" && typeof doc.addEventListener === "function") {
+            doc.addEventListener("DOMContentLoaded", bindDomControls);
+        } else {
+            bindDomControls();
+        }
+
+        if (typeof win.addEventListener === "function") {
+            win.addEventListener("storage", function (event) {
+                const nextTheme = resolveStorageEventTheme(win, event);
+                if (nextTheme) {
+                    applyTheme(doc, nextTheme);
                 }
             });
         }
-    );
 
-    window.addEventListener(
-        "storage",
-        function (event) {
-            if (event.key !== STORAGE_KEY) {
-                return;
+        const controller = {
+            getTheme: getCurrentOrResolvedTheme,
+            setTheme: function (theme) {
+                if (!isValidTheme(theme)) {
+                    return getCurrentOrResolvedTheme();
+                }
+                persistTheme(win, theme);
+                return applyTheme(doc, theme);
             }
+        };
 
-            const theme =
-                event.newValue === "dark"
-                    ? "dark"
-                    : "light";
+        win.__klThemeController = controller;
+        return controller;
+    }
 
-            applyTheme(theme);
-        }
-    );
-})();
+    if (typeof window !== "undefined" && typeof document !== "undefined") {
+        initThemeController(window, document);
+    }
+
+    const exported = {
+        STORAGE_KEY: STORAGE_KEY,
+        isValidTheme: isValidTheme,
+        getStoredTheme: getStoredTheme,
+        getSystemTheme: getSystemTheme,
+        resolveTheme: resolveTheme,
+        persistTheme: persistTheme,
+        applyTheme: applyTheme,
+        resolveStorageEventTheme: resolveStorageEventTheme,
+        initThemeController: initThemeController
+    };
+
+    if (typeof module !== "undefined" && module.exports) {
+        module.exports = exported;
+    } else if (globalScope) {
+        globalScope.KiemLaiTheme = exported;
+    }
+})(typeof globalThis !== "undefined" ? globalThis : this);

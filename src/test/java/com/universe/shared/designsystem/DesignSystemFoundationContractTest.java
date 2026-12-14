@@ -378,8 +378,62 @@ class DesignSystemFoundationContractTest {
     }
 
     @Test
-    @DisplayName("Existing production templates, legacy CSS, and JS remain strictly inactive with zero references to Stage04.1A assets")
-    void productionTemplatesAndLegacyStylesheetsRemainStrictlyInactive() throws Exception {
+    @DisplayName("Stage04.1B controlled integration: kl-ds-tokens.css loads solely via head-theme fragment, all 21 theme-aware templates bootstrap pre-paint, Admin/Auth/Error stay excluded, and fonts remain inactive")
+    void controlledTokenIntegrationAndFontInactivityContract() throws Exception {
+        Path headThemeFragment = TEMPLATES_DIR.resolve("fragments/head-theme.html");
+        String headThemeContent = read(headThemeFragment);
+
+        // Shared pre-paint bootstrap fragment invariants (inspect fragment body excluding xmlns:th)
+        int fragStart = headThemeContent.indexOf("<th:block");
+        int fragEnd = headThemeContent.indexOf("</th:block>");
+        assertThat(fragStart).isGreaterThan(-1);
+        assertThat(fragEnd).isGreaterThan(fragStart);
+        String fragmentBody = headThemeContent.substring(fragStart, fragEnd);
+
+        assertThat(fragmentBody)
+                .contains("th:fragment=\"themeBootstrap\"")
+                .contains("kiemlai-theme")
+                .contains("dataset.theme")
+                .contains("dataset.bsTheme")
+                .contains("matchMedia")
+                .contains("try{")
+                .contains("catch(")
+                .contains("@{/css/kl-ds-tokens.css}")
+                .doesNotContain("DOMContentLoaded")
+                .doesNotContain("kl-ds-fonts.css")
+                .doesNotContain("http://")
+                .doesNotContain("https://");
+
+        // Inline bootstrap script must precede kl-ds-tokens.css link inside fragment
+        assertThat(fragmentBody.indexOf("<script>"))
+                .as("Inline pre-paint theme script must precede kl-ds-tokens.css link")
+                .isGreaterThan(-1)
+                .isLessThan(fragmentBody.indexOf("kl-ds-tokens.css"));
+
+        Set<String> expectedIntegratedTemplates = Set.of(
+                "home.html",
+                "identity/profile.html",
+                "interaction/personal/comments.html",
+                "search/index.html",
+                "community/index.html",
+                "community/post.html",
+                "community/profile.html",
+                "novel/index.html",
+                "novel/chapter.html",
+                "novel/not-found.html",
+                "novel/reader/bookmarks.html",
+                "novel/reader/history.html",
+                "screen/catalog.html",
+                "screen/detail.html",
+                "screen/not-found.html",
+                "screen/watch.html",
+                "wiki/public/index.html",
+                "wiki/public/detail.html",
+                "wiki/public/contributions.html",
+                "wiki/public/saved.html",
+                "wiki/public/not-found.html"
+        );
+
         List<Path> templates;
         try (Stream<Path> walk = Files.walk(TEMPLATES_DIR)) {
             templates = walk.filter(Files::isRegularFile)
@@ -388,15 +442,62 @@ class DesignSystemFoundationContractTest {
         }
         assertThat(templates).isNotEmpty();
 
+        Set<String> actualIntegrated = new HashSet<>();
+
         for (Path tpl : templates) {
+            String rel = TEMPLATES_DIR.relativize(tpl).toString().replace('\\', '/');
             String content = read(tpl);
+
+            // Fonts and WOFF2 binaries must remain 100% inactive across ALL templates
             assertThat(content)
-                    .as("Template %s must remain inactive in Stage04.1A (no kl-ds-tokens.css or kl-ds-fonts.css)", tpl)
-                    .doesNotContain("kl-ds-tokens.css")
+                    .as("Template %s must keep Stage04.1A typography assets inactive in Stage04.1B", rel)
                     .doesNotContain("kl-ds-fonts.css")
                     .doesNotContain("/fonts/be-vietnam-pro")
                     .doesNotContain("/fonts/source-serif-4");
+
+            // Only fragments/head-theme.html may directly reference kl-ds-tokens.css
+            if (!rel.equals("fragments/head-theme.html")) {
+                assertThat(content)
+                        .as("Template %s must not directly link kl-ds-tokens.css outside shared fragments/head-theme.html", rel)
+                        .doesNotContain("kl-ds-tokens.css");
+            }
+
+            boolean includesBootstrap = content.contains("fragments/head-theme :: themeBootstrap");
+            if (includesBootstrap) {
+                actualIntegrated.add(rel);
+
+                // Exactly one bootstrap per template (zero duplicates)
+                int firstIdx = content.indexOf("fragments/head-theme :: themeBootstrap");
+                int lastIdx = content.lastIndexOf("fragments/head-theme :: themeBootstrap");
+                assertThat(firstIdx)
+                        .as("Template %s must include head-theme bootstrap exactly once", rel)
+                        .isEqualTo(lastIdx);
+
+                // Must appear inside <head> strictly before the first visual stylesheet link
+                int headStart = content.toLowerCase().indexOf("<head");
+                int headEnd = content.toLowerCase().indexOf("</head>");
+                assertThat(firstIdx)
+                        .as("Template %s must place head-theme bootstrap inside <head>", rel)
+                        .isGreaterThan(headStart)
+                        .isLessThan(headEnd);
+
+                int firstBootstrapCss = content.indexOf("bootstrap@");
+                int firstThemeCss = content.indexOf("css/theme.css");
+                assertThat(firstIdx)
+                        .as("Template %s must place head-theme bootstrap before Bootstrap CSS and theme.css", rel)
+                        .isLessThan(firstBootstrapCss)
+                        .isLessThan(firstThemeCss);
+            } else if (rel.startsWith("admin/")) {
+                assertThat(content)
+                        .as("Admin template %s must remain excluded from Stage04.1B theme bootstrap", rel)
+                        .doesNotContain("fragments/head-theme")
+                        .doesNotContain("kl-ds-tokens.css");
+            }
         }
+
+        assertThat(actualIntegrated)
+                .as("Exactly the 21 theme-aware templates must integrate fragments/head-theme :: themeBootstrap")
+                .containsExactlyInAnyOrderElementsOf(expectedIntegratedTemplates);
 
         List<Path> legacyCssFiles;
         try (Stream<Path> walk = Files.walk(STATIC_CSS_DIR)) {
@@ -411,7 +512,7 @@ class DesignSystemFoundationContractTest {
         for (Path cssFile : legacyCssFiles) {
             String content = read(cssFile);
             assertThat(content)
-                    .as("Legacy stylesheet %s must remain inactive in Stage04.1A", cssFile)
+                    .as("Legacy stylesheet %s must not import kl-ds-tokens.css or kl-ds-fonts.css", cssFile)
                     .doesNotContain("kl-ds-tokens.css")
                     .doesNotContain("kl-ds-fonts.css")
                     .doesNotContain("fonts/be-vietnam-pro")
@@ -426,7 +527,7 @@ class DesignSystemFoundationContractTest {
                 for (Path jsFile : jsFiles) {
                     String content = read(jsFile);
                     assertThat(content)
-                            .as("Legacy JS %s must not activate Stage04.1A stylesheets", jsFile)
+                            .as("JS %s must not dynamically load Stage04.1A stylesheets", jsFile)
                             .doesNotContain("kl-ds-tokens.css")
                             .doesNotContain("kl-ds-fonts.css");
                 }
