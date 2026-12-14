@@ -2803,6 +2803,17 @@
                 showDiscussionError('Bạn không còn quyền xóa bình luận này.', d);
             } else if (res && res.status === 404) {
                 await loadDiscussionFeed(0, false, d);
+            } else if (res && res.status === 409) {
+                let conflictMsg = 'Không thể xóa bình luận đã có phản hồi.';
+                try {
+                    const data = typeof res.json === 'function' ? await res.json() : null;
+                    if (data && data.message && typeof data.message === 'string' && data.message.trim()) {
+                        conflictMsg = data.message.trim();
+                    }
+                } catch (ignored) {
+                    // Use canonical Vietnamese 409 fallback message
+                }
+                showDiscussionError(conflictMsg, d);
             } else {
                 showDiscussionError('Không thể xóa bình luận. Vui lòng thử lại sau.', d);
             }
@@ -2897,7 +2908,7 @@
         return modal.open({
             commentId: cleanCommentId,
             submitUrl: submitUrl,
-            contextLabel: 'screen',
+            contextLabel: 'bình luận',
             triggerEl: triggerEl || null,
             onSuccess: function (result) {
                 showDiscussionSuccess('Báo cáo của bạn đã được gửi thành công.', d);
