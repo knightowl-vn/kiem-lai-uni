@@ -1,0 +1,678 @@
+/**
+ * KiemLai Universe — Canonical Design System Tokens (Production Foundation)
+ * ============================================================================
+ * Stage:     UIUX-STAGE04.1A (Strictly Inactive Foundation — Pure Tokens Only)
+ * Authority: Figma 01 — Design Foundations (Light 9:272, Dark 9:321)
+ *            reconciled with external canonical design-system/v1/kl-ds-tokens.css
+ *
+ * Layering:
+ *   Level 1 — Primitive Colors, Typography Families/Scale, Metrics & Motion
+ *   Level 2 — Global Semantic Tokens (Light & Dark) + Isolated Global Shell
+ *   Level 3 — Scoped Module Themes (Novel, Screen, Wiki, Community, Admin)
+ *   Level 4 — Shared Interaction Context Tokens (--kl-interaction-*)
+ *
+ * Safety Invariants (Stage04.1A):
+ *   1. Pure CSS custom property declarations only.
+ *   2. Zero element/global resets (*, body, a, button, img, :focus-visible).
+ *   3. Zero color-scheme rules, utility classes, or prefers-reduced-motion resets
+ *      (deferred to Stage04.1B / Stage04.1C controlled activation).
+ *   4. Global Shell (--kl-shell-*) is strictly isolated from all module scopes.
+ *   5. Admin preserves accepted Direction C (Royal Violet: #5D4DA8 / #EEEAFD / #ABA0F2)
+ *      with an always-dark sidebar.
+ *
+ * Canonical Responsive Breakpoints (documentation only — never use var() inside @media):
+ *   xs:  375px  (small mobile floor)
+ *   sm:  390px  (primary mobile viewport)
+ *   md:  768px  (tablet portrait / split transition)
+ *   lg: 1024px  (desktop / sidebar expansion threshold)
+ *   xl: 1280px  (standard desktop container)
+ *  2xl: 1440px  (canonical desktop design frame)
+ *  3xl: 1920px  (wide operational Admin workspace)
+ */
+
+/* ============================================================================
+ * LEVEL 1 — PRIMITIVES & METRICS
+ * ============================================================================ */
+
+:root {
+  /* --- Neutral Paper & Ink Primitives --- */
+  --kl-color-white: #FFFFFF;
+  --kl-color-paper-50: #FAF9F6;
+  --kl-color-paper-100: #F6F5F2;
+  --kl-color-paper-150: #EFECE7;
+  --kl-color-paper-200: #EDEAE4;
+  --kl-color-paper-300: #E3E0D8;
+  --kl-color-paper-400: #CCC8BD;
+
+  --kl-color-ink-975: #0F0E0D;
+  --kl-color-ink-950: #14120F;
+  --kl-color-ink-925: #171513;
+  --kl-color-ink-900: #1D1C1A;
+  --kl-color-ink-875: #1F1E1C;
+  --kl-color-ink-850: #2A2724;
+  --kl-color-ink-600: #5A5853;
+  --kl-color-ink-500: #6B6861;
+
+  --kl-color-obsidian-950: #0D0F13;
+  --kl-color-obsidian-900: #111215;
+  --kl-color-obsidian-875: #131418;
+  --kl-color-obsidian-850: #181A1F;
+  --kl-color-obsidian-800: #22242A;
+  --kl-color-obsidian-775: #22252C;
+  --kl-color-obsidian-750: #262932;
+  --kl-color-obsidian-725: #282B33;
+  --kl-color-obsidian-700: #2A2D35;
+  --kl-color-obsidian-650: #3C404B;
+  --kl-color-obsidian-600: #3D414D;
+
+  --kl-color-slate-100: #EFECE6;
+  --kl-color-slate-200: #B0B3BB;
+  --kl-color-slate-300: #A6A9B1;
+  --kl-color-slate-400: #8B8F99;
+
+  /* --- Community / Global Warm Gold Primitives --- */
+  --kl-color-gold-200: #E4CCA6;
+  --kl-color-gold-300: #D6B98C;
+  --kl-color-gold-400: #C7A777;
+
+  /* --- Novel Module Primitives (Oriental Editorial) --- */
+  --kl-color-novel-brown-600: #6C584C;
+  --kl-color-novel-brown-700: #57463C;
+  --kl-color-novel-brown-800: #463830;
+  --kl-color-novel-beige-100: #F0EBE6;
+  --kl-color-novel-fg-light-1: #24221F;
+  --kl-color-novel-fg-light-2: #5E5953;
+  --kl-color-novel-bd-light: #E7E3DD;
+  --kl-color-novel-gold-200: #D6BDA0;
+  --kl-color-novel-gold-300: #C4A482;
+  --kl-color-novel-gold-400: #B3926F;
+  --kl-color-novel-gold-fg: #181410;
+  --kl-color-novel-ink-900: #141312;
+  --kl-color-novel-ink-850: #1E1C1A;
+  --kl-color-novel-ink-825: #252320;
+  --kl-color-novel-ink-800: #2C2722;
+  --kl-color-novel-fg-dark-1: #EAE6DF;
+  --kl-color-novel-fg-dark-2: #B4AEA6;
+  --kl-color-novel-bd-dark: #383430;
+
+  /* --- Screen Module Primitives (Cinematic Premium) --- */
+  --kl-color-screen-page-light: #F5F6F8;
+  --kl-color-screen-alt-light: #ECEEF2;
+  --kl-color-screen-fg-light-1: #17191E;
+  --kl-color-screen-fg-light-2: #525763;
+  --kl-color-screen-bd-light: #DFE2E8;
+  --kl-color-screen-gold-600: #8E6319;
+  --kl-color-screen-gold-700: #755012;
+  --kl-color-screen-gold-800: #5E3F0D;
+  --kl-color-screen-gold-100: #F7EFE0;
+  --kl-color-screen-gold-300: #E3B35E;
+  --kl-color-screen-gold-400: #D4A14B;
+  --kl-color-screen-gold-500: #BF8E3A;
+  --kl-color-screen-gold-fg: #101215;
+  --kl-color-screen-obsidian-950: #050608;
+  --kl-color-screen-obsidian-900: #0D0F13;
+  --kl-color-screen-obsidian-850: #151821;
+  --kl-color-screen-obsidian-800: #1D2230;
+  --kl-color-screen-fg-dark-1: #F4F5F7;
+  --kl-color-screen-fg-dark-2: #A6AEBE;
+  --kl-color-screen-bd-dark: #252B3B;
+
+  /* --- Wiki Module Primitives (Oriental Knowledge Base — Sage) --- */
+  --kl-color-wiki-jade-600: #456B5B;
+  --kl-color-wiki-jade-700: #365548;
+  --kl-color-wiki-jade-800: #2B443A;
+  --kl-color-wiki-jade-100: #EDF3F0;
+  --kl-color-wiki-sage-200: #98BCAF;
+  --kl-color-wiki-sage-300: #83AB9B;
+  --kl-color-wiki-sage-400: #6F9887;
+  --kl-color-wiki-sage-fg: #101915;
+  --kl-color-wiki-indigo-600: #36517A;
+  --kl-color-wiki-indigo-300: #8CB0E0;
+
+  /* --- Admin Module Primitives (Direction C — Royal Violet) --- */
+  --kl-color-admin-page-light: #F5F6F8;
+  --kl-color-admin-alt-light: #F1F2F6;
+  --kl-color-admin-fg-light-1: #202124;
+  --kl-color-admin-fg-light-2: #555966;
+  --kl-color-admin-bd-light: #E5E7EE;
+  --kl-color-admin-violet-600: #5D4DA8;
+  --kl-color-admin-violet-700: #4C3E91;
+  --kl-color-admin-violet-800: #3F337A;
+  --kl-color-admin-violet-100: #EEEAFD;
+  --kl-color-admin-violet-200: #BEB5F7;
+  --kl-color-admin-violet-300: #ABA0F2;
+  --kl-color-admin-violet-400: #9587E8;
+  --kl-color-admin-violet-fg-dark: #121024;
+  --kl-color-admin-page-dark: #0F1016;
+  --kl-color-admin-surface-dark: #171821;
+  --kl-color-admin-alt-dark: #1F212D;
+  --kl-color-admin-fg-dark-1: #F1F2F6;
+  --kl-color-admin-fg-dark-2: #A8ACBC;
+  --kl-color-admin-bd-dark: #272A38;
+  --kl-color-admin-sidebar-bg-light: #17171C;
+  --kl-color-admin-sidebar-bd-light: #26262F;
+  --kl-color-admin-sidebar-text-light: #B4B3C2;
+  --kl-color-admin-sidebar-hover-light: #24232B;
+  --kl-color-admin-sidebar-active-light: #302B47;
+  --kl-color-admin-sidebar-bg-dark: #12131A;
+  --kl-color-admin-sidebar-bd-dark: #232533;
+  --kl-color-admin-sidebar-text-dark: #A8A7B8;
+  --kl-color-admin-sidebar-hover-dark: #1E1F2A;
+  --kl-color-admin-sidebar-active-dark: #2E2849;
+
+  /* --- Status Color Primitives --- */
+  --kl-color-success-light-fg: #2D6A4F;
+  --kl-color-success-light-bg: #EAF4EF;
+  --kl-color-success-light-bd: #B7DEC9;
+  --kl-color-success-dark-fg: #6EE7B7;
+
+  --kl-color-warning-light-fg: #8A5A10;
+  --kl-color-warning-light-bg: #FBF3E2;
+  --kl-color-warning-light-bd: #EDD299;
+  --kl-color-warning-dark-fg: #FCD34D;
+
+  --kl-color-danger-light-fg: #B42318;
+  --kl-color-danger-light-bg: #FEF2F2;
+  --kl-color-danger-light-bd: #F9C6C2;
+  --kl-color-danger-dark-fg: #FCA5A5;
+
+  --kl-color-info-light-fg: #1D4ED8;
+  --kl-color-info-light-bg: #EFF6FF;
+  --kl-color-info-light-bd: #BFDBFE;
+  --kl-color-info-dark-fg: #93C5FD;
+
+  /* --- Typography Families --- */
+  --kl-font-ui: 'Be Vietnam Pro', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --kl-font-editorial: 'Source Serif 4', Georgia, 'Times New Roman', serif;
+  /* Monospace note: Figma 9:272/9:321 references JetBrains Mono; system monospace stack
+   * is preserved pending Stage04.1C owner decision (zero extra font asset downloaded). */
+  --kl-font-mono: ui-monospace, 'Cascadia Code', Consolas, 'Courier New', monospace;
+
+  /* --- Typography Scale & Weights --- */
+  --kl-text-display: clamp(2.125rem, 4.2vw, 3.25rem);
+  --kl-text-h1: clamp(1.625rem, 2.8vw, 2.25rem);
+  --kl-text-h2: clamp(1.3125rem, 2.1vw, 1.625rem);
+  --kl-text-h3: 1.125rem;
+  --kl-text-lead: 1.0625rem;
+  --kl-text-body: 0.9375rem;
+  --kl-text-reading: 1.125rem;
+  --kl-text-sm: 0.875rem;
+  --kl-text-caption: 0.8125rem;
+  --kl-text-micro: 0.75rem;
+
+  --kl-leading-tight: 1.18;
+  --kl-leading-snug: 1.35;
+  --kl-leading-normal: 1.6;
+  --kl-leading-reading: 1.85;
+
+  --kl-weight-regular: 400;
+  --kl-weight-medium: 500;
+  --kl-weight-semibold: 600;
+  --kl-weight-bold: 700;
+
+  /* --- Spacing Scale (4px Grid) --- */
+  --kl-space-1: 4px;
+  --kl-space-2: 8px;
+  --kl-space-3: 12px;
+  --kl-space-4: 16px;
+  --kl-space-5: 20px;
+  --kl-space-6: 24px;
+  --kl-space-8: 32px;
+  --kl-space-10: 40px;
+  --kl-space-12: 48px;
+  --kl-space-16: 64px;
+
+  /* --- Radius Scale --- */
+  --kl-radius-xs: 6px;
+  --kl-radius-sm: 8px;
+  --kl-radius-md: 12px;
+  --kl-radius-lg: 16px;
+  --kl-radius-xl: 20px;
+  --kl-radius-pill: 999px;
+
+  /* --- Border & Focus Metrics --- */
+  --kl-border-w-hairline: 1px;
+  --kl-border-w-focus: 2px;
+  --kl-focus-offset: 2px;
+
+  /* --- Layout & Touch Target Metrics --- */
+  --kl-nav-h-desktop: 60px;
+  --kl-nav-h-mobile: 56px;
+  --kl-sidebar-admin-w: 248px;
+  --kl-sidebar-admin-compact-w: 72px;
+  --kl-touch-min: 40px;
+  --kl-touch-preferred: 44px;
+  --kl-container-public: 1280px;
+  --kl-container-reading: 760px;
+  --kl-container-community: 720px;
+
+  /* --- Motion Primitives --- */
+  --kl-dur-fast: 140ms;
+  --kl-dur-base: 220ms;
+  --kl-dur-slow: 320ms;
+  --kl-ease: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* --- Elevation Shadows (Flat-first editorial depth) --- */
+  --kl-shadow-none: none;
+}
+
+/* ============================================================================
+ * LEVEL 2 — GLOBAL SEMANTIC TOKENS & ISOLATED GLOBAL SHELL
+ * ============================================================================ */
+
+:root,
+html[data-theme="light"] {
+  /* Surfaces */
+  --kl-bg-page: var(--kl-color-paper-100);
+  --kl-bg-surface: var(--kl-color-white);
+  --kl-bg-surface-alt: var(--kl-color-paper-150);
+  --kl-bg-elevated: var(--kl-color-white);
+
+  /* Foreground Hierarchy */
+  --kl-fg-primary: var(--kl-color-ink-900);
+  --kl-fg-secondary: var(--kl-color-ink-600);
+  --kl-fg-muted: var(--kl-color-ink-500);
+
+  /* Borders */
+  --kl-border: var(--kl-color-paper-300);
+  --kl-border-strong: var(--kl-color-paper-400);
+
+  /* Global Accent (Neutral Ink — Public Home & Community default) */
+  --kl-accent: var(--kl-color-ink-850);
+  --kl-accent-hover: var(--kl-color-ink-925);
+  --kl-accent-active: var(--kl-color-ink-975);
+  --kl-accent-fg: var(--kl-color-white);
+  --kl-accent-subtle: var(--kl-color-paper-200);
+
+  /* Focus, Selection & Disabled State */
+  --kl-focus: var(--kl-color-ink-850);
+  --kl-focus-ring: 0 0 0 3px rgba(42, 39, 36, 0.22);
+  --kl-selection-bg: var(--kl-accent-subtle);
+  --kl-selection-fg: var(--kl-fg-primary);
+  --kl-disabled-opacity: 0.48;
+
+  /* Status Semantics */
+  --kl-success-fg: var(--kl-color-success-light-fg);
+  --kl-success-bg: var(--kl-color-success-light-bg);
+  --kl-success-border: var(--kl-color-success-light-bd);
+
+  --kl-warning-fg: var(--kl-color-warning-light-fg);
+  --kl-warning-bg: var(--kl-color-warning-light-bg);
+  --kl-warning-border: var(--kl-color-warning-light-bd);
+
+  --kl-danger-fg: var(--kl-color-danger-light-fg);
+  --kl-danger-bg: var(--kl-color-danger-light-bg);
+  --kl-danger-border: var(--kl-color-danger-light-bd);
+
+  --kl-info-fg: var(--kl-color-info-light-fg);
+  --kl-info-bg: var(--kl-color-info-light-bg);
+  --kl-info-border: var(--kl-color-info-light-bd);
+
+  /* Popover Elevation */
+  --kl-shadow-popover: 0 10px 28px rgba(20, 19, 17, 0.10);
+
+  /* Isolated Global Shell — NEVER overridden by module scopes */
+  --kl-shell-bg: rgba(255, 255, 255, 0.94);
+  --kl-shell-border: var(--kl-color-paper-300);
+  --kl-shell-border-strong: var(--kl-color-paper-400);
+  --kl-shell-control-bg: var(--kl-color-paper-100);
+  --kl-shell-text: var(--kl-color-ink-900);
+  --kl-shell-text-muted: var(--kl-color-ink-600);
+  --kl-shell-hover-bg: var(--kl-color-paper-150);
+  --kl-shell-brand-bg: var(--kl-color-ink-875);
+  --kl-shell-brand-fg: var(--kl-color-paper-50);
+
+  /* Shared Interaction Context (Default / Global) */
+  --kl-interaction-accent: var(--kl-accent);
+  --kl-interaction-accent-hover: var(--kl-accent-hover);
+  --kl-interaction-accent-fg: var(--kl-accent-fg);
+  --kl-interaction-accent-subtle: var(--kl-accent-subtle);
+  --kl-interaction-focus-ring: var(--kl-focus);
+  --kl-interaction-highlight-border: var(--kl-accent);
+}
+
+html[data-theme="dark"] {
+  /* Surfaces */
+  --kl-bg-page: var(--kl-color-obsidian-900);
+  --kl-bg-surface: var(--kl-color-obsidian-850);
+  --kl-bg-surface-alt: var(--kl-color-obsidian-800);
+  --kl-bg-elevated: var(--kl-color-obsidian-750);
+
+  /* Foreground Hierarchy */
+  --kl-fg-primary: var(--kl-color-slate-100);
+  --kl-fg-secondary: var(--kl-color-slate-200);
+  --kl-fg-muted: var(--kl-color-slate-400);
+
+  /* Borders */
+  --kl-border: var(--kl-color-obsidian-700);
+  --kl-border-strong: var(--kl-color-obsidian-600);
+
+  /* Global Accent (Warm Gold — Public Home & Community Dark) */
+  --kl-accent: var(--kl-color-gold-300);
+  --kl-accent-hover: var(--kl-color-gold-200);
+  --kl-accent-active: var(--kl-color-gold-400);
+  --kl-accent-fg: var(--kl-color-ink-950);
+  --kl-accent-subtle: rgba(214, 185, 140, 0.15);
+
+  /* Focus, Selection & Disabled State */
+  --kl-focus: var(--kl-color-gold-300);
+  --kl-focus-ring: 0 0 0 3px rgba(214, 185, 140, 0.28);
+  --kl-selection-bg: var(--kl-accent-subtle);
+  --kl-selection-fg: var(--kl-fg-primary);
+  --kl-disabled-opacity: 0.45;
+
+  /* Status Semantics */
+  --kl-success-fg: var(--kl-color-success-dark-fg);
+  --kl-success-bg: rgba(16, 185, 129, 0.14);
+  --kl-success-border: rgba(16, 185, 129, 0.30);
+
+  --kl-warning-fg: var(--kl-color-warning-dark-fg);
+  --kl-warning-bg: rgba(245, 158, 11, 0.14);
+  --kl-warning-border: rgba(245, 158, 11, 0.30);
+
+  --kl-danger-fg: var(--kl-color-danger-dark-fg);
+  --kl-danger-bg: rgba(239, 68, 68, 0.15);
+  --kl-danger-border: rgba(239, 68, 68, 0.32);
+
+  --kl-info-fg: var(--kl-color-info-dark-fg);
+  --kl-info-bg: rgba(59, 130, 246, 0.16);
+  --kl-info-border: rgba(59, 130, 246, 0.32);
+
+  /* Popover Elevation */
+  --kl-shadow-popover: 0 14px 36px rgba(0, 0, 0, 0.45);
+
+  /* Isolated Global Shell — NEVER overridden by module scopes */
+  --kl-shell-bg: rgba(17, 18, 21, 0.94);
+  --kl-shell-border: var(--kl-color-obsidian-725);
+  --kl-shell-border-strong: var(--kl-color-obsidian-650);
+  --kl-shell-control-bg: var(--kl-color-obsidian-850);
+  --kl-shell-text: var(--kl-color-slate-100);
+  --kl-shell-text-muted: var(--kl-color-slate-300);
+  --kl-shell-hover-bg: var(--kl-color-obsidian-775);
+  --kl-shell-brand-bg: var(--kl-color-slate-100);
+  --kl-shell-brand-fg: var(--kl-color-obsidian-875);
+
+  /* Shared Interaction Context (Default / Global Dark) */
+  --kl-interaction-accent: var(--kl-accent);
+  --kl-interaction-accent-hover: var(--kl-accent-hover);
+  --kl-interaction-accent-fg: var(--kl-accent-fg);
+  --kl-interaction-accent-subtle: var(--kl-accent-subtle);
+  --kl-interaction-focus-ring: var(--kl-focus);
+  --kl-interaction-highlight-border: var(--kl-accent);
+}
+
+/* ============================================================================
+ * LEVEL 3 — SCOPED MODULE THEMES & LEVEL 4 — INTERACTION CONTEXT
+ * (Global Shell --kl-shell-* is intentionally absent from all module blocks)
+ * ============================================================================ */
+
+/* --- 3.1 Novel (Oriental Editorial / Warm Paper & Ink) --- */
+html[data-module="novel"],
+html[data-module="novel"][data-theme="light"],
+html[data-theme="light"] [data-module="novel"],
+[data-module="novel"] {
+  --kl-bg-page: var(--kl-color-paper-100);
+  --kl-bg-surface: var(--kl-color-white);
+  --kl-bg-surface-alt: var(--kl-color-paper-50);
+  --kl-fg-primary: var(--kl-color-novel-fg-light-1);
+  --kl-fg-secondary: var(--kl-color-novel-fg-light-2);
+  --kl-border: var(--kl-color-novel-bd-light);
+  --kl-accent: var(--kl-color-novel-brown-600);
+  --kl-accent-hover: var(--kl-color-novel-brown-700);
+  --kl-accent-active: var(--kl-color-novel-brown-800);
+  --kl-accent-fg: var(--kl-color-white);
+  --kl-accent-subtle: var(--kl-color-novel-beige-100);
+  --kl-focus: var(--kl-color-novel-brown-600);
+  --kl-focus-ring: 0 0 0 3px rgba(108, 88, 76, 0.24);
+  --kl-selection-bg: var(--kl-accent-subtle);
+  --kl-selection-fg: var(--kl-fg-primary);
+
+  --kl-interaction-accent: var(--kl-accent);
+  --kl-interaction-accent-hover: var(--kl-accent-hover);
+  --kl-interaction-accent-fg: var(--kl-accent-fg);
+  --kl-interaction-accent-subtle: var(--kl-accent-subtle);
+  --kl-interaction-focus-ring: var(--kl-focus);
+  --kl-interaction-highlight-border: var(--kl-accent);
+}
+
+html[data-module="novel"][data-theme="dark"],
+html[data-theme="dark"] [data-module="novel"] {
+  --kl-bg-page: var(--kl-color-novel-ink-900);
+  --kl-bg-surface: var(--kl-color-novel-ink-850);
+  --kl-bg-surface-alt: var(--kl-color-novel-ink-825);
+  --kl-fg-primary: var(--kl-color-novel-fg-dark-1);
+  --kl-fg-secondary: var(--kl-color-novel-fg-dark-2);
+  --kl-border: var(--kl-color-novel-bd-dark);
+  --kl-accent: var(--kl-color-novel-gold-300);
+  --kl-accent-hover: var(--kl-color-novel-gold-200);
+  --kl-accent-active: var(--kl-color-novel-gold-400);
+  --kl-accent-fg: var(--kl-color-novel-gold-fg);
+  --kl-accent-subtle: var(--kl-color-novel-ink-800);
+  --kl-focus: var(--kl-color-novel-gold-300);
+  --kl-focus-ring: 0 0 0 3px rgba(196, 164, 130, 0.28);
+  --kl-selection-bg: var(--kl-accent-subtle);
+  --kl-selection-fg: var(--kl-fg-primary);
+
+  --kl-interaction-accent: var(--kl-accent);
+  --kl-interaction-accent-hover: var(--kl-accent-hover);
+  --kl-interaction-accent-fg: var(--kl-accent-fg);
+  --kl-interaction-accent-subtle: var(--kl-accent-subtle);
+  --kl-interaction-focus-ring: var(--kl-focus);
+  --kl-interaction-highlight-border: var(--kl-accent);
+}
+
+/* --- 3.2 Screen (Cinematic Premium / Obsidian & Amber Gold) --- */
+html[data-module="screen"],
+html[data-module="screen"][data-theme="light"],
+html[data-theme="light"] [data-module="screen"],
+[data-module="screen"] {
+  --kl-bg-page: var(--kl-color-screen-page-light);
+  --kl-bg-surface: var(--kl-color-white);
+  --kl-bg-surface-alt: var(--kl-color-screen-alt-light);
+  --kl-fg-primary: var(--kl-color-screen-fg-light-1);
+  --kl-fg-secondary: var(--kl-color-screen-fg-light-2);
+  --kl-border: var(--kl-color-screen-bd-light);
+  --kl-accent: var(--kl-color-screen-gold-600);
+  --kl-accent-hover: var(--kl-color-screen-gold-700);
+  --kl-accent-active: var(--kl-color-screen-gold-800);
+  --kl-accent-fg: var(--kl-color-white);
+  --kl-accent-subtle: var(--kl-color-screen-gold-100);
+  --kl-screen-cinema-stage: var(--kl-color-screen-obsidian-950);
+  --kl-focus: var(--kl-color-screen-gold-600);
+  --kl-focus-ring: 0 0 0 3px rgba(142, 99, 25, 0.24);
+  --kl-selection-bg: var(--kl-accent-subtle);
+  --kl-selection-fg: var(--kl-fg-primary);
+
+  --kl-interaction-accent: var(--kl-accent);
+  --kl-interaction-accent-hover: var(--kl-accent-hover);
+  --kl-interaction-accent-fg: var(--kl-accent-fg);
+  --kl-interaction-accent-subtle: var(--kl-accent-subtle);
+  --kl-interaction-focus-ring: var(--kl-focus);
+  --kl-interaction-highlight-border: var(--kl-accent);
+}
+
+html[data-module="screen"][data-theme="dark"],
+html[data-theme="dark"] [data-module="screen"] {
+  --kl-bg-page: var(--kl-color-screen-obsidian-900);
+  --kl-bg-surface: var(--kl-color-screen-obsidian-850);
+  --kl-bg-surface-alt: var(--kl-color-screen-obsidian-800);
+  --kl-fg-primary: var(--kl-color-screen-fg-dark-1);
+  --kl-fg-secondary: var(--kl-color-screen-fg-dark-2);
+  --kl-border: var(--kl-color-screen-bd-dark);
+  --kl-accent: var(--kl-color-screen-gold-400);
+  --kl-accent-hover: var(--kl-color-screen-gold-300);
+  --kl-accent-active: var(--kl-color-screen-gold-500);
+  --kl-accent-fg: var(--kl-color-screen-gold-fg);
+  --kl-accent-subtle: rgba(212, 161, 75, 0.16);
+  --kl-screen-cinema-stage: var(--kl-color-screen-obsidian-950);
+  --kl-focus: var(--kl-color-screen-gold-400);
+  --kl-focus-ring: 0 0 0 3px rgba(212, 161, 75, 0.30);
+  --kl-selection-bg: var(--kl-accent-subtle);
+  --kl-selection-fg: var(--kl-fg-primary);
+
+  --kl-interaction-accent: var(--kl-accent);
+  --kl-interaction-accent-hover: var(--kl-accent-hover);
+  --kl-interaction-accent-fg: var(--kl-accent-fg);
+  --kl-interaction-accent-subtle: var(--kl-accent-subtle);
+  --kl-interaction-focus-ring: var(--kl-focus);
+  --kl-interaction-highlight-border: var(--kl-accent);
+}
+
+/* --- 3.3 Wiki (Modern Editorial / Oriental Knowledge Base — Jade & Sage) --- */
+html[data-module="wiki"],
+html[data-module="wiki"][data-theme="light"],
+html[data-theme="light"] [data-module="wiki"],
+[data-module="wiki"] {
+  --kl-accent: var(--kl-color-wiki-jade-600);
+  --kl-accent-hover: var(--kl-color-wiki-jade-700);
+  --kl-accent-active: var(--kl-color-wiki-jade-800);
+  --kl-accent-fg: var(--kl-color-white);
+  --kl-accent-subtle: var(--kl-color-wiki-jade-100);
+  --kl-wiki-link: var(--kl-color-wiki-indigo-600);
+  --kl-focus: var(--kl-color-wiki-jade-600);
+  --kl-focus-ring: 0 0 0 3px rgba(69, 107, 91, 0.24);
+  --kl-selection-bg: var(--kl-accent-subtle);
+  --kl-selection-fg: var(--kl-fg-primary);
+
+  --kl-interaction-accent: var(--kl-accent);
+  --kl-interaction-accent-hover: var(--kl-accent-hover);
+  --kl-interaction-accent-fg: var(--kl-accent-fg);
+  --kl-interaction-accent-subtle: var(--kl-accent-subtle);
+  --kl-interaction-focus-ring: var(--kl-focus);
+  --kl-interaction-highlight-border: var(--kl-accent);
+}
+
+html[data-module="wiki"][data-theme="dark"],
+html[data-theme="dark"] [data-module="wiki"] {
+  --kl-accent: var(--kl-color-wiki-sage-300);
+  --kl-accent-hover: var(--kl-color-wiki-sage-200);
+  --kl-accent-active: var(--kl-color-wiki-sage-400);
+  --kl-accent-fg: var(--kl-color-wiki-sage-fg);
+  --kl-accent-subtle: rgba(131, 171, 155, 0.16);
+  --kl-wiki-link: var(--kl-color-wiki-indigo-300);
+  --kl-focus: var(--kl-color-wiki-sage-300);
+  --kl-focus-ring: 0 0 0 3px rgba(131, 171, 155, 0.28);
+  --kl-selection-bg: var(--kl-accent-subtle);
+  --kl-selection-fg: var(--kl-fg-primary);
+
+  --kl-interaction-accent: var(--kl-accent);
+  --kl-interaction-accent-hover: var(--kl-accent-hover);
+  --kl-interaction-accent-fg: var(--kl-accent-fg);
+  --kl-interaction-accent-subtle: var(--kl-accent-subtle);
+  --kl-interaction-focus-ring: var(--kl-focus);
+  --kl-interaction-highlight-border: var(--kl-accent);
+}
+
+/* --- 3.4 Community (Editorial Discussion / Neutral Ink & Warm Gold) --- */
+html[data-module="community"],
+html[data-module="community"][data-theme="light"],
+html[data-theme="light"] [data-module="community"],
+[data-module="community"] {
+  --kl-accent: var(--kl-color-ink-850);
+  --kl-accent-hover: var(--kl-color-ink-925);
+  --kl-accent-active: var(--kl-color-ink-975);
+  --kl-accent-fg: var(--kl-color-white);
+  --kl-accent-subtle: var(--kl-color-paper-200);
+  --kl-focus: var(--kl-color-ink-850);
+  --kl-focus-ring: 0 0 0 3px rgba(42, 39, 36, 0.22);
+  --kl-selection-bg: var(--kl-accent-subtle);
+  --kl-selection-fg: var(--kl-fg-primary);
+
+  --kl-interaction-accent: var(--kl-accent);
+  --kl-interaction-accent-hover: var(--kl-accent-hover);
+  --kl-interaction-accent-fg: var(--kl-accent-fg);
+  --kl-interaction-accent-subtle: var(--kl-accent-subtle);
+  --kl-interaction-focus-ring: var(--kl-focus);
+  --kl-interaction-highlight-border: var(--kl-accent);
+}
+
+html[data-module="community"][data-theme="dark"],
+html[data-theme="dark"] [data-module="community"] {
+  --kl-accent: var(--kl-color-gold-300);
+  --kl-accent-hover: var(--kl-color-gold-200);
+  --kl-accent-active: var(--kl-color-gold-400);
+  --kl-accent-fg: var(--kl-color-ink-950);
+  --kl-accent-subtle: rgba(214, 185, 140, 0.15);
+  --kl-focus: var(--kl-color-gold-300);
+  --kl-focus-ring: 0 0 0 3px rgba(214, 185, 140, 0.28);
+  --kl-selection-bg: var(--kl-accent-subtle);
+  --kl-selection-fg: var(--kl-fg-primary);
+
+  --kl-interaction-accent: var(--kl-accent);
+  --kl-interaction-accent-hover: var(--kl-accent-hover);
+  --kl-interaction-accent-fg: var(--kl-accent-fg);
+  --kl-interaction-accent-subtle: var(--kl-accent-subtle);
+  --kl-interaction-focus-ring: var(--kl-focus);
+  --kl-interaction-highlight-border: var(--kl-accent);
+}
+
+/* --- 3.5 Admin (Modern Operational Clarity — Direction C Royal Violet) --- */
+html[data-module="admin"],
+html[data-module="admin"][data-theme="light"],
+html[data-theme="light"] [data-module="admin"],
+[data-module="admin"] {
+  --kl-bg-page: var(--kl-color-admin-page-light);
+  --kl-bg-surface: var(--kl-color-white);
+  --kl-bg-surface-alt: var(--kl-color-admin-alt-light);
+  --kl-fg-primary: var(--kl-color-admin-fg-light-1);
+  --kl-fg-secondary: var(--kl-color-admin-fg-light-2);
+  --kl-border: var(--kl-color-admin-bd-light);
+
+  /* Royal Violet Accent — Light */
+  --kl-accent: var(--kl-color-admin-violet-600);
+  --kl-accent-hover: var(--kl-color-admin-violet-700);
+  --kl-accent-active: var(--kl-color-admin-violet-800);
+  --kl-accent-fg: var(--kl-color-white);
+  --kl-accent-subtle: var(--kl-color-admin-violet-100);
+  --kl-focus: var(--kl-color-admin-violet-600);
+  --kl-focus-ring: 0 0 0 3px rgba(93, 77, 168, 0.22);
+  --kl-selection-bg: var(--kl-accent-subtle);
+  --kl-selection-fg: var(--kl-fg-primary);
+
+  /* Always-Dark Operational Sidebar — Light Workspace */
+  --kl-admin-sidebar-bg: var(--kl-color-admin-sidebar-bg-light);
+  --kl-admin-sidebar-border: var(--kl-color-admin-sidebar-bd-light);
+  --kl-admin-sidebar-text: var(--kl-color-admin-sidebar-text-light);
+  --kl-admin-sidebar-text-active: var(--kl-color-white);
+  --kl-admin-sidebar-hover-bg: var(--kl-color-admin-sidebar-hover-light);
+  --kl-admin-sidebar-active-bg: var(--kl-color-admin-sidebar-active-light);
+
+  /* Admin Workspace Banner & Card Elevation */
+  --kl-admin-welcome-bg: linear-gradient(135deg, #F8F7FC 0%, #FFFFFF 100%);
+  --kl-admin-welcome-border: #DDD7F4;
+  --kl-admin-card-shadow: 0 1px 2px rgba(23, 23, 28, 0.04);
+}
+
+html[data-module="admin"][data-theme="dark"],
+html[data-theme="dark"] [data-module="admin"] {
+  --kl-bg-page: var(--kl-color-admin-page-dark);
+  --kl-bg-surface: var(--kl-color-admin-surface-dark);
+  --kl-bg-surface-alt: var(--kl-color-admin-alt-dark);
+  --kl-fg-primary: var(--kl-color-admin-fg-dark-1);
+  --kl-fg-secondary: var(--kl-color-admin-fg-dark-2);
+  --kl-border: var(--kl-color-admin-bd-dark);
+
+  /* Royal Violet Accent — Dark */
+  --kl-accent: var(--kl-color-admin-violet-300);
+  --kl-accent-hover: var(--kl-color-admin-violet-200);
+  --kl-accent-active: var(--kl-color-admin-violet-400);
+  --kl-accent-fg: var(--kl-color-admin-violet-fg-dark);
+  --kl-accent-subtle: rgba(171, 160, 242, 0.16);
+  --kl-focus: var(--kl-color-admin-violet-300);
+  --kl-focus-ring: 0 0 0 3px rgba(171, 160, 242, 0.28);
+  --kl-selection-bg: var(--kl-accent-subtle);
+  --kl-selection-fg: var(--kl-fg-primary);
+
+  /* Always-Dark Operational Sidebar — Dark Workspace */
+  --kl-admin-sidebar-bg: var(--kl-color-admin-sidebar-bg-dark);
+  --kl-admin-sidebar-border: var(--kl-color-admin-sidebar-bd-dark);
+  --kl-admin-sidebar-text: var(--kl-color-admin-sidebar-text-dark);
+  --kl-admin-sidebar-text-active: var(--kl-color-white);
+  --kl-admin-sidebar-hover-bg: var(--kl-color-admin-sidebar-hover-dark);
+  --kl-admin-sidebar-active-bg: var(--kl-color-admin-sidebar-active-dark);
+
+  /* Admin Workspace Banner & Card Elevation */
+  --kl-admin-welcome-bg: linear-gradient(135deg, #1B1928 0%, #171821 100%);
+  --kl-admin-welcome-border: #312B4D;
+  --kl-admin-card-shadow: none;
+}

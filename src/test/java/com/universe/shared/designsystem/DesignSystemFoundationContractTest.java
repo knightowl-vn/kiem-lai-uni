@@ -1,0 +1,541 @@
+package com.universe.shared.designsystem;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+class DesignSystemFoundationContractTest {
+
+    private static final Path STATIC_CSS_DIR = Path.of("src/main/resources/static/css");
+    private static final Path STATIC_JS_DIR = Path.of("src/main/resources/static/js");
+    private static final Path STATIC_FONTS_DIR = Path.of("src/main/resources/static/fonts");
+    private static final Path TEMPLATES_DIR = Path.of("src/main/resources/templates");
+    private static final Path TOKENS_CSS = STATIC_CSS_DIR.resolve("kl-ds-tokens.css");
+    private static final Path FONTS_CSS = STATIC_CSS_DIR.resolve("kl-ds-fonts.css");
+
+    private static final Pattern COMMENT_PATTERN = Pattern.compile("/\\*.*?\\*/", Pattern.DOTALL);
+    private static final Pattern RULE_BLOCK_PATTERN = Pattern.compile("([^{}]+)\\{([^{}]*)\\}");
+    private static final Pattern DECL_PATTERN = Pattern.compile("([a-zA-Z0-9_-]+)\\s*:\\s*([^;]+);");
+    private static final Pattern VAR_REF_PATTERN = Pattern.compile("var\\(\\s*(--kl-[a-zA-Z0-9_-]+)");
+    private static final Pattern FONT_FACE_PATTERN = Pattern.compile("@font-face\\s*\\{([^}]*)\\}");
+    private static final Pattern URL_PATTERN = Pattern.compile("url\\(['\"]?([^'\")]+)['\"]?\\)");
+
+    @Test
+    @DisplayName("kl-ds-tokens.css has balanced syntax, all var(--kl-*) references resolve, and zero circular aliases exist")
+    void tokenStylesheetHasValidSyntaxAndNoUnresolvedOrCircularReferences() throws Exception {
+        String raw = read(TOKENS_CSS);
+        String css = stripComments(raw);
+
+        assertBalancedBraces(css);
+
+        List<CssRule> rules = parseRules(css);
+        assertThat(rules).isNotEmpty();
+
+        Set<String> declaredTokens = new HashSet<>();
+        Map<String, Set<String>> aliasGraph = new HashMap<>();
+
+        for (CssRule rule : rules) {
+            for (Map.Entry<String, String> decl : rule.declarations().entrySet()) {
+                String prop = decl.getKey();
+                String val = decl.getValue();
+                if (prop.startsWith("--kl-")) {
+                    declaredTokens.add(prop);
+                    Matcher refMatcher = VAR_REF_PATTERN.matcher(val);
+                    while (refMatcher.find()) {
+                        String target = refMatcher.group(1);
+                        aliasGraph.computeIfAbsent(prop, k -> new HashSet<>()).add(target);
+                    }
+                }
+            }
+        }
+
+        // Every referenced --kl-* custom property must be defined
+        Set<String> unresolved = new HashSet<>();
+        for (Set<String> targets : aliasGraph.values()) {
+            for (String target : targets) {
+                if (!declaredTokens.contains(target)) {
+                    unresolved.add(target);
+                }
+            }
+        }
+        assertThat(unresolved)
+                .as("All var(--kl-*) references in kl-ds-tokens.css must resolve to declared tokens")
+                .isEmpty();
+
+        // Cycle detection via 3-color DFS (0=unvisited, 1=visiting, 2=visited)
+        Map<String, Integer> state = new HashMap<>();
+        List<String> cycles = new ArrayList<>();
+        for (String node : declaredTokens) {
+            if (state.getOrDefault(node, 0) == 0) {
+                detectCycle(node, aliasGraph, state, new ArrayDeque<>(), cycles);
+            }
+        }
+        assertThat(cycles)
+                .as("kl-ds-tokens.css must contain zero circular token aliases")
+                .isEmpty();
+    }
+
+    @Test
+    @DisplayName("kl-ds-tokens.css contains pure CSS custom properties only, with zero global resets or color-scheme activation")
+    void tokenStylesheetContainsPureCustomPropertiesWithoutGlobalPresentationResets() throws Exception {
+        String css = stripComments(read(TOKENS_CSS));
+
+        assertThat(css)
+                .doesNotContain("@import")
+                .doesNotContain("@media")
+                .doesNotContain("color-scheme")
+                .doesNotContain(":focus-visible")
+                .doesNotContain("::selection")
+                .doesNotContain(".sr-only")
+                .doesNotContain(".kl-skip-link")
+                .doesNotContain("!important");
+
+        List<CssRule> rules = parseRules(css);
+        for (CssRule rule : rules) {
+            for (String selectorPart : rule.selector().split(",")) {
+                String trimmed = selectorPart.trim();
+                boolean allowedScope = trimmed.equals(":root")
+                        || trimmed.matches("html\\[data-theme=\"(light|dark)\"\\]")
+                        || trimmed.matches("html\\[data-module=\"[a-z]+\"\\]")
+                        || trimmed.matches("html\\[data-module=\"[a-z]+\"\\]\\[data-theme=\"(light|dark)\"\\]")
+                        || trimmed.matches("html\\[data-theme=\"(light|dark)\"\\]\\s+\\[data-module=\"[a-z]+\"\\]")
+                        || trimmed.matches("\\[data-module=\"[a-z]+\"\\]");
+                assertThat(allowedScope)
+                        .as("Unexpected non-scope selector in kl-ds-tokens.css: '%s'", trimmed)
+                        .isTrue();
+            }
+
+            assertThat(rule.declarations()).isNotEmpty();
+            for (String property : rule.declarations().keySet()) {
+                assertThat(property)
+                        .as("Only --kl-* custom properties are allowed in kl-ds-tokens.css, found '%s' in '%s'", property, rule.selector())
+                        .startsWith("--kl-");
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("kl-ds-tokens.css defines Light/Dark global semantics, isolated Global Shell, disabled opacity, and typography stacks")
+    void tokenStylesheetDefinesRequiredGlobalLightDarkShellAndDisabledTokens() throws Exception {
+        String css = stripComments(read(TOKENS_CSS));
+        List<CssRule> rules = parseRules(css);
+
+        CssRule rootPrimitives = findRuleByExactSelector(rules, ":root");
+        CssRule globalLight = findRuleByExactSelector(rules, ":root, html[data-theme=\"light\"]");
+        CssRule globalDark = findRuleByExactSelector(rules, "html[data-theme=\"dark\"]");
+
+        // Typography family stacks
+        assertThat(rootPrimitives.declarations().get("--kl-font-ui")).contains("'Be Vietnam Pro'");
+        assertThat(rootPrimitives.declarations().get("--kl-font-editorial")).contains("'Source Serif 4'");
+        assertThat(rootPrimitives.declarations().get("--kl-font-mono")).isNotBlank();
+        assertThat(rootPrimitives.declarations().get("--kl-sidebar-admin-w")).isEqualTo("248px");
+        assertThat(rootPrimitives.declarations().get("--kl-sidebar-admin-compact-w")).isEqualTo("72px");
+
+        // Required global semantic + shell + interaction tokens in both Light and Dark
+        List<String> requiredGlobal = List.of(
+                "--kl-bg-page", "--kl-bg-surface", "--kl-bg-surface-alt", "--kl-bg-elevated",
+                "--kl-fg-primary", "--kl-fg-secondary", "--kl-fg-muted",
+                "--kl-border", "--kl-border-strong",
+                "--kl-accent", "--kl-accent-hover", "--kl-accent-active", "--kl-accent-fg", "--kl-accent-subtle",
+                "--kl-focus", "--kl-focus-ring", "--kl-selection-bg", "--kl-selection-fg",
+                "--kl-disabled-opacity",
+                "--kl-success-fg", "--kl-success-bg", "--kl-success-border",
+                "--kl-warning-fg", "--kl-warning-bg", "--kl-warning-border",
+                "--kl-danger-fg", "--kl-danger-bg", "--kl-danger-border",
+                "--kl-info-fg", "--kl-info-bg", "--kl-info-border",
+                "--kl-shell-bg", "--kl-shell-border", "--kl-shell-border-strong",
+                "--kl-shell-control-bg", "--kl-shell-text", "--kl-shell-text-muted",
+                "--kl-shell-hover-bg", "--kl-shell-brand-bg", "--kl-shell-brand-fg",
+                "--kl-interaction-accent", "--kl-interaction-accent-hover", "--kl-interaction-accent-fg",
+                "--kl-interaction-accent-subtle", "--kl-interaction-focus-ring", "--kl-interaction-highlight-border"
+        );
+        for (String token : requiredGlobal) {
+            assertThat(globalLight.declarations()).as("Global Light missing %s", token).containsKey(token);
+            assertThat(globalDark.declarations()).as("Global Dark missing %s", token).containsKey(token);
+        }
+
+        // Canonical disabled opacity tokens
+        assertThat(globalLight.declarations().get("--kl-disabled-opacity")).isEqualTo("0.48");
+        assertThat(globalDark.declarations().get("--kl-disabled-opacity")).isEqualTo("0.45");
+    }
+
+    @Test
+    @DisplayName("All 5 module scopes preserve accepted palettes (including Admin Royal Violet), isolate Global Shell, and map Interaction Context")
+    void moduleScopesPreserveAcceptedPalettesAndNeverOverrideGlobalShell() throws Exception {
+        String css = stripComments(read(TOKENS_CSS));
+        List<CssRule> rules = parseRules(css);
+
+        CssRule primitives = findRuleByExactSelector(rules, ":root");
+
+        // Verify canonical identity primitives across all 5 modules
+        assertThat(primitives.declarations().get("--kl-color-novel-brown-600")).isEqualToIgnoringCase("#6C584C");
+        assertThat(primitives.declarations().get("--kl-color-novel-gold-300")).isEqualToIgnoringCase("#C4A482");
+        assertThat(primitives.declarations().get("--kl-color-screen-gold-600")).isEqualToIgnoringCase("#8E6319");
+        assertThat(primitives.declarations().get("--kl-color-screen-gold-400")).isEqualToIgnoringCase("#D4A14B");
+        assertThat(primitives.declarations().get("--kl-color-screen-obsidian-950")).isEqualToIgnoringCase("#050608");
+        assertThat(primitives.declarations().get("--kl-color-wiki-jade-600")).isEqualToIgnoringCase("#456B5B");
+        assertThat(primitives.declarations().get("--kl-color-wiki-sage-300")).isEqualToIgnoringCase("#83AB9B");
+        assertThat(primitives.declarations().get("--kl-color-ink-850")).isEqualToIgnoringCase("#2A2724");
+        assertThat(primitives.declarations().get("--kl-color-gold-300")).isEqualToIgnoringCase("#D6B98C");
+
+        // Admin Direction C — Royal Violet (must NOT revive historical blue #2563EB)
+        assertThat(primitives.declarations().get("--kl-color-admin-violet-600")).isEqualToIgnoringCase("#5D4DA8");
+        assertThat(primitives.declarations().get("--kl-color-admin-violet-100")).isEqualToIgnoringCase("#EEEAFD");
+        assertThat(primitives.declarations().get("--kl-color-admin-violet-300")).isEqualToIgnoringCase("#ABA0F2");
+        assertThat(primitives.declarations().get("--kl-color-admin-sidebar-bg-light")).isEqualToIgnoringCase("#17171C");
+        assertThat(primitives.declarations().get("--kl-color-admin-sidebar-active-light")).isEqualToIgnoringCase("#302B47");
+        assertThat(primitives.declarations().get("--kl-color-admin-sidebar-bg-dark")).isEqualToIgnoringCase("#12131A");
+        assertThat(primitives.declarations().get("--kl-color-admin-sidebar-active-dark")).isEqualToIgnoringCase("#2E2849");
+        assertThat(css).doesNotContainIgnoringCase("#2563EB");
+
+        // All 5 modules must have Light and Dark rules
+        List<String> modules = List.of("novel", "screen", "wiki", "community", "admin");
+        for (String mod : modules) {
+            CssRule lightRule = findModuleRule(rules, mod, false);
+            CssRule darkRule = findModuleRule(rules, mod, true);
+
+            assertThat(lightRule.declarations()).as("Module %s Light must define --kl-accent", mod).containsKey("--kl-accent");
+            assertThat(darkRule.declarations()).as("Module %s Dark must define --kl-accent", mod).containsKey("--kl-accent");
+
+            // Shell isolation invariant: ZERO --kl-shell-* declarations in any module scope
+            for (String key : lightRule.declarations().keySet()) {
+                assertThat(key).as("Module %s Light must never override Global Shell token %s", mod, key)
+                        .doesNotStartWith("--kl-shell-");
+            }
+            for (String key : darkRule.declarations().keySet()) {
+                assertThat(key).as("Module %s Dark must never override Global Shell token %s", mod, key)
+                        .doesNotStartWith("--kl-shell-");
+            }
+        }
+
+        // Screen cinema stage & Wiki lore link
+        assertThat(findModuleRule(rules, "screen", false).declarations()).containsKey("--kl-screen-cinema-stage");
+        assertThat(findModuleRule(rules, "screen", true).declarations()).containsKey("--kl-screen-cinema-stage");
+        assertThat(findModuleRule(rules, "wiki", false).declarations()).containsKey("--kl-wiki-link");
+        assertThat(findModuleRule(rules, "wiki", true).declarations()).containsKey("--kl-wiki-link");
+
+        // Admin always-dark sidebar tokens
+        for (boolean isDark : List.of(false, true)) {
+            CssRule adminRule = findModuleRule(rules, "admin", isDark);
+            assertThat(adminRule.declarations()).containsKeys(
+                    "--kl-admin-sidebar-bg", "--kl-admin-sidebar-border",
+                    "--kl-admin-sidebar-text", "--kl-admin-sidebar-text-active",
+                    "--kl-admin-sidebar-hover-bg", "--kl-admin-sidebar-active-bg"
+            );
+        }
+
+        // Public interaction modules must expose --kl-interaction-* tokens in both Light and Dark
+        for (String mod : List.of("novel", "screen", "wiki", "community")) {
+            for (boolean isDark : List.of(false, true)) {
+                CssRule modRule = findModuleRule(rules, mod, isDark);
+                assertThat(modRule.declarations()).containsKeys(
+                        "--kl-interaction-accent",
+                        "--kl-interaction-accent-hover",
+                        "--kl-interaction-accent-fg",
+                        "--kl-interaction-accent-subtle",
+                        "--kl-interaction-focus-ring",
+                        "--kl-interaction-highlight-border"
+                );
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("kl-ds-fonts.css declares valid local WOFF2 assets with Vietnamese subsets, swap display, OFL licenses, and zero orphans")
+    void fontStylesheetDeclaresValidLocalWoff2AssetsWithVietnameseSubsetsAndNoOrphans() throws Exception {
+        String raw = read(FONTS_CSS);
+        List<String> fontFaceBodies = extractTopLevelFontFaceBodies(raw);
+
+        String css = stripComments(raw);
+        assertThat(css)
+                .as("kl-ds-fonts.css must not contain any external font URLs")
+                .doesNotContain("http://")
+                .doesNotContain("https://")
+                .doesNotContain("fonts.googleapis.com")
+                .doesNotContain("fonts.gstatic.com");
+
+        List<Map<String, String>> faces = new ArrayList<>();
+        Set<Path> referencedFiles = new HashSet<>();
+        Set<String> coveredSpecs = new HashSet<>();
+
+        for (String body : fontFaceBodies) {
+            Map<String, String> decls = parseDeclarations(body);
+            faces.add(decls);
+
+            assertThat(decls.get("font-display")).isEqualTo("swap");
+            assertThat(decls.get("src")).contains("format('woff2')");
+            assertThat(decls.get("unicode-range")).isNotBlank();
+
+            Matcher urlMatcher = URL_PATTERN.matcher(decls.get("src"));
+            assertThat(urlMatcher.find()).as("Every @font-face must declare a local url(...)").isTrue();
+            String relUrl = urlMatcher.group(1);
+            assertThat(relUrl).startsWith("../fonts/").endsWith(".woff2");
+
+            Path resolved = STATIC_CSS_DIR.resolve(relUrl).normalize();
+            assertThat(Files.exists(resolved))
+                    .as("Referenced WOFF2 asset must exist: %s", resolved)
+                    .isTrue();
+
+            byte[] bytes = Files.readAllBytes(resolved);
+            assertThat(bytes.length).isGreaterThan(1000);
+            assertThat(new String(bytes, 0, 4, StandardCharsets.US_ASCII))
+                    .as("Asset %s must start with WOFF2 magic bytes 'wOF2'", resolved)
+                    .isEqualTo("wOF2");
+
+            referencedFiles.add(resolved.toAbsolutePath().normalize());
+
+            String subset = relUrl.contains("-vietnamese-") ? "vietnamese" : "latin";
+            String key = decls.get("font-family").replace("'", "") + "|"
+                    + decls.get("font-weight") + "|"
+                    + decls.get("font-style") + "|"
+                    + subset;
+            coveredSpecs.add(key);
+        }
+
+        assertThat(faces).hasSize(16);
+
+        List<String> expectedSpecs = List.of(
+                "Be Vietnam Pro|400|normal|vietnamese", "Be Vietnam Pro|400|normal|latin",
+                "Be Vietnam Pro|500|normal|vietnamese", "Be Vietnam Pro|500|normal|latin",
+                "Be Vietnam Pro|600|normal|vietnamese", "Be Vietnam Pro|600|normal|latin",
+                "Be Vietnam Pro|700|normal|vietnamese", "Be Vietnam Pro|700|normal|latin",
+                "Source Serif 4|400|normal|vietnamese", "Source Serif 4|400|normal|latin",
+                "Source Serif 4|400|italic|vietnamese", "Source Serif 4|400|italic|latin",
+                "Source Serif 4|600|normal|vietnamese", "Source Serif 4|600|normal|latin",
+                "Source Serif 4|700|normal|vietnamese", "Source Serif 4|700|normal|latin"
+        );
+        assertThat(coveredSpecs).containsExactlyInAnyOrderElementsOf(expectedSpecs);
+
+        // Zero orphan .woff2 files in static/fonts
+        Set<Path> diskWoff2Files = new HashSet<>();
+        try (Stream<Path> walk = Files.walk(STATIC_FONTS_DIR)) {
+            walk.filter(Files::isRegularFile)
+                    .filter(p -> p.toString().endsWith(".woff2"))
+                    .forEach(p -> diskWoff2Files.add(p.toAbsolutePath().normalize()));
+        }
+        assertThat(diskWoff2Files)
+                .as("No orphan or unreferenced .woff2 files may exist under static/fonts/")
+                .containsExactlyInAnyOrderElementsOf(referencedFiles);
+
+        // Required SIL OFL-1.1 license files & production asset hygiene (no review-only PROVENANCE.md)
+        Path bvpLicense = STATIC_FONTS_DIR.resolve("be-vietnam-pro/OFL.txt");
+        Path ss4License = STATIC_FONTS_DIR.resolve("source-serif-4/OFL.txt");
+        Path relocatedProvenance = STATIC_FONTS_DIR.resolve("PROVENANCE.md");
+        assertThat(read(bvpLicense)).contains("SIL OPEN FONT LICENSE Version 1.1");
+        assertThat(read(ss4License)).contains("SIL OPEN FONT LICENSE Version 1.1");
+        assertThat(Files.exists(relocatedProvenance))
+                .as("Review-only provenance documentation must not reside under static/fonts/")
+                .isFalse();
+    }
+
+    @Test
+    @DisplayName("Font stylesheet parser rejects premature CSS comment termination and stray non-@font-face content")
+    void prematureCommentTerminationBeforeFontFaceIsRejected() {
+        String malformedCleanup01Css = """
+                /**
+                 *   - Upstream: Fontsource / Google Fonts (SIL OFL-1.1); see ../fonts/*/OFL.txt.
+                 */
+                @font-face {
+                  font-family: 'Be Vietnam Pro';
+                  font-style: normal;
+                  font-weight: 400;
+                  font-display: swap;
+                  src: url('../fonts/be-vietnam-pro/be-vietnam-pro-vietnamese-400-normal.woff2') format('woff2');
+                }
+                """;
+
+        assertThatThrownBy(() -> extractTopLevelFontFaceBodies(malformedCleanup01Css))
+                .isInstanceOf(AssertionError.class);
+
+        String strayQualifiedRuleCss = """
+                body { font-family: sans-serif; }
+                @font-face {
+                  font-family: 'Be Vietnam Pro';
+                }
+                """;
+
+        assertThatThrownBy(() -> extractTopLevelFontFaceBodies(strayQualifiedRuleCss))
+                .isInstanceOf(AssertionError.class);
+    }
+
+    @Test
+    @DisplayName("Existing production templates, legacy CSS, and JS remain strictly inactive with zero references to Stage04.1A assets")
+    void productionTemplatesAndLegacyStylesheetsRemainStrictlyInactive() throws Exception {
+        List<Path> templates;
+        try (Stream<Path> walk = Files.walk(TEMPLATES_DIR)) {
+            templates = walk.filter(Files::isRegularFile)
+                    .filter(p -> p.toString().endsWith(".html"))
+                    .toList();
+        }
+        assertThat(templates).isNotEmpty();
+
+        for (Path tpl : templates) {
+            String content = read(tpl);
+            assertThat(content)
+                    .as("Template %s must remain inactive in Stage04.1A (no kl-ds-tokens.css or kl-ds-fonts.css)", tpl)
+                    .doesNotContain("kl-ds-tokens.css")
+                    .doesNotContain("kl-ds-fonts.css")
+                    .doesNotContain("/fonts/be-vietnam-pro")
+                    .doesNotContain("/fonts/source-serif-4");
+        }
+
+        List<Path> legacyCssFiles;
+        try (Stream<Path> walk = Files.walk(STATIC_CSS_DIR)) {
+            legacyCssFiles = walk.filter(Files::isRegularFile)
+                    .filter(p -> p.toString().endsWith(".css"))
+                    .filter(p -> !p.getFileName().toString().equals("kl-ds-tokens.css"))
+                    .filter(p -> !p.getFileName().toString().equals("kl-ds-fonts.css"))
+                    .toList();
+        }
+        assertThat(legacyCssFiles).isNotEmpty();
+
+        for (Path cssFile : legacyCssFiles) {
+            String content = read(cssFile);
+            assertThat(content)
+                    .as("Legacy stylesheet %s must remain inactive in Stage04.1A", cssFile)
+                    .doesNotContain("kl-ds-tokens.css")
+                    .doesNotContain("kl-ds-fonts.css")
+                    .doesNotContain("fonts/be-vietnam-pro")
+                    .doesNotContain("fonts/source-serif-4");
+        }
+
+        if (Files.exists(STATIC_JS_DIR)) {
+            try (Stream<Path> walk = Files.walk(STATIC_JS_DIR)) {
+                List<Path> jsFiles = walk.filter(Files::isRegularFile)
+                        .filter(p -> p.toString().endsWith(".js"))
+                        .toList();
+                for (Path jsFile : jsFiles) {
+                    String content = read(jsFile);
+                    assertThat(content)
+                            .as("Legacy JS %s must not activate Stage04.1A stylesheets", jsFile)
+                            .doesNotContain("kl-ds-tokens.css")
+                            .doesNotContain("kl-ds-fonts.css");
+                }
+            }
+        }
+    }
+
+    private static String read(Path path) throws IOException {
+        return Files.readString(path, StandardCharsets.UTF_8).replace("\r\n", "\n");
+    }
+
+    private static String stripComments(String css) {
+        return COMMENT_PATTERN.matcher(css).replaceAll("");
+    }
+
+    private static List<String> extractTopLevelFontFaceBodies(String rawCss) {
+        String css = stripComments(rawCss);
+        assertThat(css)
+                .as("Font stylesheet must not contain stray or unclosed CSS comment delimiters after stripping comments")
+                .doesNotContain("/*")
+                .doesNotContain("*/");
+        assertBalancedBraces(css);
+
+        List<String> bodies = new ArrayList<>();
+        Matcher matcher = FONT_FACE_PATTERN.matcher(css);
+        while (matcher.find()) {
+            bodies.add(matcher.group(1));
+        }
+
+        String remaining = FONT_FACE_PATTERN.matcher(css).replaceAll("").trim();
+        assertThat(remaining)
+                .as("kl-ds-fonts.css must contain only comments, whitespace, and top-level @font-face blocks")
+                .isEmpty();
+
+        return bodies;
+    }
+
+    private static void assertBalancedBraces(String css) {
+        int depth = 0;
+        for (int i = 0; i < css.length(); i++) {
+            char c = css.charAt(i);
+            if (c == '{') {
+                depth++;
+            } else if (c == '}') {
+                depth--;
+                assertThat(depth).as("Unexpected closing brace at index %d", i).isGreaterThanOrEqualTo(0);
+            }
+        }
+        assertThat(depth).as("Unclosed brace in stylesheet").isZero();
+    }
+
+    private static List<CssRule> parseRules(String css) {
+        List<CssRule> rules = new ArrayList<>();
+        Matcher matcher = RULE_BLOCK_PATTERN.matcher(css);
+        while (matcher.find()) {
+            String selector = matcher.group(1).replaceAll("\\s+", " ").trim();
+            Map<String, String> decls = parseDeclarations(matcher.group(2));
+            rules.add(new CssRule(selector, decls));
+        }
+        return rules;
+    }
+
+    private static Map<String, String> parseDeclarations(String body) {
+        Map<String, String> map = new LinkedHashMap<>();
+        Matcher matcher = DECL_PATTERN.matcher(body);
+        while (matcher.find()) {
+            map.put(matcher.group(1).trim(), matcher.group(2).trim());
+        }
+        return map;
+    }
+
+    private static CssRule findRuleByExactSelector(List<CssRule> rules, String expected) {
+        return rules.stream()
+                .filter(r -> r.selector().equals(expected))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("Missing CSS rule block for selector: " + expected));
+    }
+
+    private static CssRule findModuleRule(List<CssRule> rules, String module, boolean dark) {
+        String marker = dark
+                ? "html[data-module=\"" + module + "\"][data-theme=\"dark\"]"
+                : "html[data-module=\"" + module + "\"][data-theme=\"light\"]";
+        return rules.stream()
+                .filter(r -> r.selector().contains(marker))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("Missing module scope rule containing: " + marker));
+    }
+
+    private static void detectCycle(
+            String node,
+            Map<String, Set<String>> graph,
+            Map<String, Integer> state,
+            Deque<String> stack,
+            List<String> cycles
+    ) {
+        state.put(node, 1);
+        stack.push(node);
+        for (String next : graph.getOrDefault(node, Set.of())) {
+            int nextState = state.getOrDefault(next, 0);
+            if (nextState == 1) {
+                cycles.add(node + " -> " + next);
+            } else if (nextState == 0) {
+                detectCycle(next, graph, state, stack, cycles);
+            }
+        }
+        stack.pop();
+        state.put(node, 2);
+    }
+
+    private record CssRule(String selector, Map<String, String> declarations) {
+    }
+}
