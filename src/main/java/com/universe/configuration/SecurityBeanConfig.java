@@ -159,6 +159,20 @@ public class SecurityBeanConfig {
 
                         .requestMatchers(
                                 org.springframework.http.HttpMethod.GET,
+                                "/fonts/be-vietnam-pro/**",
+                                "/fonts/source-serif-4/**"
+                        )
+                        .permitAll()
+
+                        .requestMatchers(
+                                org.springframework.http.HttpMethod.HEAD,
+                                "/fonts/be-vietnam-pro/**",
+                                "/fonts/source-serif-4/**"
+                        )
+                        .permitAll()
+
+                        .requestMatchers(
+                                org.springframework.http.HttpMethod.GET,
                                 "/search",
                                 "/screen",
                                 "/screen/",
