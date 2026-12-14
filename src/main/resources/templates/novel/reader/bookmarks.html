@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="vi"
+      data-module="novel"
       xmlns:th="http://www.thymeleaf.org"
       xmlns:sec="http://www.thymeleaf.org/extras/spring-security">
 
@@ -36,41 +37,84 @@
 
     <div class="novel-bookmarks-container">
 
-        <!-- Breadcrumb -->
-        <nav class="novel-chapter-breadcrumb mb-4"
-             aria-label="Breadcrumb">
-            <a th:href="@{/home}">Trang chủ</a>
-            <span class="novel-breadcrumb-separator" aria-hidden="true">/</span>
-            <a th:href="@{/novel}">Kiếm Lai</a>
-            <span class="novel-breadcrumb-separator" aria-hidden="true">/</span>
-            <span aria-current="page">Dấu trang</span>
-        </nav>
-
-        <!-- Personal Navigation Switcher -->
-        <div th:replace="~{novel/reader/fragments/personal-nav :: personalNav(activeTab='bookmarks')}"></div>
-
-        <!-- Header -->
-        <header class="novel-bookmarks-header">
-            <h1 class="novel-bookmarks-title">
-                <svg class="novel-bookmarks-header-icon"
-                     xmlns="http://www.w3.org/2000/svg"
+        <!-- Return Link -->
+        <nav class="novel-collection-return"
+             aria-label="Điều hướng quay lại">
+            <a th:href="@{/novel}"
+               class="novel-collection-return-link">
+                <svg xmlns="http://www.w3.org/2000/svg"
                      viewBox="0 0 24 24"
-                     width="28"
-                     height="28"
+                     width="15"
+                     height="15"
                      fill="none"
                      stroke="currentColor"
                      stroke-width="2"
                      stroke-linecap="round"
                      stroke-linejoin="round"
                      aria-hidden="true">
-                    <path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"></path>
+                    <polyline points="15 18 9 12 15 6"></polyline>
                 </svg>
-                <span>Dấu trang của tôi</span>
-            </h1>
-            <p class="novel-bookmarks-subtitle">
-                Danh sách các chương bạn đã lưu để tiếp tục đọc lại bất cứ lúc nào.
-            </p>
-        </header>
+                <span>Kiếm Lai · Mục lục</span>
+            </a>
+        </nav>
+
+        <!-- Accessible Page Heading (Tab bar serves as visible section identifier) -->
+        <h1 class="kl-sr-only">Dấu trang của tôi</h1>
+
+        <!-- Personal Collection Header Bar -->
+        <div class="novel-collection-header-bar">
+            <div th:replace="~{novel/reader/fragments/personal-nav :: personalNav(activeTab='bookmarks')}"></div>
+
+            <div class="novel-collection-header-meta">
+                <span id="novelBookmarksCount"
+                      class="novel-collection-count"
+                      aria-live="polite"
+                      th:text="${#lists.size(bookmarks) + ' / 100 chương'}">
+                    0 / 100 chương
+                </span>
+
+                <button th:if="${!#lists.isEmpty(bookmarks)}"
+                        type="button"
+                        id="novelBookmarksEditToggle"
+                        class="novel-collection-edit-toggle"
+                        aria-pressed="false"
+                        aria-label="Chỉnh sửa danh sách dấu trang"
+                        title="Chỉnh sửa danh sách dấu trang">
+                    <svg class="novel-edit-icon--pencil"
+                         xmlns="http://www.w3.org/2000/svg"
+                         viewBox="0 0 24 24"
+                         width="18"
+                         height="18"
+                         fill="none"
+                         stroke="currentColor"
+                         stroke-width="1.8"
+                         stroke-linecap="round"
+                         stroke-linejoin="round"
+                         aria-hidden="true">
+                        <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"></path>
+                    </svg>
+                    <svg class="novel-edit-icon--check"
+                         xmlns="http://www.w3.org/2000/svg"
+                         viewBox="0 0 24 24"
+                         width="18"
+                         height="18"
+                         fill="none"
+                         stroke="currentColor"
+                         stroke-width="2.2"
+                         stroke-linecap="round"
+                         stroke-linejoin="round"
+                         aria-hidden="true">
+                        <polyline points="20 6 9 17 4 12"></polyline>
+                    </svg>
+                </button>
+            </div>
+        </div>
+
+        <!-- Inline feedback status -->
+        <div id="novelBookmarksStatus"
+             class="novel-collection-status"
+             role="status"
+             aria-live="polite"></div>
 
         <!-- Bookmarks List -->
         <div th:if="${!#lists.isEmpty(bookmarks)}"
@@ -82,64 +126,81 @@
                  class="novel-bookmark-item"
                  role="listitem">
 
-                <div class="novel-bookmark-item-content">
-                    <div class="novel-bookmark-volume-badge"
-                         th:text="${bm.volumeTitle}">
-                        Quyển 1
-                    </div>
-
-                    <a th:href="@{/novel/chapters/{slug}(slug=${bm.chapterSlug})}"
-                       class="novel-bookmark-chapter-link">
+                <a th:href="@{/novel/chapters/{slug}(slug=${bm.chapterSlug})}"
+                   class="novel-bookmark-item-content novel-bookmark-chapter-link">
+                    <div class="novel-collection-row-meta">
                         <span class="novel-bookmark-chapter-number"
-                              th:text="${'Chương ' + bm.chapterNumber + ':'}">
-                            Chương 1:
+                              th:text="${'Ch. ' + bm.chapterNumber}">
+                            Ch. 1
                         </span>
-                        <span class="novel-bookmark-chapter-title"
-                              th:text="${bm.chapterTitle}">
-                            Tiêu đề chương
+                        <span class="novel-collection-meta-sep" aria-hidden="true">·</span>
+                        <span class="novel-bookmark-volume-badge"
+                              th:text="${bm.volumeTitle}">
+                            Quyển 1
                         </span>
-                    </a>
-
-                    <div class="novel-bookmark-meta">
+                        <span class="novel-collection-meta-sep" aria-hidden="true">·</span>
                         <span class="novel-bookmark-time">
-                            Đã lưu: <time data-relative-time
+                            Đã lưu <time data-relative-time
                                          th:datetime="${bm.bookmarkedAt}"
-                                         th:text="${#temporals.format(bm.bookmarkedAt, 'dd/MM/yyyy HH:mm')}">25/08/2026 10:30</time>
+                                         th:text="${#temporals.format(bm.bookmarkedAt, 'dd/MM/yyyy')}">25/08/2026</time>
                         </span>
                     </div>
-                </div>
+
+                    <span class="novel-bookmark-chapter-title"
+                          th:title="${bm.chapterTitle}"
+                          th:text="${bm.chapterTitle}">
+                        Tiêu đề chương
+                    </span>
+                </a>
 
                 <div class="novel-bookmark-item-actions">
                     <a th:href="@{/novel/chapters/{slug}(slug=${bm.chapterSlug})}"
-                       class="novel-bookmark-read-btn"
-                       aria-label="Đọc chương này">
-                        Đọc
-                    </a>
-
-                    <button type="button"
-                            class="novel-bookmark-remove-btn js-novel-bookmark-remove-btn"
-                            th:attr="data-chapter-id=${bm.chapterId},data-unbookmark-url=@{/novel/chapters/{id}/bookmark(id=${bm.chapterId})},data-csrf-token=${_csrf.token},data-csrf-header=${_csrf.headerName}"
-                            aria-label="Xóa dấu trang">
+                       class="novel-bookmark-row-chevron"
+                       aria-hidden="true"
+                       tabindex="-1">
                         <svg xmlns="http://www.w3.org/2000/svg"
                              viewBox="0 0 24 24"
-                             width="16"
-                             height="16"
+                             width="18"
+                             height="18"
                              fill="none"
                              stroke="currentColor"
                              stroke-width="2"
                              stroke-linecap="round"
+                             stroke-linejoin="round">
+                            <polyline points="9 18 15 12 9 6"></polyline>
+                        </svg>
+                    </a>
+
+                    <button type="button"
+                            class="novel-bookmark-remove-btn js-novel-bookmark-remove-btn"
+                            th:attr="data-chapter-id=${bm.chapterId},data-unbookmark-url=@{/novel/chapters/{id}/bookmark(id=${bm.chapterId})},data-csrf-token=${_csrf.token},data-csrf-header=${_csrf.headerName},aria-label=${'Bỏ lưu Chương ' + bm.chapterNumber + ': ' + bm.chapterTitle}"
+                            title="Bỏ lưu chương này">
+                        <svg xmlns="http://www.w3.org/2000/svg"
+                             viewBox="0 0 24 24"
+                             width="18"
+                             height="18"
+                             fill="none"
+                             stroke="currentColor"
+                             stroke-width="1.9"
+                             stroke-linecap="round"
                              stroke-linejoin="round"
                              aria-hidden="true">
-                            <line x1="18" y1="6" x2="6" y2="18"></line>
-                            <line x1="6" y1="6" x2="18" y2="18"></line>
+                            <path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"></path>
+                            <line x1="9" y1="10" x2="15" y2="10"></line>
                         </svg>
-                        <span>Bỏ lưu</span>
+                        <span class="kl-sr-only">Bỏ lưu</span>
                     </button>
                 </div>
 
             </div>
 
         </div>
+
+        <p th:if="${!#lists.isEmpty(bookmarks)}"
+           id="novelBookmarksFootnote"
+           class="novel-collection-footnote">
+            Đánh dấu từng chương trong trình đọc để lưu vào danh sách này (tối đa 100 chương).
+        </p>
 
         <!-- Empty State -->
         <div id="novelBookmarksEmpty"
@@ -148,11 +209,11 @@
             <div class="novel-bookmarks-empty-icon">
                 <svg xmlns="http://www.w3.org/2000/svg"
                      viewBox="0 0 24 24"
-                     width="48"
-                     height="48"
+                     width="36"
+                     height="36"
                      fill="none"
                      stroke="currentColor"
-                     stroke-width="1.5"
+                     stroke-width="1.6"
                      stroke-linecap="round"
                      stroke-linejoin="round"
                      aria-hidden="true">

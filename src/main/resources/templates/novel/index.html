@@ -1,6 +1,8 @@
 <!DOCTYPE html>
 <html lang="vi"
-      xmlns:th="http://www.thymeleaf.org">
+      data-module="novel"
+      xmlns:th="http://www.thymeleaf.org"
+      xmlns:sec="http://www.thymeleaf.org/extras/spring-security">
 
 <head>
     <meta charset="UTF-8">
@@ -64,128 +66,145 @@
 
         <div class="novel-reader-overview">
 
-            <span class="novel-reader-eyebrow">
-                TIỂU THUYẾT
-            </span>
+            <div class="novel-reader-overview-top">
 
-            <h1 th:text="${novel.title}">
-                Kiếm Lai
-            </h1>
+                <div class="novel-reader-title-row">
+                    <h1 th:text="${novel.title}">
+                        Kiếm Lai
+                    </h1>
 
-            <div class="novel-reader-meta">
-
-                <div class="novel-reader-meta-item">
-                    <span class="novel-reader-meta-label">
-                        Tác giả
+                    <span class="novel-status-badge novel-status-badge--ongoing"
+                          th:if="${novel.status == 'ONGOING'}">
+                        Đang tiến hành
                     </span>
 
-                    <strong th:text="${novel.author}">
-                        Phong Hỏa Hí Chư Hầu
-                    </strong>
+                    <span class="novel-status-badge novel-status-badge--completed"
+                          th:if="${novel.status == 'COMPLETED'}">
+                        Hoàn thành
+                    </span>
+
+                    <span class="novel-status-badge novel-status-badge--hiatus"
+                          th:if="${novel.status == 'HIATUS'}">
+                        Tạm ngưng
+                    </span>
                 </div>
 
-
-                <div class="novel-reader-meta-item">
-                    <span class="novel-reader-meta-label">
-                        Trạng thái
+                <div class="novel-reader-meta">
+                    <span class="novel-reader-meta-author"
+                          th:text="${novel.author}">
+                        Phong Hỏa Hí Chư Hầu
                     </span>
-
-                    <strong
-                        th:if="${novel.status == 'ONGOING'}">
-                        Đang tiến hành
-                    </strong>
-
-                    <strong
-                        th:if="${novel.status == 'COMPLETED'}">
-                        Hoàn thành
-                    </strong>
-
-                    <strong
-                        th:if="${novel.status == 'HIATUS'}">
-                        Tạm ngưng
-                    </strong>
+                    <span class="novel-reader-meta-dot"
+                          aria-hidden="true">·</span>
+                    <span class="novel-reader-meta-volumes"
+                          th:text="${#lists.size(volumes) + ' quyển'}">
+                        0 quyển
+                    </span>
                 </div>
 
             </div>
 
 
             <div class="novel-reader-description">
-
-                <h2>
-                    Giới thiệu
-                </h2>
-
                 <p th:text="${novel.description}">
                     Giới thiệu Kiếm Lai.
                 </p>
-
             </div>
 
 
-            <!-- HERO ACTIONS: START READING / CONTINUE READING -->
-            <div class="novel-reader-hero-actions">
+            <div class="novel-reader-overview-footer">
 
-                <!-- Authenticated with progress: Continue Reading -->
-                <a th:if="${continueReading != null}"
-                   th:href="@{/novel/chapters/{slug}(slug=${continueReading.slug})}"
-                   class="novel-reader-btn novel-reader-btn-primary"
-                   id="continueReadingBtn">
-                    <svg class="novel-reader-btn-icon"
-                         viewBox="0 0 24 24"
-                         width="18"
-                         height="18"
-                         fill="currentColor"
-                         aria-hidden="true">
-                        <polygon points="5 3 19 12 5 21 5 3"></polygon>
-                    </svg>
-                    <span>Đọc tiếp</span>
-                </a>
-
-                <!-- Anonymous or Authenticated without progress: Start Reading -->
-                <th:block th:unless="${continueReading != null}">
-                    <a th:if="${firstChapter != null}"
-                       th:href="@{/novel/chapters/{slug}(slug=${firstChapter.slug})}"
-                       class="novel-reader-btn novel-reader-btn-primary"
-                       id="startReadingBtn">
-                        <svg class="novel-reader-btn-icon"
-                             viewBox="0 0 24 24"
-                             width="18"
-                             height="18"
-                             fill="currentColor"
-                             aria-hidden="true">
-                            <polygon points="5 3 19 12 5 21 5 3"></polygon>
-                        </svg>
-                        <span>Bắt đầu đọc</span>
-                    </a>
-
-                    <a th:unless="${firstChapter != null}"
-                       href="#toc"
-                       class="novel-reader-btn novel-reader-btn-primary"
-                       id="startReadingBtn">
-                        <svg class="novel-reader-btn-icon"
-                             viewBox="0 0 24 24"
-                             width="18"
-                             height="18"
-                             fill="currentColor"
-                             aria-hidden="true">
-                            <polygon points="5 3 19 12 5 21 5 3"></polygon>
-                        </svg>
-                        <span>Bắt đầu đọc</span>
-                    </a>
-                </th:block>
-
-            </div>
-
-            <div th:if="${continueReading != null}"
-                 class="novel-reader-continue-info">
-                <div class="novel-reader-continue-chapter"
-                     th:text="${'Chương ' + continueReading.chapterNumber + ' — ' + continueReading.title}">
-                    Chương 1 — Khởi Đầu
+                <div th:if="${continueReading != null}"
+                     class="novel-reader-continue-info">
+                    <span class="novel-reader-continue-chapter"
+                          th:text="${'Chương ' + continueReading.chapterNumber + ' — ' + continueReading.title}">
+                        Chương 1 — Khởi Đầu
+                    </span>
+                    <span class="novel-reader-meta-dot"
+                          aria-hidden="true">·</span>
+                    <small class="novel-reader-continue-highest"
+                           th:text="${'Đã đọc đến chương ' + continueReading.highestReachedChapterNumber}">
+                        Đã đọc đến chương 1
+                    </small>
                 </div>
-                <small class="novel-reader-continue-highest"
-                       th:text="${'Đã đọc đến chương ' + continueReading.highestReachedChapterNumber}">
-                    Đã đọc đến chương 1
-                </small>
+
+                <!-- HERO ACTIONS: START READING / CONTINUE READING & PERSONAL SHORTCUTS -->
+                <div class="novel-reader-hero-actions">
+
+                    <!-- Authenticated with progress: Continue Reading -->
+                    <a th:if="${continueReading != null}"
+                       th:href="@{/novel/chapters/{slug}(slug=${continueReading.slug})}"
+                       class="novel-reader-btn novel-reader-btn-primary"
+                       id="continueReadingBtn">
+                        <span>Đọc tiếp</span>
+                    </a>
+
+                    <!-- Anonymous or Authenticated without progress: Start Reading -->
+                    <th:block th:unless="${continueReading != null}">
+                        <a th:if="${firstChapter != null}"
+                           th:href="@{/novel/chapters/{slug}(slug=${firstChapter.slug})}"
+                           class="novel-reader-btn novel-reader-btn-primary"
+                           id="startReadingBtn">
+                            <span>Bắt đầu đọc</span>
+                        </a>
+
+                        <a th:unless="${firstChapter != null}"
+                           href="#toc"
+                           class="novel-reader-btn novel-reader-btn-primary"
+                           id="startReadingBtn">
+                            <span>Bắt đầu đọc</span>
+                        </a>
+                    </th:block>
+
+                    <!-- Authenticated Personal Reading Shortcuts -->
+                    <a sec:authorize="isAuthenticated()"
+                       th:href="@{/novel/history}"
+                       class="novel-reader-btn novel-reader-btn-secondary novel-reader-btn-shortcut"
+                       aria-label="Lịch sử đọc"
+                       title="Lịch sử đọc">
+                        <svg class="novel-reader-shortcut-icon"
+                             xmlns="http://www.w3.org/2000/svg"
+                             viewBox="0 0 24 24"
+                             width="18"
+                             height="18"
+                             fill="none"
+                             stroke="currentColor"
+                             stroke-width="1.9"
+                             stroke-linecap="round"
+                             stroke-linejoin="round"
+                             aria-hidden="true">
+                            <circle cx="12" cy="12" r="9"></circle>
+                            <polyline points="12 7 12 12 15.5 14"></polyline>
+                        </svg>
+                        <span class="novel-reader-shortcut-label">Lịch sử đọc</span>
+                    </a>
+
+                    <a sec:authorize="isAuthenticated()"
+                       th:href="@{/novel/bookmarks}"
+                       class="novel-reader-btn novel-reader-btn-secondary novel-reader-btn-shortcut"
+                       aria-label="Danh sách chương đã lưu"
+                       title="Chương đã lưu">
+                        <svg class="novel-reader-shortcut-icon"
+                             xmlns="http://www.w3.org/2000/svg"
+                             viewBox="0 0 24 24"
+                             width="18"
+                             height="18"
+                             fill="none"
+                             stroke="currentColor"
+                             stroke-width="1.9"
+                             stroke-linecap="round"
+                             stroke-linejoin="round"
+                             aria-hidden="true">
+                            <path d="M5 4h7a1 1 0 0 1 1 1v14l-4.5-2.8L4 19V5a1 1 0 0 1 1-1Z"></path>
+                            <line x1="16" y1="8" x2="21" y2="8"></line>
+                            <line x1="16" y1="12" x2="21" y2="12"></line>
+                            <line x1="16" y1="16" x2="20" y2="16"></line>
+                        </svg>
+                        <span class="novel-reader-shortcut-label">Chương đã lưu</span>
+                    </a>
+
+                </div>
+
             </div>
 
         </div>
@@ -200,21 +219,43 @@
 
         <div class="novel-reader-section-heading">
 
-            <div>
-                <span class="novel-reader-eyebrow">
-                    MỤC LỤC
-                </span>
-
+            <div class="novel-reader-section-title-group">
                 <h2>
-                    Các quyển
+                    Mục lục
                 </h2>
+
+                <span
+                    class="novel-reader-volume-count"
+                    th:text="${#lists.size(volumes) + ' quyển'}">
+                    0 quyển
+                </span>
             </div>
 
-            <span
-                class="novel-reader-volume-count"
-                th:text="${#lists.size(volumes) + ' quyển'}">
-                0 quyển
-            </span>
+            <form th:action="@{/novel/locate}"
+                  method="get"
+                  class="novel-toc-locator-form"
+                  role="search">
+                <svg class="novel-toc-locator-icon"
+                     xmlns="http://www.w3.org/2000/svg"
+                     viewBox="0 0 24 24"
+                     width="16"
+                     height="16"
+                     fill="none"
+                     stroke="currentColor"
+                     stroke-width="2"
+                     stroke-linecap="round"
+                     stroke-linejoin="round"
+                     aria-hidden="true">
+                    <circle cx="11" cy="11" r="7"></circle>
+                    <line x1="20" y1="20" x2="16.2" y2="16.2"></line>
+                </svg>
+                <input type="search"
+                       name="q"
+                       class="novel-toc-locator-input"
+                       placeholder="Đi tới số chương… (vd: 1)"
+                       aria-label="Đi tới số chương"
+                       autocomplete="off">
+            </form>
 
         </div>
 
@@ -256,28 +297,33 @@
 
                     <span class="novel-reader-volume-icon"
                           aria-hidden="true">
-                        ▸
+                        <svg xmlns="http://www.w3.org/2000/svg"
+                             viewBox="0 0 24 24"
+                             width="18"
+                             height="18"
+                             fill="none"
+                             stroke="currentColor"
+                             stroke-width="2"
+                             stroke-linecap="round"
+                             stroke-linejoin="round">
+                            <polyline points="9 18 15 12 9 6"></polyline>
+                        </svg>
                     </span>
 
 
                     <span class="novel-reader-volume-main">
 
                         <strong th:text="${volume.title}">
-                            Quyển Một - Lung Trung Tước
+                            Quyển Một — Lung Trung Tước
                         </strong>
-
-                        <small
-                            th:text="${volume.publishedChapterCount + ' chương'}">
-                            81 chương
-                        </small>
 
                     </span>
 
 
                     <span
                         class="novel-reader-volume-order"
-                        th:text="${'Quyển ' + volume.sortOrder}">
-                        Quyển 1
+                        th:text="${volume.publishedChapterCount + ' chương'}">
+                        81 chương
                     </span>
 
                 </button>

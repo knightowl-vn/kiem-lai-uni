@@ -1,5 +1,5 @@
 /* =========================================================
-   WATTPAD-STYLE NOVEL READER BLOCK COMMENT AFFORDANCE (MS-05E5F2)
+   WATTPAD-STYLE NOVEL READER BLOCK COMMENT AFFORDANCE (STAGE04.5E)
    ========================================================= */
 
 .reader-comment-affordance-btn {
@@ -7,19 +7,20 @@
     display: none;
     align-items: center;
     justify-content: center;
-    gap: 0.25rem;
-    padding: 0.2rem 0.45rem;
-    min-width: 1.75rem;
-    min-height: 1.75rem;
+    gap: 5px;
+    padding: 5px 10px;
+    min-width: 44px;
+    min-height: 28px;
     box-sizing: border-box;
-    border: 1px solid var(--reader-border, #d1d5db);
-    border-radius: 999px;
-    background-color: var(--reader-bg, #ffffff);
-    color: var(--reader-text-muted, #6b7280);
-    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12), 0 1px 2px rgba(0, 0, 0, 0.08);
-    font-family: var(--font-ui, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
-    font-size: 0.72rem;
-    font-weight: 700;
+    border: 1px solid var(--kl-border, var(--reader-border));
+    border-radius: var(--kl-radius-pill, 999px);
+    background-color: var(--kl-bg-surface-alt, var(--reader-surface-soft));
+    color: var(--kl-fg-secondary, var(--reader-text-secondary));
+    box-shadow: 0 2px 8px rgba(24, 20, 16, 0.1);
+    font-family: var(--kl-font-ui, var(--font-ui));
+    font-size: 12px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
     line-height: 1;
     cursor: pointer;
     user-select: none;
@@ -27,8 +28,15 @@
     z-index: 1050;
     touch-action: manipulation;
     opacity: 0;
-    transform: scale(0.92);
+    transform: scale(0.94);
     transition: opacity 0.15s ease, transform 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+/* Transparent 44px touch target envelope for mobile ergonomics */
+.reader-comment-affordance-btn::after {
+    content: "";
+    position: absolute;
+    inset: -8px -4px;
 }
 
 .reader-comment-affordance-btn.is-visible {
@@ -38,26 +46,30 @@
 }
 
 .reader-comment-affordance-btn:hover {
-    background-color: var(--reader-primary-light, #e0f2fe);
-    border-color: var(--reader-primary, #0284c7);
-    color: var(--reader-primary, #0284c7);
-    transform: scale(1.05);
+    background-color: var(--kl-accent-subtle, var(--reader-primary-light));
+    border-color: var(--kl-accent, var(--reader-primary));
+    color: var(--kl-accent, var(--reader-primary));
+    transform: scale(1.04);
 }
 
 .reader-comment-affordance-btn:active {
-    transform: scale(0.96);
+    transform: scale(0.97);
 }
 
 .reader-comment-affordance-btn:focus-visible {
-    outline: 2px solid var(--reader-primary, #0284c7);
+    outline: 2px solid var(--kl-focus, var(--reader-primary));
     outline-offset: 2px;
 }
 
-/* Has discussion threads: highlighted accent badge */
+/* Has discussion threads: restrained warm editorial pill */
 .reader-comment-affordance-btn.has-comments {
-    color: var(--reader-primary, #0284c7);
-    background-color: var(--reader-primary-light, #f0f9ff);
-    border-color: var(--reader-primary, #0284c7);
+    color: var(--kl-accent, var(--reader-primary));
+    background-color: var(--kl-accent-subtle, var(--reader-primary-light));
+    border-color: var(--kl-border, var(--reader-border));
+}
+
+.reader-comment-affordance-btn.has-comments:hover {
+    border-color: var(--kl-accent, var(--reader-primary));
 }
 
 /* Icon */
@@ -70,13 +82,13 @@
 /* Badge (count or plus) */
 .reader-comment-affordance-btn .reader-comment-badge {
     display: inline-block;
-    font-size: 0.72rem;
-    font-weight: 700;
+    font-size: 12px;
+    font-weight: 600;
     line-height: 1;
 }
 
 .reader-comment-affordance-btn .reader-comment-badge--plus {
-    font-size: 0.85rem;
+    font-size: 13px;
     font-weight: 700;
 }
 

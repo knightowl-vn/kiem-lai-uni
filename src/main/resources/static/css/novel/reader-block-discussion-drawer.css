@@ -1,5 +1,5 @@
 /* =========================================================
-   WATTPAD-STYLE NOVEL BLOCK DISCUSSION DRAWER (MS-05E5G2)
+   WATTPAD-STYLE NOVEL BLOCK DISCUSSION DRAWER (MS-05E5G2 / STAGE04.5E)
    ========================================================= */
 
 /* Body scroll lock when discussion drawer is open */
@@ -14,7 +14,7 @@ body.has-block-discussion-open {
     position: fixed;
     inset: 0;
     z-index: 1058;
-    background: rgba(18, 18, 18, 0.45);
+    background: rgba(20, 19, 18, 0.48);
     backdrop-filter: blur(2px);
     -webkit-backdrop-filter: blur(2px);
     opacity: 0;
@@ -28,7 +28,7 @@ body.has-block-discussion-open {
 }
 
 /* =========================================================
-   DRAWER SHELL
+   DRAWER SHELL (DESKTOP 440px SLIDE-OVER / MOBILE BOTTOM SHEET)
    ========================================================= */
 .novel-block-discussion-drawer {
     position: fixed;
@@ -42,18 +42,23 @@ body.has-block-discussion-open {
     height: 100vh;
     height: 100dvh;
     box-sizing: border-box;
-    background: var(--reader-surface, #ffffff);
-    color: var(--reader-text, #1f2937);
-    box-shadow: -8px 0 32px rgba(0, 0, 0, 0.16);
+    background: var(--kl-bg-surface, var(--reader-surface, #ffffff));
+    color: var(--kl-fg-primary, var(--reader-text, #24221f));
+    border-left: 1px solid var(--kl-border, var(--reader-border, #e7e3dd));
+    box-shadow: var(--kl-shadow-popover, -8px 0 32px rgba(24, 20, 16, 0.16));
     transform: translateX(100%);
     transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1), visibility 0.28s ease;
     visibility: hidden;
-    font-family: var(--font-ui, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
+    font-family: var(--kl-font-ui, var(--font-ui));
 }
 
 .novel-block-discussion-drawer.is-open {
     transform: translateX(0);
     visibility: visible;
+}
+
+.novel-sheet-handle {
+    display: none;
 }
 
 /* =========================================================
@@ -63,144 +68,166 @@ body.has-block-discussion-open {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 1rem 1.25rem;
-    border-bottom: 1px solid var(--reader-border, #e5e7eb);
-    background: var(--reader-surface-soft, #f9fafb);
+    padding: 14px 20px;
+    border-bottom: 1px solid var(--kl-border, var(--reader-border, #e7e3dd));
+    background: var(--kl-bg-surface, var(--reader-surface, #ffffff));
     flex-shrink: 0;
 }
 
 .novel-block-discussion-header-title {
     display: flex;
-    align-items: baseline;
-    gap: 0.5rem;
+    align-items: center;
+    gap: 10px;
 }
 
 .novel-block-discussion-title {
     margin: 0;
-    font-size: 1.125rem;
+    font-size: 1.0625rem;
     font-weight: 700;
     line-height: 1.25;
-    color: var(--reader-text, #111827);
+    color: var(--kl-fg-primary, var(--reader-text, #24221f));
 }
 
 .novel-block-discussion-count {
-    font-size: 0.8125rem;
-    color: var(--reader-text-muted, #6b7280);
-    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: var(--kl-radius-pill, 999px);
+    background: var(--kl-accent-subtle, var(--reader-primary-light, #f0ebe6));
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--kl-accent, var(--reader-primary, #6c584c));
+    font-weight: 600;
+}
+
+.novel-block-discussion-count:empty {
+    display: none;
 }
 
 .novel-block-discussion-close {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 2rem;
-    height: 2rem;
+    width: 36px;
+    height: 36px;
     padding: 0;
-    border: 1px solid transparent;
-    border-radius: 6px;
-    background: transparent;
-    color: var(--reader-text-muted, #6b7280);
-    font-size: 1.125rem;
+    border: 1px solid var(--kl-border, var(--reader-border, #e7e3dd));
+    border-radius: var(--kl-radius-sm, 8px);
+    background: var(--kl-bg-surface, var(--reader-surface, #ffffff));
+    color: var(--kl-fg-secondary, var(--reader-text-secondary, #5e5953));
+    font-size: 1rem;
     line-height: 1;
     cursor: pointer;
     transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 
 .novel-block-discussion-close:hover {
-    background-color: var(--reader-border, #e5e7eb);
-    color: var(--reader-text, #111827);
+    background-color: var(--kl-accent-subtle, var(--reader-primary-light, #f0ebe6));
+    border-color: var(--kl-accent, var(--reader-primary, #6c584c));
+    color: var(--kl-accent, var(--reader-primary, #6c584c));
 }
 
 .novel-block-discussion-close:focus-visible {
-    outline: 2px solid var(--reader-primary, #0284c7);
+    outline: 2px solid var(--kl-focus, var(--reader-primary, #6c584c));
     outline-offset: 2px;
 }
 
 /* =========================================================
-   PASSAGE SECTION (FULL WHOLE CANONICAL BLOCK TEXT)
+   PASSAGE SECTION (QUOTED CANONICAL BLOCK TEXT)
    ========================================================= */
 .novel-block-discussion-passage-section {
-    padding: 1rem 1.25rem;
-    background: var(--reader-surface-soft, #f9fafb);
-    border-bottom: 1px solid var(--reader-border, #e5e7eb);
+    padding: 14px 20px;
+    background: var(--kl-bg-surface-alt, var(--reader-surface-soft, #faf9f6));
+    border-bottom: 1px solid var(--kl-border, var(--reader-border, #e7e3dd));
     flex-shrink: 0;
-    max-height: 28vh;
+    max-height: 24vh;
     overflow-y: auto;
     overscroll-behavior: contain;
 }
 
 .novel-block-discussion-passage-label {
-    font-size: 0.6875rem;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--reader-primary, #0284c7);
-    margin-bottom: 0.35rem;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
 }
 
 .novel-block-discussion-passage {
     margin: 0;
-    font-size: 0.875rem;
-    line-height: 1.55;
-    color: var(--reader-text, #374151);
+    font-family: var(--kl-font-editorial, var(--font-reading));
+    font-size: 0.9rem;
+    line-height: 1.65;
+    color: var(--kl-fg-secondary, var(--reader-text-secondary, #5e5953));
     text-align: justify;
     text-justify: inter-word;
     overflow-wrap: break-word;
     white-space: pre-wrap;
     word-break: break-word;
-    border-left: 3px solid var(--reader-primary, #0284c7);
-    padding-left: 0.65rem;
+    border-left: 2.5px solid var(--kl-accent, var(--reader-primary, #6c584c));
+    padding-left: 12px;
 }
 
 /* =========================================================
    ROOT COMMENT COMPOSER (MS-05E5G3)
    ========================================================= */
 .novel-block-discussion-composer-wrapper {
-    padding: 0.875rem 1.25rem;
-    border-bottom: 1px solid var(--reader-border, #e5e7eb);
-    background: var(--reader-surface, #ffffff);
+    padding: 14px 20px;
+    border-bottom: 1px solid var(--kl-border, var(--reader-border, #e7e3dd));
+    background: var(--kl-bg-surface, var(--reader-surface, #ffffff));
     flex-shrink: 0;
 }
 
 .novel-block-discussion-composer {
     display: flex;
     flex-direction: column;
-    gap: 0.4rem;
+    gap: 8px;
 }
 
 .novel-block-discussion-composer-label {
-    font-size: 0.8125rem;
-    font-weight: 600;
-    color: var(--reader-text, #111827);
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
 }
 
 .novel-block-discussion-composer-input {
     width: 100%;
     box-sizing: border-box;
-    padding: 0.55rem 0.75rem;
-    border: 1px solid var(--reader-border, #d1d5db);
-    border-radius: 6px;
-    background: var(--reader-surface, #ffffff);
-    color: var(--reader-text, #1f2937);
+    padding: 10px 12px;
+    border: 1px solid var(--kl-border, var(--reader-border, #e7e3dd));
+    border-radius: var(--kl-radius-md, 12px);
+    background: var(--kl-bg-surface-alt, var(--reader-surface-soft, #faf9f6));
+    color: var(--kl-fg-primary, var(--reader-text, #24221f));
     font-family: inherit;
     font-size: 0.875rem;
     line-height: 1.5;
     text-align: left;
     resize: vertical;
-    min-height: 72px;
+    min-height: 76px;
     max-height: 180px;
-    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
 }
 
 .novel-block-discussion-composer-input:focus {
     outline: none;
-    border-color: var(--reader-primary, #0284c7);
-    box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.15);
+    background: var(--kl-bg-surface, var(--reader-surface, #ffffff));
+    border-color: var(--kl-interaction-accent, var(--kl-accent, #6c584c));
+    box-shadow: var(--kl-interaction-focus-ring, 0 0 0 3px rgba(108, 88, 76, 0.2));
 }
 
 .novel-block-discussion-composer-input:disabled {
-    opacity: 0.6;
-    background: var(--reader-surface-soft, #f9fafb);
+    opacity: 0.55;
+    background: var(--kl-bg-surface-alt, var(--reader-surface-soft, #faf9f6));
     cursor: not-allowed;
 }
 
@@ -215,12 +242,12 @@ body.has-block-discussion-open {
 }
 
 .novel-block-discussion-composer-status.is-error {
-    color: #dc2626;
+    color: var(--kl-danger-fg, #b42318);
     font-weight: 500;
 }
 
 .novel-block-discussion-composer-status.is-info {
-    color: var(--reader-primary, #0284c7);
+    color: var(--kl-interaction-accent, var(--kl-accent, #6c584c));
 }
 
 .novel-block-discussion-composer-actions {
@@ -233,41 +260,52 @@ body.has-block-discussion-open {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    padding: 0.45rem 1rem;
+    min-height: 36px;
+    padding: 0 16px;
     font-size: 0.875rem;
     font-weight: 600;
-    color: #ffffff;
-    background: var(--reader-primary, #0284c7);
+    color: var(--kl-interaction-accent-fg, var(--kl-accent-fg, #ffffff));
+    background: var(--kl-interaction-accent, var(--kl-accent, #6c584c));
     border: 1px solid transparent;
-    border-radius: 6px;
+    border-radius: var(--kl-radius-sm, 8px);
     cursor: pointer;
     transition: background-color 0.15s ease, opacity 0.15s ease;
 }
 
 .novel-block-discussion-composer-submit:hover:not(:disabled) {
-    opacity: 0.92;
+    background: var(--kl-interaction-accent-hover, var(--kl-accent-hover, #57463c));
+}
+
+.novel-block-discussion-composer-submit:focus-visible {
+    outline: 2px solid var(--kl-focus, var(--kl-accent, #6c584c));
+    outline-offset: 2px;
 }
 
 .novel-block-discussion-composer-submit:disabled {
-    opacity: 0.5;
+    opacity: var(--kl-disabled-opacity, 0.45);
     cursor: not-allowed;
 }
 
 /* Anonymous Participation Prompt */
 .novel-block-discussion-anonymous-prompt {
-    padding: 0.75rem 1.25rem;
-    border-bottom: 1px solid var(--reader-border, #e5e7eb);
-    background: var(--reader-surface-soft, #f9fafb);
-    font-size: 0.8125rem;
-    color: var(--reader-text-muted, #6b7280);
+    padding: 12px 20px;
+    border-bottom: 1px solid var(--kl-border, var(--reader-border, #e7e3dd));
+    background: var(--kl-bg-surface-alt, var(--reader-surface-soft, #faf9f6));
+    font-size: 0.875rem;
+    color: var(--kl-fg-secondary, var(--reader-text-secondary, #5e5953));
     text-align: center;
     flex-shrink: 0;
 }
 
 .novel-block-discussion-login-link {
-    color: var(--reader-primary, #0284c7);
+    color: var(--kl-interaction-accent, var(--kl-accent, #6c584c));
     font-weight: 600;
     text-decoration: underline;
+    text-underline-offset: 2px;
+}
+
+.novel-block-discussion-login-link:hover {
+    color: var(--kl-interaction-accent-hover, var(--kl-accent-hover, #57463c));
 }
 
 /* =========================================================
@@ -277,7 +315,7 @@ body.has-block-discussion-open {
     flex: 1 1 auto;
     overflow-y: auto;
     overscroll-behavior: contain;
-    padding: 1rem 1.25rem;
+    padding: 16px 20px;
     box-sizing: border-box;
 }
 
@@ -287,10 +325,10 @@ body.has-block-discussion-open {
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 0.75rem;
-    padding: 3rem 1rem;
+    gap: 12px;
+    padding: 40px 16px;
     text-align: center;
-    color: var(--reader-text-muted, #6b7280);
+    color: var(--kl-fg-secondary, var(--reader-text-secondary, #5e5953));
     font-size: 0.875rem;
 }
 
@@ -301,10 +339,10 @@ body.has-block-discussion-open {
 
 .novel-block-discussion-spinner {
     display: inline-block;
-    width: 1.75rem;
-    height: 1.75rem;
-    border: 2px solid var(--reader-border, #e5e7eb);
-    border-top-color: var(--reader-primary, #0284c7);
+    width: 26px;
+    height: 26px;
+    border: 2.5px solid var(--kl-border, var(--reader-border, #e7e3dd));
+    border-top-color: var(--kl-accent, var(--reader-primary, #6c584c));
     border-radius: 50%;
     animation: novel-block-spinner-rotate 0.75s linear infinite;
 }
@@ -317,43 +355,44 @@ body.has-block-discussion-open {
 
 .novel-block-discussion-status--error,
 .novel-block-discussion-status--unavailable {
-    color: #dc2626;
+    color: var(--kl-danger-fg, #b42318);
 }
 
 .novel-block-discussion-retry-btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    padding: 0.4rem 1rem;
-    font-size: 0.8125rem;
+    min-height: 40px;
+    padding: 0 16px;
+    font-size: 0.875rem;
     font-weight: 600;
-    color: var(--reader-primary, #0284c7);
+    color: var(--kl-accent, var(--reader-primary, #6c584c));
     background: transparent;
-    border: 1px solid var(--reader-primary, #0284c7);
-    border-radius: 6px;
+    border: 1px solid var(--kl-accent, var(--reader-primary, #6c584c));
+    border-radius: var(--kl-radius-sm, 8px);
     cursor: pointer;
     transition: background-color 0.15s ease, color 0.15s ease;
 }
 
 .novel-block-discussion-retry-btn:hover {
-    background: var(--reader-primary, #0284c7);
-    color: #ffffff;
+    background: var(--kl-accent, var(--reader-primary, #6c584c));
+    color: var(--kl-accent-fg, #ffffff);
 }
 
 .novel-block-discussion-retry-btn:focus-visible {
-    outline: 2px solid var(--reader-primary, #0284c7);
+    outline: 2px solid var(--kl-focus, var(--reader-primary, #6c584c));
     outline-offset: 2px;
 }
 
 /* Empty State */
 .novel-block-discussion-empty {
-    padding: 3rem 1rem;
+    padding: 40px 16px;
     text-align: center;
 }
 
 .novel-block-discussion-empty-text {
     margin: 0;
-    color: var(--reader-text-muted, #6b7280);
+    color: var(--kl-fg-secondary, var(--reader-text-secondary, #5e5953));
     font-size: 0.875rem;
     line-height: 1.5;
 }
@@ -362,32 +401,26 @@ body.has-block-discussion-open {
 .novel-block-discussion-threads {
     display: flex;
     flex-direction: column;
-    gap: 1rem;
+    gap: 16px;
 }
 
 .novel-block-discussion-thread {
     display: flex;
     flex-direction: column;
-    gap: 0.65rem;
-    padding-bottom: 1rem;
-    border-bottom: 1px solid var(--reader-border, #f3f4f6);
+    gap: 10px;
+    padding-bottom: 16px;
+    border-bottom: 1px solid var(--kl-border, var(--reader-border, #e7e3dd));
 }
 
 .novel-block-discussion-thread:last-child {
     border-bottom: none;
 }
 
-/* =========================================================
-   Base comment card, header, avatar, author, time, edited,
-   overflow actions menu, body, and tombstone styles are
-   defined in shared /css/shared/comments.css (MS-05E / E8C4-UX2)
-   ========================================================= */
-
-/* Mention Presentation (MS-05E5G4A-UX1) */
+/* Mention Presentation */
 .novel-comment-reply-mention {
     display: inline;
     font-weight: 600;
-    color: var(--reader-primary, #0284c7);
+    color: var(--kl-interaction-accent, var(--kl-accent, #6c584c));
     margin-right: 0.35em;
 }
 
@@ -395,33 +428,62 @@ body.has-block-discussion-open {
     display: inline;
 }
 
-/* Replies (Flat single-level indentation) */
+/* Replies — Lightweight 2px Vertical Guide Rail (Zero Outer Card, Stage03D.3F §8) */
 .novel-comment-replies {
     display: flex;
     flex-direction: column;
-    gap: 0.65rem;
-    margin-left: 1rem;
-    padding-left: 0.75rem;
-    border-left: 2px solid var(--reader-border, #e5e7eb);
+    gap: 10px;
+    margin-left: 8px;
+    padding-left: 12px;
+    border-left: 2px solid var(--kl-border, var(--reader-border, #e7e3dd));
 }
 
 .novel-comment--reply {
     display: flex;
     flex-direction: column;
-    gap: 0.2rem;
+    gap: 4px;
 }
 
 /* =========================================================
-   RESPONSIVE / MOBILE
+   RESPONSIVE / MOBILE BOTTOM SHEET (<= 640px)
    ========================================================= */
 @media (max-width: 640px) {
     .novel-block-discussion-drawer {
+        top: auto;
+        left: 0;
+        right: 0;
+        bottom: 0;
         width: 100%;
         max-width: 100%;
+        height: auto;
+        max-height: 88dvh;
+        border-left: none;
+        border-top: 1px solid var(--kl-border, var(--reader-border, #e7e3dd));
+        border-radius: 20px 20px 0 0;
+        transform: translateY(100%);
+    }
+
+    .novel-block-discussion-drawer.is-open {
+        transform: translateY(0);
+    }
+
+    .novel-sheet-handle {
+        display: block;
+        width: 40px;
+        height: 4px;
+        margin: 10px auto 2px;
+        border-radius: 999px;
+        background: var(--kl-border-strong, var(--kl-border, #e7e3dd));
+        flex-shrink: 0;
+    }
+
+    .novel-block-discussion-close {
+        width: 44px;
+        height: 44px;
     }
 
     .novel-block-discussion-content {
-        padding-bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
+        padding-bottom: calc(18px + env(safe-area-inset-bottom, 0px));
     }
 }
 
@@ -438,36 +500,36 @@ body.has-block-discussion-open {
 }
 
 /* =========================================================
-   RESTORED INTERACTION TARGET HIGHLIGHT (MS-05E5G3A3)
+   RESTORED INTERACTION TARGET HIGHLIGHT
    ========================================================= */
 .novel-block-discussion-thread.is-restored-target,
 .novel-comment.is-restored-target {
-    border-radius: 6px;
-    outline: 2px solid var(--accent, #b45309);
+    border-radius: var(--kl-radius-sm, 8px);
+    outline: 2px solid var(--kl-interaction-highlight-border, var(--kl-accent, #6c584c));
     outline-offset: 2px;
-    background-color: var(--reader-target-bg, rgba(180, 83, 9, 0.08));
+    background-color: var(--kl-interaction-accent-subtle, var(--kl-accent-subtle, #f0ebe6));
     transition: outline-color 0.4s ease, background-color 0.4s ease;
 }
 
 /* =========================================================
-   INLINE REPLY COMPOSER FORM (MS-05E5G4A)
+   INLINE REPLY COMPOSER FORM
    ========================================================= */
 .novel-reply-composer {
-    margin-top: 0.5rem;
-    padding: 0.5rem;
-    background: var(--reader-card-bg, rgba(0, 0, 0, 0.02));
-    border: 1px solid var(--reader-border, #e5e7eb);
-    border-radius: 6px;
+    margin-top: 8px;
+    padding: 12px;
+    background: var(--kl-bg-surface-alt, var(--reader-surface-soft, #faf9f6));
+    border: 1px solid var(--kl-border, var(--reader-border, #e7e3dd));
+    border-radius: var(--kl-radius-md, 12px);
 }
 
 .novel-reply-composer-context {
-    font-size: 0.775rem;
-    color: var(--reader-text-muted, #6b7280);
-    margin-bottom: 0.35rem;
+    font-size: 0.8125rem;
+    color: var(--kl-fg-secondary, var(--reader-text-secondary, #5e5953));
+    margin-bottom: 6px;
 }
 
 .novel-reply-composer-target-name {
-    color: var(--reader-text-main, #1f2937);
+    color: var(--kl-interaction-accent, var(--kl-accent, #6c584c));
     font-weight: 600;
 }
 
@@ -475,80 +537,87 @@ body.has-block-discussion-open {
     width: 100%;
     box-sizing: border-box;
     resize: vertical;
-    border: 1px solid var(--reader-border, #d1d5db);
-    border-radius: 4px;
-    padding: 0.4rem 0.5rem;
-    font-size: 0.85rem;
+    border: 1px solid var(--kl-border, var(--reader-border, #e7e3dd));
+    border-radius: var(--kl-radius-sm, 8px);
+    padding: 8px 10px;
+    font-size: 0.875rem;
     font-family: inherit;
-    color: var(--reader-text-main, #1f2937);
-    background: var(--reader-input-bg, #ffffff);
+    color: var(--kl-fg-primary, var(--reader-text, #24221f));
+    background: var(--kl-bg-surface, var(--reader-surface, #ffffff));
 }
 
 .novel-reply-composer-input:focus {
     outline: none;
-    border-color: var(--accent, #b45309);
-    box-shadow: 0 0 0 2px rgba(180, 83, 9, 0.15);
+    border-color: var(--kl-interaction-accent, var(--kl-accent, #6c584c));
+    box-shadow: var(--kl-interaction-focus-ring, 0 0 0 3px rgba(108, 88, 76, 0.2));
 }
 
 .novel-reply-composer-status {
-    font-size: 0.75rem;
-    margin-top: 0.25rem;
+    font-size: 0.8125rem;
+    margin-top: 4px;
     min-height: 1rem;
 }
 
 .novel-reply-composer-status.is-error {
-    color: var(--color-danger, #dc2626);
+    color: var(--kl-danger-fg, #b42318);
 }
 
 .novel-reply-composer-status.is-info {
-    color: var(--reader-text-muted, #6b7280);
+    color: var(--kl-fg-secondary, var(--reader-text-secondary, #5e5953));
 }
 
 .novel-reply-composer-actions {
     display: flex;
-    gap: 0.4rem;
+    gap: 8px;
     justify-content: flex-end;
-    margin-top: 0.35rem;
+    margin-top: 8px;
 }
 
 .novel-reply-composer-submit {
-    padding: 0.25rem 0.75rem;
-    font-size: 0.8rem;
-    font-weight: 500;
-    color: #ffffff;
-    background-color: var(--accent, #b45309);
+    min-height: 36px;
+    padding: 0 14px;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--kl-interaction-accent-fg, var(--kl-accent-fg, #ffffff));
+    background-color: var(--kl-interaction-accent, var(--kl-accent, #6c584c));
     border: none;
-    border-radius: 4px;
+    border-radius: var(--kl-radius-sm, 8px);
     cursor: pointer;
-    transition: opacity 0.15s ease;
+    transition: background-color 0.15s ease, opacity 0.15s ease;
+}
+
+.novel-reply-composer-submit:hover:not(:disabled) {
+    background-color: var(--kl-interaction-accent-hover, var(--kl-accent-hover, #57463c));
 }
 
 .novel-reply-composer-submit:disabled {
-    opacity: 0.5;
+    opacity: var(--kl-disabled-opacity, 0.45);
     cursor: not-allowed;
 }
 
 .novel-reply-composer-cancel {
-    padding: 0.25rem 0.5rem;
-    font-size: 0.8rem;
+    min-height: 36px;
+    padding: 0 12px;
+    font-size: 0.8125rem;
     font-weight: 500;
-    color: var(--reader-text-muted, #6b7280);
-    background: none;
-    border: none;
-    border-radius: 4px;
+    color: var(--kl-fg-secondary, var(--reader-text-secondary, #5e5953));
+    background: transparent;
+    border: 1px solid var(--kl-border, var(--reader-border, #e7e3dd));
+    border-radius: var(--kl-radius-sm, 8px);
     cursor: pointer;
-    transition: color 0.15s ease;
+    transition: color 0.15s ease, background-color 0.15s ease;
 }
 
 .novel-reply-composer-cancel:hover {
-    color: var(--reader-text-main, #1f2937);
+    color: var(--kl-fg-primary, var(--reader-text, #24221f));
+    background: var(--kl-bg-surface, var(--reader-surface, #ffffff));
 }
 
 /* Guest Reply Auth Modal */
 .novel-comment-auth-modal {
     position: fixed;
     inset: 0;
-    z-index: 1050;
+    z-index: 1065;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -562,7 +631,7 @@ body.has-block-discussion-open {
 .novel-comment-auth-modal-backdrop {
     position: absolute;
     inset: 0;
-    background: rgba(0, 0, 0, 0.45);
+    background: rgba(20, 19, 18, 0.5);
     backdrop-filter: blur(2px);
 }
 
@@ -571,30 +640,31 @@ body.has-block-discussion-open {
     z-index: 1;
     width: 100%;
     max-width: 380px;
-    background: var(--reader-card-bg, #ffffff);
-    border-radius: 8px;
-    box-shadow: 0 10px 25px rgba(0, 0, 0, 0.2);
-    padding: 1.25rem;
-    border: 1px solid var(--reader-border, #e5e7eb);
+    background: var(--kl-bg-surface, var(--reader-surface, #ffffff));
+    border-radius: var(--kl-radius-lg, 16px);
+    box-shadow: var(--kl-shadow-popover, 0 16px 36px rgba(24, 20, 16, 0.22));
+    padding: 20px;
+    border: 1px solid var(--kl-border, var(--reader-border, #e7e3dd));
 }
 
 .novel-comment-auth-modal-title {
-    font-size: 1.05rem;
-    font-weight: 600;
-    margin: 0 0 0.5rem 0;
-    color: var(--reader-text-main, #1f2937);
+    font-size: 1.0625rem;
+    font-weight: 700;
+    margin: 0 0 8px 0;
+    color: var(--kl-fg-primary, var(--reader-text, #24221f));
 }
 
 .novel-comment-auth-modal-message {
-    font-size: 0.85rem;
-    color: var(--reader-text-muted, #4b5563);
-    margin: 0 0 1rem 0;
-    line-height: 1.4;
+    font-size: 0.875rem;
+    color: var(--kl-fg-secondary, var(--reader-text-secondary, #5e5953));
+    margin: 0 0 18px 0;
+    line-height: 1.5;
 }
 
 .novel-comment-auth-modal-actions {
     display: flex;
-    gap: 0.5rem;
+    flex-wrap: wrap;
+    gap: 8px;
     align-items: center;
     justify-content: flex-end;
 }
@@ -604,198 +674,216 @@ body.has-block-discussion-open {
     align-items: center;
     justify-content: center;
     text-decoration: none;
-    padding: 0.35rem 0.75rem;
-    font-size: 0.825rem;
-    font-weight: 500;
-    border-radius: 4px;
+    min-height: 40px;
+    padding: 0 14px;
+    font-size: 0.875rem;
+    font-weight: 600;
+    border-radius: var(--kl-radius-sm, 8px);
     cursor: pointer;
     border: 1px solid transparent;
     transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 
 .novel-comment-auth-modal-btn--primary {
-    background-color: var(--accent, #b45309);
-    color: #ffffff;
-    border-color: var(--accent, #b45309);
+    background-color: var(--kl-accent, var(--reader-primary, #6c584c));
+    color: var(--kl-accent-fg, #ffffff);
+    border-color: var(--kl-accent, var(--reader-primary, #6c584c));
 }
 
 .novel-comment-auth-modal-btn--primary:hover {
-    opacity: 0.9;
-    color: #ffffff;
+    background-color: var(--kl-accent-hover, var(--reader-primary-hover, #57463c));
+    color: var(--kl-accent-fg, #ffffff);
 }
 
 .novel-comment-auth-modal-btn--secondary {
     background-color: transparent;
-    color: var(--reader-text-main, #374151);
-    border-color: var(--reader-border, #d1d5db);
+    color: var(--kl-fg-primary, var(--reader-text, #24221f));
+    border-color: var(--kl-border, var(--reader-border, #e7e3dd));
 }
 
 .novel-comment-auth-modal-btn--secondary:hover {
-    background-color: var(--reader-hover-bg, rgba(0, 0, 0, 0.04));
+    background-color: var(--kl-bg-surface-alt, var(--reader-surface-soft, #faf9f6));
 }
 
 .novel-comment-auth-modal-btn--cancel {
     background-color: transparent;
-    color: var(--reader-text-muted, #6b7280);
+    color: var(--kl-fg-secondary, var(--reader-text-secondary, #5e5953));
     border-color: transparent;
 }
 
 .novel-comment-auth-modal-btn--cancel:hover {
-    color: var(--reader-text-main, #1f2937);
+    color: var(--kl-fg-primary, var(--reader-text, #24221f));
 }
 
 /* =========================================================
-   EDIT COMPOSER (MS-05E5G4B)
+   EDIT COMPOSER
    ========================================================= */
 .novel-edit-composer {
-    margin-top: 0.5rem;
-    padding: 0.5rem;
-    background: var(--reader-card-bg, rgba(0, 0, 0, 0.02));
-    border: 1px solid var(--reader-border, #e5e7eb);
-    border-radius: 6px;
+    margin-top: 8px;
+    padding: 12px;
+    background: var(--kl-bg-surface-alt, var(--reader-surface-soft, #faf9f6));
+    border: 1px solid var(--kl-border, var(--reader-border, #e7e3dd));
+    border-radius: var(--kl-radius-md, 12px);
 }
 
 .novel-edit-composer-input {
     width: 100%;
     box-sizing: border-box;
     resize: vertical;
-    border: 1px solid var(--reader-border, #d1d5db);
-    border-radius: 4px;
-    padding: 0.4rem 0.5rem;
-    font-size: 0.85rem;
+    border: 1px solid var(--kl-border, var(--reader-border, #e7e3dd));
+    border-radius: var(--kl-radius-sm, 8px);
+    padding: 8px 10px;
+    font-size: 0.875rem;
     font-family: inherit;
-    color: var(--reader-text-main, #1f2937);
-    background: var(--reader-input-bg, #ffffff);
+    color: var(--kl-fg-primary, var(--reader-text, #24221f));
+    background: var(--kl-bg-surface, var(--reader-surface, #ffffff));
 }
 
 .novel-edit-composer-input:focus {
     outline: none;
-    border-color: var(--accent, #b45309);
-    box-shadow: 0 0 0 2px rgba(180, 83, 9, 0.15);
+    border-color: var(--kl-interaction-accent, var(--kl-accent, #6c584c));
+    box-shadow: var(--kl-interaction-focus-ring, 0 0 0 3px rgba(108, 88, 76, 0.2));
 }
 
 .novel-edit-composer-status {
-    font-size: 0.75rem;
-    margin-top: 0.25rem;
+    font-size: 0.8125rem;
+    margin-top: 4px;
     min-height: 1rem;
 }
 
 .novel-edit-composer-status.is-error {
-    color: var(--color-danger, #dc2626);
+    color: var(--kl-danger-fg, #b42318);
 }
 
 .novel-edit-composer-status.is-info {
-    color: var(--reader-text-muted, #6b7280);
+    color: var(--kl-fg-secondary, var(--reader-text-secondary, #5e5953));
 }
 
 .novel-edit-composer-actions {
     display: flex;
-    gap: 0.4rem;
+    gap: 8px;
     justify-content: flex-end;
-    margin-top: 0.35rem;
+    margin-top: 8px;
 }
 
 .novel-edit-composer-submit {
-    padding: 0.25rem 0.75rem;
-    font-size: 0.8rem;
-    font-weight: 500;
-    color: #ffffff;
-    background-color: var(--accent, #b45309);
+    min-height: 36px;
+    padding: 0 14px;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--kl-interaction-accent-fg, var(--kl-accent-fg, #ffffff));
+    background-color: var(--kl-interaction-accent, var(--kl-accent, #6c584c));
     border: none;
-    border-radius: 4px;
+    border-radius: var(--kl-radius-sm, 8px);
     cursor: pointer;
-    transition: opacity 0.15s ease;
+    transition: background-color 0.15s ease, opacity 0.15s ease;
+}
+
+.novel-edit-composer-submit:hover:not(:disabled) {
+    background-color: var(--kl-interaction-accent-hover, var(--kl-accent-hover, #57463c));
 }
 
 .novel-edit-composer-submit:disabled {
-    opacity: 0.5;
+    opacity: var(--kl-disabled-opacity, 0.45);
     cursor: not-allowed;
 }
 
 .novel-edit-composer-cancel {
-    padding: 0.25rem 0.5rem;
-    font-size: 0.8rem;
+    min-height: 36px;
+    padding: 0 12px;
+    font-size: 0.8125rem;
     font-weight: 500;
-    color: var(--reader-text-muted, #6b7280);
-    background: none;
-    border: none;
-    border-radius: 4px;
+    color: var(--kl-fg-secondary, var(--reader-text-secondary, #5e5953));
+    background: transparent;
+    border: 1px solid var(--kl-border, var(--reader-border, #e7e3dd));
+    border-radius: var(--kl-radius-sm, 8px);
     cursor: pointer;
-    transition: color 0.15s ease;
+    transition: color 0.15s ease, background-color 0.15s ease;
 }
 
 .novel-edit-composer-cancel:hover {
-    color: var(--reader-text-main, #1f2937);
+    color: var(--kl-fg-primary, var(--reader-text, #24221f));
+    background: var(--kl-bg-surface, var(--reader-surface, #ffffff));
 }
 
 /* =========================================================
-   DELETE CONFIRMATION (MS-05E5G4C2)
+   DELETE CONFIRMATION
    ========================================================= */
 .novel-delete-confirmation {
-    margin-top: 0.5rem;
-    padding: 0.6rem 0.75rem;
-    background: var(--reader-card-bg, rgba(0, 0, 0, 0.02));
-    border: 1px solid var(--reader-border, #e5e7eb);
-    border-radius: 6px;
+    margin-top: 8px;
+    padding: 12px;
+    background: var(--kl-danger-bg, #fef2f2);
+    border: 1px solid var(--kl-danger-border, #f9c6c2);
+    border-radius: var(--kl-radius-md, 12px);
 }
 
 .novel-delete-confirmation-message {
-    font-size: 0.8rem;
-    color: var(--reader-text-main, #1f2937);
-    line-height: 1.4;
-    margin-bottom: 0.4rem;
+    font-size: 0.875rem;
+    color: var(--kl-fg-primary, var(--reader-text, #24221f));
+    line-height: 1.45;
+    margin-bottom: 8px;
 }
 
 .novel-delete-confirmation-status {
-    font-size: 0.75rem;
-    margin-top: 0.25rem;
+    font-size: 0.8125rem;
+    margin-top: 4px;
     min-height: 1rem;
 }
 
 .novel-delete-confirmation-status.is-error {
-    color: var(--color-danger, #dc2626);
+    color: var(--kl-danger-fg, #b42318);
 }
 
 .novel-delete-confirmation-status.is-info {
-    color: var(--reader-text-muted, #6b7280);
+    color: var(--kl-fg-secondary, var(--reader-text-secondary, #5e5953));
 }
 
 .novel-delete-confirmation-actions {
     display: flex;
-    gap: 0.4rem;
+    gap: 8px;
     justify-content: flex-end;
-    margin-top: 0.35rem;
+    margin-top: 8px;
 }
 
 .novel-delete-confirmation-confirm {
-    padding: 0.25rem 0.75rem;
-    font-size: 0.8rem;
-    font-weight: 500;
+    min-height: 36px;
+    padding: 0 14px;
+    font-size: 0.8125rem;
+    font-weight: 600;
     color: #ffffff;
-    background-color: var(--color-danger, #dc2626);
+    background-color: var(--kl-danger-fg, #b42318);
     border: none;
-    border-radius: 4px;
+    border-radius: var(--kl-radius-sm, 8px);
     cursor: pointer;
     transition: opacity 0.15s ease;
 }
 
+html[data-theme="dark"] .novel-delete-confirmation-confirm {
+    color: #181410;
+}
+
+.novel-delete-confirmation-confirm:hover:not(:disabled) {
+    opacity: 0.9;
+}
+
 .novel-delete-confirmation-confirm:disabled {
-    opacity: 0.5;
+    opacity: var(--kl-disabled-opacity, 0.45);
     cursor: not-allowed;
 }
 
 .novel-delete-confirmation-cancel {
-    padding: 0.25rem 0.5rem;
-    font-size: 0.8rem;
+    min-height: 36px;
+    padding: 0 12px;
+    font-size: 0.8125rem;
     font-weight: 500;
-    color: var(--reader-text-muted, #6b7280);
-    background: none;
-    border: none;
-    border-radius: 4px;
+    color: var(--kl-fg-secondary, var(--reader-text-secondary, #5e5953));
+    background: var(--kl-bg-surface, var(--reader-surface, #ffffff));
+    border: 1px solid var(--kl-border, var(--reader-border, #e7e3dd));
+    border-radius: var(--kl-radius-sm, 8px);
     cursor: pointer;
     transition: color 0.15s ease;
 }
 
 .novel-delete-confirmation-cancel:hover {
-    color: var(--reader-text-main, #1f2937);
+    color: var(--kl-fg-primary, var(--reader-text, #24221f));
 }

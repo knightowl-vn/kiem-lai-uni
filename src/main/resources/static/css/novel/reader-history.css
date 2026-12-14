@@ -1,11 +1,11 @@
 /* =========================================================
-   READING HISTORY PAGE CSS
+   READING HISTORY PAGE CSS — STAGE04.5D ORIENTAL EDITORIAL
    ========================================================= */
 
 .novel-history-page {
-    width: min(calc(100% - 40px), 860px);
+    width: min(calc(100% - 32px), 860px);
     margin: 0 auto;
-    padding: 44px 0 90px;
+    padding: 28px 0 84px;
 }
 
 .novel-history-container {
@@ -13,53 +13,44 @@
     flex-direction: column;
 }
 
-.novel-history-header {
-    margin-bottom: 32px;
-}
-
-.novel-history-title {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    font-size: 28px;
-    font-weight: 700;
-    color: var(--reader-text);
-    margin: 0 0 8px 0;
-}
-
-.novel-history-header-icon {
-    color: var(--reader-primary);
-    flex-shrink: 0;
-}
-
-.novel-history-subtitle {
-    font-size: 14px;
-    color: var(--reader-text-secondary);
-    margin: 0;
-}
-
 .novel-history-list {
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 12px;
 }
 
 .novel-history-item {
+    position: relative;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 16px;
-    padding: 18px 24px;
-    background: var(--reader-surface);
-    border: 1px solid var(--reader-border);
-    border-radius: var(--reader-radius-md);
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.02);
-    transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+    padding: 16px 20px;
+    background: var(--kl-bg-surface, var(--reader-surface));
+    border: 1px solid var(--kl-border, var(--reader-border));
+    border-radius: var(--kl-radius-md, 12px);
+    transition: border-color var(--kl-dur-fast, 140ms) ease, background-color var(--kl-dur-fast, 140ms) ease;
 }
 
 .novel-history-item:hover {
-    border-color: var(--reader-primary);
-    box-shadow: var(--reader-shadow);
+    border-color: var(--kl-accent, var(--reader-primary));
+    background: var(--kl-bg-surface-alt, var(--reader-surface-soft));
+}
+
+.novel-history-item.is-recent {
+    border-color: var(--kl-accent, var(--reader-primary));
+    padding-left: 26px;
+}
+
+.novel-history-item.is-recent::before {
+    content: "";
+    position: absolute;
+    left: 12px;
+    top: 16px;
+    bottom: 16px;
+    width: 2.5px;
+    border-radius: 999px;
+    background: var(--kl-accent, var(--reader-primary));
 }
 
 .novel-history-item-content {
@@ -70,53 +61,83 @@
     flex: 1;
 }
 
-.novel-history-volume-badge {
-    display: inline-block;
-    font-size: 11px;
-    font-weight: 600;
-    color: var(--reader-primary);
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
-}
-
 .novel-history-chapter-link {
-    display: inline-flex;
-    align-items: baseline;
-    gap: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+    flex: 1;
     text-decoration: none;
-    color: var(--reader-text);
-    font-size: 16px;
-    font-weight: 600;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    color: var(--kl-fg-primary, var(--reader-text));
 }
 
-.novel-history-chapter-link:hover {
-    color: var(--reader-primary);
-    text-decoration: underline;
+.novel-history-chapter-link:focus-visible {
+    outline: 2px solid var(--kl-focus, var(--reader-primary));
+    outline-offset: 4px;
+    border-radius: 6px;
+}
+
+.novel-history-recent-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: var(--kl-radius-pill, 999px);
+    background: var(--kl-accent-subtle, var(--reader-primary-light));
+    color: var(--kl-accent, var(--reader-primary));
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1.3;
+    white-space: nowrap;
 }
 
 .novel-history-chapter-number {
-    color: var(--reader-primary);
+    font-family: var(--kl-font-mono, var(--font-mono));
+    font-size: 12.5px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--kl-accent, var(--reader-primary));
     flex-shrink: 0;
 }
 
-.novel-history-chapter-title {
+.novel-history-volume-badge {
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--kl-fg-secondary, var(--reader-text-secondary));
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
-.novel-history-meta {
-    font-size: 12px;
-    color: var(--reader-text-muted);
+.novel-history-time {
+    font-size: 12.5px;
+    color: var(--kl-fg-secondary, var(--reader-text-secondary));
+    white-space: nowrap;
+}
+
+.novel-history-chapter-title {
+    font-family: var(--kl-font-ui, var(--font-ui));
+    font-size: 15.5px;
+    font-weight: 600;
+    line-height: 1.4;
+    color: var(--kl-fg-primary, var(--reader-text));
+    text-align: left;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    overflow-wrap: break-word;
+}
+
+.novel-history-item:hover .novel-history-chapter-title {
+    color: var(--kl-accent, var(--reader-primary));
 }
 
 .novel-history-item-actions {
     display: flex;
     align-items: center;
-    gap: 10px;
+    justify-content: flex-end;
+    gap: 8px;
     flex-shrink: 0;
 }
 
@@ -124,19 +145,42 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    padding: 8px 18px;
-    background: var(--reader-primary);
-    color: #ffffff;
-    border-radius: var(--reader-radius-sm);
-    font-size: 13px;
+    min-height: 40px;
+    padding: 0 18px;
+    background: var(--kl-accent, var(--reader-primary));
+    color: var(--kl-accent-fg, #ffffff);
+    border-radius: var(--kl-radius-sm, 8px);
+    font-size: 13.5px;
     font-weight: 600;
     text-decoration: none;
-    transition: background 0.2s ease;
+    white-space: nowrap;
+    transition: background-color var(--kl-dur-fast, 140ms) ease;
 }
 
 .novel-history-read-btn:hover {
-    background: var(--reader-primary-hover);
-    color: #ffffff;
+    background: var(--kl-accent-hover, var(--reader-primary-hover));
+    color: var(--kl-accent-fg, #ffffff);
+}
+
+.novel-history-read-btn:focus-visible {
+    outline: 2px solid var(--kl-focus, var(--reader-primary));
+    outline-offset: 2px;
+}
+
+.novel-history-row-chevron {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    color: var(--kl-fg-muted, var(--reader-text-muted));
+    text-decoration: none;
+    transition: color var(--kl-dur-fast, 140ms) ease, transform var(--kl-dur-fast, 140ms) ease;
+}
+
+.novel-history-item:hover .novel-history-row-chevron {
+    color: var(--kl-accent, var(--reader-primary));
+    transform: translateX(2px);
 }
 
 /* Empty State */
@@ -145,65 +189,85 @@
     flex-direction: column;
     align-items: center;
     text-align: center;
-    padding: 64px 24px;
-    background: var(--reader-surface);
-    border: 1px dashed var(--reader-border);
-    border-radius: var(--reader-radius-lg);
+    padding: 56px 24px;
+    background: var(--kl-bg-surface, var(--reader-surface));
+    border: 1px dashed var(--kl-border, var(--reader-border));
+    border-radius: var(--kl-radius-lg, 16px);
 }
 
 .novel-history-empty-icon {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 80px;
-    height: 80px;
+    width: 68px;
+    height: 68px;
     border-radius: 50%;
-    background: var(--reader-primary-light);
-    color: var(--reader-primary);
-    margin-bottom: 20px;
+    background: var(--kl-accent-subtle, var(--reader-primary-light));
+    color: var(--kl-accent, var(--reader-primary));
+    margin-bottom: 18px;
 }
 
 .novel-history-empty-title {
-    font-size: 20px;
+    font-size: 19px;
     font-weight: 700;
-    color: var(--reader-text);
+    color: var(--kl-fg-primary, var(--reader-text));
     margin: 0 0 8px 0;
 }
 
 .novel-history-empty-text {
     font-size: 14px;
-    color: var(--reader-text-secondary);
+    color: var(--kl-fg-secondary, var(--reader-text-secondary));
     max-width: 420px;
-    margin: 0 0 24px 0;
+    line-height: 1.6;
+    margin: 0 0 22px 0;
 }
 
 .novel-history-empty-cta {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    padding: 10px 24px;
-    background: var(--reader-primary);
-    color: #ffffff;
-    border-radius: var(--reader-radius-sm);
+    min-height: 44px;
+    padding: 0 22px;
+    background: var(--kl-accent, var(--reader-primary));
+    color: var(--kl-accent-fg, #ffffff);
+    border-radius: var(--kl-radius-sm, 8px);
     font-size: 14px;
     font-weight: 600;
     text-decoration: none;
-    transition: background 0.2s ease;
+    transition: background-color var(--kl-dur-fast, 140ms) ease;
 }
 
 .novel-history-empty-cta:hover {
-    background: var(--reader-primary-hover);
-    color: #ffffff;
+    background: var(--kl-accent-hover, var(--reader-primary-hover));
+    color: var(--kl-accent-fg, #ffffff);
 }
 
 @media (max-width: 640px) {
-    .novel-history-item {
-        flex-direction: column;
-        align-items: flex-start;
+    .novel-history-page {
+        width: calc(100% - 24px);
+        padding: 18px 0 64px;
     }
 
-    .novel-history-item-actions {
-        width: 100%;
-        justify-content: flex-end;
+    .novel-history-item {
+        padding: 14px 16px;
+        gap: 12px;
+    }
+
+    .novel-history-item.is-recent {
+        padding-left: 22px;
+    }
+
+    .novel-history-read-btn {
+        min-height: 44px;
+        padding: 0 14px;
+        font-size: 13px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .novel-history-item,
+    .novel-history-read-btn,
+    .novel-history-row-chevron {
+        transition: none;
     }
 }

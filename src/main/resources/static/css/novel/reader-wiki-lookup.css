@@ -1,5 +1,5 @@
 /**
- * Kiem Lai Novel Reader — Contextual Wiki Lookup Action & Presentation Styles
+ * Kiem Lai Novel Reader — Contextual Wiki Lookup Action & Presentation Styles (Stage04.5E)
  */
 
 /* =========================================================
@@ -12,19 +12,21 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 6px 12px;
-    background-color: #1e293b;
-    color: #f8fafc;
-    border: 1px solid #334155;
-    border-radius: 20px;
+    min-height: 36px;
+    padding: 6px 14px;
+    background-color: var(--kl-accent, var(--reader-primary, #6c584c));
+    color: var(--kl-accent-fg, #ffffff);
+    border: 1px solid var(--kl-accent, var(--reader-primary, #6c584c));
+    border-radius: var(--kl-radius-pill, 999px);
+    font-family: var(--kl-font-ui, var(--font-ui));
     font-size: 13px;
-    font-weight: 500;
+    font-weight: 600;
     line-height: 1;
     cursor: pointer;
-    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
+    box-shadow: var(--kl-shadow-popover, 0 8px 24px rgba(24, 20, 16, 0.2));
     user-select: none;
     pointer-events: auto;
-    transition: opacity 0.15s ease, transform 0.15s ease, background-color 0.15s ease;
+    transition: opacity 0.15s ease, transform 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
     opacity: 0;
     visibility: hidden;
     transform: translateY(4px);
@@ -37,17 +39,17 @@
 }
 
 .novel-wiki-lookup-action-btn:hover {
-    background-color: #0f172a;
-    color: #38bdf8;
-    border-color: #475569;
+    background-color: var(--kl-accent-hover, var(--reader-primary-hover, #57463c));
+    border-color: var(--kl-accent-hover, var(--reader-primary-hover, #57463c));
+    color: var(--kl-accent-fg, #ffffff);
 }
 
 .novel-wiki-lookup-action-btn:active {
-    transform: scale(0.96);
+    transform: scale(0.97);
 }
 
 .novel-wiki-lookup-action-btn:focus-visible {
-    outline: 2px solid #38bdf8;
+    outline: 2px solid var(--kl-focus, var(--reader-primary, #6c584c));
     outline-offset: 2px;
 }
 
@@ -64,10 +66,11 @@
         bottom: calc(20px + env(safe-area-inset-bottom, 0px)) !important;
         left: 50% !important;
         transform: translateX(-50%) translateY(8px);
-        padding: 8px 18px;
+        min-height: 44px;
+        padding: 10px 20px;
         font-size: 13.5px;
-        border-radius: 24px;
-        box-shadow: 0 6px 22px rgba(0, 0, 0, 0.45);
+        border-radius: var(--kl-radius-pill, 999px);
+        box-shadow: var(--kl-shadow-popover, 0 8px 24px rgba(24, 20, 16, 0.28));
     }
 
     .novel-wiki-lookup-action-btn.is-visible {
@@ -85,7 +88,7 @@
     left: 0;
     right: 0;
     bottom: 0;
-    background-color: rgba(0, 0, 0, 0.5);
+    background-color: rgba(20, 19, 18, 0.5);
     z-index: 1061;
     opacity: 0;
     visibility: hidden;
@@ -108,14 +111,14 @@
     z-index: 1062;
     display: flex;
     flex-direction: column;
-    background-color: var(--reader-surface, #ffffff);
-    color: var(--reader-text, #24221f);
-    border: 1px solid var(--reader-border, #e7e3dd);
-    box-shadow: var(--reader-shadow, 0 16px 40px rgba(0, 0, 0, 0.25));
+    background-color: var(--kl-bg-surface, var(--reader-surface, #ffffff));
+    color: var(--kl-fg-primary, var(--reader-text, #24221f));
+    border: 1px solid var(--kl-border, var(--reader-border, #e7e3dd));
+    box-shadow: var(--kl-shadow-popover, var(--reader-shadow, 0 16px 40px rgba(0, 0, 0, 0.25)));
     opacity: 0;
     visibility: hidden;
     transition: opacity 0.2s ease, transform 0.2s ease, visibility 0.2s ease;
-    font-family: inherit;
+    font-family: var(--kl-font-ui, inherit);
 }
 
 /* Desktop Popover (> 640px) */
@@ -124,7 +127,7 @@
         width: 390px;
         max-width: calc(100vw - 32px);
         max-height: 480px;
-        border-radius: var(--reader-radius-md, 14px);
+        border-radius: var(--kl-radius-lg, 16px);
         transform: translateY(6px);
     }
 
@@ -147,6 +150,7 @@
         border-bottom: none;
         border-left: none;
         border-right: none;
+        padding-bottom: env(safe-area-inset-bottom, 0px);
         transform: translateY(100%);
     }
 
@@ -154,6 +158,11 @@
         opacity: 1;
         visibility: visible;
         transform: translateY(0);
+    }
+
+    .novel-wiki-lookup-close-btn {
+        width: 44px;
+        height: 44px;
     }
 }
 
@@ -166,8 +175,8 @@
     align-items: center;
     justify-content: space-between;
     padding: 12px 16px;
-    border-bottom: 1px solid var(--reader-border, #e7e3dd);
-    background-color: var(--reader-surface-soft, #faf9f6);
+    border-bottom: 1px solid var(--kl-border, var(--reader-border, #e7e3dd));
+    background-color: var(--kl-bg-surface-alt, var(--reader-surface-soft, #faf9f6));
     border-top-left-radius: inherit;
     border-top-right-radius: inherit;
     flex-shrink: 0;
@@ -178,47 +187,40 @@
     align-items: center;
     gap: 8px;
     font-size: 13.5px;
-    font-weight: 600;
-    color: var(--reader-text-secondary, #706b64);
-    letter-spacing: 0.02em;
-    text-transform: uppercase;
+    font-weight: 700;
+    color: var(--kl-fg-primary, var(--reader-text, #24221f));
 }
 
 .novel-wiki-lookup-header-title svg {
     width: 15px;
     height: 15px;
-    color: var(--reader-primary, #6c584c);
+    color: var(--kl-accent, var(--reader-primary, #6c584c));
 }
 
 .novel-wiki-lookup-close-btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 28px;
-    height: 28px;
+    width: 36px;
+    height: 36px;
     padding: 0;
-    background: transparent;
-    border: none;
-    border-radius: 6px;
-    color: var(--reader-text-muted, #969089);
+    background: var(--kl-bg-surface, var(--reader-surface, #ffffff));
+    border: 1px solid var(--kl-border, var(--reader-border, #e7e3dd));
+    border-radius: var(--kl-radius-sm, 8px);
+    color: var(--kl-fg-secondary, var(--reader-text-secondary, #5e5953));
     cursor: pointer;
-    transition: background-color 0.15s ease, color 0.15s ease;
+    transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 
 .novel-wiki-lookup-close-btn:hover {
-    background-color: rgba(0, 0, 0, 0.06);
-    color: var(--reader-text, #24221f);
-}
-
-html[data-theme="dark"] .novel-wiki-lookup-close-btn:hover,
-html[data-bs-theme="dark"] .novel-wiki-lookup-close-btn:hover {
-    background-color: rgba(255, 255, 255, 0.1);
-    color: #ffffff;
+    background-color: var(--kl-accent-subtle, var(--reader-primary-light, #f0ebe6));
+    border-color: var(--kl-accent, var(--reader-primary, #6c584c));
+    color: var(--kl-accent, var(--reader-primary, #6c584c));
 }
 
 .novel-wiki-lookup-close-btn:focus-visible {
-    outline: 2px solid var(--reader-primary, #6c584c);
-    outline-offset: 1px;
+    outline: 2px solid var(--kl-focus, var(--reader-primary, #6c584c));
+    outline-offset: 2px;
 }
 
 .novel-wiki-lookup-close-btn svg {
@@ -251,14 +253,14 @@ html[data-bs-theme="dark"] .novel-wiki-lookup-close-btn:hover {
     gap: 12px;
     padding: 28px 16px;
     text-align: center;
-    color: var(--reader-text-secondary, #706b64);
+    color: var(--kl-fg-secondary, var(--reader-text-secondary, #5e5953));
 }
 
 .novel-wiki-lookup-spinner {
     width: 26px;
     height: 26px;
-    border: 2.5px solid var(--reader-border, #e7e3dd);
-    border-top-color: var(--reader-primary, #6c584c);
+    border: 2.5px solid var(--kl-border, var(--reader-border, #e7e3dd));
+    border-top-color: var(--kl-accent, var(--reader-primary, #6c584c));
     border-radius: 50%;
     animation: novel-wiki-spin 0.75s linear infinite;
 }
@@ -278,23 +280,23 @@ html[data-bs-theme="dark"] .novel-wiki-lookup-close-btn:hover {
     text-align: center;
     gap: 10px;
     padding: 24px 16px;
-    color: var(--reader-text-secondary, #706b64);
+    color: var(--kl-fg-secondary, var(--reader-text-secondary, #5e5953));
 }
 
 .novel-wiki-lookup-empty svg,
 .novel-wiki-lookup-error svg {
     width: 28px;
     height: 28px;
-    color: var(--reader-text-muted, #969089);
+    color: var(--kl-fg-muted, var(--reader-text-muted, #6b6861));
 }
 
 .novel-wiki-lookup-error svg {
-    color: #e11d48;
+    color: var(--kl-danger-fg, #b42318);
 }
 
 .novel-wiki-lookup-empty-query {
     font-weight: 600;
-    color: var(--reader-text, #24221f);
+    color: var(--kl-fg-primary, var(--reader-text, #24221f));
 }
 
 /* =========================================================
@@ -311,47 +313,47 @@ html[data-bs-theme="dark"] .novel-wiki-lookup-close-btn:hover {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-wrap: wrap;
     gap: 8px;
 }
 
 .novel-wiki-lookup-type-badge {
     display: inline-flex;
     align-items: center;
-    padding: 2px 8px;
+    padding: 3px 10px;
     font-size: 11.5px;
     font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.03em;
-    border-radius: 12px;
-    background-color: var(--reader-primary-light, #f0ebe6);
-    color: var(--reader-primary, #6c584c);
-    border: 1px solid rgba(108, 88, 76, 0.15);
+    border-radius: var(--kl-radius-pill, 999px);
+    background-color: var(--kl-accent-subtle, var(--reader-primary-light, #f0ebe6));
+    color: var(--kl-accent, var(--reader-primary, #6c584c));
+    border: 1px solid var(--kl-border, var(--reader-border, #e7e3dd));
 }
 
 .novel-wiki-lookup-alias-badge {
     display: inline-flex;
     align-items: center;
-    padding: 2px 8px;
+    padding: 3px 10px;
     font-size: 11.5px;
     font-weight: 500;
-    border-radius: 12px;
-    background-color: rgba(93, 77, 168, 0.1);
-    color: #5d4da8;
-    border: 1px solid rgba(93, 77, 168, 0.2);
+    border-radius: var(--kl-radius-pill, 999px);
+    background-color: var(--kl-bg-surface-alt, var(--reader-surface-soft, #faf9f6));
+    color: var(--kl-fg-secondary, var(--reader-text-secondary, #5e5953));
+    border: 1px solid var(--kl-border, var(--reader-border, #e7e3dd));
 }
 
 .novel-wiki-lookup-card-title {
-    font-size: 17px;
+    font-family: var(--kl-font-editorial, var(--font-reading));
+    font-size: 18px;
     font-weight: 700;
-    color: var(--reader-text, #24221f);
+    color: var(--kl-fg-primary, var(--reader-text, #24221f));
     margin: 0;
     line-height: 1.35;
 }
 
 .novel-wiki-lookup-card-summary {
-    color: var(--reader-text-secondary, #706b64);
+    color: var(--kl-fg-secondary, var(--reader-text-secondary, #5e5953));
     font-size: 14px;
-    line-height: 1.5;
+    line-height: 1.55;
     margin: 0;
     display: -webkit-box;
     -webkit-line-clamp: 4;
@@ -367,20 +369,21 @@ html[data-bs-theme="dark"] .novel-wiki-lookup-close-btn:hover {
     display: inline-flex;
     align-items: center;
     gap: 6px;
+    min-height: 36px;
     font-size: 13.5px;
     font-weight: 600;
-    color: var(--reader-primary, #6c584c);
+    color: var(--kl-accent, var(--reader-primary, #6c584c));
     text-decoration: none;
     transition: color 0.15s ease, transform 0.15s ease;
 }
 
 .novel-wiki-lookup-article-link:hover {
-    color: var(--reader-primary-hover, #57463c);
+    color: var(--kl-accent-hover, var(--reader-primary-hover, #57463c));
     text-decoration: underline;
 }
 
 .novel-wiki-lookup-article-link:focus-visible {
-    outline: 2px solid var(--reader-primary, #6c584c);
+    outline: 2px solid var(--kl-focus, var(--reader-primary, #6c584c));
     outline-offset: 2px;
     border-radius: 4px;
 }
@@ -397,17 +400,15 @@ html[data-bs-theme="dark"] .novel-wiki-lookup-close-btn:hover {
 
 /* Secondary Compact List */
 .novel-wiki-lookup-secondary-section {
-    margin-top: 18px;
+    margin-top: 16px;
     padding-top: 14px;
-    border-top: 1px dashed var(--reader-border, #e7e3dd);
+    border-top: 1px solid var(--kl-border, var(--reader-border, #e7e3dd));
 }
 
 .novel-wiki-lookup-secondary-heading {
     font-size: 12px;
     font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--reader-text-muted, #969089);
+    color: var(--kl-fg-secondary, var(--reader-text-secondary, #5e5953));
     margin: 0 0 10px 0;
 }
 
@@ -425,22 +426,23 @@ html[data-bs-theme="dark"] .novel-wiki-lookup-close-btn:hover {
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding: 6px 8px;
-    border-radius: var(--reader-radius-sm, 8px);
-    background-color: var(--reader-surface-soft, #faf9f6);
-    border: 1px solid var(--reader-border, #e7e3dd);
+    min-height: 44px;
+    padding: 8px 10px;
+    border-radius: var(--kl-radius-sm, 8px);
+    background-color: var(--kl-bg-surface-alt, var(--reader-surface-soft, #faf9f6));
+    border: 1px solid var(--kl-border, var(--reader-border, #e7e3dd));
     text-decoration: none;
-    color: var(--reader-text, #24221f);
+    color: var(--kl-fg-primary, var(--reader-text, #24221f));
     transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
 .novel-wiki-lookup-secondary-item:hover {
-    background-color: var(--reader-primary-light, #f0ebe6);
-    border-color: var(--reader-primary, #6c584c);
+    background-color: var(--kl-accent-subtle, var(--reader-primary-light, #f0ebe6));
+    border-color: var(--kl-accent, var(--reader-primary, #6c584c));
 }
 
 .novel-wiki-lookup-secondary-item:focus-visible {
-    outline: 2px solid var(--reader-primary, #6c584c);
+    outline: 2px solid var(--kl-focus, var(--reader-primary, #6c584c));
     outline-offset: 1px;
 }
 
@@ -457,12 +459,12 @@ html[data-bs-theme="dark"] .novel-wiki-lookup-close-btn:hover {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    color: var(--reader-text, #24221f);
+    color: var(--kl-fg-primary, var(--reader-text, #24221f));
 }
 
 .novel-wiki-lookup-secondary-alias {
-    font-size: 11px;
-    color: var(--reader-text-muted, #969089);
+    font-size: 11.5px;
+    color: var(--kl-fg-secondary, var(--reader-text-secondary, #5e5953));
     font-style: italic;
 }
 
@@ -471,4 +473,14 @@ html[data-bs-theme="dark"] .novel-wiki-lookup-close-btn:hover {
     align-items: center;
     gap: 6px;
     flex-shrink: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .novel-wiki-lookup-action-btn,
+    .novel-wiki-lookup-backdrop,
+    .novel-wiki-lookup-container,
+    .novel-wiki-lookup-spinner {
+        transition: none;
+        animation: none;
+    }
 }
