@@ -1,0 +1,142 @@
+/**
+ * KiemLai Universe — Shared Design Foundation Activation & Accessibility Layer
+ * ============================================================================
+ * Stage: UIUX-STAGE04.1C (Controlled Public Typography & Accessibility Foundation)
+ * Scope: Strictly scoped to theme-aware public surfaces carrying html[data-theme]
+ *        (loaded exclusively via fragments/head-theme.html).
+ *
+ * Guarantees:
+ *   1. Activates self-hosted Be Vietnam Pro (UI & reading-sans) and Source Serif 4
+ *      (reading-serif) by overriding centralized typography custom properties on
+ *      html[data-theme] without universal element font overrides or !important.
+ *   2. Preserves system monospace (--font-mono; JetBrains Mono deferred),
+ *      --reading-scale, html[data-reading-font="sans"|"serif"], Reader Paper/Sepia/Dark,
+ *      Font Awesome icons, Novel decorative Georgia emblem, and Screen WebVTT fonts.
+ *   3. Leaves legacy Admin (51 templates), standalone Auth (5 templates), and Error
+ *      pages completely unaffected until their dedicated migration checkpoints.
+ *   4. Provides scoped color-scheme, low-specificity :focus-visible ring, safe
+ *      prefers-reduced-motion rules, and namespaced .kl-* accessibility utilities.
+ */
+
+/* ============================================================================
+ * 1. CONTROLLED PUBLIC TYPOGRAPHY ACTIVATION
+ * Specificity (0,1,1) on html[data-theme] cleanly overrides :root (0,1,0) in
+ * Bootstrap 5.3 and typography.css without !important or universal selectors.
+ * ============================================================================ */
+
+html[data-theme] {
+  --font-ui: var(--kl-font-ui);
+  --font-reading-serif: var(--kl-font-editorial);
+  --font-reading-sans: var(--kl-font-ui);
+  --bs-font-sans-serif: var(--kl-font-ui);
+  --bs-body-font-family: var(--kl-font-ui);
+}
+
+/* ============================================================================
+ * 2. SCOPED NATIVE BROWSER SURFACE COLOR-SCHEME
+ * Aligns native scrollbars, selects, inputs, and checkboxes with active theme
+ * exclusively on theme-aware public documents.
+ * ============================================================================ */
+
+html[data-theme="light"] {
+  color-scheme: light;
+}
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+/* ============================================================================
+ * 3. ACCESSIBLE KEYBOARD FOCUS FOUNDATION (:focus-visible)
+ * Low specificity via :where() so component-specific focus rings remain intact
+ * while every unstyled interactive element receives a canonical visible ring.
+ * ============================================================================ */
+
+:where(html[data-theme]) :where(
+  a,
+  button,
+  input,
+  select,
+  textarea,
+  summary,
+  [tabindex]:not([tabindex="-1"])
+):focus-visible {
+  outline: var(--kl-border-w-focus, 2px) solid var(--kl-focus, currentColor);
+  outline-offset: var(--kl-focus-offset, 2px);
+}
+
+/* ============================================================================
+ * 4. CONTROLLED REDUCED-MOTION FOUNDATION
+ * Reduces decorative public transitions/transforms without breaking functional
+ * JS transitionend listeners, Bootstrap dialogs, video playback, or WebVTT cues.
+ * ============================================================================ */
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme] {
+    scroll-behavior: auto;
+  }
+
+  html[data-theme] body,
+  html[data-theme] .home-btn,
+  html[data-theme] .home-feature-card,
+  html[data-theme] .home-card-icon-wrapper,
+  html[data-theme] .home-card-cta,
+  html[data-theme] .home-card-arrow,
+  html[data-theme] .home-quiet-link {
+    transition-duration: 0.01ms;
+  }
+
+  html[data-theme] .home-btn:hover,
+  html[data-theme] .home-feature-card:hover,
+  html[data-theme] .home-card-cta:hover .home-card-arrow {
+    transform: none;
+  }
+}
+
+/* ============================================================================
+ * 5. REUSABLE NAMESPACED ACCESSIBILITY UTILITIES (ZERO BOOTSTRAP CONFLICT)
+ * ============================================================================ */
+
+.kl-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.kl-skip-link {
+  position: fixed;
+  top: -100px;
+  left: var(--kl-space-4, 16px);
+  z-index: 1200;
+  padding: var(--kl-space-2, 8px) var(--kl-space-4, 16px);
+  border-radius: var(--kl-radius-sm, 8px);
+  background: var(--kl-accent, #2A2724);
+  color: var(--kl-accent-fg, #FFFFFF);
+  font-family: var(--kl-font-ui);
+  font-size: var(--kl-text-sm, 0.875rem);
+  font-weight: var(--kl-weight-semibold, 600);
+  text-decoration: none;
+}
+
+.kl-skip-link:focus-visible {
+  top: var(--kl-space-3, 12px);
+  outline: var(--kl-border-w-focus, 2px) solid var(--kl-focus, currentColor);
+  outline-offset: var(--kl-focus-offset, 2px);
+}
+
+.kl-focus-ring:focus-visible {
+  outline: var(--kl-border-w-focus, 2px) solid var(--kl-focus, currentColor);
+  outline-offset: var(--kl-focus-offset, 2px);
+  box-shadow: var(--kl-focus-ring, none);
+}
+
+.kl-touch-target {
+  min-width: var(--kl-touch-min, 40px);
+  min-height: var(--kl-touch-min, 40px);
+}

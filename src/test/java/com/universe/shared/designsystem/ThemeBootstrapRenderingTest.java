@@ -203,8 +203,9 @@ class ThemeBootstrapRenderingTest {
         String html = result.getResponse().getContentAsString();
         assertThat(html)
                 .doesNotContain("kiemlai-theme")
+                .doesNotContain("kl-ds-fonts.css")
                 .doesNotContain("kl-ds-tokens.css")
-                .doesNotContain("kl-ds-fonts.css");
+                .doesNotContain("kl-ds-foundation.css");
     }
 
     private static void assertRenderedThemeAwareDocument(String html, String route) {
@@ -227,26 +228,31 @@ class ThemeBootstrapRenderingTest {
         assertThat(head)
                 .contains("dataset.theme")
                 .contains("dataset.bsTheme")
-                .contains("/css/kl-ds-tokens.css");
+                .contains("/css/kl-ds-fonts.css")
+                .contains("/css/kl-ds-tokens.css")
+                .contains("/css/kl-ds-foundation.css");
 
+        int fontsCssIdx = head.indexOf("/css/kl-ds-fonts.css");
         int tokensCssIdx = head.indexOf("/css/kl-ds-tokens.css");
+        int foundationCssIdx = head.indexOf("/css/kl-ds-foundation.css");
         int bootstrapCssIdx = head.indexOf("bootstrap@5.3.2");
         int themeCssIdx = head.indexOf("/css/theme.css");
 
         assertThat(firstBootstrap)
-                .as("%s bootstrap script must precede kl-ds-tokens.css, Bootstrap CSS, and theme.css", route)
+                .as("%s bootstrap script must precede kl-ds-fonts/tokens/foundation, Bootstrap CSS, and theme.css", route)
+                .isLessThan(fontsCssIdx)
                 .isLessThan(tokensCssIdx)
+                .isLessThan(foundationCssIdx)
                 .isLessThan(bootstrapCssIdx)
                 .isLessThan(themeCssIdx);
 
-        assertThat(tokensCssIdx)
-                .as("%s kl-ds-tokens.css must precede theme.css", route)
-                .isLessThan(themeCssIdx);
+        assertThat(fontsCssIdx).isLessThan(tokensCssIdx);
+        assertThat(tokensCssIdx).isLessThan(foundationCssIdx);
+        assertThat(foundationCssIdx).isLessThan(themeCssIdx);
 
-        // Typography activation remains strictly inactive
+        // No blanket font preload links in rendered HTML
         assertThat(html)
-                .as("%s must not activate kl-ds-fonts.css or WOFF2 assets in Stage04.1B", route)
-                .doesNotContain("kl-ds-fonts.css")
+                .as("%s must not include blanket WOFF2 preloads", route)
                 .doesNotContain(".woff2");
     }
 }

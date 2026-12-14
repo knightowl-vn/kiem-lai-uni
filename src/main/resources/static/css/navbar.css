@@ -1,3 +1,23 @@
+.navbar {
+    --kl-navbar-focus: var(--kl-color-gold-300, #D6B98C);
+}
+
+.navbar-home-link:focus-visible,
+.navbar-novel-link:focus-visible,
+.navbar-wiki-link:focus-visible,
+.navbar-screen-link:focus-visible,
+.navbar-community-link:focus-visible,
+.navbar-wiki-search-toggle:focus-visible,
+.profile-avatar-button:focus-visible {
+    outline: var(--kl-border-w-focus, 2px) solid var(--kl-navbar-focus, #D6B98C);
+    outline-offset: 2px;
+}
+
+.navbar-wiki-search-submit:focus-visible {
+    outline: var(--kl-border-w-focus, 2px) solid var(--kl-navbar-focus, #D6B98C);
+    outline-offset: -2px;
+}
+
 .profile-menu {
     position: relative;
     display: inline-block;
@@ -227,7 +247,7 @@
 }
 
 .theme-switch input:focus-visible + .theme-slider {
-    outline: 3px solid rgba(13, 110, 253, 0.25);
+    outline: var(--kl-border-w-focus, 2px) solid var(--kl-focus, #2A2724);
     outline-offset: 2px;
 }
 
@@ -343,6 +363,11 @@
     opacity: 1;
     pointer-events: auto;
     border-color: #495057;
+}
+
+.navbar-wiki-search-form:focus-within {
+    outline: var(--kl-border-w-focus, 2px) solid var(--kl-navbar-focus, #D6B98C);
+    outline-offset: 2px;
 }
 
 .navbar-wiki-search-input {
@@ -494,6 +519,10 @@
         opacity: 1;
         transform: translateY(0);
     }
+
+    .navbar-wiki-search-form:focus-within {
+        outline-offset: -2px;
+    }
 }
 
 /* =========================================================
@@ -538,7 +567,7 @@
 }
 
 .navbar-bell-button:focus-visible {
-    outline: 2px solid #3b82f6;
+    outline: var(--kl-border-w-focus, 2px) solid var(--kl-navbar-focus, #D6B98C);
     outline-offset: 2px;
 }
 
@@ -721,10 +750,14 @@ html[data-theme="dark"] .notif-filter-btn.is-active {
     border-bottom: none;
 }
 
-.notif-item:hover,
+.notif-item:hover {
+    background-color: var(--surface-secondary, #f1f3f5);
+}
+
 .notif-item:focus-visible {
     background-color: var(--surface-secondary, #f1f3f5);
-    outline: none;
+    outline: var(--kl-border-w-focus, 2px) solid var(--kl-focus, #2A2724);
+    outline-offset: -2px;
 }
 
 .notif-item.is-unread {

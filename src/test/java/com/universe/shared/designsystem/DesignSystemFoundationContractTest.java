@@ -31,6 +31,7 @@ class DesignSystemFoundationContractTest {
     private static final Path TEMPLATES_DIR = Path.of("src/main/resources/templates");
     private static final Path TOKENS_CSS = STATIC_CSS_DIR.resolve("kl-ds-tokens.css");
     private static final Path FONTS_CSS = STATIC_CSS_DIR.resolve("kl-ds-fonts.css");
+    private static final Path FOUNDATION_CSS = STATIC_CSS_DIR.resolve("kl-ds-foundation.css");
 
     private static final Pattern COMMENT_PATTERN = Pattern.compile("/\\*.*?\\*/", Pattern.DOTALL);
     private static final Pattern RULE_BLOCK_PATTERN = Pattern.compile("([^{}]+)\\{([^{}]*)\\}");
@@ -260,7 +261,7 @@ class DesignSystemFoundationContractTest {
     }
 
     @Test
-    @DisplayName("kl-ds-fonts.css declares valid local WOFF2 assets with Vietnamese subsets, swap display, OFL licenses, and zero orphans")
+    @DisplayName("kl-ds-fonts.css declares valid local unified WOFF2 assets covering all approved weights/styles, swap display, OFL licenses, and zero orphans")
     void fontStylesheetDeclaresValidLocalWoff2AssetsWithVietnameseSubsetsAndNoOrphans() throws Exception {
         String raw = read(FONTS_CSS);
         List<String> fontFaceBodies = extractTopLevelFontFaceBodies(raw);
@@ -283,7 +284,9 @@ class DesignSystemFoundationContractTest {
 
             assertThat(decls.get("font-display")).isEqualTo("swap");
             assertThat(decls.get("src")).contains("format('woff2')");
-            assertThat(decls.get("unicode-range")).isNotBlank();
+            assertThat(decls)
+                    .as("Unified NFC+NFD WOFF2 faces must not split base vowels and combining marks via unicode-range")
+                    .doesNotContainKey("unicode-range");
 
             Matcher urlMatcher = URL_PATTERN.matcher(decls.get("src"));
             assertThat(urlMatcher.find()).as("Every @font-face must declare a local url(...)").isTrue();
@@ -301,31 +304,32 @@ class DesignSystemFoundationContractTest {
                     .as("Asset %s must start with WOFF2 magic bytes 'wOF2'", resolved)
                     .isEqualTo("wOF2");
 
-            referencedFiles.add(resolved.toAbsolutePath().normalize());
+            assertThat(referencedFiles.add(resolved.toAbsolutePath().normalize()))
+                    .as("Duplicate @font-face reference to same WOFF2 asset: %s", resolved)
+                    .isTrue();
 
-            String subset = relUrl.contains("-vietnamese-") ? "vietnamese" : "latin";
             String key = decls.get("font-family").replace("'", "") + "|"
                     + decls.get("font-weight") + "|"
-                    + decls.get("font-style") + "|"
-                    + subset;
-            coveredSpecs.add(key);
+                    + decls.get("font-style");
+            assertThat(coveredSpecs.add(key))
+                    .as("Duplicate @font-face declaration for family/weight/style: %s", key)
+                    .isTrue();
         }
 
-        assertThat(faces).hasSize(16);
-
         List<String> expectedSpecs = List.of(
-                "Be Vietnam Pro|400|normal|vietnamese", "Be Vietnam Pro|400|normal|latin",
-                "Be Vietnam Pro|500|normal|vietnamese", "Be Vietnam Pro|500|normal|latin",
-                "Be Vietnam Pro|600|normal|vietnamese", "Be Vietnam Pro|600|normal|latin",
-                "Be Vietnam Pro|700|normal|vietnamese", "Be Vietnam Pro|700|normal|latin",
-                "Source Serif 4|400|normal|vietnamese", "Source Serif 4|400|normal|latin",
-                "Source Serif 4|400|italic|vietnamese", "Source Serif 4|400|italic|latin",
-                "Source Serif 4|600|normal|vietnamese", "Source Serif 4|600|normal|latin",
-                "Source Serif 4|700|normal|vietnamese", "Source Serif 4|700|normal|latin"
+                "Be Vietnam Pro|400|normal",
+                "Be Vietnam Pro|500|normal",
+                "Be Vietnam Pro|600|normal",
+                "Be Vietnam Pro|700|normal",
+                "Source Serif 4|400|normal",
+                "Source Serif 4|400|italic",
+                "Source Serif 4|600|normal",
+                "Source Serif 4|700|normal"
         );
+        assertThat(faces).hasSize(expectedSpecs.size());
         assertThat(coveredSpecs).containsExactlyInAnyOrderElementsOf(expectedSpecs);
 
-        // Zero orphan .woff2 files in static/fonts
+        // Zero orphan or superseded .woff2 files in static/fonts
         Set<Path> diskWoff2Files = new HashSet<>();
         try (Stream<Path> walk = Files.walk(STATIC_FONTS_DIR)) {
             walk.filter(Files::isRegularFile)
@@ -378,7 +382,7 @@ class DesignSystemFoundationContractTest {
     }
 
     @Test
-    @DisplayName("Stage04.1B controlled integration: kl-ds-tokens.css loads solely via head-theme fragment, all 21 theme-aware templates bootstrap pre-paint, Admin/Auth/Error stay excluded, and fonts remain inactive")
+    @DisplayName("Stage04.1C scoped activation: kl-ds-fonts/tokens/foundation load solely via head-theme fragment on 21 public templates; Admin/Auth/Error stay excluded")
     void controlledTokenIntegrationAndFontInactivityContract() throws Exception {
         Path headThemeFragment = TEMPLATES_DIR.resolve("fragments/head-theme.html");
         String headThemeContent = read(headThemeFragment);
@@ -398,17 +402,22 @@ class DesignSystemFoundationContractTest {
                 .contains("matchMedia")
                 .contains("try{")
                 .contains("catch(")
+                .contains("@{/css/kl-ds-fonts.css}")
                 .contains("@{/css/kl-ds-tokens.css}")
+                .contains("@{/css/kl-ds-foundation.css}")
                 .doesNotContain("DOMContentLoaded")
-                .doesNotContain("kl-ds-fonts.css")
+                .doesNotContain("rel=\"preload\"")
                 .doesNotContain("http://")
                 .doesNotContain("https://");
 
-        // Inline bootstrap script must precede kl-ds-tokens.css link inside fragment
-        assertThat(fragmentBody.indexOf("<script>"))
-                .as("Inline pre-paint theme script must precede kl-ds-tokens.css link")
-                .isGreaterThan(-1)
-                .isLessThan(fragmentBody.indexOf("kl-ds-tokens.css"));
+        // Strict ordering inside shared fragment: inline bootstrap -> fonts -> tokens -> foundation
+        int scriptIdx = fragmentBody.indexOf("<script>");
+        int fontsIdx = fragmentBody.indexOf("kl-ds-fonts.css");
+        int tokensIdx = fragmentBody.indexOf("kl-ds-tokens.css");
+        int foundationIdx = fragmentBody.indexOf("kl-ds-foundation.css");
+        assertThat(scriptIdx).isGreaterThan(-1).isLessThan(fontsIdx);
+        assertThat(fontsIdx).isLessThan(tokensIdx);
+        assertThat(tokensIdx).isLessThan(foundationIdx);
 
         Set<String> expectedIntegratedTemplates = Set.of(
                 "home.html",
@@ -448,32 +457,31 @@ class DesignSystemFoundationContractTest {
             String rel = TEMPLATES_DIR.relativize(tpl).toString().replace('\\', '/');
             String content = read(tpl);
 
-            // Fonts and WOFF2 binaries must remain 100% inactive across ALL templates
+            // No template may hardcode WOFF2 font paths directly
             assertThat(content)
-                    .as("Template %s must keep Stage04.1A typography assets inactive in Stage04.1B", rel)
-                    .doesNotContain("kl-ds-fonts.css")
+                    .as("Template %s must not directly hardcode font binary paths", rel)
                     .doesNotContain("/fonts/be-vietnam-pro")
                     .doesNotContain("/fonts/source-serif-4");
 
-            // Only fragments/head-theme.html may directly reference kl-ds-tokens.css
+            // Only fragments/head-theme.html may directly link kl-ds-* foundation stylesheets
             if (!rel.equals("fragments/head-theme.html")) {
                 assertThat(content)
-                        .as("Template %s must not directly link kl-ds-tokens.css outside shared fragments/head-theme.html", rel)
-                        .doesNotContain("kl-ds-tokens.css");
+                        .as("Template %s must not link kl-ds-* outside shared fragments/head-theme.html", rel)
+                        .doesNotContain("kl-ds-tokens.css")
+                        .doesNotContain("kl-ds-fonts.css")
+                        .doesNotContain("kl-ds-foundation.css");
             }
 
             boolean includesBootstrap = content.contains("fragments/head-theme :: themeBootstrap");
             if (includesBootstrap) {
                 actualIntegrated.add(rel);
 
-                // Exactly one bootstrap per template (zero duplicates)
                 int firstIdx = content.indexOf("fragments/head-theme :: themeBootstrap");
                 int lastIdx = content.lastIndexOf("fragments/head-theme :: themeBootstrap");
                 assertThat(firstIdx)
                         .as("Template %s must include head-theme bootstrap exactly once", rel)
                         .isEqualTo(lastIdx);
 
-                // Must appear inside <head> strictly before the first visual stylesheet link
                 int headStart = content.toLowerCase().indexOf("<head");
                 int headEnd = content.toLowerCase().indexOf("</head>");
                 assertThat(firstIdx)
@@ -487,16 +495,19 @@ class DesignSystemFoundationContractTest {
                         .as("Template %s must place head-theme bootstrap before Bootstrap CSS and theme.css", rel)
                         .isLessThan(firstBootstrapCss)
                         .isLessThan(firstThemeCss);
-            } else if (rel.startsWith("admin/")) {
+            } else if (rel.startsWith("admin/") || rel.startsWith("error/")
+                    || (rel.startsWith("identity/") && !rel.equals("identity/profile.html"))) {
                 assertThat(content)
-                        .as("Admin template %s must remain excluded from Stage04.1B theme bootstrap", rel)
+                        .as("Excluded template %s must remain outside Stage04.1C typography/theme activation", rel)
                         .doesNotContain("fragments/head-theme")
-                        .doesNotContain("kl-ds-tokens.css");
+                        .doesNotContain("kl-ds-fonts.css")
+                        .doesNotContain("kl-ds-tokens.css")
+                        .doesNotContain("kl-ds-foundation.css");
             }
         }
 
         assertThat(actualIntegrated)
-                .as("Exactly the 21 theme-aware templates must integrate fragments/head-theme :: themeBootstrap")
+                .as("Exactly the 21 theme-aware public templates must integrate fragments/head-theme :: themeBootstrap")
                 .containsExactlyInAnyOrderElementsOf(expectedIntegratedTemplates);
 
         List<Path> legacyCssFiles;
@@ -505,6 +516,7 @@ class DesignSystemFoundationContractTest {
                     .filter(p -> p.toString().endsWith(".css"))
                     .filter(p -> !p.getFileName().toString().equals("kl-ds-tokens.css"))
                     .filter(p -> !p.getFileName().toString().equals("kl-ds-fonts.css"))
+                    .filter(p -> !p.getFileName().toString().equals("kl-ds-foundation.css"))
                     .toList();
         }
         assertThat(legacyCssFiles).isNotEmpty();
@@ -512,9 +524,10 @@ class DesignSystemFoundationContractTest {
         for (Path cssFile : legacyCssFiles) {
             String content = read(cssFile);
             assertThat(content)
-                    .as("Legacy stylesheet %s must not import kl-ds-tokens.css or kl-ds-fonts.css", cssFile)
+                    .as("Legacy stylesheet %s must not import kl-ds-* foundation stylesheets", cssFile)
                     .doesNotContain("kl-ds-tokens.css")
                     .doesNotContain("kl-ds-fonts.css")
+                    .doesNotContain("kl-ds-foundation.css")
                     .doesNotContain("fonts/be-vietnam-pro")
                     .doesNotContain("fonts/source-serif-4");
         }
@@ -527,12 +540,96 @@ class DesignSystemFoundationContractTest {
                 for (Path jsFile : jsFiles) {
                     String content = read(jsFile);
                     assertThat(content)
-                            .as("JS %s must not dynamically load Stage04.1A stylesheets", jsFile)
+                            .as("JS %s must not dynamically load kl-ds-* stylesheets", jsFile)
                             .doesNotContain("kl-ds-tokens.css")
-                            .doesNotContain("kl-ds-fonts.css");
+                            .doesNotContain("kl-ds-fonts.css")
+                            .doesNotContain("kl-ds-foundation.css");
                 }
             }
         }
+    }
+
+    @Test
+    @DisplayName("kl-ds-foundation.css activates scoped public typography, color-scheme, accessible focus, safe reduced-motion, and namespaced utilities without breaking specialized fonts")
+    void foundationActivationAndAccessibilityContract() throws Exception {
+        String css = stripComments(read(FOUNDATION_CSS));
+
+        assertBalancedBraces(css);
+        assertThat(css)
+                .doesNotContain("!important")
+                .doesNotContain("http://")
+                .doesNotContain("https://")
+                .doesNotContain("--font-mono:")
+                .doesNotContain("--reading-scale:")
+                .doesNotContain(".visually-hidden")
+                .doesNotContain("animation-duration");
+
+        // Scoped public typography activation on html[data-theme]
+        assertThat(css)
+                .contains("html[data-theme]")
+                .contains("--font-ui: var(--kl-font-ui);")
+                .contains("--font-reading-serif: var(--kl-font-editorial);")
+                .contains("--font-reading-sans: var(--kl-font-ui);")
+                .contains("--bs-font-sans-serif: var(--kl-font-ui);")
+                .contains("--bs-body-font-family: var(--kl-font-ui);");
+
+        // Scoped color-scheme for light/dark public surfaces
+        assertThat(css)
+                .contains("html[data-theme=\"light\"]")
+                .contains("color-scheme: light;")
+                .contains("html[data-theme=\"dark\"]")
+                .contains("color-scheme: dark;");
+
+        // Low-specificity :focus-visible, controlled reduced-motion, and namespaced utilities
+        assertThat(css)
+                .contains(":where(html[data-theme])")
+                .contains(":focus-visible")
+                .contains("@media (prefers-reduced-motion: reduce)")
+                .contains(".kl-sr-only")
+                .contains(".kl-skip-link")
+                .contains(".kl-skip-link:focus-visible")
+                .contains(".kl-focus-ring:focus-visible")
+                .contains(".kl-touch-target");
+
+        // Verify navbar surface-aware focus contrast on dark navbar bar vs themed popovers
+        String navbarCss = read(STATIC_CSS_DIR.resolve("navbar.css"));
+        assertThat(navbarCss)
+                .contains("--kl-navbar-focus:")
+                .contains(".navbar-wiki-search-form:focus-within")
+                .contains(".navbar-bell-button:focus-visible")
+                .contains(".notif-item:focus-visible");
+
+        int searchFocusIdx = navbarCss.indexOf(".navbar-wiki-search-form:focus-within");
+        String searchFocusBlock = navbarCss.substring(searchFocusIdx, navbarCss.indexOf('}', searchFocusIdx) + 1);
+        assertThat(searchFocusBlock)
+                .as("Dark navbar search form must use high-contrast surface-aware --kl-navbar-focus, not light-mode --kl-focus")
+                .contains("var(--kl-navbar-focus")
+                .doesNotContain("var(--kl-focus");
+
+        int bellFocusIdx = navbarCss.indexOf(".navbar-bell-button:focus-visible");
+        String bellFocusBlock = navbarCss.substring(bellFocusIdx, navbarCss.indexOf('}', bellFocusIdx) + 1);
+        assertThat(bellFocusBlock)
+                .contains("var(--kl-navbar-focus")
+                .doesNotContain("var(--kl-focus");
+
+        int notifFocusIdx = navbarCss.indexOf(".notif-item:focus-visible");
+        String notifFocusBlock = navbarCss.substring(notifFocusIdx, navbarCss.indexOf('}', notifFocusIdx) + 1);
+        assertThat(notifFocusBlock)
+                .contains("outline:")
+                .contains("var(--kl-focus")
+                .contains("outline-offset: -2px")
+                .doesNotContain("outline: none")
+                .doesNotContain("outline: 0");
+
+        int themeSwitchFocusIdx = navbarCss.indexOf(".theme-switch input:focus-visible + .theme-slider");
+        assertThat(themeSwitchFocusIdx).isGreaterThan(-1);
+        assertThat(navbarCss.lastIndexOf(".theme-switch input:focus-visible + .theme-slider"))
+                .as("theme-switch focus rule must not be duplicated")
+                .isEqualTo(themeSwitchFocusIdx);
+        String themeSwitchFocusBlock = navbarCss.substring(themeSwitchFocusIdx, navbarCss.indexOf('}', themeSwitchFocusIdx) + 1);
+        assertThat(themeSwitchFocusBlock)
+                .contains("var(--kl-focus")
+                .doesNotContain("rgba(13, 110, 253");
     }
 
     private static String read(Path path) throws IOException {
