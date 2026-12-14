@@ -19,12 +19,13 @@ body.has-block-discussion-open {
     -webkit-backdrop-filter: blur(2px);
     opacity: 0;
     visibility: hidden;
-    transition: opacity 0.25s ease, visibility 0.25s ease;
+    transition: opacity 0.25s ease, visibility 0s linear 0.25s;
 }
 
 .novel-block-discussion-backdrop.is-open {
     opacity: 1;
     visibility: visible;
+    transition: opacity 0.25s ease, visibility 0s linear 0s;
 }
 
 /* =========================================================
@@ -47,7 +48,7 @@ body.has-block-discussion-open {
     border-left: 1px solid var(--kl-border, var(--reader-border, #e7e3dd));
     box-shadow: var(--kl-shadow-popover, -8px 0 32px rgba(24, 20, 16, 0.16));
     transform: translateX(100%);
-    transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1), visibility 0.28s ease;
+    transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1), visibility 0s linear 0.28s;
     visibility: hidden;
     font-family: var(--kl-font-ui, var(--font-ui));
 }
@@ -55,6 +56,7 @@ body.has-block-discussion-open {
 .novel-block-discussion-drawer.is-open {
     transform: translateX(0);
     visibility: visible;
+    transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1), visibility 0s linear 0s;
 }
 
 .novel-sheet-handle {
@@ -62,42 +64,42 @@ body.has-block-discussion-open {
 }
 
 /* =========================================================
-   DRAWER HEADER
+   DRAWER HEADER (FIGMA 74:3239)
    ========================================================= */
 .novel-block-discussion-header {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 14px 20px;
+    padding: 14px 16px 12px 20px;
     border-bottom: 1px solid var(--kl-border, var(--reader-border, #e7e3dd));
-    background: var(--kl-bg-surface, var(--reader-surface, #ffffff));
+    background: var(--kl-bg-surface-alt, var(--reader-surface-soft, #faf9f6));
     flex-shrink: 0;
 }
 
 .novel-block-discussion-header-title {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
 }
 
 .novel-block-discussion-title {
     margin: 0;
-    font-size: 1.0625rem;
+    font-size: 16px;
     font-weight: 700;
-    line-height: 1.25;
+    line-height: 20px;
     color: var(--kl-fg-primary, var(--reader-text, #24221f));
 }
 
 .novel-block-discussion-count {
     display: inline-flex;
     align-items: center;
-    padding: 2px 8px;
+    padding: 3px 8px;
     border-radius: var(--kl-radius-pill, 999px);
     background: var(--kl-accent-subtle, var(--reader-primary-light, #f0ebe6));
-    font-size: 0.75rem;
+    font-size: 12px;
     font-variant-numeric: tabular-nums;
     color: var(--kl-accent, var(--reader-primary, #6c584c));
-    font-weight: 600;
+    font-weight: 700;
 }
 
 .novel-block-discussion-count:empty {
@@ -108,14 +110,14 @@ body.has-block-discussion-open {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 36px;
-    height: 36px;
+    width: 44px;
+    height: 44px;
     padding: 0;
     border: 1px solid var(--kl-border, var(--reader-border, #e7e3dd));
-    border-radius: var(--kl-radius-sm, 8px);
+    border-radius: 10px;
     background: var(--kl-bg-surface, var(--reader-surface, #ffffff));
     color: var(--kl-fg-secondary, var(--reader-text-secondary, #5e5953));
-    font-size: 1rem;
+    font-size: 1.125rem;
     line-height: 1;
     cursor: pointer;
     transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
@@ -133,11 +135,11 @@ body.has-block-discussion-open {
 }
 
 /* =========================================================
-   PASSAGE SECTION (QUOTED CANONICAL BLOCK TEXT)
+   PASSAGE SECTION (QUOTED CANONICAL BLOCK TEXT — FIGMA 74:3249)
    ========================================================= */
 .novel-block-discussion-passage-section {
-    padding: 14px 20px;
-    background: var(--kl-bg-surface-alt, var(--reader-surface-soft, #faf9f6));
+    padding: 12px 18px;
+    background: var(--kl-bg-page, var(--reader-bg, #f6f5f2));
     border-bottom: 1px solid var(--kl-border, var(--reader-border, #e7e3dd));
     flex-shrink: 0;
     max-height: 24vh;
@@ -160,20 +162,20 @@ body.has-block-discussion-open {
 .novel-block-discussion-passage {
     margin: 0;
     font-family: var(--kl-font-editorial, var(--font-reading));
-    font-size: 0.9rem;
-    line-height: 1.65;
+    font-size: 13.5px;
+    line-height: 1.55;
     color: var(--kl-fg-secondary, var(--reader-text-secondary, #5e5953));
     text-align: justify;
     text-justify: inter-word;
     overflow-wrap: break-word;
     white-space: pre-wrap;
     word-break: break-word;
-    border-left: 2.5px solid var(--kl-accent, var(--reader-primary, #6c584c));
-    padding-left: 12px;
+    border-left: 3px solid var(--kl-accent, var(--reader-primary, #6c584c));
+    padding-left: 10px;
 }
 
 /* =========================================================
-   ROOT COMMENT COMPOSER (MS-05E5G3)
+   ROOT COMMENT COMPOSER (MS-05E5G3 — Unified Card Figma 74:3149)
    ========================================================= */
 .novel-block-discussion-composer-wrapper {
     padding: 14px 20px;
@@ -186,6 +188,16 @@ body.has-block-discussion-open {
     display: flex;
     flex-direction: column;
     gap: 8px;
+    padding: 12px 14px;
+    background: var(--kl-bg-surface, var(--reader-surface, #ffffff));
+    border: 1px solid var(--kl-border, var(--reader-border, #e7e3dd));
+    border-radius: 12px;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.novel-block-discussion-composer:focus-within {
+    border-color: var(--kl-interaction-accent, var(--kl-accent, #6c584c));
+    box-shadow: var(--kl-interaction-focus-ring, 0 0 0 3px rgba(108, 88, 76, 0.2));
 }
 
 .novel-block-discussion-composer-label {
@@ -203,31 +215,27 @@ body.has-block-discussion-open {
 .novel-block-discussion-composer-input {
     width: 100%;
     box-sizing: border-box;
-    padding: 10px 12px;
-    border: 1px solid var(--kl-border, var(--reader-border, #e7e3dd));
-    border-radius: var(--kl-radius-md, 12px);
-    background: var(--kl-bg-surface-alt, var(--reader-surface-soft, #faf9f6));
+    padding: 0;
+    border: none;
+    border-radius: 0;
+    background: transparent;
     color: var(--kl-fg-primary, var(--reader-text, #24221f));
     font-family: inherit;
-    font-size: 0.875rem;
+    font-size: 13.5px;
     line-height: 1.5;
     text-align: left;
-    resize: vertical;
-    min-height: 76px;
+    resize: none;
+    min-height: 44px;
     max-height: 180px;
-    transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
 }
 
 .novel-block-discussion-composer-input:focus {
     outline: none;
-    background: var(--kl-bg-surface, var(--reader-surface, #ffffff));
-    border-color: var(--kl-interaction-accent, var(--kl-accent, #6c584c));
-    box-shadow: var(--kl-interaction-focus-ring, 0 0 0 3px rgba(108, 88, 76, 0.2));
+    box-shadow: none;
 }
 
 .novel-block-discussion-composer-input:disabled {
     opacity: 0.55;
-    background: var(--kl-bg-surface-alt, var(--reader-surface-soft, #faf9f6));
     cursor: not-allowed;
 }
 
@@ -260,10 +268,11 @@ body.has-block-discussion-open {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-height: 36px;
-    padding: 0 16px;
-    font-size: 0.875rem;
-    font-weight: 600;
+    min-height: 32px;
+    padding: 7px 16px;
+    font-size: 12.5px;
+    font-weight: 700;
+    line-height: 1.25;
     color: var(--kl-interaction-accent-fg, var(--kl-accent-fg, #ffffff));
     background: var(--kl-interaction-accent, var(--kl-accent, #6c584c));
     border: 1px solid transparent;

@@ -207,29 +207,30 @@ html[data-module="novel"] ::selection {
 .novel-reader {
     width: min(calc(100% - 40px), var(--reader-content-width));
     margin: 0 auto;
-    padding: 36px 0 72px;
+    padding: 48px 0 72px;
 }
 
 .novel-reader-hero {
     display: grid;
     grid-template-columns: 220px minmax(0, 1fr);
     gap: 36px;
-    padding: 32px;
+    padding: 36px;
     border: 1px solid var(--reader-border);
     border-radius: var(--reader-radius-lg);
     background: var(--reader-surface);
-    box-shadow: var(--reader-shadow);
+    box-shadow: none;
 }
 
-/* Cover (2:3) */
+/* Cover (2:3) — Matches Figma 49:922 (220x330, 10px radius, border + elevation) */
 .novel-reader-cover {
     position: relative;
     width: 100%;
     aspect-ratio: 2 / 3;
     overflow: hidden;
-    border-radius: var(--reader-radius-md);
+    border: 1px solid var(--reader-border);
+    border-radius: 10px;
     background: var(--reader-primary-light);
-    box-shadow: 0 12px 26px rgba(36, 34, 31, 0.14);
+    box-shadow: 0 16px 40px rgba(24, 22, 18, 0.14);
 }
 
 .novel-reader-cover img {
@@ -281,23 +282,23 @@ html[data-module="novel"] ::selection {
 .novel-reader-overview-top {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 14px;
 }
 
 .novel-reader-title-row {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 12px;
+    gap: 14px;
 }
 
 .novel-reader-overview h1 {
     margin: 0;
     font-family: var(--font-reading);
-    font-size: clamp(32px, 3.6vw, 44px);
+    font-size: 44px;
     font-weight: 700;
-    letter-spacing: -0.02em;
-    line-height: 1.15;
+    letter-spacing: -0.9px;
+    line-height: 48px;
     color: var(--reader-text);
     text-wrap: balance;
 }
@@ -337,12 +338,13 @@ html[data-module="novel"] ::selection {
     align-items: center;
     flex-wrap: wrap;
     gap: 8px;
-    font-size: 14px;
+    font-size: 15px;
+    line-height: 25px;
     color: var(--reader-text-secondary);
 }
 
 .novel-reader-meta-author {
-    font-weight: 500;
+    font-weight: 400;
     color: var(--reader-text-secondary);
 }
 
@@ -350,10 +352,10 @@ html[data-module="novel"] ::selection {
     color: var(--reader-text-muted);
 }
 
-/* Epigraph / Synopsis with restrained 2px vertical hairline */
+/* Epigraph / Synopsis with restrained 2px vertical hairline (Figma 49:929: 17px/28px) */
 .novel-reader-description {
     max-width: 68ch;
-    padding-left: 16px;
+    padding: 4px 0 4px 16px;
     border-left: 2px solid var(--reader-primary);
 }
 
@@ -361,12 +363,12 @@ html[data-module="novel"] ::selection {
     margin: 0;
     color: var(--reader-text-secondary);
     font-family: var(--font-reading);
-    font-size: 15px;
-    line-height: 1.75;
+    font-size: 17px;
+    line-height: 28px;
     white-space: pre-line;
 }
 
-/* Footer: 1-line Progress + Action Row */
+/* Footer: 1-line Progress + Action Row (Figma 49:932) */
 .novel-reader-overview-footer {
     display: flex;
     flex-direction: column;
@@ -379,25 +381,28 @@ html[data-module="novel"] ::selection {
     flex-wrap: wrap;
     gap: 6px;
     font-family: var(--font-ui);
-    font-size: 13px;
-    line-height: 1.4;
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 17px;
+    color: var(--reader-text-secondary);
 }
 
 .novel-reader-continue-chapter {
-    color: var(--reader-text);
-    font-weight: 600;
+    color: var(--reader-text-secondary);
+    font-weight: 500;
 }
 
 .novel-reader-continue-highest {
     color: var(--reader-text-secondary);
-    font-size: 13px;
+    font-size: 12px;
+    font-weight: 500;
 }
 
 .novel-reader-hero-actions {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 10px;
+    gap: 12px;
 }
 
 .novel-reader-btn {
@@ -406,11 +411,13 @@ html[data-module="novel"] ::selection {
     justify-content: center;
     gap: 8px;
     min-height: 44px;
+    height: 44px;
     padding: 0 22px;
     border-radius: var(--reader-radius-sm);
     font-family: var(--font-ui);
-    font-size: 14px;
+    font-size: 13.5px;
     font-weight: 600;
+    line-height: 19px;
     text-decoration: none;
     cursor: pointer;
     white-space: nowrap;
@@ -435,6 +442,7 @@ html[data-module="novel"] ::selection {
 }
 
 .novel-reader-btn-secondary {
+    padding: 0 14px;
     background-color: var(--reader-surface-soft);
     color: var(--reader-text) !important;
     border: 1px solid var(--reader-border);
@@ -460,7 +468,7 @@ html[data-module="novel"] ::selection {
    ========================================================= */
 
 .novel-reader-toc {
-    margin-top: 40px;
+    margin-top: 44px;
 }
 
 .novel-reader-section-heading {
@@ -483,20 +491,23 @@ html[data-module="novel"] ::selection {
     font-family: var(--font-ui);
     font-size: 22px;
     font-weight: 700;
+    line-height: 28px;
+    letter-spacing: -0.2px;
     color: var(--reader-text);
 }
 
 .novel-reader-volume-count {
     color: var(--reader-text-secondary);
-    font-size: 13px;
+    font-size: 12px;
     font-weight: 500;
+    line-height: 17px;
 }
 
 .novel-toc-locator-form {
     position: relative;
     display: flex;
     align-items: center;
-    width: 260px;
+    width: 280px;
     max-width: 100%;
 }
 
@@ -580,13 +591,17 @@ html[data-module="novel"] ::selection {
     grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: center;
     gap: 12px;
-    padding: 14px 18px;
+    padding: 16px 20px;
     border: 0;
     background: transparent;
     color: var(--reader-text);
     text-align: left;
     cursor: pointer;
     transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.novel-reader-volume-trigger[aria-expanded="true"] {
+    background: var(--reader-surface-soft);
 }
 
 .novel-reader-volume-trigger:hover {
@@ -599,8 +614,8 @@ html[data-module="novel"] ::selection {
 }
 
 .novel-reader-volume-icon {
-    width: 24px;
-    height: 24px;
+    width: 20px;
+    height: 20px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -624,20 +639,21 @@ html[data-module="novel"] ::selection {
     display: block;
     color: var(--reader-text);
     font-family: var(--font-ui);
-    font-size: 15.5px;
+    font-size: 17px;
     font-weight: 700;
-    line-height: 1.4;
+    line-height: 23px;
     overflow-wrap: break-word;
 }
 
 .novel-reader-volume-order {
-    padding: 4px 12px;
+    padding: 4px 10px;
     border-radius: 999px;
     background: var(--reader-surface-soft);
     border: 1px solid var(--reader-border);
     color: var(--reader-text-secondary);
     font-size: 12px;
-    font-weight: 600;
+    font-weight: 500;
+    line-height: 17px;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
 }
@@ -690,7 +706,7 @@ html[data-module="novel"] ::selection {
    ========================================================= */
 
 .novel-reader-chapter-list {
-    padding: 14px 16px 16px;
+    padding: 12px 20px 16px;
 }
 
 .novel-reader-chapter-empty {
@@ -706,18 +722,41 @@ html[data-module="novel"] ::selection {
     gap: 8px 12px;
 }
 
+/* Figma 49:917 / 49:945: Full-width editorial chapter rows in Novel Overview */
+html[data-module="novel"] .novel-reader-chapter-grid {
+    grid-template-columns: 1fr;
+    gap: 8px;
+}
+
 .novel-reader-chapter-item {
     display: flex;
     align-items: center;
-    gap: 10px;
-    min-height: 44px;
-    padding: 10px 14px;
+    gap: 14px;
+    min-height: 49px;
+    padding: 12px 16px;
     border-radius: var(--reader-radius-sm);
-    background: var(--reader-surface-soft);
+    background: var(--reader-surface);
     border: 1px solid var(--reader-border);
     color: var(--reader-text);
     text-decoration: none;
     transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+html[data-module="novel"] .novel-reader-chapter-item::after {
+    content: "";
+    width: 7px;
+    height: 7px;
+    margin-left: auto;
+    flex-shrink: 0;
+    border-right: 1.75px solid var(--reader-text-muted);
+    border-bottom: 1.75px solid var(--reader-text-muted);
+    transform: rotate(-45deg);
+    transition: border-color 0.15s ease, transform 0.15s ease;
+}
+
+html[data-module="novel"] .novel-reader-chapter-item:hover::after {
+    border-color: var(--reader-primary);
+    transform: rotate(-45deg) translate(1px, 1px);
 }
 
 .novel-reader-chapter-item:hover {
@@ -733,8 +772,9 @@ html[data-module="novel"] ::selection {
 
 .novel-reader-chapter-number {
     font-family: var(--font-mono);
-    font-size: 12px;
-    font-weight: 600;
+    font-size: 12.5px;
+    font-weight: 400;
+    line-height: 18px;
     font-variant-numeric: tabular-nums;
     color: var(--reader-primary);
     white-space: nowrap;
@@ -742,9 +782,9 @@ html[data-module="novel"] ::selection {
 }
 
 .novel-reader-chapter-title {
-    font-size: 14px;
-    font-weight: 500;
-    line-height: 1.4;
+    font-size: 15px;
+    font-weight: 400;
+    line-height: 25px;
     color: var(--reader-text);
     display: -webkit-box;
     -webkit-line-clamp: 2;
@@ -773,27 +813,31 @@ html[data-module="novel"] ::selection {
 
 @media (max-width: 640px) {
     .novel-reader {
-        width: calc(100% - 24px);
-        padding: 16px 0 56px;
+        width: calc(100% - 32px);
+        padding: 20px 0 56px;
     }
 
-    /* Mobile Side-by-Side Hero matching accepted Figma 49:950 */
+    /* Mobile Compact Hero matching accepted Figma 49:950 / 49:954 pixel-for-pixel */
     .novel-reader-hero {
         display: grid;
         grid-template-columns: 100px minmax(0, 1fr);
+        grid-template-rows: auto auto auto auto;
         grid-template-areas:
             "cover header"
-            "footer footer"
+            "cover actions"
+            "progress progress"
             "desc desc";
-        gap: 14px 14px;
-        padding: 18px;
+        gap: 0 14px;
+        padding: 18px 16px;
+        border-radius: 14px;
     }
 
     .novel-reader-cover {
         grid-area: cover;
         width: 100px;
         height: 150px;
-        border-radius: 10px;
+        border-radius: 8px;
+        align-self: start;
     }
 
     .novel-reader-cover-placeholder::before {
@@ -807,56 +851,93 @@ html[data-module="novel"] ::selection {
         letter-spacing: 0.5px;
     }
 
-    .novel-reader-overview {
+    .novel-reader-overview,
+    .novel-reader-overview-footer {
         display: contents;
     }
 
     .novel-reader-overview-top {
         grid-area: header;
         display: flex;
-        flex-direction: column;
-        justify-content: flex-start;
-        gap: 6px;
+        flex-direction: row;
+        flex-wrap: wrap;
+        align-items: center;
+        align-content: flex-start;
+        gap: 4px 8px;
         min-width: 0;
     }
 
-    .novel-reader-title-row {
-        gap: 6px 8px;
+    .novel-reader-title-row,
+    .novel-reader-meta {
+        display: contents;
     }
 
     .novel-reader-overview h1 {
-        font-size: 26px;
-        line-height: 1.15;
+        flex: 0 0 100%;
+        order: 1;
+        font-size: 32px;
+        line-height: 38px;
+        letter-spacing: -0.5px;
     }
 
-    .novel-reader-meta {
-        font-size: 13px;
+    .novel-reader-meta-author {
+        flex: 0 0 100%;
+        order: 2;
+        font-size: 12px;
+        font-weight: 500;
+        line-height: 17px;
+    }
+
+    .novel-reader-meta-dot {
+        display: none;
+    }
+
+    .novel-status-badge {
+        order: 3;
+    }
+
+    .novel-reader-meta-volumes {
+        order: 4;
+        font-size: 12px;
+        font-weight: 500;
+        line-height: 17px;
+        color: var(--reader-text-secondary);
+    }
+
+    .novel-reader-hero-actions {
+        grid-area: actions;
+        align-self: end;
+        display: flex;
+        flex-wrap: nowrap;
+        gap: 6px;
+        width: 100%;
+        padding-top: 8px;
+    }
+
+    .novel-reader-continue-info {
+        grid-area: progress;
+        margin-top: 14px;
+        font-size: 12px;
+        line-height: 17px;
     }
 
     .novel-reader-description {
         grid-area: desc;
-        padding-left: 12px;
+        margin-top: 14px;
+        padding: 0 0 0 12px;
     }
 
-    .novel-reader-overview-footer {
-        grid-area: footer;
-        display: flex;
-        flex-direction: column;
-        gap: 10px;
-        padding-top: 2px;
-    }
-
-    .novel-reader-hero-actions {
-        display: flex;
-        flex-wrap: nowrap;
-        gap: 8px;
-        width: 100%;
+    .novel-reader-description p {
+        font-size: 15px;
+        line-height: 24px;
     }
 
     .novel-reader-btn-primary {
         flex: 1 1 auto;
+        min-width: 0;
+        height: 44px;
         min-height: 44px;
-        padding: 0 16px;
+        padding: 0 12px;
     }
 
     /* Compact 44x44 icon shortcuts on mobile matching 49:950 */
@@ -865,6 +946,7 @@ html[data-module="novel"] ::selection {
         height: 44px;
         min-height: 44px;
         padding: 0;
+        border-radius: 10px;
         flex: 0 0 44px;
     }
 
@@ -884,10 +966,14 @@ html[data-module="novel"] ::selection {
         border: 0;
     }
 
+    .novel-reader-toc {
+        margin-top: 28px;
+    }
+
     .novel-reader-section-heading {
         flex-direction: column;
         align-items: stretch;
-        gap: 10px;
+        gap: 12px;
     }
 
     .novel-toc-locator-form {
@@ -895,12 +981,16 @@ html[data-module="novel"] ::selection {
     }
 
     .novel-toc-locator-input {
-        min-height: 44px;
+        min-height: 40px;
     }
 
     .novel-reader-volume-trigger {
-        padding: 14px;
+        padding: 14px 16px;
         gap: 10px;
+    }
+
+    .novel-reader-chapter-list {
+        padding: 10px 14px 14px;
     }
 
     .novel-reader-chapter-grid {
@@ -911,8 +1001,13 @@ html[data-module="novel"] ::selection {
 @media (max-width: 360px) {
     .novel-reader-hero {
         grid-template-columns: 84px minmax(0, 1fr);
+        grid-template-areas:
+            "cover header"
+            "actions actions"
+            "progress progress"
+            "desc desc";
         padding: 14px;
-        gap: 12px;
+        gap: 0 12px;
     }
 
     .novel-reader-cover {
@@ -921,7 +1016,13 @@ html[data-module="novel"] ::selection {
     }
 
     .novel-reader-overview h1 {
-        font-size: 22px;
+        font-size: 24px;
+        line-height: 30px;
+    }
+
+    .novel-reader-hero-actions {
+        margin-top: 12px;
+        padding-top: 0;
     }
 }
 
@@ -933,7 +1034,7 @@ html[data-module="novel"] ::selection {
 .novel-chapter-reading {
     width: min(calc(100% - 40px), var(--reader-chapter-width, 820px));
     margin: 0 auto;
-    padding: 28px 0 calc(112px + env(safe-area-inset-bottom, 0px));
+    padding: 36px 0 calc(118px + env(safe-area-inset-bottom, 0px));
 }
 
 .novel-chapter-utility-row {
@@ -941,7 +1042,7 @@ html[data-module="novel"] ::selection {
     align-items: center;
     justify-content: space-between;
     gap: 16px;
-    margin-bottom: 24px;
+    margin-bottom: 28px;
     position: relative;
 }
 
@@ -1000,11 +1101,11 @@ html[data-module="novel"] ::selection {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 40px;
-    height: 40px;
+    width: 44px;
+    height: 44px;
     padding: 0;
     border: 1px solid var(--reader-border);
-    border-radius: var(--reader-radius-sm);
+    border-radius: 10px;
     background: var(--reader-surface);
     color: var(--reader-text-secondary);
     cursor: pointer;
@@ -1045,19 +1146,19 @@ html[data-module="novel"] ::selection {
     transform: rotate(90deg);
 }
 
-/* Reading Settings Popover (Desktop 296px) */
+/* Reading Settings Popover (Desktop 288px — Figma 67:1779) */
 .novel-reading-settings-popover {
     position: absolute;
     top: calc(100% + 10px);
     right: 0;
     z-index: 1050;
-    width: 296px;
+    width: 288px;
     max-width: calc(100vw - 24px);
     padding: 16px;
     border: 1px solid var(--reader-border);
-    border-radius: var(--reader-radius-lg);
+    border-radius: 14px;
     background: var(--reader-surface);
-    box-shadow: var(--kl-shadow-popover, 0 12px 32px rgba(24, 20, 16, 0.14));
+    box-shadow: 0 10px 28px rgba(20, 15, 10, 0.14);
     display: flex;
     flex-direction: column;
     gap: 14px;
@@ -1077,7 +1178,7 @@ html[data-module="novel"] ::selection {
 
 .novel-reading-popover-title {
     font-family: var(--font-ui);
-    font-size: 14px;
+    font-size: 13px;
     font-weight: 700;
     color: var(--reader-text);
 }
@@ -1086,20 +1187,19 @@ html[data-module="novel"] ::selection {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 30px;
-    height: 30px;
+    width: 28px;
+    height: 28px;
     padding: 0;
-    border: 1px solid var(--reader-border);
-    border-radius: 6px;
+    border: none;
+    border-radius: 8px;
     background: var(--reader-surface-soft);
     color: var(--reader-text-secondary);
     cursor: pointer;
-    transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+    transition: background-color 0.15s ease, color 0.15s ease;
 }
 
 .novel-reading-popover-close:hover {
     background: var(--reader-primary-light);
-    border-color: var(--reader-primary);
     color: var(--reader-primary);
 }
 
@@ -1112,7 +1212,7 @@ html[data-module="novel"] ::selection {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
+    gap: 10px;
 }
 
 .novel-reading-popover-section--surface {
@@ -1123,8 +1223,8 @@ html[data-module="novel"] ::selection {
 
 .novel-reading-popover-label {
     font-family: var(--font-ui);
-    font-size: 13px;
-    font-weight: 500;
+    font-size: 12.5px;
+    font-weight: 600;
     color: var(--reader-text-secondary);
     white-space: nowrap;
 }
@@ -1135,13 +1235,13 @@ html[data-module="novel"] ::selection {
     gap: 2px;
     padding: 3px;
     border: 1px solid var(--reader-border);
-    border-radius: var(--reader-radius-sm);
+    border-radius: 10px;
     background: var(--reader-surface-soft);
 }
 
 .novel-surface-controls {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: 1.35fr 1fr 1fr 1fr;
     width: 100%;
 }
 
@@ -1149,28 +1249,30 @@ html[data-module="novel"] ::selection {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 6px;
-    min-width: 38px;
-    height: 32px;
+    gap: 5px;
+    min-width: 44px;
+    height: 28px;
     padding: 0 10px;
     border: 0;
-    border-radius: 6px;
+    border-radius: 7px;
     background: transparent;
-    color: var(--reader-text-secondary);
+    color: var(--reader-text);
     font-family: var(--font-ui);
-    font-size: 13px;
+    font-size: 12.5px;
     font-weight: 600;
     cursor: pointer;
     transition: background-color 0.15s ease, color 0.15s ease;
 }
 
 .novel-font-button--size-readout {
-    min-width: 54px;
+    min-width: 64px;
+    padding: 0 6px;
     font-variant-numeric: tabular-nums;
 }
 
 .novel-font-button--serif {
     font-family: var(--font-reading-serif, var(--font-reading));
+    font-size: 13px;
 }
 
 .novel-font-button--sans {
@@ -1179,14 +1281,15 @@ html[data-module="novel"] ::selection {
 
 .novel-font-button--family,
 .novel-font-button--theme {
-    min-width: 68px;
+    min-width: 76px;
     padding: 0 10px;
 }
 
 .novel-font-button--surface {
     min-width: 0;
-    padding: 0 6px;
-    font-size: 12px;
+    padding: 0 5px;
+    font-size: 11.5px;
+    white-space: nowrap;
 }
 
 .novel-theme-swatch {
@@ -1291,29 +1394,34 @@ body.has-reading-settings-sheet-open {
    ========================================================= */
 
 .novel-chapter-header {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
     margin-bottom: 28px;
-    padding-bottom: 20px;
+    padding: 4px 0 24px;
     border-bottom: 1px solid var(--reader-border);
     text-align: center;
 }
 
 .novel-chapter-volume-tag {
     display: inline-block;
-    margin-bottom: 8px;
+    margin-bottom: 0;
     color: var(--reader-primary);
     font-family: var(--font-ui);
-    font-size: 11.5px;
-    font-weight: 700;
-    letter-spacing: 0.08em;
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 17px;
+    letter-spacing: 0.04em;
     text-transform: uppercase;
 }
 
 .novel-chapter-title {
     margin: 0;
     font-family: var(--font-reading);
-    font-size: clamp(26px, 3.8vw, 38px);
+    font-size: 36px;
     font-weight: 700;
-    line-height: 1.25;
+    line-height: 46px;
     color: var(--reader-text);
     text-wrap: balance;
     overflow-wrap: break-word;
@@ -1324,18 +1432,18 @@ body.has-reading-settings-sheet-open {
     margin-right: 4px;
 }
 
-/* Chapter Navigation Controls */
+/* Chapter Navigation Controls (Figma 58:1254) */
 .novel-chapter-nav {
     display: grid;
     grid-template-columns: 1fr auto 1fr;
     align-items: center;
     gap: 12px;
-    margin: 24px 0 32px;
+    margin: 28px 0 28px;
 }
 
 .novel-chapter-nav--top {
     margin-top: 0;
-    margin-bottom: 32px;
+    margin-bottom: 28px;
 }
 
 .novel-chapter-nav--bottom {
@@ -1352,14 +1460,16 @@ body.has-reading-settings-sheet-open {
     justify-content: center;
     gap: 6px;
     min-height: 44px;
-    padding: 0 18px;
-    border-radius: var(--reader-radius-sm);
+    height: 44px;
+    padding: 0 16px;
+    border-radius: 10px;
     border: 1px solid var(--reader-border);
     background: var(--reader-surface);
     color: var(--reader-text);
     font-family: var(--font-ui);
     font-size: 13.5px;
     font-weight: 600;
+    line-height: 19px;
     text-decoration: none;
     cursor: pointer;
     white-space: nowrap;
@@ -1372,6 +1482,7 @@ body.has-reading-settings-sheet-open {
 
 .novel-chapter-nav-btn--toc {
     justify-self: center;
+    background: var(--reader-surface-soft);
 }
 
 .novel-chapter-nav-btn--next {
@@ -1398,9 +1509,10 @@ body.has-reading-settings-sheet-open {
 }
 
 .novel-chapter-nav-btn--disabled {
-    opacity: var(--kl-disabled-opacity, 0.45);
+    opacity: 0.42;
     cursor: not-allowed;
     background: var(--reader-surface-soft);
+    color: var(--reader-text-secondary);
 }
 
 .novel-nav-label-short {
@@ -1409,8 +1521,22 @@ body.has-reading-settings-sheet-open {
 
 @media (max-width: 640px) {
     .novel-chapter-reading {
-        width: calc(100% - 28px);
+        width: calc(100% - 32px);
         padding-top: 16px;
+    }
+
+    .novel-chapter-utility-row {
+        margin-bottom: 20px;
+    }
+
+    .novel-chapter-header {
+        margin-bottom: 20px;
+        padding: 4px 0 20px;
+    }
+
+    .novel-chapter-title {
+        font-size: 28px;
+        line-height: 36px;
     }
 
     .novel-chapter-nav {
@@ -1565,12 +1691,12 @@ body.has-toc-open {
     transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1), visibility 0s linear 0s;
 }
 
-/* Drawer Header */
+/* Drawer Header (Figma 59:1451) */
 .novel-toc-header {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 18px 20px;
+    padding: 16px 16px 16px 20px;
     border-bottom: 1px solid var(--reader-border);
     background: var(--reader-surface-soft);
     flex-shrink: 0;
@@ -1579,18 +1705,19 @@ body.has-toc-open {
 .novel-toc-header-title {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 4px;
 }
 
 .novel-toc-back-link {
     display: inline-flex;
     align-items: center;
     font-size: 12px;
-    font-weight: 600;
+    font-weight: 500;
+    line-height: 17px;
     color: var(--reader-primary);
     text-decoration: none;
     transition: color 0.15s ease;
-    margin-bottom: 2px;
+    margin-bottom: 0;
 }
 
 .novel-toc-back-link:hover {
@@ -1601,8 +1728,10 @@ body.has-toc-open {
 .novel-toc-header h2 {
     margin: 0;
     font-family: var(--font-ui);
-    font-size: 20px;
+    font-size: 22px;
     font-weight: 700;
+    line-height: 28px;
+    letter-spacing: -0.2px;
     color: var(--reader-text);
 }
 
@@ -1610,11 +1739,11 @@ body.has-toc-open {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 38px;
-    height: 38px;
+    width: 44px;
+    height: 44px;
     padding: 0;
     border: 1px solid var(--reader-border);
-    border-radius: var(--reader-radius-sm);
+    border-radius: 10px;
     background: var(--reader-surface);
     color: var(--reader-text-secondary);
     font-size: 16px;
@@ -1638,7 +1767,7 @@ body.has-toc-open {
     flex: 1;
     overflow-y: auto;
     overscroll-behavior: contain;
-    padding: 12px 16px calc(24px + env(safe-area-inset-bottom, 0px));
+    padding: 16px 14px calc(24px + env(safe-area-inset-bottom, 0px));
 }
 
 .novel-toc-list {
@@ -1647,7 +1776,7 @@ body.has-toc-open {
     padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 8px;
 }
 
 .novel-toc-item {
@@ -1658,17 +1787,17 @@ body.has-toc-open {
 .novel-toc-link {
     position: relative;
     display: flex;
-    align-items: baseline;
-    gap: 8px;
-    min-height: 44px;
-    padding: 10px 14px;
+    align-items: center;
+    gap: 14px;
+    min-height: 49px;
+    padding: 12px;
     border: 1px solid var(--reader-border);
-    border-radius: var(--reader-radius-sm);
+    border-radius: 8px;
     background: var(--reader-surface);
     color: var(--reader-text);
     text-decoration: none;
-    font-size: 14px;
-    line-height: 1.45;
+    font-size: 15px;
+    line-height: 25px;
     transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
@@ -1684,21 +1813,21 @@ body.has-toc-open {
 
 .novel-toc-item-number {
     font-family: var(--font-mono);
-    font-weight: 600;
+    font-weight: 400;
     font-size: 12.5px;
+    line-height: 18px;
     font-variant-numeric: tabular-nums;
-    color: var(--reader-primary);
+    color: var(--reader-text-secondary);
     flex-shrink: 0;
 }
 
 .novel-toc-item-separator {
-    color: var(--reader-text-muted);
-    flex-shrink: 0;
+    display: none;
 }
 
 /* 2-line clamped TOC titles matching Figma 59:1451 */
 .novel-toc-item-title {
-    font-weight: 500;
+    font-weight: 400;
     color: inherit;
     display: -webkit-box;
     -webkit-line-clamp: 2;
@@ -1708,26 +1837,47 @@ body.has-toc-open {
     flex: 1;
 }
 
-/* Active Chapter Item */
+.novel-toc-active-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: var(--reader-primary);
+    color: var(--reader-primary-fg);
+    font-family: var(--font-ui);
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 17px;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.novel-toc-chevron {
+    color: var(--reader-text-muted);
+    flex-shrink: 0;
+}
+
+/* Active Chapter Item (Figma 59:1463) */
 .novel-toc-item.is-active .novel-toc-link {
     background: var(--reader-primary-light);
     border-color: var(--reader-primary);
-    padding-left: 18px;
 }
 
 .novel-toc-item.is-active .novel-toc-link::before {
     content: "";
-    position: absolute;
-    left: 7px;
-    top: 10px;
-    bottom: 10px;
-    width: 2.5px;
-    border-radius: 999px;
+    width: 3px;
+    height: 20px;
+    border-radius: 2px;
     background: var(--reader-primary);
+    flex-shrink: 0;
+}
+
+.novel-toc-item.is-active .novel-toc-item-number {
+    color: var(--reader-primary);
 }
 
 .novel-toc-item.is-active .novel-toc-item-title {
-    font-weight: 700;
+    font-weight: 500;
     color: var(--reader-text);
 }
 
@@ -1756,10 +1906,10 @@ body.has-toc-open {
     align-items: center;
     justify-content: center;
     gap: 6px;
-    height: 40px;
+    height: 44px;
     padding: 0 14px;
     border: 1px solid var(--reader-border);
-    border-radius: var(--reader-radius-sm);
+    border-radius: 10px;
     background: var(--reader-surface);
     color: var(--reader-text-secondary);
     font-family: var(--font-ui);
@@ -1869,16 +2019,17 @@ body.has-toc-open {
    ========================================================= */
 
 .novel-collection-return {
-    margin-bottom: 10px;
+    margin-bottom: 8px;
 }
 
 .novel-collection-return-link {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
-    min-height: 36px;
-    font-size: 13.5px;
+    gap: 4px;
+    min-height: 28px;
+    font-size: 13px;
     font-weight: 500;
+    line-height: 18px;
     color: var(--reader-text-secondary);
     text-decoration: none;
     transition: color 0.15s ease;
@@ -1911,7 +2062,7 @@ body.has-toc-open {
 .novel-personal-nav-list {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 24px;
     margin: 0;
     padding: 0;
     list-style: none;
@@ -1921,11 +2072,13 @@ body.has-toc-open {
     position: relative;
     display: inline-flex;
     align-items: center;
-    gap: 8px;
+    gap: 6px;
+    height: 44px;
     min-height: 44px;
-    padding: 10px 14px;
+    padding: 11px 2px 9px;
     font-size: 15px;
     font-weight: 500;
+    line-height: 20px;
     color: var(--reader-text-secondary);
     text-decoration: none;
     border-bottom: 2px solid transparent;
@@ -1945,13 +2098,13 @@ body.has-toc-open {
 
 .novel-personal-nav-item.is-active {
     color: var(--reader-primary);
-    font-weight: 700;
+    font-weight: 600;
     border-bottom-color: var(--reader-primary);
 }
 
 .novel-personal-nav-icon {
-    width: 17px;
-    height: 17px;
+    width: 15px;
+    height: 15px;
     flex-shrink: 0;
     color: currentColor;
 }
@@ -2056,11 +2209,11 @@ body.has-toc-open {
     color: var(--reader-text-secondary);
 }
 
-/* Bookmarks List Page */
+/* Bookmarks List Page (Figma 43:614 / 43:661) */
 .novel-bookmarks-page {
     width: min(calc(100% - 32px), 860px);
     margin: 0 auto;
-    padding: 28px 0 84px;
+    padding: 40px 0 84px;
 }
 
 .novel-bookmarks-container {
@@ -2071,7 +2224,7 @@ body.has-toc-open {
 .novel-bookmarks-list {
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 10px;
 }
 
 .novel-bookmark-item {
@@ -2116,15 +2269,17 @@ body.has-toc-open {
 .novel-bookmark-chapter-number {
     font-family: var(--font-mono);
     font-size: 12.5px;
-    font-weight: 600;
+    font-weight: 400;
+    line-height: 18px;
     font-variant-numeric: tabular-nums;
     color: var(--reader-primary);
     flex-shrink: 0;
 }
 
 .novel-bookmark-volume-badge {
-    font-size: 12.5px;
+    font-size: 12px;
     font-weight: 500;
+    line-height: 17px;
     color: var(--reader-text-secondary);
     min-width: 0;
     overflow: hidden;
@@ -2133,16 +2288,18 @@ body.has-toc-open {
 }
 
 .novel-bookmark-time {
-    font-size: 12.5px;
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 17px;
     color: var(--reader-text-secondary);
     white-space: nowrap;
 }
 
 .novel-bookmark-chapter-title {
     font-family: var(--font-ui);
-    font-size: 15.5px;
+    font-size: 16px;
     font-weight: 600;
-    line-height: 1.4;
+    line-height: 23px;
     color: var(--reader-text);
     text-align: left;
     display: -webkit-box;
@@ -2335,25 +2492,29 @@ html[data-theme="dark"] .novel-bookmark-remove-btn:hover:not(:disabled) {
 }
 
 /* =========================================================
-   NOVEL READER NARRATION PLAYER (FIXED BOTTOM — STAGE04.5C)
+   NOVEL READER NARRATION PLAYER (FIXED BOTTOM — FIGMA 68:2411 / 68:2549)
    ========================================================= */
 
 .novel-narration-player {
-    --narration-dock-action-size: 36px;
+    --narration-dock-action-size: 38px;
     position: fixed;
     bottom: 0;
     left: 0;
     right: 0;
     z-index: 1040;
     margin: 0;
-    padding: 30px 16px calc(10px + env(safe-area-inset-bottom, 0px));
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 24px calc(12px + env(safe-area-inset-bottom, 0px));
     background: var(--reader-surface);
     border-top: 1px solid var(--reader-border);
     border-left: none;
     border-right: none;
     border-bottom: none;
     border-radius: 0;
-    box-shadow: 0 -6px 24px rgba(24, 20, 16, 0.1);
+    box-shadow: 0 -4px 16px rgba(13, 10, 8, 0.12);
     transition: background-color 0.2s ease, border-color 0.2s ease;
 }
 
@@ -2369,6 +2530,7 @@ html[data-theme="dark"] .novel-bookmark-remove-btn:hover:not(:disabled) {
     width: auto;
     max-width: none;
     padding: 0;
+    gap: 0;
     background: transparent;
     border: none;
     box-shadow: none;
@@ -2411,23 +2573,21 @@ html[data-theme="dark"] .novel-bookmark-remove-btn:hover:not(:disabled) {
     color: var(--reader-primary-fg);
 }
 
-/* Timeline Row */
+/* Timeline Row (Figma 68:2411: 820px max, 5px pill track, 11.5px Medium timestamps) */
 .novel-narration-timeline {
-    position: absolute;
-    top: 6px;
-    left: 50%;
-    right: auto;
-    transform: translateX(-50%);
-    width: min(calc(100% - 40px), var(--reader-chapter-width, 820px));
+    position: relative;
+    width: min(100%, var(--reader-chapter-width, 820px));
+    height: 18px;
     display: grid;
     grid-template-columns: 7ch minmax(0, 1fr) 7ch;
     align-items: center;
-    gap: 8px;
+    gap: 10px;
 }
 
 .novel-narration-progress-time {
     color: var(--reader-text-secondary);
-    font-size: 0.75rem;
+    font-size: 11.5px;
+    font-weight: 500;
     line-height: 1;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
@@ -2451,7 +2611,7 @@ html[data-theme="dark"] .novel-bookmark-remove-btn:hover:not(:disabled) {
     grid-column: 2;
     position: relative;
     width: 100%;
-    height: 20px;
+    height: 18px;
     display: flex;
     align-items: center;
     cursor: pointer;
@@ -2467,7 +2627,7 @@ html[data-theme="dark"] .novel-bookmark-remove-btn:hover:not(:disabled) {
 
 .novel-narration-progress-track {
     width: 100%;
-    height: 4px;
+    height: 5px;
     background: var(--reader-border);
     position: relative;
     overflow: hidden;
@@ -2494,8 +2654,9 @@ html[data-theme="dark"] .novel-bookmark-remove-btn:hover:not(:disabled) {
     grid-template-columns: repeat(7, minmax(0, 1fr));
     align-items: center;
     justify-items: center;
-    width: 100%;
-    max-width: 440px;
+    gap: 8px;
+    width: min(100%, var(--reader-chapter-width, 820px));
+    min-height: 46px;
     margin: 0 auto;
 }
 
@@ -2523,15 +2684,15 @@ html[data-theme="dark"] .novel-bookmark-remove-btn:hover:not(:disabled) {
 
 .novel-narration-btn:disabled,
 .novel-narration-btn[aria-disabled="true"] {
-    opacity: 0.36;
+    opacity: 0.42;
     cursor: not-allowed;
     pointer-events: none;
 }
 
 /* Headphone Lead Button */
 .novel-narration-btn--lead {
-    width: var(--narration-dock-action-size, 36px);
-    height: var(--narration-dock-action-size, 36px);
+    width: var(--narration-dock-action-size, 38px);
+    height: var(--narration-dock-action-size, 38px);
     border-radius: 50%;
     background: var(--reader-primary-light);
     color: var(--reader-primary);
@@ -2547,8 +2708,8 @@ html[data-theme="dark"] .novel-bookmark-remove-btn:hover:not(:disabled) {
 /* Prev / Next / Seek Buttons */
 .novel-narration-btn--nav,
 .novel-narration-btn--seek {
-    width: 36px;
-    height: 36px;
+    width: 38px;
+    height: 38px;
     border-radius: 50%;
     background: var(--reader-surface-soft);
     color: var(--reader-text);
@@ -2562,15 +2723,20 @@ html[data-theme="dark"] .novel-bookmark-remove-btn:hover:not(:disabled) {
     border-color: var(--reader-primary);
 }
 
-/* Play / Pause Action — Prominent Primary Filled with AAA contrast */
+/* Play / Pause Action — Prominent 46x46 Primary Filled (Figma 68:1902) */
 .novel-narration-btn--play {
-    width: 44px;
-    height: 44px;
+    width: 46px;
+    height: 46px;
     border-radius: 50%;
     background: var(--reader-primary);
     color: var(--reader-primary-fg);
     border: 1px solid var(--reader-primary);
-    box-shadow: 0 3px 10px rgba(24, 20, 16, 0.18);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+}
+
+.novel-narration-btn--play:disabled,
+.novel-narration-btn--play[aria-disabled="true"] {
+    opacity: 0.65;
 }
 
 .novel-narration-btn--play:hover:not(:disabled) {
@@ -2594,8 +2760,8 @@ html[data-theme="dark"] .novel-bookmark-remove-btn:hover:not(:disabled) {
 
 /* Settings Button */
 .novel-narration-btn--settings {
-    width: var(--narration-dock-action-size, 36px);
-    height: var(--narration-dock-action-size, 36px);
+    width: var(--narration-dock-action-size, 38px);
+    height: var(--narration-dock-action-size, 38px);
     border-radius: 50%;
     background: var(--reader-surface-soft);
     color: var(--reader-text-secondary);
@@ -2906,8 +3072,9 @@ html[data-bs-theme="dark"] .novel-narration-select {
 /* Mobile Narration Dock & Settings Bottom Sheet (<= 640px, Figma 68:2453 & 80:3776) */
 @media (max-width: 640px) {
     .novel-narration-player {
-        --narration-dock-action-size: 40px;
-        padding: 30px 10px calc(10px + env(safe-area-inset-bottom, 0px));
+        --narration-dock-action-size: 44px;
+        gap: 8px;
+        padding: 10px 12px calc(16px + env(safe-area-inset-bottom, 0px));
     }
 
     .novel-narration-player.is-collapsed .novel-narration-timeline {
@@ -2915,23 +3082,20 @@ html[data-bs-theme="dark"] .novel-narration-select {
     }
 
     .novel-narration-timeline {
-        width: calc(100% - 20px);
+        width: 100%;
         grid-template-columns: 6.5ch minmax(0, 1fr) 6.5ch;
-        gap: 6px;
-    }
-
-    .novel-narration-progress-time {
-        font-size: 0.72rem;
+        gap: 10px;
     }
 
     .novel-narration-dock {
-        max-width: 360px;
+        width: 100%;
+        gap: 9px;
     }
 
     .novel-narration-btn--nav,
     .novel-narration-btn--seek {
-        width: 40px;
-        height: 40px;
+        width: 44px;
+        height: 44px;
     }
 
     .novel-narration-btn--play {

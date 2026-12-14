@@ -276,7 +276,7 @@
     <header class="novel-chapter-header">
 
         <span class="novel-chapter-volume-tag"
-              th:text="${'Quyển ' + chapter.volume.sortOrder + ' · ' + chapter.volume.title}">
+              th:text="${chapter.volume.title != null and #strings.startsWith(#strings.toLowerCase(chapter.volume.title), 'quyển') ? chapter.volume.title : ('Quyển ' + chapter.volume.sortOrder + ' · ' + chapter.volume.title)}">
             Quyển 1 · Lung Trung Tước
         </span>
 
@@ -890,6 +890,21 @@
                           th:text="${tocItem.title}">
                         Khởi Đầu
                     </span>
+                    <span th:if="${tocItem.slug == chapter.slug}"
+                          class="novel-toc-active-badge">Đang đọc</span>
+                    <svg class="novel-toc-chevron"
+                         xmlns="http://www.w3.org/2000/svg"
+                         viewBox="0 0 24 24"
+                         width="16"
+                         height="16"
+                         fill="none"
+                         stroke="currentColor"
+                         stroke-width="2"
+                         stroke-linecap="round"
+                         stroke-linejoin="round"
+                         aria-hidden="true">
+                        <polyline points="9 18 15 12 9 6"></polyline>
+                    </svg>
                 </a>
             </li>
         </ul>

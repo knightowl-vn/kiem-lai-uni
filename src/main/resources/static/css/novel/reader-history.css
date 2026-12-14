@@ -5,7 +5,7 @@
 .novel-history-page {
     width: min(calc(100% - 32px), 860px);
     margin: 0 auto;
-    padding: 28px 0 84px;
+    padding: 40px 0 84px;
 }
 
 .novel-history-container {
@@ -16,7 +16,7 @@
 .novel-history-list {
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 10px;
 }
 
 .novel-history-item {
@@ -48,8 +48,8 @@
     left: 12px;
     top: 16px;
     bottom: 16px;
-    width: 2.5px;
-    border-radius: 999px;
+    width: 3px;
+    border-radius: 2px;
     background: var(--kl-accent, var(--reader-primary));
 }
 
@@ -80,28 +80,30 @@
 .novel-history-recent-badge {
     display: inline-flex;
     align-items: center;
-    padding: 2px 8px;
+    padding: 4px 10px;
     border-radius: var(--kl-radius-pill, 999px);
     background: var(--kl-accent-subtle, var(--reader-primary-light));
     color: var(--kl-accent, var(--reader-primary));
-    font-size: 11px;
-    font-weight: 700;
-    line-height: 1.3;
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 17px;
     white-space: nowrap;
 }
 
 .novel-history-chapter-number {
     font-family: var(--kl-font-mono, var(--font-mono));
     font-size: 12.5px;
-    font-weight: 600;
+    font-weight: 400;
+    line-height: 18px;
     font-variant-numeric: tabular-nums;
     color: var(--kl-accent, var(--reader-primary));
     flex-shrink: 0;
 }
 
 .novel-history-volume-badge {
-    font-size: 12.5px;
+    font-size: 12px;
     font-weight: 500;
+    line-height: 17px;
     color: var(--kl-fg-secondary, var(--reader-text-secondary));
     min-width: 0;
     overflow: hidden;
@@ -110,16 +112,18 @@
 }
 
 .novel-history-time {
-    font-size: 12.5px;
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 17px;
     color: var(--kl-fg-secondary, var(--reader-text-secondary));
     white-space: nowrap;
 }
 
 .novel-history-chapter-title {
     font-family: var(--kl-font-ui, var(--font-ui));
-    font-size: 15.5px;
+    font-size: 16px;
     font-weight: 600;
-    line-height: 1.4;
+    line-height: 23px;
     color: var(--kl-fg-primary, var(--reader-text));
     text-align: left;
     display: -webkit-box;
@@ -145,13 +149,15 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-height: 40px;
-    padding: 0 18px;
+    height: 44px;
+    min-height: 44px;
+    padding: 0 16px;
     background: var(--kl-accent, var(--reader-primary));
     color: var(--kl-accent-fg, #ffffff);
     border-radius: var(--kl-radius-sm, 8px);
     font-size: 13.5px;
     font-weight: 600;
+    line-height: 19px;
     text-decoration: none;
     white-space: nowrap;
     transition: background-color var(--kl-dur-fast, 140ms) ease;

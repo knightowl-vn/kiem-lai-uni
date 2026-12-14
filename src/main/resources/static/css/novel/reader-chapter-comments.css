@@ -14,11 +14,11 @@
     box-sizing: border-box;
 }
 
-/* Header: Title and Count */
+/* Header: Title and Count grouped left (Figma 73:2622) */
 .novel-chapter-comments-header {
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    justify-content: flex-start;
     flex-wrap: wrap;
     gap: 10px;
     margin-bottom: 16px;
@@ -26,23 +26,48 @@
 
 .novel-chapter-comments-title {
     margin: 0;
-    font-size: 1.25rem;
+    font-size: 19px;
     font-weight: 700;
-    line-height: 1.25;
+    line-height: 24px;
     color: var(--kl-fg-primary, var(--reader-text, #24221f));
 }
 
 .novel-chapter-comments-count {
     display: inline-flex;
     align-items: center;
-    padding: 3px 10px;
+    padding: 3px 8px;
     border-radius: var(--kl-radius-pill, 999px);
     background: var(--kl-bg-surface-alt, var(--reader-surface-soft, #faf9f6));
-    border: 1px solid var(--kl-border, var(--reader-border, #e7e3dd));
-    font-size: 0.8125rem;
+    border: none;
+    font-size: 12px;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
     color: var(--kl-fg-secondary, var(--reader-text-secondary, #5e5953));
+}
+
+/* Figma 72:2771: Social-Editorial Comment Identity & Body Proportions */
+.novel-chapter-comments .kl-comment__avatar,
+.novel-chapter-comments .kl-comment__avatar--fallback {
+    width: 28px;
+    height: 28px;
+    border: 1px solid var(--kl-border, var(--reader-border, #e7e3dd));
+    background: var(--kl-bg-surface-alt, var(--reader-surface-soft, #faf9f6));
+    font-size: 11.5px;
+    font-weight: 700;
+}
+
+.novel-chapter-comments .kl-comment__author {
+    font-size: 13px;
+    font-weight: 700;
+}
+
+.novel-chapter-comments .kl-comment__time {
+    font-size: 11.5px;
+}
+
+.novel-chapter-comments .kl-comment__body {
+    font-size: 13.5px;
+    line-height: 1.52;
 }
 
 .novel-chapter-comments-count:empty {
@@ -398,21 +423,24 @@ html[data-theme="dark"] .novel-chapter-comments-retry-btn:hover {
 }
 
 /* =========================================================
-   BOTTOM CHAPTER ROOT COMMENT COMPOSER
+   BOTTOM CHAPTER ROOT COMMENT COMPOSER (Figma 73:2634)
    ========================================================= */
 
 .novel-chapter-comment-composer-wrapper {
-    margin-bottom: 24px;
+    margin-bottom: 20px;
+    background: transparent;
+    border: none;
+    padding: 0;
 }
 
 .novel-chapter-comment-composer {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 8px;
     background: var(--kl-bg-surface, var(--reader-surface, #ffffff));
     border: 1px solid var(--kl-border, var(--reader-border, #e7e3dd));
-    border-radius: var(--kl-radius-md, 12px);
-    padding: 14px 16px;
+    border-radius: 12px;
+    padding: 12px 14px;
     box-sizing: border-box;
     transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
@@ -436,13 +464,13 @@ html[data-theme="dark"] .novel-chapter-comments-retry-btn:hover {
 
 .novel-chapter-comment-composer-input {
     width: 100%;
-    min-height: 74px;
+    min-height: 44px;
     max-height: 220px;
-    resize: vertical;
+    resize: none;
     padding: 2px 0;
     font-family: inherit;
-    font-size: 0.9375rem;
-    line-height: 1.55;
+    font-size: 13.5px;
+    line-height: 1.5;
     color: var(--kl-fg-primary, var(--reader-text, #24221f));
     background: transparent !important;
     border: none !important;
@@ -487,15 +515,16 @@ html[data-theme="dark"] .novel-chapter-comments-retry-btn:hover {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-height: 38px;
-    padding: 0 20px;
+    min-height: 32px;
+    padding: 7px 16px;
     font-family: inherit;
-    font-size: 0.875rem;
-    font-weight: 600;
+    font-size: 12.5px;
+    font-weight: 700;
+    line-height: 1.25;
     color: var(--kl-interaction-accent-fg, var(--kl-accent-fg, #ffffff));
     background: var(--kl-interaction-accent, var(--kl-accent, #6c584c));
     border: none;
-    border-radius: var(--kl-radius-sm, 8px);
+    border-radius: 8px;
     cursor: pointer;
     transition: background-color 0.15s ease, opacity 0.15s ease;
 }
