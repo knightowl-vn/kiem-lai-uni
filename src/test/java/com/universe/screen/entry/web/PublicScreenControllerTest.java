@@ -8,11 +8,13 @@ import com.universe.identity.infrastructure.security.CustomAuthenticationFailure
 import com.universe.identity.infrastructure.security.GoogleOAuthSuccessHandler;
 import com.universe.screen.application.dto.PublicScreenCatalogItemDTO;
 import com.universe.screen.application.dto.PublicScreenCatalogPageDTO;
+import com.universe.screen.application.dto.PublicScreenCharacterListDTO;
 import com.universe.screen.application.dto.PublicScreenTitleDetailDTO;
 import com.universe.screen.application.dto.PublicScreenWatchDTO;
 import com.universe.screen.application.exceptions.PublishedScreenEntryNotFoundException;
 import com.universe.screen.application.exceptions.PublishedScreenTitleNotFoundException;
 import com.universe.screen.application.usecase.GetPublicScreenCatalogUseCase;
+import com.universe.screen.application.usecase.GetPublicScreenEntryCharactersUseCase;
 import com.universe.screen.application.usecase.GetPublicScreenTitleDetailUseCase;
 import com.universe.screen.application.usecase.GetPublicScreenWatchUseCase;
 import com.universe.screen.domain.ScreenEntryType;
@@ -80,6 +82,9 @@ class PublicScreenControllerTest {
 
     @MockBean
     private GetPublicScreenWatchUseCase getPublicScreenWatchUseCase;
+
+    @MockBean
+    private GetPublicScreenEntryCharactersUseCase getPublicScreenEntryCharactersUseCase;
 
     @MockBean
     private UserDetailsService userDetailsService;
@@ -256,6 +261,8 @@ class PublicScreenControllerTest {
                 .andExpect(model().attribute("csrfHeader", equalTo("X-CSRF-TOKEN")));
 
         verify(getPublicScreenTitleDetailUseCase).execute("kiem-lai-1");
+        verify(getPublicScreenEntryCharactersUseCase, never()).loadForWatchSafely(any(), any());
+        verify(getPublicScreenEntryCharactersUseCase, never()).execute(any(), any());
     }
 
     @Test
@@ -392,11 +399,14 @@ class PublicScreenControllerTest {
                 null, null, List.of()
         );
         when(getPublicScreenWatchUseCase.execute("kiem-lai-1", "tap-1")).thenReturn(watchDTO);
+        when(getPublicScreenEntryCharactersUseCase.loadForWatchSafely(watchDTO.titleId(), watchDTO.entryId()))
+                .thenReturn(PublicScreenCharacterListDTO.empty());
 
         mockMvc.perform(get("/screen/kiem-lai-1/watch/tap-1"))
                 .andExpect(status().isOk())
                 .andExpect(view().name("screen/watch"))
                 .andExpect(model().attribute("watchView", equalTo(PublicScreenWatchView.fromDTO(watchDTO))))
+                .andExpect(model().attribute("watchCharacters", equalTo(PublicScreenCharacterListView.empty())))
                 .andExpect(model().attribute("activeNav", "screen"))
                 .andExpect(model().attribute("pageTitle", "Tập 1 - Kiếm Lai Phần 1 - Kiếm Lai Universe"))
                 .andExpect(model().attributeExists("csrfToken"))
@@ -404,6 +414,7 @@ class PublicScreenControllerTest {
                 .andExpect(model().attribute("csrfHeader", equalTo("X-CSRF-TOKEN")));
 
         verify(getPublicScreenWatchUseCase).execute("kiem-lai-1", "tap-1");
+        verify(getPublicScreenEntryCharactersUseCase).loadForWatchSafely(watchDTO.titleId(), watchDTO.entryId());
     }
 
     @Test

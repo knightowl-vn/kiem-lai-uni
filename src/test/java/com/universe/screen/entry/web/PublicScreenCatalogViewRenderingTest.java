@@ -9,6 +9,7 @@ import com.universe.identity.infrastructure.security.GoogleOAuthSuccessHandler;
 import com.universe.screen.application.dto.PublicScreenCatalogItemDTO;
 import com.universe.screen.application.dto.PublicScreenCatalogPageDTO;
 import com.universe.screen.application.usecase.GetPublicScreenCatalogUseCase;
+import com.universe.screen.application.usecase.GetPublicScreenEntryCharactersUseCase;
 import com.universe.screen.application.usecase.GetPublicScreenTitleDetailUseCase;
 import com.universe.screen.application.usecase.GetPublicScreenWatchUseCase;
 import com.universe.screen.domain.ScreenPresentation;
@@ -62,6 +63,9 @@ class PublicScreenCatalogViewRenderingTest {
 
     @MockBean
     private GetPublicScreenWatchUseCase getPublicScreenWatchUseCase;
+
+    @MockBean
+    private GetPublicScreenEntryCharactersUseCase getPublicScreenEntryCharactersUseCase;
 
     @MockBean
     private UserDetailsService userDetailsService;

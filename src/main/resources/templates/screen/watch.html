@@ -717,6 +717,59 @@
             <p class="screen-watch-synopsis-text" th:text="${watchView.entrySynopsis}">Nội dung tóm tắt...</p>
         </article>
 
+        <!-- Current-Entry Characters Section (Bounded SSR Enrichment — MS08-K3) -->
+        <section th:if="${watchCharacters != null}"
+                 id="screenWatchCharacters"
+                 class="screen-watch-characters-section"
+                 aria-labelledby="screenWatchCharactersHeading">
+            <div class="screen-watch-characters-header">
+                <h2 id="screenWatchCharactersHeading"
+                    class="screen-watch-characters-title"
+                    th:text="${watchCharacters.watchSectionHeading(watchView.entryType)}">Nhân vật trong tập này</h2>
+            </div>
+
+            <ul th:if="${watchCharacters.hasCharacters()}"
+                class="screen-character-grid screen-character-grid--compact"
+                aria-label="Danh sách nhân vật xuất hiện">
+                <li th:each="character : ${watchCharacters.items}" class="screen-character-grid-item">
+                    <a th:href="${character.canonicalUrl}"
+                       class="screen-character-card"
+                       th:attr="data-wiki-article-id=${character.wikiArticleId}">
+                        <div class="screen-character-avatar">
+                            <img th:if="${character.hasCoverImage()}"
+                                 class="screen-character-avatar-img"
+                                 th:src="${character.primaryCoverImageUrl}"
+                                 th:attr="data-fallback-src=${character.fallbackCoverImageUrl}"
+                                 th:alt="${'Ảnh nhân vật ' + character.title}"
+                                 th:style="${'object-position: ' + character.coverObjectPosition + ';'}"
+                                 loading="lazy"
+                                 decoding="async"
+                                 onerror="if (!this.getAttribute('data-fallback-tried') &amp;&amp; this.getAttribute('data-fallback-src') &amp;&amp; this.getAttribute('src') !== this.getAttribute('data-fallback-src')) { this.setAttribute('data-fallback-tried', '1'); this.src = this.getAttribute('data-fallback-src'); } else { this.style.display='none'; if (this.nextElementSibling) this.nextElementSibling.style.display='flex'; }">
+                            <span class="screen-character-avatar-fallback"
+                                  th:style="${character.hasCoverImage() ? 'display: none;' : ''}"
+                                  aria-hidden="true"
+                                  th:text="${character.initials}">TA</span>
+                        </div>
+                        <span class="screen-character-card-body">
+                            <span class="screen-character-card-name" th:text="${character.title}">Trần Bình An</span>
+                        </span>
+                    </a>
+                </li>
+            </ul>
+
+            <p th:if="${watchCharacters.unavailable}"
+               class="screen-watch-characters-notice screen-watch-characters-notice--unavailable"
+               role="status">
+                Thông tin nhân vật hiện tạm thời không khả dụng.
+            </p>
+
+            <p th:if="${watchCharacters.isEmptyAvailable()}"
+               class="screen-watch-characters-notice screen-watch-characters-notice--empty"
+               th:text="${watchCharacters.watchEmptyMessage(watchView.entryType)}">
+                Chưa có nhân vật nào được liên kết cho tập phim này.
+            </p>
+        </section>
+
         <!-- Discussion / Comments: Shared Interaction Comments -->
         <section id="screenDiscussion"
                  class="screen-section-card screen-discussion-section"

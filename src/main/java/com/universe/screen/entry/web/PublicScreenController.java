@@ -1,9 +1,11 @@
 package com.universe.screen.entry.web;
 
 import com.universe.screen.application.dto.PublicScreenCatalogPageDTO;
+import com.universe.screen.application.dto.PublicScreenCharacterListDTO;
 import com.universe.screen.application.dto.PublicScreenTitleDetailDTO;
 import com.universe.screen.application.dto.PublicScreenWatchDTO;
 import com.universe.screen.application.usecase.GetPublicScreenCatalogUseCase;
+import com.universe.screen.application.usecase.GetPublicScreenEntryCharactersUseCase;
 import com.universe.screen.application.usecase.GetPublicScreenTitleDetailUseCase;
 import com.universe.screen.application.usecase.GetPublicScreenWatchUseCase;
 import jakarta.servlet.http.HttpServletRequest;
@@ -38,11 +40,13 @@ public class PublicScreenController {
     private final GetPublicScreenCatalogUseCase getPublicScreenCatalogUseCase;
     private final GetPublicScreenTitleDetailUseCase getPublicScreenTitleDetailUseCase;
     private final GetPublicScreenWatchUseCase getPublicScreenWatchUseCase;
+    private final GetPublicScreenEntryCharactersUseCase getPublicScreenEntryCharactersUseCase;
 
     public PublicScreenController(
             GetPublicScreenCatalogUseCase getPublicScreenCatalogUseCase,
             GetPublicScreenTitleDetailUseCase getPublicScreenTitleDetailUseCase,
-            GetPublicScreenWatchUseCase getPublicScreenWatchUseCase
+            GetPublicScreenWatchUseCase getPublicScreenWatchUseCase,
+            GetPublicScreenEntryCharactersUseCase getPublicScreenEntryCharactersUseCase
     ) {
         this.getPublicScreenCatalogUseCase = Objects.requireNonNull(
                 getPublicScreenCatalogUseCase,
@@ -55,6 +59,10 @@ public class PublicScreenController {
         this.getPublicScreenWatchUseCase = Objects.requireNonNull(
                 getPublicScreenWatchUseCase,
                 "GetPublicScreenWatchUseCase cannot be null."
+        );
+        this.getPublicScreenEntryCharactersUseCase = Objects.requireNonNull(
+                getPublicScreenEntryCharactersUseCase,
+                "GetPublicScreenEntryCharactersUseCase cannot be null."
         );
     }
 
@@ -137,8 +145,12 @@ public class PublicScreenController {
     ) {
         PublicScreenWatchDTO watchDTO = getPublicScreenWatchUseCase.execute(titleSlug, entrySlug);
         PublicScreenWatchView watchView = PublicScreenWatchView.fromDTO(watchDTO);
+        PublicScreenCharacterListDTO watchCharactersDTO = getPublicScreenEntryCharactersUseCase
+                .loadForWatchSafely(watchDTO.titleId(), watchDTO.entryId());
+        PublicScreenCharacterListView watchCharacters = PublicScreenCharacterListView.fromDTO(watchCharactersDTO);
 
         model.addAttribute("watchView", watchView);
+        model.addAttribute("watchCharacters", watchCharacters);
         model.addAttribute("activeNav", "screen");
         model.addAttribute("pageTitle", watchView.pageTitle());
         exposeCsrfToken(request, model);

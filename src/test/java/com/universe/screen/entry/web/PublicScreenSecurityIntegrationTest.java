@@ -9,6 +9,7 @@ import com.universe.screen.application.dto.PublicScreenCatalogPageDTO;
 import com.universe.screen.application.dto.PublicScreenTitleDetailDTO;
 import com.universe.screen.application.dto.PublicScreenWatchDTO;
 import com.universe.screen.application.usecase.GetPublicScreenCatalogUseCase;
+import com.universe.screen.application.usecase.GetPublicScreenEntryCharactersUseCase;
 import com.universe.screen.application.usecase.GetPublicScreenTitleDetailUseCase;
 import com.universe.screen.application.usecase.GetPublicScreenWatchUseCase;
 import com.universe.screen.domain.ScreenEntryType;
@@ -65,6 +66,9 @@ class PublicScreenSecurityIntegrationTest {
 
     @MockBean
     private GetPublicScreenWatchUseCase getPublicScreenWatchUseCase;
+
+    @MockBean
+    private GetPublicScreenEntryCharactersUseCase getPublicScreenEntryCharactersUseCase;
 
     @MockBean
     private UserDetailsService userDetailsService;

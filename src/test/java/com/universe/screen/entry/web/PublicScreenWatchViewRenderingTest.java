@@ -5,10 +5,13 @@ import com.universe.identity.application.ports.CurrentUserQueryPort;
 import com.universe.identity.infrastructure.security.AccountStatusFilter;
 import com.universe.identity.infrastructure.security.CustomAuthenticationFailureHandler;
 import com.universe.identity.infrastructure.security.GoogleOAuthSuccessHandler;
+import com.universe.screen.application.dto.PublicScreenCharacterListDTO;
 import com.universe.screen.application.dto.PublicScreenEntryDTO;
 import com.universe.screen.application.dto.PublicScreenSubtitleDTO;
 import com.universe.screen.application.dto.PublicScreenWatchDTO;
+import com.universe.screen.application.dto.ScreenPublicWikiCharacterSummaryDTO;
 import com.universe.screen.application.usecase.GetPublicScreenCatalogUseCase;
+import com.universe.screen.application.usecase.GetPublicScreenEntryCharactersUseCase;
 import com.universe.screen.application.usecase.GetPublicScreenTitleDetailUseCase;
 import com.universe.screen.application.usecase.GetPublicScreenWatchUseCase;
 import com.universe.screen.domain.ScreenEntryType;
@@ -63,6 +66,9 @@ class PublicScreenWatchViewRenderingTest {
 
     @MockBean
     private GetPublicScreenWatchUseCase getPublicScreenWatchUseCase;
+
+    @MockBean
+    private GetPublicScreenEntryCharactersUseCase getPublicScreenEntryCharactersUseCase;
 
     @MockBean
     private UserDetailsService userDetailsService;
@@ -608,6 +614,107 @@ class PublicScreenWatchViewRenderingTest {
                     .andExpect(content().string(containsString("id=\"screenPlayerSubtitleStyleSettings\"")))
                     .andExpect(content().string(containsString("id=\"screenPlayerSubtitleStyleResetBtn\"")))
                     .andExpect(content().string(containsString("/js/screen/screen-subtitle-preferences.js")));
+        }
+    }
+
+    @Test
+    @WithAnonymousUser
+    @DisplayName("K3 SSR: Watch page renders ordered current-entry characters, canonical Wiki links, portraits with focal point, and entry-type headings across EPISODE, FEATURE, SPECIAL, TRAILER")
+    void shouldRenderWatchPageCharactersAcrossAllEntryTypesAndDistinguishUnavailableFromEmpty() throws Exception {
+        UUID titleId = UUID.randomUUID();
+        UUID entryId = UUID.randomUUID();
+        UUID videoAssetId = UUID.randomUUID();
+        UUID char1Id = UUID.randomUUID();
+        UUID char2Id = UUID.randomUUID();
+        UUID coverAssetId = UUID.randomUUID();
+
+        ScreenPublicWikiCharacterSummaryDTO char1 = new ScreenPublicWikiCharacterSummaryDTO(
+                char1Id,
+                "Trần Bình An <Kiếm Tu>",
+                "/wiki/character/tran-binh-an",
+                coverAssetId,
+                "https://cdn.example.com/tran-binh-an.webp",
+                "/media/assets/" + coverAssetId + "/content",
+                35,
+                25
+        );
+        ScreenPublicWikiCharacterSummaryDTO char2 = new ScreenPublicWikiCharacterSummaryDTO(
+                char2Id,
+                "Ninh Diêu",
+                "/wiki/character/ninh-dieu",
+                null,
+                null,
+                null,
+                50,
+                50
+        );
+
+        // 1. EPISODE with eligible characters
+        PublicScreenWatchDTO epWatch = new PublicScreenWatchDTO(
+                titleId, "kiem-lai-1", "Kiếm Lai Phần 1",
+                ScreenStructure.SERIES, ScreenPresentation.ANIMATION_3D,
+                null, null, entryId, "tap-1", ScreenEntryType.EPISODE, 1,
+                "Tập 1", null, 1440L, null,
+                true, "/media/assets/" + videoAssetId + "/content", "video/mp4",
+                null, null, List.of()
+        );
+        when(getPublicScreenWatchUseCase.execute("kiem-lai-1", "tap-1")).thenReturn(epWatch);
+        when(getPublicScreenEntryCharactersUseCase.loadForWatchSafely(titleId, entryId))
+                .thenReturn(PublicScreenCharacterListDTO.available(List.of(char1, char2)));
+
+        mockMvc.perform(get("/screen/kiem-lai-1/watch/tap-1"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("id=\"screenWatchCharacters\"")))
+                .andExpect(content().string(containsString("Nhân vật trong tập này")))
+                .andExpect(content().string(containsString("href=\"/wiki/character/tran-binh-an\"")))
+                .andExpect(content().string(containsString("Trần Bình An &lt;Kiếm Tu&gt;")))
+                .andExpect(content().string(not(containsString("Trần Bình An <Kiếm Tu>"))))
+                .andExpect(content().string(containsString("src=\"https://cdn.example.com/tran-binh-an.webp\"")))
+                .andExpect(content().string(containsString("data-fallback-src=\"/media/assets/" + coverAssetId + "/content\"")))
+                .andExpect(content().string(containsString("object-position: 35% 25%;")))
+                .andExpect(content().string(containsString("href=\"/wiki/character/ninh-dieu\"")))
+                .andExpect(content().string(containsString("Ninh Diêu")))
+                .andExpect(content().string(containsString("<video controls")));
+
+        // 2. Watch character dependency unavailable: Watch player stays 200 OK & playable; unavailable message shown (not empty)
+        when(getPublicScreenEntryCharactersUseCase.loadForWatchSafely(titleId, entryId))
+                .thenReturn(PublicScreenCharacterListDTO.unavailableList());
+
+        mockMvc.perform(get("/screen/kiem-lai-1/watch/tap-1"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("<video controls")))
+                .andExpect(content().string(containsString("Thông tin nhân vật hiện tạm thời không khả dụng.")))
+                .andExpect(content().string(not(containsString("Chưa có nhân vật nào được liên kết"))));
+
+        // 3. FEATURE, SPECIAL, TRAILER with confirmed empty characters use type-appropriate wording without episode fabrication
+        for (ScreenEntryType type : List.of(ScreenEntryType.FEATURE, ScreenEntryType.SPECIAL, ScreenEntryType.TRAILER)) {
+            UUID typedEntryId = UUID.randomUUID();
+            String slug = type.name().toLowerCase();
+            String expectedHeading = switch (type) {
+                case FEATURE -> "Nhân vật trong phim này";
+                case SPECIAL -> "Nhân vật trong tập đặc biệt này";
+                case TRAILER -> "Nhân vật trong trailer này";
+                default -> "Nhân vật trong tập này";
+            };
+            PublicScreenWatchDTO typedWatch = new PublicScreenWatchDTO(
+                    titleId, "kiem-lai-1", "Kiếm Lai Phần 1",
+                    type == ScreenEntryType.FEATURE ? ScreenStructure.FEATURE : ScreenStructure.SERIES,
+                    ScreenPresentation.ANIMATION_3D,
+                    null, null, typedEntryId, slug, type,
+                    type == ScreenEntryType.FEATURE ? null : 1,
+                    type.name(), null, 600L, null,
+                    true, "/media/assets/" + videoAssetId + "/content", "video/mp4",
+                    null, null, List.of()
+            );
+            when(getPublicScreenWatchUseCase.execute("kiem-lai-1", slug)).thenReturn(typedWatch);
+            when(getPublicScreenEntryCharactersUseCase.loadForWatchSafely(titleId, typedEntryId))
+                    .thenReturn(PublicScreenCharacterListDTO.empty());
+
+            mockMvc.perform(get("/screen/kiem-lai-1/watch/" + slug))
+                    .andExpect(status().isOk())
+                    .andExpect(content().string(containsString(expectedHeading)))
+                    .andExpect(content().string(not(containsString("Nhân vật trong tập này"))))
+                    .andExpect(content().string(not(containsString("tạm thời không khả dụng"))));
         }
     }
 }

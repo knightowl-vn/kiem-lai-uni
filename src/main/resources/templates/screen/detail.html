@@ -330,21 +330,23 @@
                 </div>
             </div>
 
-            <!-- Tab 2 Panel: Characters (Honest Compact Empty State) -->
+            <!-- Tab 2 Panel: Characters (Lazy-loaded on first tab activation — MS08-K3) -->
             <div id="panel-characters"
                  class="screen-tab-panel"
                  role="tabpanel"
                  aria-labelledby="tab-characters"
+                 aria-busy="false"
+                 th:attr="data-characters-url=@{/api/screen/titles/{slug}/characters(slug=${titleDetail.slug})},
+                          data-title-slug=${titleDetail.slug}"
                  hidden>
-                <div class="screen-section-empty-state">
-                    <svg class="screen-empty-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
-                        <circle cx="9" cy="7" r="4"></circle>
-                        <path d="M22 21v-2a4 4 0 0 0-3-3.87"></path>
-                        <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
-                    </svg>
-                    <h3 class="screen-empty-title">Thông tin nhân vật đang được cập nhật</h3>
-                    <p class="screen-empty-description">Dữ liệu liên kết nhân vật từ Wiki sẽ hiển thị tại đây khi sẵn sàng.</p>
+                <div id="screenTitleCharactersStatus" class="visually-hidden" role="status" aria-live="polite"></div>
+                <div id="screenTitleCharactersContent" class="screen-characters-panel-content">
+                    <noscript>
+                        <div class="screen-section-empty-state">
+                            <p class="screen-empty-title">Vui lòng bật JavaScript để xem danh sách nhân vật</p>
+                            <p class="screen-empty-description">Danh sách nhân vật liên kết từ Wiki được tải theo yêu cầu khi mở thẻ Nhân vật.</p>
+                        </div>
+                    </noscript>
                 </div>
             </div>
         </section>
@@ -409,57 +411,14 @@
     <script th:src="@{/js/shared/interaction-reactions.js}" defer></script>
     <script th:src="@{/js/shared/comment-report-modal.js}"></script>
     <script th:src="@{/js/screen/screen-comments.js}"></script>
+    <script th:src="@{/js/screen/screen-public-characters.js}"></script>
 
-    <!-- Tabs Switching Minimal Vanilla JS -->
+    <!-- Tabs Switching & Lazy Characters Initialization -->
     <script>
         (function() {
-            var tabEpisodes = document.getElementById('tab-episodes');
-            var tabCharacters = document.getElementById('tab-characters');
-            var panelEpisodes = document.getElementById('panel-episodes');
-            var panelCharacters = document.getElementById('panel-characters');
-
-            if (!tabEpisodes || !tabCharacters || !panelEpisodes || !panelCharacters) {
-                return;
+            if (typeof ScreenPublicCharacters !== 'undefined' && ScreenPublicCharacters.init) {
+                ScreenPublicCharacters.init(document);
             }
-
-            function selectTab(selectedTab, selectedPanel, otherTab, otherPanel) {
-                selectedTab.classList.add('is-active');
-                selectedTab.setAttribute('aria-selected', 'true');
-                selectedTab.setAttribute('tabindex', '0');
-                selectedPanel.classList.add('is-active');
-                selectedPanel.removeAttribute('hidden');
-
-                otherTab.classList.remove('is-active');
-                otherTab.setAttribute('aria-selected', 'false');
-                otherTab.setAttribute('tabindex', '-1');
-                otherPanel.classList.remove('is-active');
-                otherPanel.setAttribute('hidden', '');
-            }
-
-            tabEpisodes.addEventListener('click', function() {
-                selectTab(tabEpisodes, panelEpisodes, tabCharacters, panelCharacters);
-            });
-
-            tabCharacters.addEventListener('click', function() {
-                selectTab(tabCharacters, panelCharacters, tabEpisodes, panelEpisodes);
-            });
-
-            // Keyboard navigation (Arrow keys)
-            tabEpisodes.addEventListener('keydown', function(e) {
-                if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
-                    e.preventDefault();
-                    tabCharacters.focus();
-                    selectTab(tabCharacters, panelCharacters, tabEpisodes, panelEpisodes);
-                }
-            });
-
-            tabCharacters.addEventListener('keydown', function(e) {
-                if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
-                    e.preventDefault();
-                    tabEpisodes.focus();
-                    selectTab(tabEpisodes, panelEpisodes, tabCharacters, panelCharacters);
-                }
-            });
 
             // Initialize Comments module on DOM load
             if (typeof ScreenTitleComments !== 'undefined' && ScreenTitleComments.init) {

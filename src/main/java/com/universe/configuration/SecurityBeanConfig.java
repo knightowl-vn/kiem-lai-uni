@@ -188,6 +188,7 @@ public class SecurityBeanConfig {
                                 "/api/wiki/articles/*/comments/feed",
                                 "/api/wiki/articles/*/comments/*/thread",
                                 "/api/wiki/articles/*/comments/*/revisions",
+                                "/api/screen/titles/*/characters",
                                 "/api/screen/titles/*/comments",
                                 "/api/screen/titles/*/comments/feed",
                                 "/api/screen/titles/*/comments/*/thread",

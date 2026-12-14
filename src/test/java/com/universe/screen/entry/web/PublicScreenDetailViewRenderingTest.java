@@ -13,6 +13,7 @@ import com.universe.screen.application.dto.PublicScreenWatchDTO;
 import com.universe.screen.application.exceptions.PublishedScreenEntryNotFoundException;
 import com.universe.screen.application.exceptions.PublishedScreenTitleNotFoundException;
 import com.universe.screen.application.usecase.GetPublicScreenCatalogUseCase;
+import com.universe.screen.application.usecase.GetPublicScreenEntryCharactersUseCase;
 import com.universe.screen.application.usecase.GetPublicScreenTitleDetailUseCase;
 import com.universe.screen.application.usecase.GetPublicScreenWatchUseCase;
 import com.universe.screen.domain.ScreenAiringStatus;
@@ -71,6 +72,9 @@ class PublicScreenDetailViewRenderingTest {
 
     @MockBean
     private GetPublicScreenWatchUseCase getPublicScreenWatchUseCase;
+
+    @MockBean
+    private GetPublicScreenEntryCharactersUseCase getPublicScreenEntryCharactersUseCase;
 
     @MockBean
     private UserDetailsService userDetailsService;
@@ -194,8 +198,11 @@ class PublicScreenDetailViewRenderingTest {
                 // Compact episode chips in episodes tab
                 .andExpect(content().string(containsString("href=\"/screen/kiem-lai-1/watch/tap-1\"")))
                 .andExpect(content().string(containsString("href=\"/screen/kiem-lai-1/watch/tap-2\"")))
-                // Character tab honest empty state
-                .andExpect(content().string(containsString("Thông tin nhân vật đang được cập nhật")))
+                // Character tab lazy-load mount (zero SSR character cards preloaded)
+                .andExpect(content().string(containsString("data-characters-url=\"/api/screen/titles/kiem-lai-1/characters\"")))
+                .andExpect(content().string(containsString("id=\"screenTitleCharactersContent\"")))
+                .andExpect(content().string(containsString("src=\"/js/screen/screen-public-characters.js\"")))
+                .andExpect(content().string(not(containsString("class=\"screen-character-card\""))))
                 // Shared Comments Section outside tabs
                 .andExpect(content().string(containsString("id=\"screenDiscussion\"")))
                 .andExpect(content().string(containsString("id=\"screenDiscussionHeading\"")))

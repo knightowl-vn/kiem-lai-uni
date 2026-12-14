@@ -10,12 +10,16 @@ import com.universe.screen.application.ports.ScreenEntryCharacterRepositoryPort;
 import com.universe.screen.application.ports.ScreenWikiCharacterAdminPort;
 import com.universe.screen.application.ports.ScreenWikiCharacterPublicPort;
 import com.universe.screen.application.usecase.GetAdminScreenEntryCharactersUseCase;
+import com.universe.screen.application.usecase.GetPublicScreenEntryCharactersUseCase;
+import com.universe.screen.application.usecase.GetPublicScreenTitleCharactersUseCase;
+import com.universe.screen.application.usecase.PublicScreenCharacterSnapshotReader;
 import com.universe.screen.application.usecase.ReplaceScreenEntryCharactersUseCase;
 import com.universe.screen.application.usecase.ScreenEntryCharacterReplacementTxExecutor;
 import com.universe.screen.application.usecase.ScreenEntryCharacterSnapshotReader;
 import com.universe.screen.application.usecase.SearchScreenAdminWikiCharactersUseCase;
 import com.universe.screen.domain.ScreenEntryCharacter;
 import com.universe.screen.entry.admin.AdminScreenEntryCharacterController;
+import com.universe.screen.entry.web.PublicScreenCharacterController;
 import com.universe.screen.infrastructure.persistence.ScreenEntryCharacterJpaEntity;
 import com.universe.screen.infrastructure.persistence.ScreenEntryCharacterPersistenceAdapter;
 import com.universe.screen.infrastructure.persistence.ScreenEntryJpaEntity;
@@ -146,8 +150,11 @@ public class ScreenEntryCharacterArchitectureContractTest {
     public static final ArchRule screenCharacterApplicationUseCasesMustStayDecoupledFromWikiMediaSecurityAndPersistence =
             noClasses()
                     .that().haveFullyQualifiedName(ScreenEntryCharacterSnapshotReader.class.getName())
+                    .or().haveFullyQualifiedName(PublicScreenCharacterSnapshotReader.class.getName())
                     .or().haveFullyQualifiedName(SearchScreenAdminWikiCharactersUseCase.class.getName())
                     .or().haveFullyQualifiedName(GetAdminScreenEntryCharactersUseCase.class.getName())
+                    .or().haveFullyQualifiedName(GetPublicScreenTitleCharactersUseCase.class.getName())
+                    .or().haveFullyQualifiedName(GetPublicScreenEntryCharactersUseCase.class.getName())
                     .or().haveFullyQualifiedName(ScreenEntryCharacterReplacementTxExecutor.class.getName())
                     .or().haveFullyQualifiedName(ReplaceScreenEntryCharactersUseCase.class.getName())
                     .should().dependOnClassesThat().resideInAnyPackage(
@@ -167,6 +174,7 @@ public class ScreenEntryCharacterArchitectureContractTest {
     public static final ArchRule adminScreenEntryCharacterControllerMustRemainThinAndFreeOfPersistenceWikiAndMedia =
             noClasses()
                     .that().haveFullyQualifiedName(AdminScreenEntryCharacterController.class.getName())
+                    .or().haveFullyQualifiedName(PublicScreenCharacterController.class.getName())
                     .should().dependOnClassesThat().resideInAnyPackage(
                             "com.universe.screen.infrastructure..",
                             "com.universe.wiki..",
@@ -175,5 +183,18 @@ public class ScreenEntryCharacterArchitectureContractTest {
                             "org.hibernate..",
                             "org.springframework.data.."
                     )
-                    .because("AdminScreenEntryCharacterController must remain a thin entry controller delegating strictly to K1C Screen application use cases");
+                    .because("Screen character entry controllers must remain thin controllers delegating strictly to Screen application use cases");
+
+    @ArchTest
+    public static final ArchRule publicScreenCharacterPathsMustNeverAccessAdminDiagnosticsOrAdminPorts =
+            noClasses()
+                    .that().haveFullyQualifiedName(PublicScreenCharacterSnapshotReader.class.getName())
+                    .or().haveFullyQualifiedName(GetPublicScreenTitleCharactersUseCase.class.getName())
+                    .or().haveFullyQualifiedName(GetPublicScreenEntryCharactersUseCase.class.getName())
+                    .or().haveFullyQualifiedName(PublicScreenCharacterController.class.getName())
+                    .should().dependOnClassesThat().haveFullyQualifiedName(WikiCharacterAdminContract.class.getName())
+                    .orShould().dependOnClassesThat().haveFullyQualifiedName(ScreenWikiCharacterAdminPort.class.getName())
+                    .orShould().dependOnClassesThat().haveFullyQualifiedName(ScreenWikiCharacterAdminDiagnosticDTO.class.getName())
+                    .orShould().dependOnClassesThat().haveFullyQualifiedName(ScreenWikiCharacterDiagnosticState.class.getName())
+                    .because("Public Screen character paths must resolve published-only public Wiki contracts and never access Admin diagnostics");
 }
