@@ -3,13 +3,16 @@ package com.universe.media.infrastructure.persistence;
 import com.universe.media.application.asset.RasterContentSignatureValidator;
 import com.universe.media.application.asset.RegisterMediaAssetVersionUseCase;
 import com.universe.media.application.asset.UploadMediaAssetVersionCommand;
+import com.universe.media.application.asset.VideoUploadValidator;
 import com.universe.media.application.asset.UploadMediaAssetVersionConditionalResult;
 import com.universe.media.application.asset.UploadMediaAssetVersionConditionalUseCase;
 import com.universe.media.application.exceptions.MediaAssetNotFoundException;
 import com.universe.media.application.ports.storage.BinaryStoragePort;
 import com.universe.media.application.ports.storage.StoredBinaryObject;
 import com.universe.media.application.ports.storage.StorageProviderResolverPort;
+import com.universe.media.application.storage.MediaStorageCutoverBarrier;
 import com.universe.media.application.storage.MediaStorageRoutingService;
+import com.universe.media.application.storage.StorageKeyAllocationService;
 import com.universe.media.contracts.dto.MediaVersionUploadOutcome;
 import com.universe.media.domain.ContentHash;
 import com.universe.media.domain.MediaAsset;
@@ -64,8 +67,16 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @Import({
         MediaAssetPersistenceAdapter.class,
         MediaAssetVersionPersistenceAdapter.class,
+        MediaVideoPackagingJobPersistenceAdapter.class,
+        JpaMediaHlsTrackPackageAdapter.class,
+        MediaVideoHlsPackagePersistenceAdapter.class,
+        com.universe.media.application.hls.CancelOrSupersedeMediaVideoPackagingUseCase.class,
+        com.universe.media.application.hls.HlsAutoEnqueueProperties.class,
+        com.universe.media.application.hls.CreateMediaVideoPackagingJobUseCase.class,
+        com.universe.media.application.hls.OptInHlsPackagingEnqueueCoordinator.class,
         RegisterMediaAssetVersionUseCase.class,
         RasterContentSignatureValidator.class,
+        VideoUploadValidator.class,
         UploadMediaAssetVersionConditionalUseCase.class,
         MediaAssetConditionalVersionPersistenceIntegrationTest.TestConfig.class
 })
@@ -113,12 +124,22 @@ class MediaAssetConditionalVersionPersistenceIntegrationTest {
 
         @Bean
         public MediaStorageRoutingService mediaStorageRoutingService() {
-            return new MediaStorageRoutingService();
+            return new MediaStorageRoutingService("kiemlai-video-test", "kiemlai-audio-test");
         }
 
         @Bean
         public StorageProviderResolverPort storageProviderResolverPort(TrackingBinaryStoragePort storagePort) {
             return providerId -> storagePort;
+        }
+
+        @Bean
+        public MediaStorageCutoverBarrier mediaStorageCutoverBarrier() {
+            return new MediaStorageCutoverBarrier(false);
+        }
+
+        @Bean
+        public StorageKeyAllocationService storageKeyAllocationService() {
+            return org.mockito.Mockito.mock(StorageKeyAllocationService.class);
         }
     }
 

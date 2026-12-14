@@ -1,0 +1,882 @@
+<!DOCTYPE html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+
+    <title th:text="${pageTitle}">Xem phim - Kiếm Lai Universe</title>
+
+    <meta name="_csrf" th:if="${csrfToken != null and !csrfToken.isEmpty()}" th:content="${csrfToken}">
+    <meta name="_csrf_header" th:if="${csrfHeader != null and !csrfHeader.isEmpty()}" th:content="${csrfHeader}">
+
+    <link rel="icon" type="image/png" th:href="@{/images/favicon.png}">
+
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" th:href="@{/css/theme.css}">
+    <link rel="stylesheet" th:href="@{/css/navbar.css}">
+    <link rel="stylesheet" th:href="@{/css/screen/screen.css}">
+    <link th:if="${watchView.isPlayable() and !watchView.subtitles.isEmpty()}" rel="stylesheet" th:href="@{/css/screen/screen-subtitle-fonts.css}">
+    <link th:if="${watchView.isPlayable() and !watchView.subtitles.isEmpty()}" rel="stylesheet" th:href="@{/css/screen/screen-subtitle-layers.css}">
+    <link rel="stylesheet" th:href="@{/css/shared/comments.css}">
+    <link rel="stylesheet" th:href="@{/css/shared/interaction-reactions.css}">
+    <link rel="stylesheet" th:href="@{/css/shared/comment-report-modal.css}">
+</head>
+
+<body>
+
+    <div th:replace="~{fragments/navbar :: navbar}"></div>
+
+    <main class="screen-watch-container">
+
+        <!-- Top Breadcrumb (Minimal back to parent ScreenTitle) -->
+        <nav class="screen-watch-top-nav" aria-label="Đường dẫn điều hướng">
+            <a th:href="@{/screen/{slug}(slug=${watchView.titleSlug})}"
+               class="screen-detail-back-link"
+               th:attr="aria-label=${'Quay lại tác phẩm: ' + watchView.titleDisplayName}">
+                &larr; Quay lại
+            </a>
+        </nav>
+
+        <!-- Compact Now-Playing Heading directly ABOVE the stage -->
+        <h1 class="screen-watch-now-playing-title" th:text="${watchView.nowPlayingHeading()}">Kiếm Lai Phần 1 · Tập 1</h1>
+
+        <!-- Video Player / Media Delivery Section (16:9 Stage) -->
+        <section class="screen-watch-stage" aria-label="Khu vực xem video">
+            <!-- Playable State: Native HTML5 Video Element with poster + Modern UX01 Control Layer -->
+            <div th:if="${watchView.isPlayable()}"
+                 class="screen-watch-player-wrap"
+                 id="screenPlayerWrap"
+                 tabindex="0"
+                 role="region"
+                 aria-label="Trình phát video Kiếm Lai"
+                 th:attr="data-title-id=${watchView.titleId},
+                          data-entry-id=${watchView.entryId},
+                          data-entry-slug=${watchView.entrySlug},
+                          data-entry-type=${watchView.entryType.name()},
+                          data-entry-label=${watchView.displayHeading()},
+                          data-entry-title=${watchView.entryTitle},
+                          data-video-src=${watchView.videoDeliveryUrl != null ? watchView.videoDeliveryUrl : ''},
+                          data-progress-source-key=${watchView.progressSourceKey() != null ? watchView.progressSourceKey() : ''},
+                          data-hls-only=${watchView.isPlayable() and (watchView.videoDeliveryUrl == null or watchView.videoDeliveryUrl.isBlank()) ? 'true' : 'false'},
+                          data-hybrid-bootstrap=${watchView.hybridBootstrapManifestUrl != null and !watchView.hybridBootstrapManifestUrl.isBlank() ? 'true' : 'false'},
+                          data-hybrid-manifest-url=${watchView.hybridBootstrapManifestUrl != null ? watchView.hybridBootstrapManifestUrl : ''},
+                          data-duration-seconds=${watchView.durationSeconds != null ? watchView.durationSeconds : ''},
+                          data-next-url=${watchView.hasNext() ? watchView.nextWatchUrl() : ''},
+                          data-next-label=${watchView.hasNext() ? watchView.nextEntry().displayHeading() : ''},
+                          data-has-outro=${watchView.hasEffectiveOutro() ? 'true' : 'false'},
+                          data-outro-start-seconds=${watchView.effectiveOutroStartSeconds() != null ? watchView.effectiveOutroStartSeconds() : ''},
+                          data-outro-end-seconds=${watchView.effectiveOutroEndSeconds() != null ? watchView.effectiveOutroEndSeconds() : ''},
+                          data-has-intro=${watchView.hasEffectiveIntro() ? 'true' : 'false'},
+                          data-intro-start-seconds=${watchView.effectiveIntroStartSeconds() != null ? watchView.effectiveIntroStartSeconds() : ''},
+                          data-intro-end-seconds=${watchView.effectiveIntroEndSeconds() != null ? watchView.effectiveIntroEndSeconds() : ''}">
+                <!-- Pre-Playback Poster Stage Image Layer (MS-08G2-UX01-P1) -->
+                <div th:if="${watchView.hasStageImage()}"
+                     class="screen-player-poster"
+                     id="screenPlayerPoster"
+                     aria-hidden="true">
+                    <img th:src="${watchView.displayStageImageUrl()}"
+                         th:data-fallback-src="${watchView.fallbackStageImageUrl()}"
+                         th:data-secondary-fallback-src="${watchView.secondaryFallbackStageImageUrl()}"
+                         alt=""
+                         class="screen-player-poster-img"
+                         id="screenPlayerPosterImg"
+                         loading="eager">
+                </div>
+
+                <video controls
+                       preload="metadata"
+                       playsinline
+                       th:poster="${watchView.displayStageImageUrl()}"
+                       class="screen-watch-video"
+                       id="screenWatchVideo"
+                       aria-label="Trình phát video">
+                    <source th:if="${watchView.videoDeliveryUrl != null and !watchView.videoDeliveryUrl.isBlank()}"
+                            th:src="${watchView.videoDeliveryUrl}"
+                            th:type="${watchView.videoMimeType}">
+                    <track th:each="sub : ${watchView.subtitles}"
+                           kind="subtitles"
+                           th:src="${sub.url}"
+                           th:srclang="${sub.languageCode}"
+                           th:label="${sub.displayLabel}"
+                           th:default="${sub.isDefault ? 'default' : null}">
+                    Trình duyệt của bạn không hỗ trợ phát lại video HTML5.
+                </video>
+
+                <!-- Shared Independent Subtitle Layer Stage (MS08-H7C0B) -->
+                <div th:if="${!watchView.subtitles.isEmpty()}"
+                     class="kl-sub-layer-stage screen-watch-subtitle-layer-stage"
+                     id="screenWatchSubtitleLayerStage"
+                     aria-hidden="true"
+                     hidden></div>
+
+                <!-- Buffering / Stalled Status Indicator -->
+                <div class="screen-player-buffering" id="screenPlayerBuffering" role="status" aria-live="polite" hidden>
+                    <span class="screen-player-spinner" aria-hidden="true"></span>
+                    <span class="visually-hidden screen-player-buffering-text" id="screenPlayerBufferingText">Đang tải video...</span>
+                </div>
+
+                <!-- Touch Double-Tap / Seek Feedback Badge -->
+                <div class="screen-player-seek-feedback" id="screenPlayerSeekFeedback" aria-hidden="true" hidden>
+                    <span id="screenPlayerSeekFeedbackText">10 giây</span>
+                </div>
+
+                <!-- Center Play Overlay Button -->
+                <button type="button"
+                        class="screen-player-big-play"
+                        id="screenPlayerBigPlayBtn"
+                        aria-label="Phát video">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                        <polygon points="6 3 20 12 6 21 6 3"></polygon>
+                    </svg>
+                </button>
+
+                <!-- Case B: Compact Native Playback Runtime Error Card -->
+                <div class="screen-watch-player-error" id="screenPlayerError" role="alert" aria-live="assertive" hidden>
+                    <div class="screen-watch-player-error-icon" aria-hidden="true">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <circle cx="12" cy="12" r="10"></circle>
+                            <line x1="12" y1="8" x2="12" y2="12"></line>
+                            <line x1="12" y1="16" x2="12.01" y2="16"></line>
+                        </svg>
+                    </div>
+                    <div class="screen-watch-player-error-content">
+                        <h2 class="screen-watch-player-error-title">Không thể phát video</h2>
+                        <p class="screen-watch-player-error-message" id="screenPlayerErrorMessage">Không thể tải video. Vui lòng kiểm tra kết nối mạng hoặc thử lại.</p>
+                    </div>
+                    <button type="button" class="screen-watch-player-retry-btn" id="screenPlayerRetryBtn" aria-label="Thử lại phát video">
+                        Thử lại
+                    </button>
+                </div>
+
+                <!-- Resume Watching Dialog Overlay (MS-08G2-UX01) -->
+                <div class="screen-player-resume-modal"
+                     id="screenPlayerResumeModal"
+                     role="dialog"
+                     aria-modal="false"
+                     aria-labelledby="screenPlayerResumeTitle"
+                     aria-describedby="screenPlayerResumeMessage"
+                     hidden>
+                    <div class="screen-player-resume-card">
+                        <h2 class="screen-player-resume-title"
+                            id="screenPlayerResumeTitle"
+                            th:text="${'Tiếp tục xem ' + watchView.displayHeading() + '?'}">Tiếp tục xem Tập 1?</h2>
+                        <p class="screen-player-resume-message" id="screenPlayerResumeMessage">Lần trước bạn đã xem đến 0:00.</p>
+                        <div class="screen-player-resume-actions">
+                            <button type="button"
+                                    class="screen-player-resume-btn screen-player-resume-btn--primary"
+                                    id="screenPlayerResumeConfirmBtn">
+                                Xem tiếp
+                            </button>
+                            <button type="button"
+                                    class="screen-player-resume-btn screen-player-resume-btn--secondary"
+                                    id="screenPlayerResumeResetBtn">
+                                Xem từ đầu
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Near-End Next Episode Suggestion Prompt (SERIES EPISODEs only) -->
+                <div th:if="${watchView.hasNext()}"
+                     class="screen-player-next-up"
+                     id="screenPlayerNextUpPrompt"
+                     role="region"
+                     aria-label="Gợi ý tập tiếp theo"
+                     hidden>
+                    <a th:href="${watchView.nextWatchUrl()}"
+                       class="screen-player-next-up-link"
+                       id="screenPlayerNextUpLink">
+                        <span class="screen-player-next-up-eyebrow">Tập tiếp theo</span>
+                        <strong class="screen-player-next-up-title" th:text="${watchView.nextEntry().displayHeading()}">Tập 2</strong>
+                    </a>
+                    <button type="button"
+                            class="screen-player-next-up-dismiss"
+                            id="screenPlayerNextUpDismissBtn"
+                            aria-label="Đóng gợi ý tập tiếp theo">
+                        &times;
+                    </button>
+                </div>
+
+                <!-- Contextual Manual Skip Intro Action (AUD-24A) -->
+                <button type="button"
+                        class="screen-player-skip-outro-btn screen-player-skip-intro-btn"
+                        id="screenPlayerSkipIntroBtn"
+                        aria-label="Bỏ qua mở đầu"
+                        title="Bỏ qua mở đầu"
+                        hidden>
+                    <span>Bỏ qua mở đầu</span>
+                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                        <polygon points="5 4 15 12 5 20 5 4"></polygon>
+                        <line x1="19" y1="5" x2="19" y2="19" stroke="currentColor" stroke-width="2" stroke-linecap="round"></line>
+                    </svg>
+                </button>
+
+                <!-- Contextual Manual Skip Outro & Next Episode Actions (MS-08G3-UX02-C2.1 & C3) -->
+                <button type="button"
+                        class="screen-player-skip-outro-btn"
+                        id="screenPlayerSkipOutroBtn"
+                        aria-label="Bỏ qua phần kết"
+                        title="Bỏ qua phần kết"
+                        hidden>
+                    <span>Bỏ qua phần kết</span>
+                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                        <polygon points="5 4 15 12 5 20 5 4"></polygon>
+                        <line x1="19" y1="5" x2="19" y2="19" stroke="currentColor" stroke-width="2" stroke-linecap="round"></line>
+                    </svg>
+                </button>
+                <a th:if="${watchView.hasNext()}"
+                   th:href="${watchView.nextWatchUrl()}"
+                   class="screen-player-skip-outro-btn screen-player-next-outro-link"
+                   id="screenPlayerNextOutroLink"
+                   aria-label="Tập tiếp theo"
+                   title="Tập tiếp theo"
+                   hidden>
+                    <span>Tập tiếp theo</span>
+                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                        <polygon points="5 4 15 12 5 20 5 4"></polygon>
+                        <line x1="19" y1="5" x2="19" y2="19" stroke="currentColor" stroke-width="2" stroke-linecap="round"></line>
+                    </svg>
+                </a>
+
+                <!-- Custom Modern Player Control Bar (MS-08G2-UX01) -->
+                <div class="screen-player-controls" id="screenPlayerControls" aria-label="Điều khiển phát video">
+                    <!-- Seekable Progress Timeline -->
+                    <div class="screen-player-timeline-row">
+                        <div class="screen-player-timeline-track" aria-hidden="true">
+                            <div class="screen-player-buffered-bar" id="screenPlayerBufferedBar"></div>
+                            <div class="screen-player-played-bar" id="screenPlayerPlayedBar"></div>
+                        </div>
+                        <input type="range"
+                               class="screen-player-seek-slider"
+                               id="screenPlayerSeekSlider"
+                               min="0"
+                               max="100"
+                               step="0.1"
+                               value="0"
+                               aria-label="Thanh tiến trình video">
+                    </div>
+
+                    <!-- Primary & Secondary Controls -->
+                    <div class="screen-player-bar-row">
+                        <div class="screen-player-controls-left">
+                            <button type="button"
+                                    class="screen-player-btn screen-player-play-btn"
+                                    id="screenPlayerPlayPauseBtn"
+                                    aria-label="Phát"
+                                    title="Phát / Tạm dừng (Phím Space)">
+                                <svg class="screen-player-icon screen-player-icon--play" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                                    <polygon points="5 3 19 12 5 21 5 3"></polygon>
+                                </svg>
+                                <svg class="screen-player-icon screen-player-icon--pause" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" hidden>
+                                    <rect x="6" y="4" width="4" height="16"></rect>
+                                    <rect x="14" y="4" width="4" height="16"></rect>
+                                </svg>
+                            </button>
+
+                            <button type="button"
+                                    class="screen-player-btn screen-player-seek-btn"
+                                    id="screenPlayerRewindBtn"
+                                    aria-label="Tua lùi 10 giây"
+                                    title="Tua lùi 10 giây (Phím mũi tên trái)">
+                                <svg class="screen-player-seek-icon" xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <polyline points="1 4 1 10 7 10"></polyline>
+                                    <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path>
+                                    <text x="12" y="12.5" font-size="8" font-weight="700" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="central" fill="currentColor" stroke="none">10</text>
+                                </svg>
+                            </button>
+
+                            <button type="button"
+                                    class="screen-player-btn screen-player-seek-btn"
+                                    id="screenPlayerForwardBtn"
+                                    aria-label="Tua tới 10 giây"
+                                    title="Tua tới 10 giây (Phím mũi tên phải)">
+                                <svg class="screen-player-seek-icon" xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <polyline points="23 4 23 10 17 10"></polyline>
+                                    <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+                                    <text x="12" y="12.5" font-size="8" font-weight="700" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="central" fill="currentColor" stroke="none">10</text>
+                                </svg>
+                            </button>
+
+                            <div class="screen-player-volume-group">
+                                <button type="button"
+                                        class="screen-player-btn screen-player-mute-btn"
+                                        id="screenPlayerMuteBtn"
+                                        aria-label="Tắt tiếng"
+                                        title="Tắt / Bật tiếng (Phím M)">
+                                    <svg class="screen-player-icon screen-player-icon--volume" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                                        <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+                                        <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                                    </svg>
+                                    <svg class="screen-player-icon screen-player-icon--muted" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+                                        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                                        <line x1="23" y1="9" x2="17" y2="15"></line>
+                                        <line x1="17" y1="9" x2="23" y2="15"></line>
+                                    </svg>
+                                </button>
+                                <input type="range"
+                                       class="screen-player-volume-slider"
+                                       id="screenPlayerVolumeSlider"
+                                       min="0"
+                                       max="1"
+                                       step="0.05"
+                                       value="1"
+                                       aria-label="Âm lượng">
+                            </div>
+
+                            <div class="screen-player-time" aria-label="Thời gian phát">
+                                <span id="screenPlayerCurrentTime">0:00</span>
+                                <span class="screen-player-time-sep" aria-hidden="true">/</span>
+                                <span id="screenPlayerDuration" th:text="${watchView.formattedDuration() != null ? watchView.formattedDuration() : '--:--'}">--:--</span>
+                            </div>
+                        </div>
+
+                        <div class="screen-player-controls-right">
+                            <a th:if="${watchView.hasNext()}"
+                               th:href="${watchView.nextWatchUrl()}"
+                               class="screen-player-btn screen-player-next-ep-btn"
+                               id="screenPlayerNextEpBtn"
+                               th:attr="aria-label=${'Tập tiếp theo: ' + watchView.nextEntry().displayHeading()}, title=${'Tập tiếp theo: ' + watchView.nextEntry().displayHeading()}">
+                                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                                    <polygon points="5 4 15 12 5 20 5 4"></polygon>
+                                    <line x1="19" y1="5" x2="19" y2="19" stroke="currentColor" stroke-width="2" stroke-linecap="round"></line>
+                                </svg>
+                                <span class="screen-player-next-ep-label">Tập tiếp theo</span>
+                            </a>
+
+                            <div class="screen-player-speed-wrap" id="screenPlayerSpeedWrap">
+                                <button type="button"
+                                        class="screen-player-btn screen-player-speed-btn"
+                                        id="screenPlayerSpeedBtn"
+                                        aria-label="Tốc độ phát"
+                                        aria-haspopup="true"
+                                        aria-expanded="false"
+                                        title="Tốc độ phát">
+                                    <span id="screenPlayerSpeedLabel">1x</span>
+                                </button>
+                                <div class="screen-player-speed-menu"
+                                     id="screenPlayerSpeedMenu"
+                                     role="menu"
+                                     aria-label="Chọn tốc độ phát"
+                                     hidden>
+                                    <button type="button" class="screen-player-speed-option" role="menuitemradio" aria-checked="false" data-speed="0.5">0.5×</button>
+                                    <button type="button" class="screen-player-speed-option" role="menuitemradio" aria-checked="false" data-speed="0.75">0.75×</button>
+                                    <button type="button" class="screen-player-speed-option is-active" role="menuitemradio" aria-checked="true" data-speed="1">1×</button>
+                                    <button type="button" class="screen-player-speed-option" role="menuitemradio" aria-checked="false" data-speed="1.25">1.25×</button>
+                                    <button type="button" class="screen-player-speed-option" role="menuitemradio" aria-checked="false" data-speed="1.5">1.5×</button>
+                                    <button type="button" class="screen-player-speed-option" role="menuitemradio" aria-checked="false" data-speed="2">2×</button>
+                                </div>
+                            </div>
+
+                            <div class="screen-player-settings-wrap" id="screenPlayerSettingsWrap">
+                                <button type="button"
+                                        class="screen-player-btn screen-player-settings-btn"
+                                        id="screenPlayerSettingsBtn"
+                                        aria-label="Cài đặt"
+                                        aria-haspopup="true"
+                                        aria-expanded="false"
+                                        title="Cài đặt">
+                                    <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                        <circle cx="12" cy="12" r="3"></circle>
+                                        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+                                    </svg>
+                                </button>
+                                <div class="screen-player-settings-menu"
+                                     id="screenPlayerSettingsMenu"
+                                     role="menu"
+                                     aria-label="Cài đặt phát video"
+                                     hidden>
+                                    <div class="screen-player-settings-header">Cài đặt</div>
+                                    <div class="screen-player-settings-section">
+                                        <div class="screen-player-settings-section-title">
+                                            <span>Tốc độ phát</span>
+                                            <span class="screen-player-settings-speed-badge" id="screenPlayerSettingsSpeedBadge">1x</span>
+                                        </div>
+                                        <div class="screen-player-settings-speed-options" role="group" aria-label="Tốc độ phát">
+                                            <button type="button" class="screen-player-speed-option" role="menuitemradio" aria-checked="false" data-speed="0.5">0.5×</button>
+                                            <button type="button" class="screen-player-speed-option" role="menuitemradio" aria-checked="false" data-speed="0.75">0.75×</button>
+                                            <button type="button" class="screen-player-speed-option is-active" role="menuitemradio" aria-checked="true" data-speed="1">1×</button>
+                                            <button type="button" class="screen-player-speed-option" role="menuitemradio" aria-checked="false" data-speed="1.25">1.25×</button>
+                                            <button type="button" class="screen-player-speed-option" role="menuitemradio" aria-checked="false" data-speed="1.5">1.5×</button>
+                                            <button type="button" class="screen-player-speed-option" role="menuitemradio" aria-checked="false" data-speed="2">2×</button>
+                                        </div>
+                                    </div>
+                                    <div id="screenPlayerSubtitleSettings" class="screen-player-settings-section" hidden>
+                                        <div class="screen-player-settings-section-title">
+                                            <span>Phụ đề</span>
+                                        </div>
+                                        <div id="screenPlayerSubtitleOptions" class="screen-player-settings-speed-options screen-player-settings-track-options" role="group" aria-label="Chọn phụ đề"></div>
+                                    </div>
+                                    <div id="screenPlayerSubtitleStyleSettings" class="screen-player-settings-section screen-player-substyle-section">
+                                        <div class="screen-player-settings-section-title">
+                                            <span>Kiểu phụ đề</span>
+                                        </div>
+                                        <div class="screen-player-substyle-group">
+                                            <span class="screen-player-substyle-label">Cỡ chữ</span>
+                                            <div class="screen-player-substyle-grid screen-player-substyle-grid--3" role="group" aria-label="Cỡ chữ phụ đề">
+                                                <button type="button" class="screen-player-substyle-chip" role="menuitemradio" aria-checked="false" data-sub-size="small">
+                                                    <span class="screen-player-substyle-aa screen-player-substyle-aa--sm" aria-hidden="true">Aa</span>
+                                                    <span>Nhỏ</span>
+                                                </button>
+                                                <button type="button" class="screen-player-substyle-chip is-active" role="menuitemradio" aria-checked="true" data-sub-size="medium">
+                                                    <span class="screen-player-substyle-aa screen-player-substyle-aa--md" aria-hidden="true">Aa</span>
+                                                    <span>Vừa</span>
+                                                </button>
+                                                <button type="button" class="screen-player-substyle-chip" role="menuitemradio" aria-checked="false" data-sub-size="large">
+                                                    <span class="screen-player-substyle-aa screen-player-substyle-aa--lg" aria-hidden="true">Aa</span>
+                                                    <span>Lớn</span>
+                                                </button>
+                                            </div>
+                                            <div id="screenPlayerSubtitleSizeUnsupportedNote"
+                                                 class="screen-player-substyle-note"
+                                                 role="note"
+                                                 hidden>
+                                                Trình duyệt hiện tại chưa hỗ trợ thay đổi cỡ chữ phụ đề.
+                                            </div>
+                                        </div>
+                                        <div class="screen-player-substyle-group">
+                                            <span class="screen-player-substyle-label">Phông chữ</span>
+                                            <div class="screen-player-substyle-grid screen-player-substyle-grid--3" role="group" aria-label="Phông chữ phụ đề">
+                                                <button type="button" class="screen-player-substyle-chip is-active" role="menuitemradio" aria-checked="true" data-sub-font="default">Mặc định phim</button>
+                                                <button type="button" class="screen-player-substyle-chip screen-player-substyle-font--sans" role="menuitemradio" aria-checked="false" data-sub-font="sans">Không chân</button>
+                                                <button type="button" class="screen-player-substyle-chip screen-player-substyle-font--serif" role="menuitemradio" aria-checked="false" data-sub-font="serif">Có chân</button>
+                                            </div>
+                                        </div>
+                                        <div class="screen-player-substyle-group">
+                                            <span class="screen-player-substyle-label">Hiển thị</span>
+                                            <div class="screen-player-substyle-grid screen-player-substyle-grid--2" role="group" aria-label="Kiểu hiển thị phụ đề">
+                                                <button type="button" class="screen-player-substyle-swatch is-active" role="menuitemradio" aria-checked="true" data-sub-appearance="default">
+                                                    <span class="screen-player-substyle-preview screen-player-substyle-preview--default" aria-hidden="true">Aa</span>
+                                                    <span>Mặc định phim</span>
+                                                </button>
+                                                <button type="button" class="screen-player-substyle-swatch" role="menuitemradio" aria-checked="false" data-sub-appearance="white-shadow">
+                                                    <span class="screen-player-substyle-preview screen-player-substyle-preview--white-shadow" aria-hidden="true">Aa</span>
+                                                    <span>Trắng viền bóng</span>
+                                                </button>
+                                                <button type="button" class="screen-player-substyle-swatch" role="menuitemradio" aria-checked="false" data-sub-appearance="white-dark-bg">
+                                                    <span class="screen-player-substyle-preview screen-player-substyle-preview--white-dark-bg" aria-hidden="true">Aa</span>
+                                                    <span>Trắng nền tối</span>
+                                                </button>
+                                                <button type="button" class="screen-player-substyle-swatch" role="menuitemradio" aria-checked="false" data-sub-appearance="yellow-dark-bg">
+                                                    <span class="screen-player-substyle-preview screen-player-substyle-preview--yellow-dark-bg" aria-hidden="true">Aa</span>
+                                                    <span>Vàng nền tối</span>
+                                                </button>
+                                            </div>
+                                        </div>
+                                        <button type="button"
+                                                id="screenPlayerSubtitleStyleResetBtn"
+                                                class="screen-player-substyle-reset-btn"
+                                                disabled>
+                                            Khôi phục mặc định phim
+                                        </button>
+                                    </div>
+                                    <div id="screenPlayerHybridSettings" hidden>
+                                        <div id="screenPlayerQualitySection" class="screen-player-settings-section">
+                                            <div class="screen-player-settings-section-title">
+                                                <span>Chất lượng</span>
+                                            </div>
+                                            <div id="screenPlayerQualityOptions" class="screen-player-settings-speed-options screen-player-settings-track-options" role="group" aria-label="Chất lượng video"></div>
+                                        </div>
+                                        <div id="screenPlayerAudioSection" class="screen-player-settings-section">
+                                            <div class="screen-player-settings-section-title">
+                                                <span>Âm thanh</span>
+                                            </div>
+                                            <div id="screenPlayerAudioOptions" class="screen-player-settings-speed-options screen-player-settings-track-options" role="group" aria-label="Chọn âm thanh"></div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <button type="button"
+                                    class="screen-player-btn screen-player-mini-btn"
+                                    id="screenPlayerMiniBtn"
+                                    aria-label="Trình phát thu nhỏ"
+                                    aria-pressed="false"
+                                    title="Trình phát thu nhỏ (Phím I)">
+                                <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <rect x="2" y="4" width="20" height="16" rx="2"></rect>
+                                    <rect x="11" y="12" width="9" height="6" rx="1" fill="currentColor"></rect>
+                                </svg>
+                            </button>
+
+                            <button type="button"
+                                    class="screen-player-btn screen-player-pip-btn"
+                                    id="screenPlayerPipBtn"
+                                    aria-label="Hình trong hình"
+                                    title="Hình trong hình"
+                                    hidden>
+                                <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
+                                    <rect x="12" y="10" width="8" height="5" rx="1" ry="1" fill="currentColor"></rect>
+                                </svg>
+                            </button>
+
+                            <button type="button"
+                                    class="screen-player-btn screen-player-fullscreen-btn"
+                                    id="screenPlayerFullscreenBtn"
+                                    aria-label="Toàn màn hình"
+                                    title="Toàn màn hình (Phím F)">
+                                <svg class="screen-player-icon screen-player-icon--expand" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <polyline points="15 3 21 3 21 9"></polyline>
+                                    <polyline points="9 21 3 21 3 15"></polyline>
+                                    <line x1="21" y1="3" x2="14" y2="10"></line>
+                                    <line x1="3" y1="21" x2="10" y2="14"></line>
+                                </svg>
+                                <svg class="screen-player-icon screen-player-icon--compress" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+                                    <polyline points="4 14 10 14 10 20"></polyline>
+                                    <polyline points="20 10 14 10 14 4"></polyline>
+                                    <line x1="14" y1="10" x2="21" y2="3"></line>
+                                    <line x1="3" y1="21" x2="10" y2="14"></line>
+                                </svg>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Unavailable State: 16:9 Visual Stage with Thumbnail / Backdrop / Poster or Placeholder + Compact Overlaid Notice -->
+            <div th:unless="${watchView.isPlayable()}"
+                 class="screen-watch-stage-unavailable"
+                 role="status"
+                 aria-label="Thông báo video chưa sẵn sàng">
+                <div th:if="${watchView.hasStageImage()}" class="screen-watch-stage-backdrop-wrap">
+                    <div class="screen-watch-stage-empty-backdrop"></div>
+                    <!-- Ambient blurred background -->
+                    <img th:src="${watchView.displayStageImageUrl()}"
+                         th:data-fallback-src="${watchView.fallbackStageImageUrl()}"
+                         alt=""
+                         aria-hidden="true"
+                         class="screen-watch-stage-backdrop-img screen-watch-stage-backdrop-img--ambient"
+                         loading="eager"
+                         onerror="if (!this.getAttribute('data-tried-fallback') &amp;&amp; this.getAttribute('data-fallback-src')) { this.setAttribute('data-tried-fallback', 'true'); this.src = this.getAttribute('data-fallback-src'); } else { this.style.display='none'; }" />
+                    <div class="screen-watch-stage-backdrop-overlay"></div>
+                    <!-- Aspect-ratio preserving foreground image -->
+                    <img th:src="${watchView.displayStageImageUrl()}"
+                         th:data-fallback-src="${watchView.fallbackStageImageUrl()}"
+                         th:alt="${watchView.entryTitle}"
+                         class="screen-watch-stage-foreground-img"
+                         th:classappend="${watchView.isStageImagePortrait()} ? 'screen-watch-stage-foreground-img--portrait' : 'screen-watch-stage-foreground-img--landscape'"
+                         loading="eager"
+                         onerror="if (!this.getAttribute('data-tried-fallback') &amp;&amp; this.getAttribute('data-fallback-src')) { this.setAttribute('data-tried-fallback', 'true'); this.src = this.getAttribute('data-fallback-src'); } else { this.style.display='none'; }" />
+                </div>
+                <div th:unless="${watchView.hasStageImage()}" class="screen-watch-stage-empty-backdrop"></div>
+
+                <div class="screen-watch-unavailable-card">
+                    <div class="screen-watch-unavailable-icon">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <polygon points="5 3 19 12 5 21 5 3"></polygon>
+                            <line x1="1" y1="1" x2="23" y2="23"></line>
+                        </svg>
+                    </div>
+                    <div class="screen-watch-unavailable-content">
+                        <h2 class="screen-watch-unavailable-title">Video chưa sẵn sàng</h2>
+                        <p class="screen-watch-unavailable-description">
+                            <span th:if="${watchView.isEpisode()}">Tập phim này hiện chưa có video phát lại hoặc đang trong quá trình chuẩn bị.</span>
+                            <span th:unless="${watchView.isEpisode()}">Nội dung này hiện chưa có video phát lại hoặc đang trong quá trình chuẩn bị.</span>
+                        </p>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Sequential Previous / Next Episode Navigation (SERIES EPISODEs) -->
+        <nav th:if="${watchView.titleStructure.name() == 'SERIES' and (watchView.hasPrevious() or watchView.hasNext())}"
+             class="screen-watch-episode-nav"
+             aria-label="Điều hướng tập phim">
+            <!-- Previous Episode -->
+            <a th:if="${watchView.hasPrevious()}"
+               th:href="${watchView.previousWatchUrl()}"
+               class="screen-watch-nav-btn screen-watch-nav-btn--prev">
+                &larr; <span th:text="${watchView.previousEntry().displayHeading()}">Tập trước</span>
+            </a>
+            <span th:unless="${watchView.hasPrevious()}"
+                  class="screen-watch-nav-btn screen-watch-nav-btn--disabled"
+                  aria-disabled="true">
+                &larr; Tập đầu tiên
+            </span>
+
+            <!-- Next Episode -->
+            <a th:if="${watchView.hasNext()}"
+               th:href="${watchView.nextWatchUrl()}"
+               class="screen-watch-nav-btn screen-watch-nav-btn--next">
+                <span th:text="${watchView.nextEntry().displayHeading()}">Tập sau</span> &rarr;
+            </a>
+            <span th:unless="${watchView.hasNext()}"
+                  class="screen-watch-nav-btn screen-watch-nav-btn--disabled"
+                  aria-disabled="true">
+                Tập mới nhất &rarr;
+            </span>
+        </nav>
+
+        <!-- Playlist / Entries Selection Section (Unboxed, natural page flow) -->
+        <section th:if="${!watchView.playlist.isEmpty()}"
+                 class="screen-watch-playlist-section"
+                 th:aria-label="${watchView.titleStructure.name() == 'FEATURE' ? 'Danh sách bản phát hành &amp; Video' : 'Danh sách tập phim'}">
+            <div class="screen-watch-playlist-header">
+                <h2 class="screen-watch-playlist-title"
+                    th:text="${watchView.titleStructure.name() == 'FEATURE' ? 'Bản phát hành &amp; Video' : 'Danh sách tập'}">
+                    Danh sách tập
+                </h2>
+                <span th:if="${watchView.titleStructure.name() == 'SERIES' and !watchView.episodes().isEmpty()}"
+                      class="screen-watch-playlist-count"
+                      th:text="${watchView.episodes().size()} + ' tập'">
+                    10 tập
+                </span>
+            </div>
+
+            <!-- Series Episodes Grid: 3 columns on mobile (360px / 320px) -->
+            <div th:if="${!watchView.episodes().isEmpty()}" class="screen-watch-grid screen-watch-grid--episodes" aria-label="Danh sách các tập phim">
+                <th:block th:each="ep : ${watchView.episodes()}">
+                    <!-- Current episode: marked is-current -->
+                    <span th:if="${watchView.isCurrent(ep.id)}"
+                          class="screen-episode-chip is-current"
+                          aria-current="page"
+                          th:title="${ep.title}">
+                        <span th:text="${ep.displayHeading()}">Tập 1</span>
+                    </span>
+                    <!-- Other episode: clickable watch route link -->
+                    <a th:unless="${watchView.isCurrent(ep.id)}"
+                       th:href="@{/screen/{titleSlug}/watch/{entrySlug}(titleSlug=${watchView.titleSlug}, entrySlug=${ep.slug})}"
+                       class="screen-episode-chip"
+                       th:title="${ep.title}">
+                        <span th:text="${ep.displayHeading()}">Tập 1</span>
+                    </a>
+                </th:block>
+            </div>
+
+            <!-- Feature Entries if structure is FEATURE -->
+            <div th:if="${watchView.titleStructure.name() == 'FEATURE' and !watchView.features().isEmpty()}" class="screen-entry-subgroup screen-watch-subgroup">
+                <div class="screen-watch-grid screen-watch-grid--flexible">
+                    <th:block th:each="feat : ${watchView.features()}">
+                        <span th:if="${watchView.isCurrent(feat.id)}"
+                              class="screen-episode-chip is-current"
+                              aria-current="page"
+                              th:title="${feat.title}">
+                            <span th:text="${feat.displayHeading()}">Bản chiếu chính</span>
+                        </span>
+                        <a th:unless="${watchView.isCurrent(feat.id)}"
+                           th:href="@{/screen/{titleSlug}/watch/{entrySlug}(titleSlug=${watchView.titleSlug}, entrySlug=${feat.slug})}"
+                           class="screen-episode-chip"
+                           th:title="${feat.title}">
+                            <span th:text="${feat.displayHeading()}">Bản chiếu chính</span>
+                        </a>
+                    </th:block>
+                </div>
+            </div>
+
+            <!-- Specials if any -->
+            <div th:if="${!watchView.specials().isEmpty()}" class="screen-entry-subgroup screen-watch-subgroup">
+                <h3 class="screen-subsection-title screen-watch-subgroup-title">Tập đặc biệt / Ngoại truyện</h3>
+                <div class="screen-watch-grid screen-watch-grid--flexible">
+                    <th:block th:each="sp : ${watchView.specials()}">
+                        <span th:if="${watchView.isCurrent(sp.id)}"
+                              class="screen-episode-chip is-current"
+                              aria-current="page"
+                              th:title="${sp.title}">
+                            <span th:text="${sp.displayHeading()}">Ngoại truyện</span>
+                        </span>
+                        <a th:unless="${watchView.isCurrent(sp.id)}"
+                           th:href="@{/screen/{titleSlug}/watch/{entrySlug}(titleSlug=${watchView.titleSlug}, entrySlug=${sp.slug})}"
+                           class="screen-episode-chip"
+                           th:title="${sp.title}">
+                            <span th:text="${sp.displayHeading()}">Ngoại truyện</span>
+                        </a>
+                    </th:block>
+                </div>
+            </div>
+
+            <!-- Trailers if any -->
+            <div th:if="${!watchView.trailers().isEmpty()}" class="screen-entry-subgroup screen-watch-subgroup">
+                <h3 class="screen-subsection-title screen-watch-subgroup-title">Trailer / Quảng bá</h3>
+                <div class="screen-watch-grid screen-watch-grid--flexible">
+                    <th:block th:each="tr : ${watchView.trailers()}">
+                        <span th:if="${watchView.isCurrent(tr.id)}"
+                              class="screen-episode-chip is-current"
+                              aria-current="page"
+                              th:title="${tr.title}">
+                            <span th:text="${tr.displayHeading()}">Trailer</span>
+                        </span>
+                        <a th:unless="${watchView.isCurrent(tr.id)}"
+                           th:href="@{/screen/{titleSlug}/watch/{entrySlug}(titleSlug=${watchView.titleSlug}, entrySlug=${tr.slug})}"
+                           class="screen-episode-chip"
+                           th:title="${tr.title}">
+                            <span th:text="${tr.displayHeading()}">Trailer</span>
+                        </a>
+                    </th:block>
+                </div>
+            </div>
+        </section>
+
+        <!-- Secondary Details: Synopsis section below the selector -->
+        <article th:if="${watchView.entrySynopsis != null and !watchView.entrySynopsis.isBlank()}"
+                 class="screen-watch-synopsis-section"
+                 aria-label="Tóm tắt nội dung">
+            <h2 class="screen-watch-synopsis-label"
+                th:text="${watchView.isEpisode() ? 'Tóm tắt tập' : 'Tóm tắt'}">Tóm tắt tập</h2>
+            <p class="screen-watch-synopsis-text" th:text="${watchView.entrySynopsis}">Nội dung tóm tắt...</p>
+        </article>
+
+        <!-- Current-Entry Characters Section (Bounded SSR Enrichment — MS08-K3) -->
+        <section th:if="${watchCharacters != null}"
+                 id="screenWatchCharacters"
+                 class="screen-watch-characters-section"
+                 aria-labelledby="screenWatchCharactersHeading">
+            <div class="screen-watch-characters-header">
+                <h2 id="screenWatchCharactersHeading"
+                    class="screen-watch-characters-title"
+                    th:text="${watchCharacters.watchSectionHeading(watchView.entryType)}">Nhân vật trong tập này</h2>
+            </div>
+
+            <ul th:if="${watchCharacters.hasCharacters()}"
+                class="screen-character-grid screen-character-grid--compact"
+                aria-label="Danh sách nhân vật xuất hiện">
+                <li th:each="character : ${watchCharacters.items}" class="screen-character-grid-item">
+                    <a th:href="${character.canonicalUrl}"
+                       class="screen-character-card"
+                       th:attr="data-wiki-article-id=${character.wikiArticleId}">
+                        <div class="screen-character-avatar">
+                            <img th:if="${character.hasCoverImage()}"
+                                 class="screen-character-avatar-img"
+                                 th:src="${character.primaryCoverImageUrl}"
+                                 th:attr="data-fallback-src=${character.fallbackCoverImageUrl}"
+                                 th:alt="${'Ảnh nhân vật ' + character.title}"
+                                 th:style="${'object-position: ' + character.coverObjectPosition + ';'}"
+                                 loading="lazy"
+                                 decoding="async"
+                                 onerror="if (!this.getAttribute('data-fallback-tried') &amp;&amp; this.getAttribute('data-fallback-src') &amp;&amp; this.getAttribute('src') !== this.getAttribute('data-fallback-src')) { this.setAttribute('data-fallback-tried', '1'); this.src = this.getAttribute('data-fallback-src'); } else { this.style.display='none'; if (this.nextElementSibling) this.nextElementSibling.style.display='flex'; }">
+                            <span class="screen-character-avatar-fallback"
+                                  th:style="${character.hasCoverImage() ? 'display: none;' : ''}"
+                                  aria-hidden="true"
+                                  th:text="${character.initials}">TA</span>
+                        </div>
+                        <span class="screen-character-card-body">
+                            <span class="screen-character-card-name" th:text="${character.title}">Trần Bình An</span>
+                        </span>
+                    </a>
+                </li>
+            </ul>
+
+            <p th:if="${watchCharacters.unavailable}"
+               class="screen-watch-characters-notice screen-watch-characters-notice--unavailable"
+               role="status">
+                Thông tin nhân vật hiện tạm thời không khả dụng.
+            </p>
+
+            <p th:if="${watchCharacters.isEmptyAvailable()}"
+               class="screen-watch-characters-notice screen-watch-characters-notice--empty"
+               th:text="${watchCharacters.watchEmptyMessage(watchView.entryType)}">
+                Chưa có nhân vật nào được liên kết cho tập phim này.
+            </p>
+        </section>
+
+        <!-- Discussion / Comments: Shared Interaction Comments -->
+        <section id="screenDiscussion"
+                 class="screen-section-card screen-discussion-section"
+                 aria-labelledby="screenDiscussionHeading"
+                 th:attr="data-title-id=${watchView.titleId},
+                          data-title-slug=${watchView.titleSlug},
+                          data-entry-id=${watchView.entryId},
+                          data-authenticated=${#authorization.expression('isAuthenticated()') ? 'true' : 'false'},
+                          data-login-url=@{/login(returnTo=${'/screen/' + watchView.titleSlug + '/watch/' + watchView.entrySlug + '#screenDiscussion'})},
+                          data-csrf-token=${csrfToken != null ? csrfToken : ''},
+                          data-csrf-header=${csrfHeader != null ? csrfHeader : ''}">
+            <header class="screen-discussion-header">
+                <div class="screen-discussion-heading-row">
+                    <h2 id="screenDiscussionHeading" class="screen-discussion-title">Bình luận</h2>
+                    <span class="screen-discussion-count-badge" id="screenDiscussionCountBadge" aria-live="polite">Đang tải...</span>
+                </div>
+            </header>
+
+            <!-- Root Comment Composer -->
+            <div class="kl-comment-composer screen-comment-composer screen-comment-composer--root" id="screenRootComposer">
+                <form class="kl-comment-composer__form screen-comment-composer-form" id="screenRootComposerForm">
+                    <label for="screenRootComposerInput" class="visually-hidden">Viết bình luận</label>
+                    <textarea id="screenRootComposerInput"
+                              class="kl-comment-composer__input screen-comment-textarea"
+                              rows="3"
+                              placeholder="Chia sẻ ý kiến của bạn về tập phim này..."
+                              maxlength="2000"></textarea>
+                    <div class="kl-comment-composer__footer screen-comment-composer-footer">
+                        <span class="kl-comment-composer__status kl-comment-composer__error screen-comment-composer-error" id="screenRootComposerError" role="alert" aria-live="polite" hidden></span>
+                        <div class="kl-comment-composer__actions screen-comment-composer-actions">
+                            <button type="submit" class="kl-comment-composer__submit screen-comment-btn screen-comment-btn--primary" id="screenRootComposerSubmit">
+                                Gửi
+                            </button>
+                        </div>
+                    </div>
+                </form>
+            </div>
+
+            <!-- Status & Error Region -->
+            <div id="screenDiscussionStatus" class="screen-discussion-status" role="status" aria-live="polite"></div>
+
+            <!-- Thread List -->
+            <div id="screenDiscussionThreadList" class="screen-discussion-thread-list" role="feed" aria-busy="true" aria-label="Danh sách bình luận">
+                <div class="screen-discussion-skeleton" id="screenDiscussionSkeleton" aria-hidden="true">
+                    <div class="screen-comment-skeleton-item">
+                        <div class="screen-comment-skeleton-avatar"></div>
+                        <div class="screen-comment-skeleton-content">
+                            <div class="screen-comment-skeleton-meta">
+                                <div class="screen-comment-skeleton-name"></div>
+                                <div class="screen-comment-skeleton-date"></div>
+                            </div>
+                            <div class="screen-comment-skeleton-line screen-comment-skeleton-line--long"></div>
+                            <div class="screen-comment-skeleton-line screen-comment-skeleton-line--medium"></div>
+                        </div>
+                    </div>
+                    <div class="screen-comment-skeleton-item">
+                        <div class="screen-comment-skeleton-avatar"></div>
+                        <div class="screen-comment-skeleton-content">
+                            <div class="screen-comment-skeleton-meta">
+                                <div class="screen-comment-skeleton-name"></div>
+                                <div class="screen-comment-skeleton-date"></div>
+                            </div>
+                            <div class="screen-comment-skeleton-line screen-comment-skeleton-line--long"></div>
+                            <div class="screen-comment-skeleton-line screen-comment-skeleton-line--short"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Load More Container -->
+            <div class="screen-discussion-footer" id="screenDiscussionFooter" hidden>
+                <button type="button" class="screen-comment-btn screen-comment-btn--secondary" id="screenDiscussionLoadMoreBtn">
+                    Tải thêm bình luận
+                </button>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- Theme and Shared Scripts -->
+    <script th:src="@{/js/theme.js}"></script>
+    <script th:src="@{/js/shared/relative-time.js}"></script>
+    <script th:src="@{/js/shared/comment-presentation.js}"></script>
+    <script th:src="@{/js/shared/interaction-reactions.js}" defer></script>
+    <script th:src="@{/js/shared/comment-report-modal.js}"></script>
+    <script th:src="@{/js/screen/screen-comments.js}"></script>
+    <script th:src="@{/js/screen/screen-video-subtitle-stage.js}"></script>
+    <script th:src="@{/js/screen/screen-subtitle-preferences.js}"></script>
+    <script th:if="${watchView.isPlayable() and !watchView.subtitles.isEmpty()}" th:src="@{/js/screen/screen-webvtt-formatter-core.js}"></script>
+    <script th:if="${watchView.isPlayable() and !watchView.subtitles.isEmpty()}" th:src="@{/js/screen/screen-subtitle-layer-renderer.js}"></script>
+    <script th:if="${watchView.isPlayable() and !watchView.subtitles.isEmpty()}" th:src="@{/js/screen/screen-public-subtitles.js}"></script>
+    <script th:src="@{/js/screen/screen-player.js}"></script>
+    <script th:src="@{/js/screen/screen-player-hls.js}"></script>
+    <script>
+        document.addEventListener('DOMContentLoaded', function () {
+            if (window.ScreenPlayer && typeof window.ScreenPlayer.init === 'function') {
+                window.ScreenPlayer.init(document);
+            }
+            if (window.ScreenPlayerHls && typeof window.ScreenPlayerHls.init === 'function') {
+                window.ScreenPlayerHls.init(document);
+            }
+            if (window.ScreenTitleComments && typeof window.ScreenTitleComments.init === 'function') {
+                window.ScreenTitleComments.init(document);
+            }
+        });
+    </script>
+
+</body>
+
+</html>

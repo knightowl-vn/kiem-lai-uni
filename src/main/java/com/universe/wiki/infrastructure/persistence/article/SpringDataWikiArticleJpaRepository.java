@@ -274,4 +274,89 @@ public interface SpringDataWikiArticleJpaRepository
             @Param("escapedFoldedQuery") String escapedFoldedQuery,
             Pageable pageable
     );
+
+    /**
+     * Tra cứu ứng viên bài viết nhân vật (CHARACTER) đã xuất bản theo tiêu đề gập Đ/đ.
+     * Lọc CHARACTER + PUBLISHED và sắp xếp theo thứ bậc khớp (Exact -> Prefix -> Contains) tại DB trước khi giới hạn.
+     */
+    @Query("""
+            SELECT
+                article.id AS id,
+                article.title AS title,
+                article.slug AS slug,
+                article.articleType AS articleType,
+                article.status AS status,
+                article.coverMediaAssetId AS coverMediaAssetId,
+                article.coverPositionX AS coverPositionX,
+                article.coverPositionY AS coverPositionY
+            FROM WikiArticleJpaEntity article
+            WHERE article.status = 'PUBLISHED'
+              AND article.articleType = 'CHARACTER'
+              AND LOWER(REPLACE(REPLACE(article.title, 'Đ', 'd'), 'đ', 'd'))
+                  LIKE LOWER(CONCAT('%', :escapedFoldedQuery, '%')) ESCAPE '\\'
+            ORDER BY
+              CASE
+                WHEN LOWER(REPLACE(REPLACE(article.title, 'Đ', 'd'), 'đ', 'd')) = LOWER(:foldedQuery) THEN 1
+                WHEN LOWER(REPLACE(REPLACE(article.title, 'Đ', 'd'), 'đ', 'd')) LIKE LOWER(CONCAT(:escapedFoldedQuery, '%')) ESCAPE '\\' THEN 2
+                ELSE 3
+              END ASC,
+              article.id ASC
+            """)
+    List<WikiCharacterSummaryProjection> findPublishedCharacterTitleSearchCandidates(
+            @Param("foldedQuery") String foldedQuery,
+            @Param("escapedFoldedQuery") String escapedFoldedQuery,
+            Pageable pageable
+    );
+
+    /**
+     * Batch lightweight projection of eligible published CHARACTER articles by IDs.
+     */
+    @Query("""
+            SELECT
+                article.id AS id,
+                article.title AS title,
+                article.slug AS slug,
+                article.articleType AS articleType,
+                article.status AS status,
+                article.coverMediaAssetId AS coverMediaAssetId,
+                article.coverPositionX AS coverPositionX,
+                article.coverPositionY AS coverPositionY
+            FROM WikiArticleJpaEntity article
+            WHERE article.id IN :ids
+              AND article.articleType = 'CHARACTER'
+              AND article.status = 'PUBLISHED'
+            """)
+    List<WikiCharacterSummaryProjection> findPublishedCharacterSummariesByIds(
+            @Param("ids") Collection<String> ids
+    );
+
+    /**
+     * Batch lightweight ID-only lookup of articles currently satisfying CHARACTER + PUBLISHED.
+     */
+    @Query("""
+            SELECT article.id
+            FROM WikiArticleJpaEntity article
+            WHERE article.id IN :ids
+              AND article.articleType = 'CHARACTER'
+              AND article.status = 'PUBLISHED'
+            """)
+    List<String> findPublishedCharacterIdsByIds(
+            @Param("ids") Collection<String> ids
+    );
+
+    /**
+     * Batch minimal diagnostic projection (id, title, articleType, status) for Admin stale-reference inspection.
+     */
+    @Query("""
+            SELECT
+                article.id AS id,
+                article.title AS title,
+                article.articleType AS articleType,
+                article.status AS status
+            FROM WikiArticleJpaEntity article
+            WHERE article.id IN :ids
+            """)
+    List<WikiCharacterDiagnosticProjection> findCharacterDiagnosticsByIds(
+            @Param("ids") Collection<String> ids
+    );
 }

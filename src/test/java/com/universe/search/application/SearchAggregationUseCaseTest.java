@@ -5,6 +5,9 @@ import com.universe.identity.contracts.interfaces.UserIdentityContract;
 import com.universe.novel.contracts.dto.locator.NovelChapterLocatorItemDTO;
 import com.universe.novel.contracts.dto.locator.NovelChapterLocatorResultDTO;
 import com.universe.novel.contracts.interfaces.NovelChapterLocatorContract;
+import com.universe.screen.contracts.dto.search.ScreenTitleSearchItemDTO;
+import com.universe.screen.contracts.dto.search.ScreenTitleSearchResultDTO;
+import com.universe.screen.contracts.interfaces.ScreenPublicSearchContract;
 import com.universe.search.contracts.dto.CommunityProfileSearchItemDTO;
 import com.universe.search.contracts.dto.CommunityProfileSearchResultDTO;
 import com.universe.search.contracts.dto.SearchAggregationResultDTO;
@@ -172,6 +175,36 @@ class SearchAggregationUseCaseTest {
             assertThat(result.wiki().query()).isEqualTo("");
             assertThat(result.novel().items()).isEmpty();
             assertThat(result.novel().query()).isEqualTo("");
+        }
+
+        @Test
+        @DisplayName("4b. SCREEN invokes only ScreenPublicSearchContract and returns explicit empty Wiki, Novel, and Community groups")
+        void aggregate_whenScopeIsScreen_invokesOnlyScreenContract() {
+            ScreenPublicSearchContract screenContract = org.mockito.Mockito.mock(ScreenPublicSearchContract.class);
+            SearchAggregationUseCase useCaseWithScreen = new SearchAggregationUseCase(
+                    wikiNavigationalSearchContract,
+                    novelChapterLocatorContract,
+                    userIdentityContract,
+                    screenContract
+            );
+            ScreenTitleSearchItemDTO screenItem = new ScreenTitleSearchItemDTO(
+                    UUID.randomUUID(), "Kiếm Lai Phần 1", "剑来", "kiem-lai-phan-1",
+                    "/screen/kiem-lai-phan-1", "SERIES", "ANIMATION_3D", 2026, null, null
+            );
+            when(screenContract.searchPublishedTitles("kiem lai", 15))
+                    .thenReturn(new ScreenTitleSearchResultDTO("kiem lai", List.of(screenItem)));
+
+            SearchAggregationResultDTO result = useCaseWithScreen.aggregate("kiem lai", SearchScope.SCREEN, 15);
+
+            verify(screenContract, times(1)).searchPublishedTitles("kiem lai", 15);
+            verifyNoInteractions(wikiNavigationalSearchContract);
+            verifyNoInteractions(novelChapterLocatorContract);
+            verifyNoInteractions(userIdentityContract);
+            assertThat(result.scope()).isEqualTo(SearchScope.SCREEN);
+            assertThat(result.screen().items()).containsExactly(screenItem);
+            assertThat(result.wiki().items()).isEmpty();
+            assertThat(result.novel().items()).isEmpty();
+            assertThat(result.community().items()).isEmpty();
         }
 
         @Test
@@ -562,6 +595,49 @@ class SearchAggregationUseCaseTest {
             assertThatThrownBy(() -> useCase.aggregate("test", SearchScope.COMMUNITY, 20))
                     .isInstanceOf(NullPointerException.class)
                     .hasMessageContaining("community must not be null");
+        }
+
+        @Test
+        @DisplayName("VER-02: 4-arg SearchAggregationUseCase dispatches Screen on ALL & null scope, skips Screen on blank query, and fails fast on null Screen result")
+        void aggregate_fourArgConstructor_integratesScreenInAllNullBlankAndFailFast() {
+            ScreenPublicSearchContract screenContract = org.mockito.Mockito.mock(ScreenPublicSearchContract.class);
+            SearchAggregationUseCase fourArgUseCase = new SearchAggregationUseCase(
+                    wikiNavigationalSearchContract,
+                    novelChapterLocatorContract,
+                    userIdentityContract,
+                    screenContract
+            );
+
+            // Blank query skips all 4 contracts including Screen
+            SearchAggregationResultDTO blankRes = fourArgUseCase.aggregate("   ", SearchScope.ALL, 20);
+            assertThat(blankRes.screen().items()).isEmpty();
+            verifyNoInteractions(screenContract);
+
+            // ALL & null scope invoke all 4 contracts exactly once with bounded limit
+            ScreenTitleSearchItemDTO item = new ScreenTitleSearchItemDTO(
+                    UUID.randomUUID(), "Kiếm Lai Phần 1", "剑来", "kiem-lai-phan-1",
+                    "/screen/kiem-lai-phan-1", "SERIES", "ANIMATION_3D", 2026, null, null
+            );
+            when(wikiNavigationalSearchContract.search("kiếm lai", 10))
+                    .thenReturn(new WikiNavigationalSearchResultDTO("kiếm lai", List.of()));
+            when(novelChapterLocatorContract.locateChapters("kiếm lai", 10))
+                    .thenReturn(new NovelChapterLocatorResultDTO("kiếm lai", null, List.of()));
+            when(userIdentityContract.searchPublicUsers("kiếm lai", 10)).thenReturn(List.of());
+            when(screenContract.searchPublishedTitles("kiếm lai", 10))
+                    .thenReturn(new ScreenTitleSearchResultDTO("kiếm lai", List.of(item)));
+
+            SearchAggregationResultDTO allRes = fourArgUseCase.aggregate("kiếm lai", SearchScope.ALL, 10);
+            assertThat(allRes.screen().items()).containsExactly(item);
+            SearchAggregationResultDTO nullScopeRes = fourArgUseCase.aggregate("kiếm lai", null, 10);
+            assertThat(nullScopeRes.scope()).isEqualTo(SearchScope.ALL);
+            assertThat(nullScopeRes.screen().items()).containsExactly(item);
+            verify(screenContract, times(2)).searchPublishedTitles("kiếm lai", 10);
+
+            // Fail-fast when Screen contract returns null
+            when(screenContract.searchPublishedTitles("broken", 20)).thenReturn(null);
+            assertThatThrownBy(() -> fourArgUseCase.aggregate("broken", SearchScope.SCREEN, 20))
+                    .isInstanceOf(NullPointerException.class)
+                    .hasMessageContaining("screen must not be null");
         }
     }
 

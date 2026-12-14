@@ -1,0 +1,189 @@
+package com.universe.media.infrastructure.persistence;
+
+import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+import org.springframework.stereotype.Repository;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+
+@Repository
+public interface SpringDataMediaHlsTrackPackageJpaRepository extends JpaRepository<MediaHlsTrackPackageJpaEntity, String> {
+
+    /**
+     * Lightweight read-only projection excluding {@code MEDIUMTEXT artifacts_manifest_json}
+     * for hot playback, readiness, and Admin status paths (AUD-16A).
+     */
+    interface MediaHlsTrackPackageMetadataProjection {
+        String getId();
+        String getAssetId();
+        String getSourceVersionId();
+        int getSourceVersionNumber();
+        String getPackageUuid();
+        String getPackageMode();
+        String getStorageDestination();
+        String getStorageProviderId();
+        String getStorageBucketName();
+        String getBasePrefix();
+        String getEntryManifestKey();
+        String getEntryManifestSha256();
+        String getTargetVideoPackageId();
+        int getSegmentDurationSeconds();
+        Double getDurationSeconds();
+        Integer getSampleRateHz();
+        Integer getChannels();
+        String getRenditionsJson();
+        Long getTotalSizeBytes();
+        Integer getObjectCount();
+        String getStatus();
+        Instant getCreatedAt();
+        Instant getVerifiedAt();
+        Instant getReadyAt();
+    }
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT p FROM MediaHlsTrackPackageJpaEntity p WHERE p.id = :id")
+    Optional<MediaHlsTrackPackageJpaEntity> findByIdForUpdate(@Param("id") String id);
+
+    @Query("""
+            SELECT p.id AS id,
+                   p.assetId AS assetId,
+                   p.sourceVersionId AS sourceVersionId,
+                   p.sourceVersionNumber AS sourceVersionNumber,
+                   p.packageUuid AS packageUuid,
+                   p.packageMode AS packageMode,
+                   p.storageDestination AS storageDestination,
+                   p.storageProviderId AS storageProviderId,
+                   p.storageBucketName AS storageBucketName,
+                   p.basePrefix AS basePrefix,
+                   p.entryManifestKey AS entryManifestKey,
+                   p.entryManifestSha256 AS entryManifestSha256,
+                   p.targetVideoPackageId AS targetVideoPackageId,
+                   p.segmentDurationSeconds AS segmentDurationSeconds,
+                   p.durationSeconds AS durationSeconds,
+                   p.sampleRateHz AS sampleRateHz,
+                   p.channels AS channels,
+                   p.renditionsJson AS renditionsJson,
+                   p.totalSizeBytes AS totalSizeBytes,
+                   p.objectCount AS objectCount,
+                   p.status AS status,
+                   p.createdAt AS createdAt,
+                   p.verifiedAt AS verifiedAt,
+                   p.readyAt AS readyAt
+              FROM MediaHlsTrackPackageJpaEntity p
+             WHERE p.assetId = :assetId
+               AND p.sourceVersionNumber = :sourceVersionNumber
+               AND p.packageMode = :packageMode
+               AND p.storageDestination = :destination
+               AND p.status = 'READY'
+             ORDER BY p.readyAt DESC, p.id ASC
+            """)
+    List<MediaHlsTrackPackageMetadataProjection> findReadyPackageMetadata(
+            @Param("assetId") String assetId,
+            @Param("sourceVersionNumber") int sourceVersionNumber,
+            @Param("packageMode") String packageMode,
+            @Param("destination") String destination
+    );
+
+    @Query("""
+            SELECT p.id AS id,
+                   p.assetId AS assetId,
+                   p.sourceVersionId AS sourceVersionId,
+                   p.sourceVersionNumber AS sourceVersionNumber,
+                   p.packageUuid AS packageUuid,
+                   p.packageMode AS packageMode,
+                   p.storageDestination AS storageDestination,
+                   p.storageProviderId AS storageProviderId,
+                   p.storageBucketName AS storageBucketName,
+                   p.basePrefix AS basePrefix,
+                   p.entryManifestKey AS entryManifestKey,
+                   p.entryManifestSha256 AS entryManifestSha256,
+                   p.targetVideoPackageId AS targetVideoPackageId,
+                   p.segmentDurationSeconds AS segmentDurationSeconds,
+                   p.durationSeconds AS durationSeconds,
+                   p.sampleRateHz AS sampleRateHz,
+                   p.channels AS channels,
+                   p.renditionsJson AS renditionsJson,
+                   p.totalSizeBytes AS totalSizeBytes,
+                   p.objectCount AS objectCount,
+                   p.status AS status,
+                   p.createdAt AS createdAt,
+                   p.verifiedAt AS verifiedAt,
+                   p.readyAt AS readyAt
+              FROM MediaHlsTrackPackageJpaEntity p
+             WHERE p.assetId IN :assetIds
+               AND p.packageMode = :packageMode
+               AND p.storageDestination = :destination
+               AND p.status = 'READY'
+             ORDER BY p.readyAt DESC, p.id ASC
+            """)
+    List<MediaHlsTrackPackageMetadataProjection> findReadyPackageMetadataByAssetIds(
+            @Param("assetIds") java.util.Collection<String> assetIds,
+            @Param("packageMode") String packageMode,
+            @Param("destination") String destination
+    );
+
+    @Query("""
+            SELECT p FROM MediaHlsTrackPackageJpaEntity p
+             WHERE p.assetId = :assetId
+               AND p.packageMode = :packageMode
+               AND p.storageDestination = :destination
+               AND p.status = 'READY'
+             ORDER BY p.sourceVersionNumber DESC, p.readyAt DESC
+            """)
+    List<MediaHlsTrackPackageJpaEntity> findReadyPackages(
+            @Param("assetId") String assetId,
+            @Param("packageMode") String packageMode,
+            @Param("destination") String destination
+    );
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            SELECT p FROM MediaHlsTrackPackageJpaEntity p
+             WHERE p.assetId = :assetId
+               AND p.sourceVersionNumber = :sourceVersionNumber
+               AND p.packageMode = :packageMode
+               AND p.storageDestination = :destination
+               AND p.status = 'READY'
+             ORDER BY p.id ASC
+            """)
+    List<MediaHlsTrackPackageJpaEntity> findReadyPackagesForUpdate(
+            @Param("assetId") String assetId,
+            @Param("sourceVersionNumber") int sourceVersionNumber,
+            @Param("packageMode") String packageMode,
+            @Param("destination") String destination
+    );
+
+    Optional<MediaHlsTrackPackageJpaEntity> findByPackageUuid(String packageUuid);
+
+    boolean existsByAssetId(String assetId);
+
+    @Query("""
+            SELECT COUNT(a) > 0 FROM MediaHlsTrackPackageJpaEntity a
+             WHERE a.targetVideoPackageId IN (
+                 SELECT v.id FROM MediaHlsTrackPackageJpaEntity v WHERE v.assetId = :videoAssetId
+             )
+            """)
+    boolean existsAudioPackageTargetingVideoAsset(@Param("videoAssetId") String videoAssetId);
+
+    boolean existsByTargetVideoPackageIdAndPackageModeAndStatus(
+            String targetVideoPackageId,
+            String packageMode,
+            String status
+    );
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT p FROM MediaHlsTrackPackageJpaEntity p WHERE p.assetId = :assetId ORDER BY p.id ASC")
+    List<MediaHlsTrackPackageJpaEntity> findByAssetIdForUpdateOrderByIdAsc(@Param("assetId") String assetId);
+
+    boolean existsByAssetIdAndPackageModeAndStorageDestinationAndStatusIn(
+            String assetId,
+            String packageMode,
+            String storageDestination,
+            java.util.Collection<String> statuses
+    );
+}

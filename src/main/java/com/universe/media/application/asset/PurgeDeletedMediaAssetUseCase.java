@@ -3,12 +3,20 @@ package com.universe.media.application.asset;
 import com.universe.media.application.ports.MediaAssetRepositoryPort;
 import com.universe.media.application.ports.MediaAssetVersionRepositoryPort;
 import com.universe.media.application.ports.MediaImageVariantRepositoryPort;
+import com.universe.media.application.ports.MediaVideoHlsPackageRepositoryPort;
+import com.universe.media.application.ports.MediaVideoPackagingJobRepositoryPort;
 import com.universe.media.application.ports.storage.BinaryStoragePort;
+import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort;
 import com.universe.media.application.ports.storage.StorageProviderResolverPort;
+import com.universe.media.contracts.dto.MediaTypeDTO;
+import com.universe.media.contracts.exceptions.MediaReferenceCheckUnavailableException;
+import com.universe.media.contracts.interfaces.MediaAssetReferenceCheckPort;
 import com.universe.media.domain.MediaAsset;
 import com.universe.media.domain.MediaAssetVersion;
 import com.universe.media.domain.MediaImageVariant;
+import com.universe.media.domain.MediaType;
 import com.universe.shared.time.ClockPort;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
@@ -29,6 +37,7 @@ import java.util.UUID;
  * <ol>
  *     <li>Check aggregate existence. If missing, treat as already-purged idempotent success (zero-count result).</li>
  *     <li>Validate eligibility via {@link MediaAsset#isPurgeEligible(Instant)}.</li>
+ *     <li>Validate absence of consumer references via registered {@link MediaAssetReferenceCheckPort} instances.</li>
  *     <li>Collect all persisted {@link com.universe.media.domain.StorageLocation} values for versions and variants.</li>
  *     <li>Physically delete all variant binaries via resolved {@link BinaryStoragePort#delete(com.universe.media.domain.StorageKey)}.</li>
  *     <li>Physically delete all source version binaries via resolved {@link BinaryStoragePort#delete(com.universe.media.domain.StorageKey)}.</li>
@@ -50,14 +59,27 @@ public class PurgeDeletedMediaAssetUseCase {
     private final StorageProviderResolverPort storageProviderResolverPort;
     private final PurgeMediaAssetMetadataService purgeMediaAssetMetadataService;
     private final ClockPort clockPort;
+    private final com.universe.media.application.storage.StorageKeyAllocationService storageKeyAllocationService;
+    private final com.universe.media.application.storage.MediaStorageCutoverBarrier cutoverBarrier;
+    private final List<MediaAssetReferenceCheckPort> referenceCheckPorts;
+    private final MediaVideoHlsPackageRepositoryPort hlsPackageRepositoryPort;
+    private final MediaVideoPackagingJobRepositoryPort packagingJobRepositoryPort;
+    private final MediaHlsTrackPackagePort trackPackagePort;
 
+    @Autowired
     public PurgeDeletedMediaAssetUseCase(
             MediaAssetRepositoryPort mediaAssetRepositoryPort,
             MediaAssetVersionRepositoryPort mediaAssetVersionRepositoryPort,
             MediaImageVariantRepositoryPort mediaImageVariantRepositoryPort,
             StorageProviderResolverPort storageProviderResolverPort,
             PurgeMediaAssetMetadataService purgeMediaAssetMetadataService,
-            ClockPort clockPort
+            ClockPort clockPort,
+            com.universe.media.application.storage.StorageKeyAllocationService storageKeyAllocationService,
+            com.universe.media.application.storage.MediaStorageCutoverBarrier cutoverBarrier,
+            List<MediaAssetReferenceCheckPort> referenceCheckPorts,
+            MediaVideoHlsPackageRepositoryPort hlsPackageRepositoryPort,
+            MediaVideoPackagingJobRepositoryPort packagingJobRepositoryPort,
+            MediaHlsTrackPackagePort trackPackagePort
     ) {
         this.mediaAssetRepositoryPort = Objects.requireNonNull(
                 mediaAssetRepositoryPort,
@@ -83,6 +105,13 @@ public class PurgeDeletedMediaAssetUseCase {
                 clockPort,
                 "ClockPort cannot be null."
         );
+        this.storageKeyAllocationService = storageKeyAllocationService;
+        this.cutoverBarrier = cutoverBarrier;
+        this.referenceCheckPorts = referenceCheckPorts != null ? referenceCheckPorts : List.of();
+        // Retained directly so runtime execute(...) also fails closed explicitly if constructed programmatically with null.
+        this.hlsPackageRepositoryPort = hlsPackageRepositoryPort;
+        this.packagingJobRepositoryPort = packagingJobRepositoryPort;
+        this.trackPackagePort = trackPackagePort;
     }
 
     public PurgeDeletedMediaAssetResult execute(
@@ -91,6 +120,24 @@ public class PurgeDeletedMediaAssetUseCase {
         Objects.requireNonNull(command, "PurgeDeletedMediaAssetCommand cannot be null.");
 
         UUID assetId = Objects.requireNonNull(command.assetId(), "Asset ID cannot be null.");
+        if (hlsPackageRepositoryPort == null) {
+            throw new IllegalStateException(
+                    "Cannot purge media asset [ID: " + assetId
+                            + "]: required MediaVideoHlsPackageRepositoryPort is unavailable (fail-closed)."
+            );
+        }
+        if (packagingJobRepositoryPort == null) {
+            throw new IllegalStateException(
+                    "Cannot purge media asset [ID: " + assetId
+                            + "]: required MediaVideoPackagingJobRepositoryPort is unavailable (fail-closed)."
+            );
+        }
+        if (trackPackagePort == null) {
+            throw new IllegalStateException(
+                    "Cannot purge media asset [ID: " + assetId
+                            + "]: required MediaHlsTrackPackagePort is unavailable (fail-closed)."
+            );
+        }
         Instant now = clockPort.now();
 
         // 1. Load asset; if missing, treat as already-purged idempotent success
@@ -115,6 +162,38 @@ public class PurgeDeletedMediaAssetUseCase {
             );
         }
 
+        // 2b. Validate absence of consumer references before physical storage deletion
+        MediaType domainType = asset.getMediaType();
+        MediaTypeDTO typeDto = MediaTypeDTO.valueOf(domainType.name());
+
+        List<MediaAssetReferenceCheckPort> applicablePorts = referenceCheckPorts.stream()
+                .filter(port -> port.supports(typeDto))
+                .toList();
+
+        if (requiresMandatoryReferenceCheck(domainType) && applicablePorts.isEmpty()) {
+            throw new MediaReferenceCheckUnavailableException(
+                    assetId,
+                    typeDto,
+                    "Cannot purge " + domainType + " asset [" + assetId + "]: "
+                            + "required reference check protection is not registered or unavailable."
+            );
+        }
+
+        for (MediaAssetReferenceCheckPort port : applicablePorts) {
+            port.ensureNotReferenced(assetId);
+        }
+
+        // 2c. Fail-closed protection if any legacy HLS package, packaging job, or Hybrid track package metadata exists
+        if (hlsPackageRepositoryPort.existsByAssetId(assetId)
+                || packagingJobRepositoryPort.existsByAssetId(assetId)
+                || trackPackagePort.existsByAssetId(assetId)
+                || trackPackagePort.existsAudioPackageTargetingVideoAsset(assetId)) {
+            throw new IllegalStateException(
+                    "Cannot purge media asset [ID: " + assetId
+                            + "]: HLS packaging jobs or packages exist (including Hybrid track packages) and must be purged via HLS-aware cleanup first."
+            );
+        }
+
         // 3. Collect versions and variants using persisted StorageLocation values only
         List<MediaAssetVersion> versions = mediaAssetVersionRepositoryPort.findAllByAssetId(assetId);
         List<UUID> versionIds = versions.stream().map(MediaAssetVersion::getId).toList();
@@ -123,18 +202,32 @@ public class PurgeDeletedMediaAssetUseCase {
                 : mediaImageVariantRepositoryPort.findAllByVersionIds(versionIds);
 
         // 4. Physical Storage Deletion (No DB transaction held)
+        boolean cutoverActive = (cutoverBarrier != null && cutoverBarrier.isCutoverActive() && storageKeyAllocationService != null);
+
         // 4a. Delete all derivative variant physical binaries (skip virtual CDN-transformed variants)
         for (MediaImageVariant variant : variants) {
             if (variant.isPhysical()) {
                 BinaryStoragePort port = storageProviderResolverPort.resolve(variant.getStorageLocation().providerId());
-                port.delete(variant.getStorageLocation().key());
+                port.purgeExactKey(variant.getStorageLocation().key());
+                if (cutoverActive) {
+                    storageKeyAllocationService.tombstoneAllocationByLocation(
+                            variant.getStorageLocation().providerId(),
+                            variant.getStorageLocation().key()
+                    );
+                }
             }
         }
 
         // 4b. Delete all source version physical binaries
         for (MediaAssetVersion version : versions) {
             BinaryStoragePort port = storageProviderResolverPort.resolve(version.getStorageLocation().providerId());
-            port.delete(version.getStorageLocation().key());
+            port.purgeExactKey(version.getStorageLocation().key());
+            if (cutoverActive) {
+                storageKeyAllocationService.tombstoneAllocationByLocation(
+                        version.getStorageLocation().providerId(),
+                        version.getStorageLocation().key()
+                );
+            }
         }
 
         // 5. Relational Metadata Deletion (Strict bottom-up in one short write transaction, accepts only assetId)
@@ -146,5 +239,11 @@ public class PurgeDeletedMediaAssetUseCase {
                 variants.size(),
                 now
         );
+    }
+
+    private static boolean requiresMandatoryReferenceCheck(MediaType domainType) {
+        return domainType == MediaType.VIDEO
+                || domainType == MediaType.AUDIO
+                || domainType == MediaType.DOCUMENT;
     }
 }

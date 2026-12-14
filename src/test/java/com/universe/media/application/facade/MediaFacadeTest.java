@@ -10,13 +10,17 @@ import com.universe.media.application.asset.GetCurrentMediaAssetVersionSnapshotQ
 import com.universe.media.application.asset.GetCurrentMediaAssetVersionSnapshotUseCase;
 import com.universe.media.application.asset.GetMediaAssetDetailQuery;
 import com.universe.media.application.asset.GetMediaAssetDetailUseCase;
+import com.universe.media.application.asset.LockAndInspectMediaAssetUseCase;
+import com.universe.media.application.asset.LockAndValidateActiveMediaAssetUseCase;
 import com.universe.media.application.asset.GetMediaAssetCurrentMetadataQuery;
 import com.universe.media.application.asset.GetMediaAssetCurrentMetadataUseCase;
 import com.universe.media.application.asset.MediaAssetDetailResult;
+import com.universe.media.application.asset.MediaAssetInspectionResult;
 import com.universe.media.application.asset.MediaAssetCurrentMetadataResult;
 import com.universe.media.application.asset.MediaAssetVersionContentResult;
 import com.universe.media.application.asset.MediaAssetVersionSnapshotResult;
 import com.universe.media.application.asset.MediaVersionItemResult;
+import com.universe.media.application.image.ResolveMediaPublicImageDeliveryUrlUseCase;
 import com.universe.media.application.asset.OpenMediaAssetVersionContentQuery;
 import com.universe.media.application.asset.OpenMediaAssetVersionContentUseCase;
 import com.universe.media.application.asset.RestoreMediaAssetCommand;
@@ -31,9 +35,13 @@ import com.universe.media.application.asset.UploadMediaAssetVersionResult;
 import com.universe.media.application.asset.UploadMediaAssetVersionUseCase;
 import com.universe.media.application.exceptions.MediaAssetNotFoundException;
 import com.universe.media.application.exceptions.MediaAssetVersionNotFoundException;
+import com.universe.media.application.hls.AutoPackagingEnqueueResult;
+import com.universe.media.application.hls.AutoPackagingEnqueueStatus;
+import com.universe.media.application.hls.OptInHlsPackagingEnqueueCoordinator;
 import com.universe.media.contracts.dto.ChangeMediaVisibilityRequestDTO;
 import com.universe.media.contracts.dto.MediaAssetDetailDTO;
 import com.universe.media.contracts.dto.MediaAssetCurrentMetadataDTO;
+import com.universe.media.contracts.dto.MediaAssetInspectionDTO;
 import com.universe.media.contracts.dto.MediaAssetStatusDTO;
 import com.universe.media.contracts.dto.MediaAssetVersionContentDTO;
 import com.universe.media.contracts.dto.MediaAssetVersionReferenceDTO;
@@ -60,12 +68,15 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.Instant;
 import java.io.ByteArrayInputStream;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -129,6 +140,12 @@ class MediaFacadeTest {
 
     @Mock
     private UploadMediaAssetVersionConditionalUseCase uploadMediaAssetVersionConditionalUseCase;
+
+    @Mock
+    private LockAndValidateActiveMediaAssetUseCase lockAndValidateActiveMediaAssetUseCase;
+
+    @Mock
+    private LockAndInspectMediaAssetUseCase lockAndInspectMediaAssetUseCase;
 
     private MediaFacade facade;
 
@@ -440,6 +457,7 @@ class MediaFacadeTest {
 
         assertThat(response).isNotNull();
         assertThat(response.assetId()).isEqualTo(ASSET_ID);
+        assertThat(response.isConfirmedNewlyAllocated()).isTrue();
 
         ArgumentCaptor<UploadMediaAssetCommand> captor =
                 ArgumentCaptor.forClass(UploadMediaAssetCommand.class);
@@ -677,6 +695,7 @@ class MediaFacadeTest {
 
         assertThat(response).isNotNull();
         assertThat(response.assetId()).isEqualTo(ASSET_ID);
+        assertThat(response.isConfirmedNewlyAllocated()).isTrue();
 
         ArgumentCaptor<UploadMediaAssetCommand> captor =
                 ArgumentCaptor.forClass(UploadMediaAssetCommand.class);
@@ -762,5 +781,291 @@ class MediaFacadeTest {
                 .hasMessageContaining("Client tag cannot be null.");
 
         verifyNoInteractions(assignMediaAssetClientTagUseCase);
+    }
+
+    @Test
+    @DisplayName("lockAndValidateActiveAsset delegates to LockAndValidateActiveMediaAssetUseCase and maps result")
+    void shouldDelegateToLockAndValidateActiveMediaAssetUseCase() {
+        MediaFacade facadeWithLock = new MediaFacade(
+                getMediaAssetDetailUseCase,
+                getMediaAssetCurrentMetadataUseCase,
+                changeMediaVisibilityUseCase,
+                archiveMediaAssetUseCase,
+                restoreMediaAssetUseCase,
+                deleteMediaAssetUseCase,
+                uploadMediaAssetUseCase,
+                uploadMediaAssetVersionUseCase,
+                generateMediaImageVariantUseCase,
+                getCurrentMediaAssetVersionSnapshotUseCase,
+                openMediaAssetVersionContentUseCase,
+                assignMediaAssetClientTagUseCase,
+                findActiveMediaAssetsByClientTagKeysetUseCase,
+                uploadMediaAssetVersionConditionalUseCase,
+                lockAndValidateActiveMediaAssetUseCase
+        );
+
+        MediaVersionItemResult versionItem = new MediaVersionItemResult(
+                VERSION_ID, ASSET_ID, 1, "provider", "key", "https://cdn.example.com/video.mp4",
+                VALID_HASH, "video/mp4", 1024L, "video.mp4", T1
+        );
+        MediaAssetDetailResult result = new MediaAssetDetailResult(
+                ASSET_ID, MediaType.VIDEO, MediaVisibility.PRIVATE, MediaAssetStatus.ACTIVE,
+                1, T1, T2, versionItem
+        );
+        when(lockAndValidateActiveMediaAssetUseCase.execute(ASSET_ID, MediaType.VIDEO)).thenReturn(result);
+
+        MediaAssetDetailDTO dto = facadeWithLock.lockAndValidateActiveAsset(ASSET_ID, MediaTypeDTO.VIDEO);
+
+        assertThat(dto).isNotNull();
+        assertThat(dto.id()).isEqualTo(ASSET_ID);
+        assertThat(dto.mediaType()).isEqualTo(MediaTypeDTO.VIDEO);
+        assertThat(dto.status()).isEqualTo(MediaAssetStatusDTO.ACTIVE);
+        verify(lockAndValidateActiveMediaAssetUseCase).execute(ASSET_ID, MediaType.VIDEO);
+    }
+
+    @Test
+    @DisplayName("lockAndValidateActiveAsset throws IllegalStateException when use case is not configured")
+    void shouldThrowWhenLockAndValidateUseCaseNotConfigured() {
+        assertThatThrownBy(() -> facade.lockAndValidateActiveAsset(ASSET_ID, MediaTypeDTO.VIDEO))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("LockAndValidateActiveMediaAssetUseCase is not configured");
+    }
+
+    @Test
+    @DisplayName("lockAndValidateActiveAsset fails fast on null assetId")
+    void shouldFailFastOnNullAssetIdInLockAndValidate() {
+        assertThatThrownBy(() -> facade.lockAndValidateActiveAsset(null, MediaTypeDTO.VIDEO))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessageContaining("Asset ID cannot be null.");
+    }
+
+    @Test
+    @DisplayName("lockAndInspectAsset delegates to LockAndInspectMediaAssetUseCase and maps result")
+    void shouldDelegateToLockAndInspectMediaAssetUseCase() {
+        MediaFacade facadeWithInspect = new MediaFacade(
+                getMediaAssetDetailUseCase,
+                getMediaAssetCurrentMetadataUseCase,
+                changeMediaVisibilityUseCase,
+                archiveMediaAssetUseCase,
+                restoreMediaAssetUseCase,
+                deleteMediaAssetUseCase,
+                uploadMediaAssetUseCase,
+                uploadMediaAssetVersionUseCase,
+                generateMediaImageVariantUseCase,
+                getCurrentMediaAssetVersionSnapshotUseCase,
+                openMediaAssetVersionContentUseCase,
+                assignMediaAssetClientTagUseCase,
+                findActiveMediaAssetsByClientTagKeysetUseCase,
+                uploadMediaAssetVersionConditionalUseCase,
+                lockAndValidateActiveMediaAssetUseCase,
+                lockAndInspectMediaAssetUseCase
+        );
+
+        MediaAssetInspectionResult result = new MediaAssetInspectionResult(
+                ASSET_ID, MediaType.VIDEO, MediaVisibility.PRIVATE, MediaAssetStatus.DELETED, 2
+        );
+        when(lockAndInspectMediaAssetUseCase.execute(ASSET_ID, MediaType.VIDEO)).thenReturn(result);
+
+        MediaAssetInspectionDTO dto = facadeWithInspect.lockAndInspectAsset(ASSET_ID, MediaTypeDTO.VIDEO);
+
+        assertThat(dto).isNotNull();
+        assertThat(dto.id()).isEqualTo(ASSET_ID);
+        assertThat(dto.mediaType()).isEqualTo(MediaTypeDTO.VIDEO);
+        assertThat(dto.status()).isEqualTo(MediaAssetStatusDTO.DELETED);
+        assertThat(dto.currentVersionNumber()).isEqualTo(2);
+        verify(lockAndInspectMediaAssetUseCase).execute(ASSET_ID, MediaType.VIDEO);
+    }
+
+    @Test
+    @DisplayName("lockAndInspectAsset fails fast on null assetId")
+    void shouldFailFastOnNullAssetIdInLockAndInspect() {
+        MediaFacade facadeWithInspect = new MediaFacade(
+                getMediaAssetDetailUseCase,
+                getMediaAssetCurrentMetadataUseCase,
+                changeMediaVisibilityUseCase,
+                archiveMediaAssetUseCase,
+                restoreMediaAssetUseCase,
+                deleteMediaAssetUseCase,
+                uploadMediaAssetUseCase,
+                uploadMediaAssetVersionUseCase,
+                generateMediaImageVariantUseCase,
+                getCurrentMediaAssetVersionSnapshotUseCase,
+                openMediaAssetVersionContentUseCase,
+                assignMediaAssetClientTagUseCase,
+                findActiveMediaAssetsByClientTagKeysetUseCase,
+                uploadMediaAssetVersionConditionalUseCase,
+                lockAndValidateActiveMediaAssetUseCase,
+                lockAndInspectMediaAssetUseCase
+        );
+
+        assertThatThrownBy(() -> facadeWithInspect.lockAndInspectAsset(null, MediaTypeDTO.VIDEO))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessageContaining("Asset ID cannot be null.");
+    }
+
+    @Test
+    @DisplayName("resolvePublicImageDeliveryUrl returns empty when use case is null")
+    void shouldReturnEmptyWhenResolveUseCaseIsNull() {
+        Optional<String> resultByWidth = facade.resolvePublicImageDeliveryUrl(ASSET_ID, 600);
+        Optional<String> resultByKey = facade.resolvePublicImageDeliveryUrl(ASSET_ID, "w600");
+
+        assertThat(resultByWidth).isEmpty();
+        assertThat(resultByKey).isEmpty();
+    }
+
+    @Test
+    @DisplayName("resolvePublicImageDeliveryUrl delegates to use case when configured")
+    void shouldDelegateToResolveUseCaseWhenConfigured() {
+        com.universe.media.application.image.ResolveMediaPublicImageDeliveryUrlUseCase mockUseCase =
+                mock(com.universe.media.application.image.ResolveMediaPublicImageDeliveryUrlUseCase.class);
+        when(mockUseCase.execute(ASSET_ID, 600)).thenReturn(Optional.of("https://res.cloudinary.com/test/w600.jpg"));
+        when(mockUseCase.execute(ASSET_ID, "w600")).thenReturn(Optional.of("https://res.cloudinary.com/test/w600.jpg"));
+        when(mockUseCase.execute(ASSET_ID, 1200, true)).thenReturn(Optional.of("https://res.cloudinary.com/test/backdrop.jpg"));
+        when(mockUseCase.execute(ASSET_ID, "w1200", true)).thenReturn(Optional.of("https://res.cloudinary.com/test/backdrop.jpg"));
+
+        MediaFacade facadeWithResolve = new MediaFacade(
+                getMediaAssetDetailUseCase,
+                getMediaAssetCurrentMetadataUseCase,
+                changeMediaVisibilityUseCase,
+                archiveMediaAssetUseCase,
+                restoreMediaAssetUseCase,
+                deleteMediaAssetUseCase,
+                uploadMediaAssetUseCase,
+                uploadMediaAssetVersionUseCase,
+                generateMediaImageVariantUseCase,
+                getCurrentMediaAssetVersionSnapshotUseCase,
+                openMediaAssetVersionContentUseCase,
+                assignMediaAssetClientTagUseCase,
+                findActiveMediaAssetsByClientTagKeysetUseCase,
+                uploadMediaAssetVersionConditionalUseCase,
+                mockUseCase
+        );
+
+        assertThat(facadeWithResolve.resolvePublicImageDeliveryUrl(ASSET_ID, 600))
+                .contains("https://res.cloudinary.com/test/w600.jpg");
+        assertThat(facadeWithResolve.resolvePublicImageDeliveryUrl(ASSET_ID, "w600"))
+                .contains("https://res.cloudinary.com/test/w600.jpg");
+        assertThat(facadeWithResolve.resolvePublicImageDeliveryUrl(ASSET_ID, 1200, true))
+                .contains("https://res.cloudinary.com/test/backdrop.jpg");
+        assertThat(facadeWithResolve.resolvePublicImageDeliveryUrl(ASSET_ID, "w1200", true))
+                .contains("https://res.cloudinary.com/test/backdrop.jpg");
+    }
+
+    @Test
+    @DisplayName("resolvePublicImageDeliveryUrls returns empty map when use case is null")
+    void shouldReturnEmptyMapWhenBatchResolveUseCaseIsNull() {
+        assertThat(facade.resolvePublicImageDeliveryUrls(List.of(ASSET_ID), 300)).isEmpty();
+        assertThat(facade.resolvePublicImageDeliveryUrls(List.of(ASSET_ID), "w300")).isEmpty();
+        assertThat(facade.resolvePublicImageDeliveryUrls(List.of(ASSET_ID), 300, true)).isEmpty();
+        assertThat(facade.resolvePublicImageDeliveryUrls(List.of(ASSET_ID), "w300", true)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("resolvePublicImageDeliveryUrls delegates to use case when configured")
+    void shouldDelegateBatchToResolveUseCaseWhenConfigured() {
+        com.universe.media.application.image.ResolveMediaPublicImageDeliveryUrlUseCase mockUseCase =
+                mock(com.universe.media.application.image.ResolveMediaPublicImageDeliveryUrlUseCase.class);
+        Map<UUID, String> expectedMap = Map.of(ASSET_ID, "https://res.cloudinary.com/test/w300.jpg");
+        when(mockUseCase.executeBatch(List.of(ASSET_ID), 300, false)).thenReturn(expectedMap);
+        when(mockUseCase.executeBatch(List.of(ASSET_ID), "w300", false)).thenReturn(expectedMap);
+        when(mockUseCase.executeBatch(List.of(ASSET_ID), 300, true)).thenReturn(expectedMap);
+        when(mockUseCase.executeBatch(List.of(ASSET_ID), "w300", true)).thenReturn(expectedMap);
+
+        MediaFacade facadeWithResolve = new MediaFacade(
+                getMediaAssetDetailUseCase,
+                getMediaAssetCurrentMetadataUseCase,
+                changeMediaVisibilityUseCase,
+                archiveMediaAssetUseCase,
+                restoreMediaAssetUseCase,
+                deleteMediaAssetUseCase,
+                uploadMediaAssetUseCase,
+                uploadMediaAssetVersionUseCase,
+                generateMediaImageVariantUseCase,
+                getCurrentMediaAssetVersionSnapshotUseCase,
+                openMediaAssetVersionContentUseCase,
+                assignMediaAssetClientTagUseCase,
+                findActiveMediaAssetsByClientTagKeysetUseCase,
+                uploadMediaAssetVersionConditionalUseCase,
+                mockUseCase
+        );
+
+        assertThat(facadeWithResolve.resolvePublicImageDeliveryUrls(List.of(ASSET_ID), 300))
+                .isEqualTo(expectedMap);
+        assertThat(facadeWithResolve.resolvePublicImageDeliveryUrls(List.of(ASSET_ID), "w300"))
+                .isEqualTo(expectedMap);
+        assertThat(facadeWithResolve.resolvePublicImageDeliveryUrls(List.of(ASSET_ID), 300, true))
+                .isEqualTo(expectedMap);
+        assertThat(facadeWithResolve.resolvePublicImageDeliveryUrls(List.of(ASSET_ID), "w300", true))
+                .isEqualTo(expectedMap);
+    }
+
+    @Test
+    @DisplayName("restore invokes post-commit opt-in HLS enqueue coordinator after RestoreMediaAssetUseCase commits and isolates enqueue exceptions")
+    void shouldInvokeCoordinatorAfterRestoreAndIsolateEnqueueExceptions() {
+        OptInHlsPackagingEnqueueCoordinator coordinator = mock(OptInHlsPackagingEnqueueCoordinator.class);
+        when(coordinator.enqueueRestoredCurrentVersionIfEnabledSafely(ASSET_ID))
+                .thenReturn(AutoPackagingEnqueueResult.skipped(AutoPackagingEnqueueStatus.SKIPPED_DISABLED));
+
+        MediaFacade facadeWithCoordinator = new MediaFacade(
+                getMediaAssetDetailUseCase,
+                getMediaAssetCurrentMetadataUseCase,
+                changeMediaVisibilityUseCase,
+                archiveMediaAssetUseCase,
+                restoreMediaAssetUseCase,
+                deleteMediaAssetUseCase,
+                uploadMediaAssetUseCase,
+                uploadMediaAssetVersionUseCase,
+                generateMediaImageVariantUseCase,
+                getCurrentMediaAssetVersionSnapshotUseCase,
+                openMediaAssetVersionContentUseCase,
+                assignMediaAssetClientTagUseCase,
+                findActiveMediaAssetsByClientTagKeysetUseCase,
+                uploadMediaAssetVersionConditionalUseCase,
+                lockAndValidateActiveMediaAssetUseCase,
+                lockAndInspectMediaAssetUseCase,
+                coordinator,
+                null,
+                null,
+                null
+        );
+
+        facadeWithCoordinator.restore(ASSET_ID);
+        verify(restoreMediaAssetUseCase).execute(new RestoreMediaAssetCommand(ASSET_ID));
+        verify(coordinator).enqueueRestoredCurrentVersionIfEnabledSafely(ASSET_ID);
+    }
+
+    @Test
+    @DisplayName("restore does not invoke opt-in HLS enqueue coordinator when RestoreMediaAssetUseCase throws")
+    void shouldNotInvokeCoordinatorWhenRestoreThrows() {
+        OptInHlsPackagingEnqueueCoordinator coordinator = mock(OptInHlsPackagingEnqueueCoordinator.class);
+        org.mockito.Mockito.doThrow(new MediaAssetNotFoundException(ASSET_ID))
+                .when(restoreMediaAssetUseCase).execute(new RestoreMediaAssetCommand(ASSET_ID));
+
+        MediaFacade facadeWithCoordinator = new MediaFacade(
+                getMediaAssetDetailUseCase,
+                getMediaAssetCurrentMetadataUseCase,
+                changeMediaVisibilityUseCase,
+                archiveMediaAssetUseCase,
+                restoreMediaAssetUseCase,
+                deleteMediaAssetUseCase,
+                uploadMediaAssetUseCase,
+                uploadMediaAssetVersionUseCase,
+                generateMediaImageVariantUseCase,
+                getCurrentMediaAssetVersionSnapshotUseCase,
+                openMediaAssetVersionContentUseCase,
+                assignMediaAssetClientTagUseCase,
+                findActiveMediaAssetsByClientTagKeysetUseCase,
+                uploadMediaAssetVersionConditionalUseCase,
+                lockAndValidateActiveMediaAssetUseCase,
+                lockAndInspectMediaAssetUseCase,
+                coordinator,
+                null,
+                null,
+                null
+        );
+
+        assertThatThrownBy(() -> facadeWithCoordinator.restore(ASSET_ID))
+                .isInstanceOf(MediaAssetNotFoundException.class);
+        verifyNoInteractions(coordinator);
     }
 }

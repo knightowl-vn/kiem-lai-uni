@@ -1,0 +1,25 @@
+KIEM LAI UNIVERSE — SELF-HOSTED SUBTITLE FONT LICENSES & PROVENANCE (MS08-H7B)
+==============================================================================
+
+All bundled WOFF2 font assets in this directory are redistributed under the
+SIL Open Font License 1.1 (OFL-1.1) with full upstream license texts preserved.
+
+- Charm (ID: calligraphy-vn — Vietnamese calligraphy)
+  License: SIL Open Font License 1.1 (see charm-OFL.txt)
+  Upstream: https://github.com/cadsondemak/charm
+  Copyright: Copyright 2018 The Charm Project Authors (https://github.com/cadsondemak/charm)
+
+- Philosopher (ID: classical-east — Classical / cinematic East Asian-inspired Vietnamese typography)
+  License: SIL Open Font License 1.1 (see philosopher-OFL.txt)
+  Upstream: https://github.com/alexeiva/philosopher
+  Copyright: Copyright 2011 The Philosopher Project Authors (https://github.com/alexeiva/philosopher)
+
+- Mali (ID: handwriting-vn — Vietnamese handwriting)
+  License: SIL Open Font License 1.1 (see mali-OFL.txt)
+  Upstream: https://github.com/cadsondemak/Mali
+  Copyright: Copyright 2018 The Mali Project Authors (https://github.com/cadsondemak/Mali)
+
+- Cormorant Garamond (ID: poetry-serif — Elegant decorative serif / poetry typography)
+  License: SIL Open Font License 1.1 (see cormorant-garamond-OFL.txt)
+  Upstream: https://github.com/CatharsisFonts/Cormorant
+  Copyright: Copyright 2015 the Cormorant Project Authors (github.com/CatharsisFonts/Cormorant)

@@ -50,7 +50,7 @@ class ListUserAuthoredCommentsUseCaseTest {
     }
 
     @Test
-    @DisplayName("Filter ALL passes both NOVEL_CHAPTER and WIKI_ARTICLE target types to port")
+    @DisplayName("Filter ALL passes NOVEL_CHAPTER, WIKI_ARTICLE, and SCREEN_TITLE target types to port")
     void shouldQueryAllTargetTypesWhenFilterIsAll() {
         AuthoredCommentPageDTO expected = AuthoredCommentPageDTO.empty(0, 20);
         when(queryPort.findAuthoredComments(eq(USER_ID), any(), eq(0), eq(20)))
@@ -61,7 +61,7 @@ class ListUserAuthoredCommentsUseCaseTest {
         assertThat(result).isSameAs(expected);
         verify(queryPort).findAuthoredComments(
                 eq(USER_ID),
-                eq(Set.of(CommentTargetType.NOVEL_CHAPTER, CommentTargetType.WIKI_ARTICLE)),
+                eq(Set.of(CommentTargetType.NOVEL_CHAPTER, CommentTargetType.WIKI_ARTICLE, CommentTargetType.SCREEN_TITLE)),
                 eq(0),
                 eq(20)
         );
@@ -104,6 +104,24 @@ class ListUserAuthoredCommentsUseCaseTest {
     }
 
     @Test
+    @DisplayName("Filter SCREEN passes only SCREEN_TITLE target type to port (AUD-27)")
+    void shouldQueryScreenTargetTypeWhenFilterIsScreen() {
+        AuthoredCommentPageDTO expected = AuthoredCommentPageDTO.empty(0, 20);
+        when(queryPort.findAuthoredComments(eq(USER_ID), any(), eq(0), eq(20)))
+                .thenReturn(expected);
+
+        AuthoredCommentPageDTO result = useCase.execute(USER_ID, UserCommentContextFilter.SCREEN, 0, 20);
+
+        assertThat(result).isSameAs(expected);
+        verify(queryPort).findAuthoredComments(
+                eq(USER_ID),
+                eq(Set.of(CommentTargetType.SCREEN_TITLE)),
+                eq(0),
+                eq(20)
+        );
+    }
+
+    @Test
     @DisplayName("Defaults filter to ALL and normalizes negative page and invalid size")
     void shouldDefaultFilterAndNormalizePageAndSize() {
         AuthoredCommentPageDTO expected = AuthoredCommentPageDTO.empty(0, 20);
@@ -115,7 +133,7 @@ class ListUserAuthoredCommentsUseCaseTest {
         assertThat(result).isSameAs(expected);
         verify(queryPort).findAuthoredComments(
                 eq(USER_ID),
-                eq(Set.of(CommentTargetType.NOVEL_CHAPTER, CommentTargetType.WIKI_ARTICLE)),
+                eq(Set.of(CommentTargetType.NOVEL_CHAPTER, CommentTargetType.WIKI_ARTICLE, CommentTargetType.SCREEN_TITLE)),
                 eq(0),
                 eq(ListUserAuthoredCommentsUseCase.DEFAULT_PAGE_SIZE)
         );

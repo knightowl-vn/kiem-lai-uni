@@ -9,10 +9,13 @@ import com.universe.interaction.contracts.dto.authored.AuthoredCommentPageDTO;
 import com.universe.interaction.domain.CommentTargetType;
 import com.universe.novel.application.ports.ChapterListQueryPort;
 import com.universe.novel.contracts.dto.ChapterListItemDTO;
+import com.universe.screen.contracts.dto.ScreenTitleNotificationTargetDTO;
+import com.universe.screen.contracts.interfaces.ScreenDiscussionContract;
 import com.universe.wiki.application.ports.WikiArticleQueryPort;
 import com.universe.wiki.contracts.dto.WikiArticleListItemDTO;
 import com.universe.wiki.contracts.path.ArticleTypePathMapper;
 import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -47,12 +50,24 @@ public class UserAuthoredCommentController {
     private final ChapterListQueryPort chapterListQueryPort;
     private final WikiArticleQueryPort wikiArticleQueryPort;
     private final ArticleTypePathMapper articleTypePathMapper;
+    private final ScreenDiscussionContract screenDiscussionContract;
 
     public UserAuthoredCommentController(
             ListUserAuthoredCommentsUseCase listUserAuthoredCommentsUseCase,
             ChapterListQueryPort chapterListQueryPort,
             WikiArticleQueryPort wikiArticleQueryPort,
             ArticleTypePathMapper articleTypePathMapper
+    ) {
+        this(listUserAuthoredCommentsUseCase, chapterListQueryPort, wikiArticleQueryPort, articleTypePathMapper, null);
+    }
+
+    @Autowired
+    public UserAuthoredCommentController(
+            ListUserAuthoredCommentsUseCase listUserAuthoredCommentsUseCase,
+            ChapterListQueryPort chapterListQueryPort,
+            WikiArticleQueryPort wikiArticleQueryPort,
+            ArticleTypePathMapper articleTypePathMapper,
+            @Autowired(required = false) ScreenDiscussionContract screenDiscussionContract
     ) {
         this.listUserAuthoredCommentsUseCase = Objects.requireNonNull(
                 listUserAuthoredCommentsUseCase,
@@ -70,6 +85,7 @@ public class UserAuthoredCommentController {
                 articleTypePathMapper,
                 "ArticleTypePathMapper cannot be null."
         );
+        this.screenDiscussionContract = screenDiscussionContract;
     }
 
     @GetMapping("/my")
@@ -108,6 +124,12 @@ public class UserAuthoredCommentController {
                 .filter(Objects::nonNull)
                 .collect(Collectors.toSet());
 
+        Set<UUID> screenTitleIds = pageDto.items().stream()
+                .filter(item -> item.targetType() == CommentTargetType.SCREEN_TITLE)
+                .map(AuthoredCommentItemDTO::targetId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+
         // 2. Batch resolve context (at most 1 query per context, skipped if empty)
         Map<UUID, ChapterListItemDTO> liveChaptersMap = novelChapterIds.isEmpty()
                 ? Map.of()
@@ -117,12 +139,17 @@ public class UserAuthoredCommentController {
                 ? Map.of()
                 : Objects.requireNonNullElse(wikiArticleQueryPort.findListItemsByIds(wikiArticleIds), Map.of());
 
+        Map<UUID, ScreenTitleNotificationTargetDTO> liveScreenTitlesMap = (screenTitleIds.isEmpty() || screenDiscussionContract == null)
+                ? Map.of()
+                : Objects.requireNonNullElse(screenDiscussionContract.findPublishedNotificationTargetsByIds(screenTitleIds), Map.of());
+
         // 3. Compose view model
         UserAuthoredCommentPageViewModel commentsPage = UserAuthoredCommentPageViewModel.from(
                 pageDto,
                 filter,
                 liveChaptersMap,
                 liveArticlesMap,
+                liveScreenTitlesMap,
                 articleTypePathMapper
         );
 

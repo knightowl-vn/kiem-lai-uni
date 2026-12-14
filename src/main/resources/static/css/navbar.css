@@ -254,6 +254,7 @@
 .navbar-home-link,
 .navbar-wiki-link,
 .navbar-novel-link,
+.navbar-screen-link,
 .navbar-community-link {
     display: inline-flex;
     align-items: center;
@@ -271,6 +272,8 @@
 .navbar-wiki-link:focus-visible,
 .navbar-novel-link:hover,
 .navbar-novel-link:focus-visible,
+.navbar-screen-link:hover,
+.navbar-screen-link:focus-visible,
 .navbar-community-link:hover,
 .navbar-community-link:focus-visible {
     color: #ffffff;
@@ -279,10 +282,12 @@
 .navbar-home-link.active,
 .navbar-wiki-link.active,
 .navbar-novel-link.active,
+.navbar-screen-link.active,
 .navbar-community-link.active,
 .navbar-home-link[aria-current="page"],
 .navbar-wiki-link[aria-current="page"],
 .navbar-novel-link[aria-current="page"],
+.navbar-screen-link[aria-current="page"],
 .navbar-community-link[aria-current="page"] {
     color: #ffffff;
     font-weight: 700;
@@ -427,6 +432,7 @@
     .navbar-home-link,
     .navbar-wiki-link,
     .navbar-novel-link,
+    .navbar-screen-link,
     .navbar-community-link {
         display: inline-flex;
         align-items: center;
@@ -907,5 +913,91 @@ html[data-theme="dark"] .notif-item.is-unread {
 
     .notif-item {
         padding: 12px 14px;
+    }
+}
+
+/* =========================================================
+   COMPACT MOBILE NAVBAR (<= 480px)
+   ========================================================= */
+
+@media (max-width: 480px) {
+    .main-navbar {
+        gap: 6px;
+        padding-left: 8px !important;
+        padding-right: 8px !important;
+    }
+
+    .navbar-home-link,
+    .navbar-wiki-link,
+    .navbar-novel-link,
+    .navbar-screen-link,
+    .navbar-community-link {
+        font-size: 12.5px;
+        padding: 4px 1px;
+        gap: 3px;
+    }
+
+    .navbar-authenticated-group {
+        gap: 6px;
+    }
+
+    .profile-avatar,
+    .navbar-bell-button,
+    .navbar-wiki-search-toggle {
+        width: 32px;
+        height: 32px;
+    }
+
+    .navbar-bell-icon,
+    .navbar-wiki-search-toggle svg {
+        width: 17px;
+        height: 17px;
+    }
+
+    .navbar-wiki-search {
+        min-width: 32px;
+    }
+}
+
+/* =========================================================
+   EXTRA COMPACT MOBILE NAVBAR (<= 360px)
+   ========================================================= */
+
+@media (max-width: 360px) {
+    .main-navbar {
+        gap: 4px;
+        padding-left: 6px !important;
+        padding-right: 6px !important;
+    }
+
+    .navbar-home-link,
+    .navbar-wiki-link,
+    .navbar-novel-link,
+    .navbar-screen-link,
+    .navbar-community-link {
+        font-size: 11.5px;
+        padding: 3px 1px;
+        gap: 2px;
+    }
+
+    .navbar-authenticated-group {
+        gap: 4px;
+    }
+
+    .profile-avatar,
+    .navbar-bell-button,
+    .navbar-wiki-search-toggle {
+        width: 30px;
+        height: 30px;
+    }
+
+    .navbar-bell-icon,
+    .navbar-wiki-search-toggle svg {
+        width: 16px;
+        height: 16px;
+    }
+
+    .navbar-wiki-search {
+        min-width: 30px;
     }
 }

@@ -45,6 +45,7 @@ public class MediaAssetVersionPersistenceAdapter implements MediaAssetVersionRep
         entity.setStorageKey(version.getStorageLocation().key().value());
         entity.setPublicUrl(version.getPublicUrl());
         entity.setContentHash(version.getContentHash().value());
+        entity.setContentHashStatus(version.getContentHashStatus());
         entity.setMimeType(version.getMimeType().value());
         entity.setSizeBytes(version.getSizeBytes());
         entity.setOriginalFilename(version.getOriginalFilename());
@@ -59,6 +60,19 @@ public class MediaAssetVersionPersistenceAdapter implements MediaAssetVersionRep
             }
             throw ex;
         }
+    }
+
+    @Override
+    public Optional<MediaAssetVersion> findById(
+            UUID versionId
+    ) {
+        Objects.requireNonNull(
+                versionId,
+                "Media asset version ID cannot be null."
+        );
+
+        return repository.findById(versionId.toString())
+                .map(this::toDomain);
     }
 
     @Override
@@ -163,6 +177,7 @@ public class MediaAssetVersionPersistenceAdapter implements MediaAssetVersionRep
                 StorageLocation.of(entity.getStorageProviderId(), entity.getStorageKey()),
                 entity.getPublicUrl(),
                 ContentHash.of(entity.getContentHash()),
+                entity.getContentHashStatus(),
                 MimeType.of(entity.getMimeType()),
                 entity.getSizeBytes(),
                 entity.getOriginalFilename(),

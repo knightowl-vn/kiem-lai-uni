@@ -5,6 +5,9 @@ import com.universe.wiki.contracts.dto.WikiArticleDTO;
 import com.universe.wiki.contracts.dto.WikiArticleEligibilitySnapshot;
 import com.universe.wiki.contracts.dto.WikiArticleListItemDTO;
 import com.universe.wiki.contracts.dto.WikiArticlePageDTO;
+import com.universe.wiki.application.article.query.character.WikiCharacterAliasCandidateRecord;
+import com.universe.wiki.application.article.query.character.WikiCharacterDiagnosticRecord;
+import com.universe.wiki.application.article.query.character.WikiCharacterSummaryRecord;
 import com.universe.wiki.application.article.query.search.WikiArticleAliasSearchMatchDTO;
 import com.universe.wiki.contracts.dto.PublishedWikiArticleDTO;
 import com.universe.wiki.contracts.dto.PublishedWikiArticleListItemDTO;
@@ -21,6 +24,7 @@ import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Component;
 
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -337,6 +341,135 @@ public class WikiArticleQueryAdapter
                         p.getCoverPositionY() != null ? p.getCoverPositionY() : 50
                 ))
                 .toList();
+    }
+
+    @Override
+    public List<WikiCharacterSummaryRecord> findPublishedCharacterTitleSearchCandidates(
+            String foldedQuery,
+            String escapedFoldedQuery,
+            int maxCandidates
+    ) {
+        if (escapedFoldedQuery == null || escapedFoldedQuery.isBlank() || maxCandidates <= 0) {
+            return List.of();
+        }
+
+        String effectiveFoldedQuery = foldedQuery != null ? foldedQuery : "";
+        Pageable pageable = PageRequest.of(0, maxCandidates);
+        List<WikiCharacterSummaryProjection> projections =
+                repository.findPublishedCharacterTitleSearchCandidates(
+                        effectiveFoldedQuery,
+                        escapedFoldedQuery,
+                        pageable
+                );
+
+        return projections.stream()
+                .map(this::toCharacterSummaryRecord)
+                .toList();
+    }
+
+    @Override
+    public List<WikiCharacterAliasCandidateRecord> findPublishedCharacterAliasSearchCandidates(
+            String foldedQuery,
+            String escapedFoldedQuery,
+            int maxCandidates
+    ) {
+        if (escapedFoldedQuery == null || escapedFoldedQuery.isBlank() || maxCandidates <= 0) {
+            return List.of();
+        }
+
+        String effectiveFoldedQuery = foldedQuery != null ? foldedQuery : "";
+        Pageable pageable = PageRequest.of(0, maxCandidates);
+        List<WikiCharacterAliasSearchMatchProjection> projections =
+                aliasRepository.findPublishedCharacterAliasSearchCandidates(
+                        effectiveFoldedQuery,
+                        escapedFoldedQuery,
+                        pageable
+                );
+
+        return projections.stream()
+                .map(p -> new WikiCharacterAliasCandidateRecord(
+                        UUID.fromString(p.getArticleId()),
+                        p.getTitle(),
+                        p.getSlug(),
+                        p.getArticleType(),
+                        p.getStatus(),
+                        p.getAlias(),
+                        toNullableUuid(p.getCoverMediaAssetId()),
+                        p.getCoverPositionX() != null ? p.getCoverPositionX() : 50,
+                        p.getCoverPositionY() != null ? p.getCoverPositionY() : 50
+                ))
+                .toList();
+    }
+
+    @Override
+    public List<WikiCharacterSummaryRecord> findPublishedCharacterSummariesByIds(Set<UUID> articleIds) {
+        Set<String> idStrings = toNonNullIdStrings(articleIds);
+        if (idStrings.isEmpty()) {
+            return List.of();
+        }
+
+        return repository.findPublishedCharacterSummariesByIds(idStrings).stream()
+                .map(this::toCharacterSummaryRecord)
+                .toList();
+    }
+
+    @Override
+    public Set<UUID> findPublishedCharacterIdsByIds(Set<UUID> articleIds) {
+        Set<String> idStrings = toNonNullIdStrings(articleIds);
+        if (idStrings.isEmpty()) {
+            return Set.of();
+        }
+
+        return repository.findPublishedCharacterIdsByIds(idStrings).stream()
+                .map(UUID::fromString)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+    }
+
+    @Override
+    public Map<UUID, WikiCharacterDiagnosticRecord> findCharacterDiagnosticsByIds(Set<UUID> articleIds) {
+        Set<String> idStrings = toNonNullIdStrings(articleIds);
+        if (idStrings.isEmpty()) {
+            return Map.of();
+        }
+
+        return repository.findCharacterDiagnosticsByIds(idStrings).stream()
+                .map(p -> new WikiCharacterDiagnosticRecord(
+                        UUID.fromString(p.getId()),
+                        p.getTitle(),
+                        p.getArticleType(),
+                        p.getStatus()
+                ))
+                .collect(Collectors.toMap(
+                        WikiCharacterDiagnosticRecord::id,
+                        record -> record,
+                        (existing, replacement) -> existing,
+                        LinkedHashMap::new
+                ));
+    }
+
+    private Set<String> toNonNullIdStrings(Set<UUID> articleIds) {
+        if (articleIds == null || articleIds.isEmpty()) {
+            return Set.of();
+        }
+        return articleIds.stream()
+                .filter(Objects::nonNull)
+                .map(UUID::toString)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+    }
+
+    private WikiCharacterSummaryRecord toCharacterSummaryRecord(
+            WikiCharacterSummaryProjection projection
+    ) {
+        return new WikiCharacterSummaryRecord(
+                UUID.fromString(projection.getId()),
+                projection.getTitle(),
+                projection.getSlug(),
+                projection.getArticleType(),
+                projection.getStatus(),
+                toNullableUuid(projection.getCoverMediaAssetId()),
+                projection.getCoverPositionX() != null ? projection.getCoverPositionX() : 50,
+                projection.getCoverPositionY() != null ? projection.getCoverPositionY() : 50
+        );
     }
 
     private String escapeLikeWildcards(String input) {

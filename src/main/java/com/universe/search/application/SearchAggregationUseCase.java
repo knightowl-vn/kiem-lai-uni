@@ -4,6 +4,8 @@ import com.universe.identity.contracts.dto.UserPublicProfileDTO;
 import com.universe.identity.contracts.interfaces.UserIdentityContract;
 import com.universe.novel.contracts.dto.locator.NovelChapterLocatorResultDTO;
 import com.universe.novel.contracts.interfaces.NovelChapterLocatorContract;
+import com.universe.screen.contracts.dto.search.ScreenTitleSearchResultDTO;
+import com.universe.screen.contracts.interfaces.ScreenPublicSearchContract;
 import com.universe.search.contracts.dto.CommunityProfileSearchItemDTO;
 import com.universe.search.contracts.dto.CommunityProfileSearchResultDTO;
 import com.universe.search.contracts.dto.SearchAggregationResultDTO;
@@ -11,6 +13,7 @@ import com.universe.search.contracts.dto.SearchScope;
 import com.universe.search.contracts.interfaces.SearchAggregationContract;
 import com.universe.wiki.contracts.dto.search.WikiNavigationalSearchResultDTO;
 import com.universe.wiki.contracts.interfaces.WikiNavigationalSearchContract;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -19,7 +22,8 @@ import java.util.Objects;
 /**
  * Use case orchestrating cross-context navigational search aggregation.
  * Delegates to WikiNavigationalSearchContract, NovelChapterLocatorContract,
- * and UserIdentityContract according to the requested SearchScope without cross-context ranking.
+ * ScreenPublicSearchContract, and UserIdentityContract according to the requested
+ * SearchScope without cross-context ranking.
  */
 @Service
 public class SearchAggregationUseCase implements SearchAggregationContract {
@@ -29,11 +33,27 @@ public class SearchAggregationUseCase implements SearchAggregationContract {
     private final WikiNavigationalSearchContract wikiNavigationalSearchContract;
     private final NovelChapterLocatorContract novelChapterLocatorContract;
     private final UserIdentityContract userIdentityContract;
+    private final ScreenPublicSearchContract screenPublicSearchContract;
 
     public SearchAggregationUseCase(
             WikiNavigationalSearchContract wikiNavigationalSearchContract,
             NovelChapterLocatorContract novelChapterLocatorContract,
             UserIdentityContract userIdentityContract
+    ) {
+        this(
+                wikiNavigationalSearchContract,
+                novelChapterLocatorContract,
+                userIdentityContract,
+                (q, limit) -> ScreenTitleSearchResultDTO.empty()
+        );
+    }
+
+    @Autowired
+    public SearchAggregationUseCase(
+            WikiNavigationalSearchContract wikiNavigationalSearchContract,
+            NovelChapterLocatorContract novelChapterLocatorContract,
+            UserIdentityContract userIdentityContract,
+            ScreenPublicSearchContract screenPublicSearchContract
     ) {
         this.wikiNavigationalSearchContract = Objects.requireNonNull(
                 wikiNavigationalSearchContract,
@@ -46,6 +66,10 @@ public class SearchAggregationUseCase implements SearchAggregationContract {
         this.userIdentityContract = Objects.requireNonNull(
                 userIdentityContract,
                 "UserIdentityContract must not be null"
+        );
+        this.screenPublicSearchContract = Objects.requireNonNull(
+                screenPublicSearchContract,
+                "ScreenPublicSearchContract must not be null"
         );
     }
 
@@ -60,7 +84,8 @@ public class SearchAggregationUseCase implements SearchAggregationContract {
                     effectiveScope,
                     emptyWikiResult(),
                     emptyNovelResult(),
-                    emptyCommunityResult()
+                    emptyCommunityResult(),
+                    emptyScreenResult()
             );
         }
 
@@ -69,27 +94,44 @@ public class SearchAggregationUseCase implements SearchAggregationContract {
         WikiNavigationalSearchResultDTO wikiResult;
         NovelChapterLocatorResultDTO novelResult;
         CommunityProfileSearchResultDTO communityResult;
+        ScreenTitleSearchResultDTO screenResult;
 
         switch (effectiveScope) {
             case WIKI -> {
                 wikiResult = wikiNavigationalSearchContract.search(normalizedQuery, effectiveLimit);
                 novelResult = emptyNovelResult();
                 communityResult = emptyCommunityResult();
+                screenResult = emptyScreenResult();
             }
             case NOVEL -> {
                 wikiResult = emptyWikiResult();
                 novelResult = novelChapterLocatorContract.locateChapters(normalizedQuery, effectiveLimit);
                 communityResult = emptyCommunityResult();
+                screenResult = emptyScreenResult();
+            }
+            case SCREEN -> {
+                wikiResult = emptyWikiResult();
+                novelResult = emptyNovelResult();
+                communityResult = emptyCommunityResult();
+                screenResult = Objects.requireNonNull(
+                        screenPublicSearchContract.searchPublishedTitles(normalizedQuery, effectiveLimit),
+                        "screen must not be null"
+                );
             }
             case COMMUNITY -> {
                 wikiResult = emptyWikiResult();
                 novelResult = emptyNovelResult();
                 communityResult = searchCommunityProfiles(normalizedQuery, effectiveLimit);
+                screenResult = emptyScreenResult();
             }
             case ALL -> {
                 wikiResult = wikiNavigationalSearchContract.search(normalizedQuery, effectiveLimit);
                 novelResult = novelChapterLocatorContract.locateChapters(normalizedQuery, effectiveLimit);
                 communityResult = searchCommunityProfiles(normalizedQuery, effectiveLimit);
+                screenResult = Objects.requireNonNull(
+                        screenPublicSearchContract.searchPublishedTitles(normalizedQuery, effectiveLimit),
+                        "screen must not be null"
+                );
             }
             default -> throw new IllegalStateException("Unexpected scope: " + effectiveScope);
         }
@@ -99,7 +141,8 @@ public class SearchAggregationUseCase implements SearchAggregationContract {
                 effectiveScope,
                 wikiResult,
                 novelResult,
-                communityResult
+                communityResult,
+                screenResult
         );
     }
 
@@ -153,5 +196,9 @@ public class SearchAggregationUseCase implements SearchAggregationContract {
 
     private CommunityProfileSearchResultDTO emptyCommunityResult() {
         return new CommunityProfileSearchResultDTO("", List.of());
+    }
+
+    private ScreenTitleSearchResultDTO emptyScreenResult() {
+        return ScreenTitleSearchResultDTO.empty();
     }
 }

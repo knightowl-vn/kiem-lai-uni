@@ -181,6 +181,69 @@ class OpenMediaAssetVersionContentUseCaseTest {
         verify(binaryStoragePort, never()).open(any());
     }
 
+    @Test
+    @DisplayName("CP02-R2: resolves asset/version metadata inside bounded read-only TX and opens remote binary stream strictly outside any DB transaction")
+    void shouldOpenRemoteBinaryStreamStrictlyOutsideDatabaseTransaction() throws Exception {
+        var executeMethod = OpenMediaAssetVersionContentUseCase.class.getMethod("execute", OpenMediaAssetVersionContentQuery.class);
+        assertThat(executeMethod.getAnnotation(org.springframework.transaction.annotation.Transactional.class)).isNull();
+
+        var events = new java.util.ArrayList<String>();
+        var trackingTxManager = new org.springframework.transaction.support.AbstractPlatformTransactionManager() {
+            @Override
+            protected Object doGetTransaction() { return new Object(); }
+            @Override
+            protected void doBegin(Object transaction, org.springframework.transaction.TransactionDefinition definition) {
+                events.add("BEGIN:readOnly=" + definition.isReadOnly());
+            }
+            @Override
+            protected void doCommit(org.springframework.transaction.support.DefaultTransactionStatus status) {
+                events.add("COMMIT");
+            }
+            @Override
+            protected void doRollback(org.springframework.transaction.support.DefaultTransactionStatus status) {
+                events.add("ROLLBACK");
+            }
+        };
+
+        OpenMediaAssetVersionContentUseCase txUseCase = new OpenMediaAssetVersionContentUseCase(
+                mediaAssetRepositoryPort,
+                mediaAssetVersionRepositoryPort,
+                storageProviderResolverPort,
+                trackingTxManager
+        );
+
+        MediaAssetVersion version = version(1, "r2");
+        ByteArrayInputStream stream = new ByteArrayInputStream(new byte[]{1, 2, 3});
+
+        when(mediaAssetRepositoryPort.findById(ASSET_ID)).thenAnswer(inv -> {
+            assertThat(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()).isTrue();
+            assertThat(org.springframework.transaction.support.TransactionSynchronizationManager.isCurrentTransactionReadOnly()).isTrue();
+            events.add("DB_FIND_ASSET");
+            return Optional.of(asset(MediaAssetStatus.ACTIVE));
+        });
+        when(mediaAssetVersionRepositoryPort.findByAssetIdAndVersionNumber(ASSET_ID, 1)).thenAnswer(inv -> {
+            assertThat(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()).isTrue();
+            events.add("DB_FIND_VERSION");
+            return Optional.of(version);
+        });
+        when(storageProviderResolverPort.resolve(StorageProviderId.of("r2"))).thenReturn(binaryStoragePort);
+        when(binaryStoragePort.open(StorageKey.of("objects/chapter-1.mp3"))).thenAnswer(inv -> {
+            assertThat(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+            events.add("STORAGE_OPEN_OUTSIDE_TX");
+            return stream;
+        });
+
+        MediaAssetVersionContentResult result = txUseCase.execute(new OpenMediaAssetVersionContentQuery(ASSET_ID, 1, HASH));
+        assertThat(result.content()).isSameAs(stream);
+        assertThat(events).containsExactly(
+                "BEGIN:readOnly=true",
+                "DB_FIND_ASSET",
+                "DB_FIND_VERSION",
+                "COMMIT",
+                "STORAGE_OPEN_OUTSIDE_TX"
+        );
+    }
+
     private static MediaAsset asset(
             MediaAssetStatus status
     ) {

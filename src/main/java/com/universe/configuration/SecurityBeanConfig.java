@@ -1,6 +1,7 @@
 package com.universe.configuration;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -40,7 +41,7 @@ public class SecurityBeanConfig {
     public SecurityBeanConfig(
             AccountStatusFilter accountStatusFilter,
 
-            @Value("${security.remember-me.key}")
+            @Value("${security.remember-me.key:}")
             String rememberMeKey,
 
             @Value("${security.remember-me.secure-cookie:false}")
@@ -114,6 +115,7 @@ public class SecurityBeanConfig {
     }
 
     @Bean
+    @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
     public SecurityFilterChain securityFilterChain(
             HttpSecurity http,
             RequestCache requestCache,
@@ -123,6 +125,11 @@ public class SecurityBeanConfig {
             AuthorizationRequestRepository<OAuth2AuthorizationRequest> oAuth2AuthorizationRequestRepository,
             OAuth2AuthenticationFailureHandler oAuth2AuthenticationFailureHandler
     ) throws Exception {
+        if (rememberMeKey == null || rememberMeKey.isBlank()) {
+            throw new IllegalStateException(
+                    "security.remember-me.key must be configured for servlet web applications."
+            );
+        }
 
         http
                 .requestCache(cache -> cache
@@ -152,7 +159,10 @@ public class SecurityBeanConfig {
 
                         .requestMatchers(
                                 org.springframework.http.HttpMethod.GET,
-                                "/search"
+                                "/search",
+                                "/screen",
+                                "/screen/",
+                                "/screen/**"
                         )
                         .permitAll()
 
@@ -178,6 +188,13 @@ public class SecurityBeanConfig {
                                 "/api/wiki/articles/*/comments/feed",
                                 "/api/wiki/articles/*/comments/*/thread",
                                 "/api/wiki/articles/*/comments/*/revisions",
+                                "/api/screen/titles/*/characters",
+                                "/api/screen/titles/*/comments",
+                                "/api/screen/titles/*/comments/feed",
+                                "/api/screen/titles/*/comments/*/thread",
+                                "/api/screen/titles/*/comments/*/revisions",
+                                "/api/screen/entries/*/playback-manifest.m3u8",
+                                "/api/screen/entries/*/hybrid-playback-config",
                                 "/api/interaction/reactions",
                                 "/api/community/posts",
                                 "/api/community/posts/**",
@@ -200,12 +217,17 @@ public class SecurityBeanConfig {
                                 "/api/novel/chapters/*/comments/inline",
                                 "/api/novel/chapters/*/comments/*/replies",
                                 "/api/wiki/articles/*/comments",
-                                "/api/wiki/articles/*/comments/*/replies"
+                                "/api/wiki/articles/*/comments/*/replies",
+                                "/api/screen/titles/*/comments",
+                                "/api/screen/titles/*/comments/*/replies",
+                                "/api/screen/titles/*/comments/*/reports",
+                                "/api/screen/entries/*/audio-token"
                         )
                         .authenticated()
 
                         .requestMatchers(
                                 org.springframework.http.HttpMethod.PATCH,
+                                "/api/screen/titles/*/comments/*",
                                 "/api/novel/chapters/*/comments/*",
                                 "/api/wiki/articles/*/comments/*"
                         )
@@ -213,6 +235,7 @@ public class SecurityBeanConfig {
 
                         .requestMatchers(
                                 org.springframework.http.HttpMethod.DELETE,
+                                "/api/screen/titles/*/comments/*",
                                 "/api/novel/chapters/*/comments/*",
                                 "/api/wiki/articles/*/comments/*"
                         )

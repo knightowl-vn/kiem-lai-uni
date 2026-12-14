@@ -3,6 +3,7 @@ package com.universe.media.infrastructure.persistence;
 import com.universe.media.application.ports.MediaAssetContentDeliveryQueryPort;
 import com.universe.media.application.ports.MediaAssetContentDeliveryQueryPort.MediaAssetContentDeliverySnapshot;
 import com.universe.media.domain.MediaAssetStatus;
+import com.universe.media.domain.MediaType;
 import com.universe.media.domain.MediaVisibility;
 import com.universe.test.TestDatabaseSupport;
 import jakarta.persistence.EntityManagerFactory;
@@ -76,7 +77,8 @@ class MediaAssetContentDeliveryReadJpaIntegrationTest {
         assertThat(result).isEqualTo(new MediaAssetContentDeliverySnapshot(
                 ASSET_ID, MediaAssetStatus.ACTIVE, MediaVisibility.PUBLIC, 2,
                 VERSION_2_ID, ASSET_ID, 2, "local", "objects/content-v2.mp3", null,
-                HASH, "audio/mpeg", 2048L
+                HASH, "audio/mpeg", 2048L,
+                MediaType.AUDIO, null, "chapter-2.mp3"
         ));
         assertThat(statistics.getPrepareStatementCount()).isEqualTo(1);
     }

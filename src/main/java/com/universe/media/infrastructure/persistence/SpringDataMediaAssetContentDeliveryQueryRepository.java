@@ -23,7 +23,10 @@ public interface SpringDataMediaAssetContentDeliveryQueryRepository
                 v.public_url as publicUrl,
                 v.content_hash as contentHash,
                 v.mime_type as mimeType,
-                v.size_bytes as sizeBytes
+                v.size_bytes as sizeBytes,
+                a.media_type as mediaType,
+                a.client_tag as clientTag,
+                v.original_filename as originalFilename
             from media_assets a
             left join media_asset_versions v
                 on v.asset_id = a.id

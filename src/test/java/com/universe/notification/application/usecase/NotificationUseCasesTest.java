@@ -1,5 +1,7 @@
 package com.universe.notification.application.usecase;
 
+import com.universe.interaction.contracts.dto.CommentNotificationOriginDTO;
+import com.universe.interaction.contracts.port.CommentNotificationOriginContract;
 import com.universe.notification.application.exceptions.NotificationNotFoundException;
 import com.universe.notification.application.model.NotificationFilter;
 import com.universe.notification.application.model.NotificationSlice;
@@ -14,6 +16,9 @@ import com.universe.notification.domain.Notification;
 import com.universe.notification.domain.NotificationType;
 import com.universe.novel.application.ports.ChapterListQueryPort;
 import com.universe.novel.contracts.dto.ChapterListItemDTO;
+import com.universe.screen.contracts.dto.ScreenEntryNotificationOriginDTO;
+import com.universe.screen.contracts.dto.ScreenTitleNotificationTargetDTO;
+import com.universe.screen.contracts.interfaces.ScreenDiscussionContract;
 import com.universe.wiki.application.ports.WikiArticleQueryPort;
 import com.universe.wiki.contracts.dto.WikiArticleListItemDTO;
 import com.universe.wiki.contracts.path.ArticleTypePathMapper;
@@ -34,6 +39,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -56,6 +62,12 @@ class NotificationUseCasesTest {
 
     @Mock
     private WikiArticleQueryPort wikiArticleQueryPort;
+
+    @Mock
+    private ScreenDiscussionContract screenDiscussionContract;
+
+    @Mock
+    private CommentNotificationOriginContract commentNotificationOriginContract;
 
     private final ArticleTypePathMapper articleTypePathMapper = new ArticleTypePathMapper();
 
@@ -429,5 +441,200 @@ class NotificationUseCasesTest {
         int count = useCase.execute(userId, now);
         assertThat(count).isEqualTo(4);
         verify(notificationRepositoryPort).markAllAsRead(userId, now);
+    }
+
+    @Test
+    @DisplayName("AUD-10: SCREEN_TITLE COMMENT_REPLY resolves published watch deep link with episode origin and falls back to title detail when origin is unpublished")
+    void listUserNotificationsResolvesScreenTitleWithEpisodeOriginAndSafeFallback() {
+        ListUserNotificationsUseCase useCase = new ListUserNotificationsUseCase(
+                notificationQueryPort,
+                chapterListQueryPort,
+                wikiArticleQueryPort,
+                articleTypePathMapper,
+                screenDiscussionContract,
+                commentNotificationOriginContract
+        );
+        UUID userId = UUID.randomUUID();
+        UUID titleId = UUID.randomUUID();
+        UUID publishedEntryId = UUID.randomUUID();
+        UUID archivedEntryId = UUID.randomUUID();
+        UUID replyWithPublishedEntry = UUID.randomUUID();
+        UUID root1 = UUID.randomUUID();
+        UUID replyWithArchivedEntry = UUID.randomUUID();
+        UUID root2 = UUID.randomUUID();
+        UUID replyWithoutOrigin = UUID.randomUUID();
+        Instant now = Instant.parse("2026-12-08T06:00:00Z");
+
+        Notification n1 = Notification.create(
+                UUID.randomUUID(), userId, NotificationType.COMMENT_REPLY, UUID.randomUUID(),
+                "Trần Bình An", "SCREEN_TITLE", titleId, null, replyWithPublishedEntry, root1,
+                null, "COMMENT_REPLY:" + replyWithPublishedEntry, now
+        );
+        Notification n2 = Notification.create(
+                UUID.randomUUID(), userId, NotificationType.COMMENT_REPLY, UUID.randomUUID(),
+                "Ninh Dao", "SCREEN_TITLE", titleId, null, replyWithArchivedEntry, root2,
+                null, "COMMENT_REPLY:" + replyWithArchivedEntry, now
+        );
+        Notification n3 = Notification.create(
+                UUID.randomUUID(), userId, NotificationType.COMMENT_REPLY, UUID.randomUUID(),
+                "Tề Tĩnh Xuân", "SCREEN_TITLE", titleId, null, replyWithoutOrigin, null,
+                null, "COMMENT_REPLY:" + replyWithoutOrigin, now
+        );
+
+        when(notificationQueryPort.findByRecipientUserId(userId, NotificationFilter.ALL, 0, 20))
+                .thenReturn(new NotificationSlice(List.of(n1, n2, n3), 0, 20, 3L, 1, true, true, false));
+        when(screenDiscussionContract.findPublishedNotificationTargetsByIds(Set.of(titleId)))
+                .thenReturn(Map.of(titleId, new ScreenTitleNotificationTargetDTO(titleId, "Kiếm Lai Phần 1", "kiem-lai-phan-1")));
+        when(commentNotificationOriginContract.findNotificationOriginsByCommentIds(
+                Set.of(replyWithPublishedEntry, replyWithArchivedEntry, replyWithoutOrigin)))
+                .thenReturn(Map.of(
+                        replyWithPublishedEntry, new CommentNotificationOriginDTO(replyWithPublishedEntry, titleId, publishedEntryId, false),
+                        replyWithArchivedEntry, new CommentNotificationOriginDTO(replyWithArchivedEntry, titleId, archivedEntryId, false),
+                        replyWithoutOrigin, new CommentNotificationOriginDTO(replyWithoutOrigin, titleId, null, false)
+                ));
+        // Only publishedEntryId is PUBLISHED; archivedEntryId is absent from published batch result
+        when(screenDiscussionContract.findPublishedEntryOriginsByIds(Set.of(publishedEntryId, archivedEntryId)))
+                .thenReturn(Map.of(
+                        publishedEntryId, new ScreenEntryNotificationOriginDTO(publishedEntryId, titleId, "tap-1", "Tập 1")
+                ));
+
+        NotificationPageDTO result = useCase.execute(userId, NotificationFilter.ALL, 0, 20);
+
+        assertThat(result.items()).hasSize(3);
+        // 1. Published episode origin -> watch deep link
+        assertThat(result.items().get(0).targetTitleSnapshot()).isEqualTo("Kiếm Lai Phần 1");
+        assertThat(result.items().get(0).actionUrl()).isEqualTo(
+                "/screen/kiem-lai-phan-1/watch/tap-1?commentId=" + replyWithPublishedEntry + "&threadId=" + root1 + "#screenDiscussion"
+        );
+        // 2. Archived/missing episode origin -> safe fallback to title detail discussion
+        assertThat(result.items().get(1).targetTitleSnapshot()).isEqualTo("Kiếm Lai Phần 1");
+        assertThat(result.items().get(1).actionUrl()).isEqualTo(
+                "/screen/kiem-lai-phan-1?commentId=" + replyWithArchivedEntry + "&threadId=" + root2 + "#screenDiscussion"
+        );
+        // 3. No episode origin + null threadRootId -> title detail with replyId as threadId fallback
+        assertThat(result.items().get(2).actionUrl()).isEqualTo(
+                "/screen/kiem-lai-phan-1?commentId=" + replyWithoutOrigin + "&threadId=" + replyWithoutOrigin + "#screenDiscussion"
+        );
+
+        // Bounded batch queries: strictly 1 call each regardless of item count (zero N+1)
+        verify(screenDiscussionContract, times(1)).findPublishedNotificationTargetsByIds(Set.of(titleId));
+        verify(commentNotificationOriginContract, times(1)).findNotificationOriginsByCommentIds(
+                Set.of(replyWithPublishedEntry, replyWithArchivedEntry, replyWithoutOrigin));
+        verify(screenDiscussionContract, times(1)).findPublishedEntryOriginsByIds(Set.of(publishedEntryId, archivedEntryId));
+        verifyNoInteractions(chapterListQueryPort);
+        verifyNoInteractions(wikiArticleQueryPort);
+    }
+
+    @Test
+    @DisplayName("AUD-10: Unpublished/archived SCREEN_TITLE or deleted comment fails closed with actionUrl=null and zero title leakage")
+    void listUserNotificationsFailsClosedForUnpublishedScreenTitleOrDeletedComment() {
+        ListUserNotificationsUseCase useCase = new ListUserNotificationsUseCase(
+                notificationQueryPort,
+                chapterListQueryPort,
+                wikiArticleQueryPort,
+                articleTypePathMapper,
+                screenDiscussionContract,
+                commentNotificationOriginContract
+        );
+        UUID userId = UUID.randomUUID();
+        UUID draftTitleId = UUID.randomUUID();
+        UUID publishedTitleId = UUID.randomUUID();
+        UUID replyOnDraftTitle = UUID.randomUUID();
+        UUID deletedReplyId = UUID.randomUUID();
+        UUID missingReplyId = UUID.randomUUID();
+        Instant now = Instant.parse("2026-12-08T06:00:00Z");
+
+        Notification onDraftTitle = Notification.create(
+                UUID.randomUUID(), userId, NotificationType.COMMENT_REPLY, UUID.randomUUID(),
+                "Actor", "SCREEN_TITLE", draftTitleId, "Secret Draft Title", replyOnDraftTitle, replyOnDraftTitle,
+                null, "COMMENT_REPLY:" + replyOnDraftTitle, now
+        );
+        Notification onDeletedComment = Notification.create(
+                UUID.randomUUID(), userId, NotificationType.COMMENT_REPLY, UUID.randomUUID(),
+                "Actor", "SCREEN_TITLE", publishedTitleId, null, deletedReplyId, deletedReplyId,
+                null, "COMMENT_REPLY:" + deletedReplyId, now
+        );
+        Notification onMissingComment = Notification.create(
+                UUID.randomUUID(), userId, NotificationType.COMMENT_REPLY, UUID.randomUUID(),
+                "Actor", "SCREEN_TITLE", publishedTitleId, null, missingReplyId, missingReplyId,
+                null, "COMMENT_REPLY:" + missingReplyId, now
+        );
+
+        when(notificationQueryPort.findByRecipientUserId(userId, NotificationFilter.ALL, 0, 20))
+                .thenReturn(new NotificationSlice(List.of(onDraftTitle, onDeletedComment, onMissingComment), 0, 20, 3L, 1, true, true, false));
+        // Only publishedTitleId is returned by published targets lookup; draftTitleId is excluded
+        when(screenDiscussionContract.findPublishedNotificationTargetsByIds(Set.of(draftTitleId, publishedTitleId)))
+                .thenReturn(Map.of(publishedTitleId, new ScreenTitleNotificationTargetDTO(publishedTitleId, "Kiếm Lai", "kiem-lai")));
+        when(commentNotificationOriginContract.findNotificationOriginsByCommentIds(
+                Set.of(replyOnDraftTitle, deletedReplyId, missingReplyId)))
+                .thenReturn(Map.of(
+                        replyOnDraftTitle, new CommentNotificationOriginDTO(replyOnDraftTitle, draftTitleId, null, false),
+                        deletedReplyId, new CommentNotificationOriginDTO(deletedReplyId, publishedTitleId, null, true)
+                        // missingReplyId intentionally absent (hard-deleted / missing)
+                ));
+
+        NotificationPageDTO result = useCase.execute(userId, NotificationFilter.ALL, 0, 20);
+
+        assertThat(result.items()).hasSize(3);
+        // Draft/archived title: actionUrl is null AND unpublished title is NOT leaked
+        assertThat(result.items().get(0).actionUrl()).isNull();
+        assertThat(result.items().get(0).targetTitleSnapshot()).isNull();
+        // Deleted comment: actionUrl is null
+        assertThat(result.items().get(1).actionUrl()).isNull();
+        assertThat(result.items().get(1).targetTitleSnapshot()).isEqualTo("Kiếm Lai");
+        // Missing comment: actionUrl is null
+        assertThat(result.items().get(2).actionUrl()).isNull();
+    }
+
+    @Test
+    @DisplayName("AUD-10: Mixed Novel, Wiki, and Screen notification page resolves all targets with bounded batch queries")
+    void listUserNotificationsResolvesMixedNovelWikiAndScreenPage() {
+        ListUserNotificationsUseCase useCase = new ListUserNotificationsUseCase(
+                notificationQueryPort,
+                chapterListQueryPort,
+                wikiArticleQueryPort,
+                articleTypePathMapper,
+                screenDiscussionContract,
+                commentNotificationOriginContract
+        );
+        UUID userId = UUID.randomUUID();
+        UUID chapterId = UUID.randomUUID();
+        UUID articleId = UUID.randomUUID();
+        UUID titleId = UUID.randomUUID();
+        UUID r1 = UUID.randomUUID();
+        UUID r2 = UUID.randomUUID();
+        UUID r3 = UUID.randomUUID();
+        Instant now = Instant.parse("2026-12-08T06:00:00Z");
+
+        Notification novelNotif = Notification.create(
+                UUID.randomUUID(), userId, NotificationType.COMMENT_REPLY, UUID.randomUUID(),
+                "A", "NOVEL_CHAPTER", chapterId, null, r1, r1, null, "k1", now
+        );
+        Notification wikiNotif = Notification.create(
+                UUID.randomUUID(), userId, NotificationType.COMMENT_REPLY, UUID.randomUUID(),
+                "B", "WIKI_ARTICLE", articleId, null, r2, r2, null, "k2", now
+        );
+        Notification screenNotif = Notification.create(
+                UUID.randomUUID(), userId, NotificationType.COMMENT_REPLY, UUID.randomUUID(),
+                "C", "SCREEN_TITLE", titleId, null, r3, r3, null, "k3", now
+        );
+
+        when(notificationQueryPort.findByRecipientUserId(userId, NotificationFilter.ALL, 0, 20))
+                .thenReturn(new NotificationSlice(List.of(novelNotif, wikiNotif, screenNotif), 0, 20, 3L, 1, true, true, false));
+        when(chapterListQueryPort.findListItemsByIds(Set.of(chapterId)))
+                .thenReturn(Map.of(chapterId, new ChapterListItemDTO(chapterId, 1, "Chương Mở Đầu", "chuong-mo-dau", "PUBLISHED", now)));
+        when(wikiArticleQueryPort.findListItemsByIds(Set.of(articleId)))
+                .thenReturn(Map.of(articleId, new WikiArticleListItemDTO(articleId, "Kiếm Khí", "kiem-khi", "CONCEPT", "PUBLISHED", UUID.randomUUID(), now, now, 1L)));
+        when(screenDiscussionContract.findPublishedNotificationTargetsByIds(Set.of(titleId)))
+                .thenReturn(Map.of(titleId, new ScreenTitleNotificationTargetDTO(titleId, "Kiếm Lai 3D", "kiem-lai-3d")));
+        when(commentNotificationOriginContract.findNotificationOriginsByCommentIds(Set.of(r3)))
+                .thenReturn(Map.of(r3, new CommentNotificationOriginDTO(r3, titleId, null, false)));
+
+        NotificationPageDTO result = useCase.execute(userId, NotificationFilter.ALL, 0, 20);
+
+        assertThat(result.items()).hasSize(3);
+        assertThat(result.items().get(0).actionUrl()).startsWith("/novel/chapters/chuong-mo-dau?");
+        assertThat(result.items().get(1).actionUrl()).startsWith("/wiki/concept/kiem-khi?");
+        assertThat(result.items().get(2).actionUrl()).isEqualTo("/screen/kiem-lai-3d?commentId=" + r3 + "&threadId=" + r3 + "#screenDiscussion");
     }
 }

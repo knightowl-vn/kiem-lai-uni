@@ -65,6 +65,12 @@
                    th:attr="aria-current=${activeFilter == 'wiki'} ? 'page' : null">
                     <span>Wiki</span>
                 </a>
+                <a th:href="@{/comments/my(context='screen')}"
+                   class="kl-my-comments-nav-item"
+                   th:classappend="${activeFilter == 'screen'} ? ' is-active' : ''"
+                   th:attr="aria-current=${activeFilter == 'screen'} ? 'page' : null">
+                    <span>Phim</span>
+                </a>
             </div>
         </nav>
 
@@ -213,12 +219,14 @@
                 <span th:if="${activeFilter == 'all'}">Bạn chưa viết bình luận nào.</span>
                 <span th:if="${activeFilter == 'novel'}">Bạn chưa có bình luận trong Novel.</span>
                 <span th:if="${activeFilter == 'wiki'}">Bạn chưa có bình luận trong Wiki.</span>
+                <span th:if="${activeFilter == 'screen'}">Bạn chưa có bình luận trong Phim.</span>
             </h2>
 
             <p class="kl-my-comments-empty-text">
-                <span th:if="${activeFilter == 'all'}">Khi bạn tham gia thảo luận các chương truyện hoặc bài viết Wiki, bình luận của bạn sẽ được hiển thị tại đây.</span>
+                <span th:if="${activeFilter == 'all'}">Khi bạn tham gia thảo luận các chương truyện, bài viết Wiki hoặc tác phẩm Phim, bình luận của bạn sẽ được hiển thị tại đây.</span>
                 <span th:if="${activeFilter == 'novel'}">Bạn chưa tham gia thảo luận ở các chương truyện Novel.</span>
                 <span th:if="${activeFilter == 'wiki'}">Bạn chưa tham gia thảo luận ở các bài viết Wiki.</span>
+                <span th:if="${activeFilter == 'screen'}">Bạn chưa tham gia thảo luận ở các tác phẩm Phim.</span>
             </p>
 
             <div class="kl-my-comments-empty-cta-group">
@@ -227,6 +235,9 @@
                 </a>
                 <a th:href="@{/wiki}" class="kl-my-comments-empty-cta kl-my-comments-empty-cta--secondary">
                     Khám phá Wiki
+                </a>
+                <a th:href="@{/screen}" class="kl-my-comments-empty-cta kl-my-comments-empty-cta--secondary">
+                    Khám phá Phim
                 </a>
             </div>
         </div>

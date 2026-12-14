@@ -25,6 +25,8 @@ import com.universe.media.application.asset.GetMediaAssetContentUseCase;
 import com.universe.media.application.asset.GetMediaAssetDetailUseCase;
 import com.universe.media.application.asset.GetMediaAssetCurrentMetadataUseCase;
 import com.universe.media.application.asset.GetCurrentMediaAssetVersionSnapshotUseCase;
+import com.universe.media.application.asset.LockAndInspectMediaAssetUseCase;
+import com.universe.media.application.asset.LockAndValidateActiveMediaAssetUseCase;
 import com.universe.media.application.asset.OpenMediaAssetVersionContentUseCase;
 import com.universe.media.application.asset.RasterContentSignatureValidator;
 import com.universe.media.application.asset.RegisterMediaAssetUseCase;
@@ -32,11 +34,15 @@ import com.universe.media.application.asset.RegisterMediaAssetVersionUseCase;
 import com.universe.media.application.asset.RestoreMediaAssetUseCase;
 import com.universe.media.application.asset.UploadMediaAssetUseCase;
 import com.universe.media.application.asset.UploadMediaAssetVersionUseCase;
+import com.universe.media.application.asset.VideoUploadValidator;
 import com.universe.media.application.facade.MediaFacade;
 import com.universe.media.application.ports.storage.BinaryStoragePort;
 import com.universe.media.application.ports.storage.StorageProviderResolverPort;
 import com.universe.media.application.ports.storage.StoredBinaryObject;
+import com.universe.media.application.storage.MediaStorageCutoverBarrier;
 import com.universe.media.application.storage.MediaStorageRoutingService;
+import com.universe.media.application.storage.StorageKeyAllocationService;
+import com.universe.media.infrastructure.persistence.StorageKeyAllocationPersistenceAdapter;
 import com.universe.media.contracts.dto.MediaAssetDetailDTO;
 import com.universe.media.contracts.dto.MediaAssetStatusDTO;
 import com.universe.media.contracts.interfaces.MediaContract;
@@ -121,6 +127,13 @@ import static org.mockito.Mockito.mock;
         ArchiveMediaAssetUseCase.class,
         RestoreMediaAssetUseCase.class,
         DeleteMediaAssetUseCase.class,
+        com.universe.media.application.hls.CancelOrSupersedeMediaVideoPackagingUseCase.class,
+        com.universe.media.application.hls.HlsAutoEnqueueProperties.class,
+        com.universe.media.application.hls.CreateMediaVideoPackagingJobUseCase.class,
+        com.universe.media.application.hls.OptInHlsPackagingEnqueueCoordinator.class,
+        com.universe.media.infrastructure.persistence.MediaVideoPackagingJobPersistenceAdapter.class,
+        com.universe.media.infrastructure.persistence.JpaMediaHlsTrackPackageAdapter.class,
+        com.universe.media.infrastructure.persistence.MediaVideoHlsPackagePersistenceAdapter.class,
         AssignMediaAssetClientTagUseCase.class,
         com.universe.media.application.asset.FindActiveMediaAssetsByClientTagKeysetUseCase.class,
         UploadMediaAssetUseCase.class,
@@ -130,11 +143,17 @@ import static org.mockito.Mockito.mock;
         LocalFilesystemStorageAdapter.class,
         MediaStorageRoutingService.class,
         DefaultStorageProviderRegistry.class,
+        StorageKeyAllocationService.class,
+        MediaStorageCutoverBarrier.class,
+        StorageKeyAllocationPersistenceAdapter.class,
         com.universe.media.infrastructure.persistence.MediaImageVariantPersistenceAdapter.class,
         com.universe.media.infrastructure.image.JavaImageProcessorAdapter.class,
         com.universe.media.application.variant.GenerateMediaImageVariantUseCase.class,
         RasterContentSignatureValidator.class,
+        VideoUploadValidator.class,
         MediaFacade.class,
+        LockAndValidateActiveMediaAssetUseCase.class,
+        LockAndInspectMediaAssetUseCase.class,
         IdentityAvatarMediaIntegrationTest.TestConfig.class
 })
 class IdentityAvatarMediaIntegrationTest {

@@ -27,4 +27,10 @@ public interface MediaAssetContentDeliveryProjection {
     String getMimeType();
 
     Long getSizeBytes();
+
+    String getMediaType();
+
+    String getClientTag();
+
+    String getOriginalFilename();
 }

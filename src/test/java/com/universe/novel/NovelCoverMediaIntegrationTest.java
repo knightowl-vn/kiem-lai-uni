@@ -10,6 +10,8 @@ import com.universe.media.application.asset.GetMediaAssetContentUseCase;
 import com.universe.media.application.asset.GetMediaAssetDetailUseCase;
 import com.universe.media.application.asset.GetMediaAssetCurrentMetadataUseCase;
 import com.universe.media.application.asset.GetCurrentMediaAssetVersionSnapshotUseCase;
+import com.universe.media.application.asset.LockAndInspectMediaAssetUseCase;
+import com.universe.media.application.asset.LockAndValidateActiveMediaAssetUseCase;
 import com.universe.media.application.asset.OpenMediaAssetVersionContentUseCase;
 import com.universe.media.application.asset.RasterContentSignatureValidator;
 import com.universe.media.application.asset.RegisterMediaAssetUseCase;
@@ -18,11 +20,15 @@ import com.universe.media.application.asset.RestoreMediaAssetUseCase;
 import com.universe.media.application.asset.UploadMediaAssetUseCase;
 import com.universe.media.application.asset.UploadMediaAssetVersionUseCase;
 import com.universe.media.application.asset.UploadMediaAssetVersionConditionalUseCase;
+import com.universe.media.application.asset.VideoUploadValidator;
 import com.universe.media.application.facade.MediaFacade;
 import com.universe.media.application.asset.AssignMediaAssetClientTagUseCase;
 import com.universe.media.application.ports.storage.BinaryStoragePort;
 import com.universe.media.application.ports.storage.StoredBinaryObject;
+import com.universe.media.application.storage.MediaStorageCutoverBarrier;
 import com.universe.media.application.storage.MediaStorageRoutingService;
+import com.universe.media.application.storage.StorageKeyAllocationService;
+import com.universe.media.infrastructure.persistence.StorageKeyAllocationPersistenceAdapter;
 import com.universe.media.domain.MimeType;
 import com.universe.media.domain.StorageKey;
 import com.universe.media.domain.StorageLocation;
@@ -112,6 +118,13 @@ import static org.assertj.core.api.Assertions.assertThat;
         ArchiveMediaAssetUseCase.class,
         RestoreMediaAssetUseCase.class,
         DeleteMediaAssetUseCase.class,
+        com.universe.media.application.hls.CancelOrSupersedeMediaVideoPackagingUseCase.class,
+        com.universe.media.application.hls.HlsAutoEnqueueProperties.class,
+        com.universe.media.application.hls.CreateMediaVideoPackagingJobUseCase.class,
+        com.universe.media.application.hls.OptInHlsPackagingEnqueueCoordinator.class,
+        com.universe.media.infrastructure.persistence.MediaVideoPackagingJobPersistenceAdapter.class,
+        com.universe.media.infrastructure.persistence.JpaMediaHlsTrackPackageAdapter.class,
+        com.universe.media.infrastructure.persistence.MediaVideoHlsPackagePersistenceAdapter.class,
         AssignMediaAssetClientTagUseCase.class,
         FindActiveMediaAssetsByClientTagKeysetUseCase.class,
         UploadMediaAssetUseCase.class,
@@ -121,8 +134,14 @@ import static org.assertj.core.api.Assertions.assertThat;
         LocalFilesystemStorageAdapter.class,
         MediaStorageRoutingService.class,
         DefaultStorageProviderRegistry.class,
+        StorageKeyAllocationService.class,
+        MediaStorageCutoverBarrier.class,
+        StorageKeyAllocationPersistenceAdapter.class,
         RasterContentSignatureValidator.class,
+        VideoUploadValidator.class,
         MediaFacade.class,
+        LockAndValidateActiveMediaAssetUseCase.class,
+        LockAndInspectMediaAssetUseCase.class,
         NovelCoverMediaIntegrationTest.TestConfig.class
 })
 class NovelCoverMediaIntegrationTest {
