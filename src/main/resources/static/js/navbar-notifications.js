@@ -28,6 +28,65 @@
     'use strict';
 
     const PAGE_SIZE = 20;
+    const MOBILE_BREAKPOINT = 768;
+    const OVERLAY_EVENT = 'kl:overlay-open';
+    const FOCUSABLE_SELECTOR = [
+        'a[href]',
+        'button:not([disabled])',
+        'input:not([disabled]):not([type="hidden"])',
+        'select:not([disabled])',
+        'textarea:not([disabled])',
+        '[tabindex]:not([tabindex="-1"])'
+    ].join(', ');
+
+    function dispatchOverlayOpen(doc, win, source) {
+        if (!doc || typeof doc.dispatchEvent !== 'function') {
+            return;
+        }
+        try {
+            const EventCtor = (win && typeof win.CustomEvent === 'function')
+                ? win.CustomEvent
+                : (typeof CustomEvent === 'function' ? CustomEvent : null);
+            if (EventCtor) {
+                doc.dispatchEvent(new EventCtor(OVERLAY_EVENT, { detail: { source } }));
+            } else {
+                doc.dispatchEvent({ type: OVERLAY_EVENT, detail: { source } });
+            }
+        } catch (_err) {
+            doc.dispatchEvent({ type: OVERLAY_EVENT, detail: { source } });
+        }
+    }
+
+    function isElementVisible(el, win) {
+        if (!el) return false;
+        let cur = el;
+        while (cur) {
+            if (cur.hidden || (typeof cur.hasAttribute === 'function' && cur.hasAttribute('hidden'))) return false;
+            if (cur.inert || (typeof cur.hasAttribute === 'function' && cur.hasAttribute('inert'))) return false;
+            if (win && typeof win.getComputedStyle === 'function') {
+                try {
+                    const style = win.getComputedStyle(cur);
+                    if (style && (style.display === 'none' || style.visibility === 'hidden')) return false;
+                } catch (_err) {
+                    // Ignore mock environments
+                }
+            }
+            cur = cur.parentElement;
+        }
+        return true;
+    }
+
+    function getFocusableElements(container, win) {
+        if (!container || typeof container.querySelectorAll !== 'function') {
+            return [];
+        }
+        return Array.from(container.querySelectorAll(FOCUSABLE_SELECTOR)).filter(function (el) {
+            if (el.disabled) return false;
+            const tabIdx = typeof el.getAttribute === 'function' ? el.getAttribute('tabindex') : null;
+            if (tabIdx === '-1') return false;
+            return isElementVisible(el, win);
+        });
+    }
 
     /**
      * Extracts CSRF token and header name from document meta tags or container data attributes.
@@ -244,6 +303,8 @@
 
         // Component State
         let isOpen = false;
+        let isMobileModal = false;
+        let mobileInertRecords = [];
         let unreadCount = 0;
         let currentFilter = 'all';
         let currentPage = 0;
@@ -251,6 +312,77 @@
         let isLoading = false;
         let hasFetchedFeed = false;
         let loadedItems = [];
+
+        function isNonInteractiveTag(el) {
+            const tag = el && el.tagName ? String(el.tagName).toUpperCase() : '';
+            return tag === 'SCRIPT' || tag === 'STYLE' || tag === 'LINK' || tag === 'META';
+        }
+
+        function applyMobileModalInert() {
+            releaseMobileModalInert();
+            const targets = [];
+
+            // Mark sibling subtrees outside the ancestor chain of `panel` (never mark <nav> or container inert!)
+            let current = panel;
+            while (current && current.parentElement) {
+                const parent = current.parentElement;
+                if (parent.children) {
+                    Array.from(parent.children).forEach((sibling) => {
+                        if (!sibling || sibling === current || isNonInteractiveTag(sibling)) {
+                            return;
+                        }
+                        if (typeof sibling.contains === 'function' && sibling.contains(panel)) {
+                            return;
+                        }
+                        targets.push(sibling);
+                    });
+                }
+                if (parent === d.body) {
+                    break;
+                }
+                current = parent;
+            }
+
+            targets.forEach((el) => {
+                const hadAttr = typeof el.hasAttribute === 'function' && el.hasAttribute('inert');
+                const prevProp = Boolean(el.inert);
+                mobileInertRecords.push({ el, hadAttr, prevProp });
+                el.inert = true;
+                if (typeof el.setAttribute === 'function') {
+                    el.setAttribute('inert', '');
+                }
+            });
+        }
+
+        function releaseMobileModalInert() {
+            if (mobileInertRecords.length === 0) return;
+            mobileInertRecords.forEach((rec) => {
+                rec.el.inert = rec.prevProp;
+                if (!rec.hadAttr && typeof rec.el.removeAttribute === 'function') {
+                    rec.el.removeAttribute('inert');
+                }
+            });
+            mobileInertRecords = [];
+        }
+
+        function exitMobileModalMode() {
+            if (!isMobileModal) return;
+            isMobileModal = false;
+            releaseMobileModalInert();
+            panel.setAttribute('role', 'region');
+            panel.removeAttribute('aria-modal');
+            if (d.body) {
+                d.body.classList.remove('notifications-panel-open');
+            }
+        }
+
+        function focusFirstInPanel() {
+            const focusables = getFocusableElements(panel, w);
+            const target = (backBtn && isElementVisible(backBtn, w)) ? backBtn : focusables[0];
+            if (target && typeof target.focus === 'function') {
+                target.focus();
+            }
+        }
 
         /**
          * Updates UI badge display.
@@ -275,11 +407,12 @@
         }
 
         /**
-         * Closes the notification panel and cleans up body scroll locks.
+         * Closes the notification panel and cleans up body scroll locks and mobile modal inert state.
          */
         function closePanel() {
             if (!isOpen) return;
             isOpen = false;
+            exitMobileModalMode();
             panel.setAttribute('hidden', '');
             bellBtn.setAttribute('aria-expanded', 'false');
             if (d.body) {
@@ -288,31 +421,62 @@
         }
 
         /**
-         * Opens the notification panel, handles mobile body lock, and triggers lazy initial feed fetch.
+         * Opens the notification panel, handles mobile full-screen modal accessibility, and triggers lazy initial feed fetch.
          */
         function openPanel() {
             if (isOpen) return;
             isOpen = true;
-            panel.removeAttribute('hidden');
-            bellBtn.setAttribute('aria-expanded', 'true');
 
-            // Responsive mobile body scroll lock
-            const isMobile = w && w.innerWidth < 768;
-            if (isMobile && d.body) {
-                d.body.classList.add('notifications-panel-open');
+            // Mutual exclusivity via shared overlay event + direct controller handoff (no synthetic click loops)
+            dispatchOverlayOpen(d, w, 'notifications');
+            if (d.__klNavbarSearchController && typeof d.__klNavbarSearchController.closeSearch === 'function') {
+                d.__klNavbarSearchController.closeSearch(false);
+            } else {
+                const wikiSearch = d.getElementById('navbarWikiSearch');
+                if (wikiSearch && wikiSearch.classList.contains('is-open')) {
+                    wikiSearch.classList.remove('is-open');
+                    const searchForm = d.getElementById('navbarWikiSearchForm');
+                    if (searchForm) {
+                        searchForm.inert = true;
+                        searchForm.setAttribute('inert', '');
+                        searchForm.setAttribute('aria-hidden', 'true');
+                    }
+                    const searchToggle = d.getElementById('navbarWikiSearchToggle');
+                    if (searchToggle) {
+                        searchToggle.setAttribute('aria-expanded', 'false');
+                        searchToggle.setAttribute('aria-label', 'Mở tìm kiếm');
+                    }
+                }
             }
-
-            // Mutual exclusivity: close Wiki search if open
-            const wikiSearch = d.getElementById('navbarWikiSearch');
-            if (wikiSearch && wikiSearch.classList.contains('is-open')) {
-                const searchToggle = d.getElementById('navbarWikiSearchToggle');
-                if (searchToggle) searchToggle.click();
+            if (d.__klNavbarShellController) {
+                if (typeof d.__klNavbarShellController.closeProfileMenus === 'function') {
+                    d.__klNavbarShellController.closeProfileMenus(false);
+                }
+                if (typeof d.__klNavbarShellController.closeMobileNav === 'function') {
+                    d.__klNavbarShellController.closeMobileNav(false);
+                }
             }
 
             // Mutual exclusivity: blur focus from profile menu
-            const profileMenu = d.querySelector('.profile-menu');
+            const profileMenu = typeof d.querySelector === 'function' ? d.querySelector('.profile-menu') : null;
             if (profileMenu && d.activeElement && profileMenu.contains(d.activeElement)) {
                 d.activeElement.blur();
+            }
+
+            panel.removeAttribute('hidden');
+            bellBtn.setAttribute('aria-expanded', 'true');
+
+            // Responsive mobile full-screen modal focus containment & scroll lock
+            const isMobile = Boolean(w && w.innerWidth < MOBILE_BREAKPOINT);
+            if (isMobile) {
+                isMobileModal = true;
+                panel.setAttribute('role', 'dialog');
+                panel.setAttribute('aria-modal', 'true');
+                if (d.body) {
+                    d.body.classList.add('notifications-panel-open');
+                }
+                applyMobileModalInert();
+                focusFirstInPanel();
             }
 
             // Lazy initial fetch on first open
@@ -690,11 +854,43 @@
             });
         }
 
-        // Keyboard navigation & Escape
+        // Keyboard navigation, Escape, and mobile full-screen Tab containment
         d.addEventListener('keydown', (e) => {
-            if (e.key === 'Escape' && isOpen) {
+            if (!isOpen || !e) return;
+            if (e.key === 'Tab' && isMobileModal) {
+                const focusables = getFocusableElements(panel, w);
+                if (focusables.length === 0) {
+                    if (typeof e.preventDefault === 'function') e.preventDefault();
+                    return;
+                }
+                const first = focusables[0];
+                const last = focusables[focusables.length - 1];
+                const active = d.activeElement;
+                const insidePanel = active && panel.contains(active);
+                if (e.shiftKey) {
+                    if (!insidePanel || active === first) {
+                        if (typeof e.preventDefault === 'function') e.preventDefault();
+                        if (typeof last.focus === 'function') last.focus();
+                    }
+                } else {
+                    if (!insidePanel || active === last) {
+                        if (typeof e.preventDefault === 'function') e.preventDefault();
+                        if (typeof first.focus === 'function') first.focus();
+                    }
+                }
+                return;
+            }
+            if (e.key === 'Escape') {
                 closePanel();
                 bellBtn.focus();
+            }
+        });
+
+        // Mutual exclusivity with sibling navbar overlays
+        d.addEventListener(OVERLAY_EVENT, (e) => {
+            const source = e && e.detail ? e.detail.source : null;
+            if (source && source !== 'notifications' && isOpen) {
+                closePanel();
             }
         });
 
@@ -705,17 +901,41 @@
             }
         });
 
-        // Outside focus closes panel (mutual exclusivity with tabbing into avatar dropdown / search)
+        // Outside focus: trap inside full-screen mobile modal; close desktop popover
         d.addEventListener('focusin', (e) => {
-            if (isOpen && container && !container.contains(e.target)) {
+            if (!isOpen) return;
+            if (isMobileModal) {
+                if (e && e.target && !panel.contains(e.target)) {
+                    focusFirstInPanel();
+                }
+                return;
+            }
+            if (container && !container.contains(e.target)) {
                 closePanel();
             }
         });
 
+        // Handle responsive breakpoint crossings cleanly in both directions:
+        // - Mobile -> Desktop: exit mobile modal mode without inert or scroll-lock leaks.
+        // - Desktop -> Mobile: close open desktop popover so it never renders full-screen without modal semantics, and restore visible bell focus.
+        if (w && typeof w.addEventListener === 'function') {
+            w.addEventListener('resize', () => {
+                if (!isOpen) return;
+                if (isMobileModal && w.innerWidth >= MOBILE_BREAKPOINT) {
+                    exitMobileModalMode();
+                } else if (!isMobileModal && w.innerWidth < MOBILE_BREAKPOINT) {
+                    closePanel();
+                    if (isElementVisible(bellBtn, w) && typeof bellBtn.focus === 'function') {
+                        bellBtn.focus();
+                    }
+                }
+            });
+        }
+
         // Initial unread badge fetch
         fetchUnreadCount();
 
-        return {
+        const controller = {
             openPanel,
             closePanel,
             updateBadge,
@@ -725,6 +945,8 @@
             fetchUnreadCount,
             getState: () => ({
                 isOpen,
+                isMobileModal,
+                inertCount: mobileInertRecords.length,
                 unreadCount,
                 currentFilter,
                 currentPage,
@@ -732,6 +954,9 @@
                 loadedItems: [...loadedItems]
             })
         };
+
+        d.__klNavbarNotificationsController = controller;
+        return controller;
     }
 
     if (typeof window !== 'undefined' && typeof document !== 'undefined') {

@@ -391,4 +391,44 @@ describe('UIUX-STAGE04.1B Pre-Paint Theme Bootstrap & Runtime Controller Tests',
         });
         assert.strictEqual(env.doc.documentElement.getAttribute('data-theme'), 'dark');
     });
+
+    test('9. Direct [data-theme-toggle] shell buttons toggle Light/Dark, sync checkbox/aria-pressed/aria-label, and persist safely', () => {
+        const env = createMockEnvironment({ storedValue: 'light', readyState: 'complete' });
+        const toggleAttrs = {};
+        const toggleBtn = {
+            setAttribute(k, v) { toggleAttrs[k] = String(v); },
+            getAttribute(k) { return Object.prototype.hasOwnProperty.call(toggleAttrs, k) ? toggleAttrs[k] : null; },
+            closest(sel) { return sel === '[data-theme-toggle]' ? toggleBtn : null; }
+        };
+        const origQueryAll = env.doc.querySelectorAll;
+        env.doc.querySelectorAll = (sel) => {
+            if (sel === '[data-theme-toggle]') return [toggleBtn];
+            return origQueryAll(sel);
+        };
+
+        runInlineBootstrap(env);
+        Theme.initThemeController(env.win, env.doc);
+
+        assert.strictEqual(toggleAttrs['aria-pressed'], 'false');
+        assert.strictEqual(toggleAttrs['aria-label'], 'Chuyển sang chế độ tối');
+        assert.strictEqual(toggleAttrs['data-theme-current'], 'light');
+
+        // Click toggle button -> dark
+        env.doc.dispatchClick(toggleBtn);
+        assert.strictEqual(env.doc.documentElement.getAttribute('data-theme'), 'dark');
+        assert.strictEqual(env.doc.documentElement.getAttribute('data-bs-theme'), 'dark');
+        assert.strictEqual(env.checkbox.checked, true);
+        assert.strictEqual(env.win.localStorage.getItem('kiemlai-theme'), 'dark');
+        assert.strictEqual(toggleAttrs['aria-pressed'], 'true');
+        assert.strictEqual(toggleAttrs['aria-label'], 'Chuyển sang chế độ sáng');
+        assert.strictEqual(toggleAttrs['data-theme-current'], 'dark');
+
+        // Click toggle button again -> light
+        env.doc.dispatchClick(toggleBtn);
+        assert.strictEqual(env.doc.documentElement.getAttribute('data-theme'), 'light');
+        assert.strictEqual(env.checkbox.checked, false);
+        assert.strictEqual(env.win.localStorage.getItem('kiemlai-theme'), 'light');
+        assert.strictEqual(toggleAttrs['aria-pressed'], 'false');
+        assert.strictEqual(toggleAttrs['aria-label'], 'Chuyển sang chế độ tối');
+    });
 });

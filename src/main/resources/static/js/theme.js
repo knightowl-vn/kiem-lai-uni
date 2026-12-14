@@ -80,6 +80,22 @@
         });
     }
 
+    function updateThemeToggles(doc, theme) {
+        if (!doc || typeof doc.querySelectorAll !== "function") {
+            return;
+        }
+        const isDark = theme === "dark";
+        const nextLabel = isDark ? "Chuyển sang chế độ sáng" : "Chuyển sang chế độ tối";
+        const toggles = doc.querySelectorAll("[data-theme-toggle]");
+        toggles.forEach(function (button) {
+            if (typeof button.setAttribute === "function") {
+                button.setAttribute("aria-pressed", String(isDark));
+                button.setAttribute("aria-label", nextLabel);
+                button.setAttribute("data-theme-current", theme);
+            }
+        });
+    }
+
     function syncRootAttributes(doc, theme) {
         const root = doc && doc.documentElement;
         if (!root) {
@@ -98,6 +114,7 @@
         syncRootAttributes(doc, safeTheme);
         updateCheckbox(doc, safeTheme);
         updateThemeButtons(doc, safeTheme);
+        updateThemeToggles(doc, safeTheme);
         return safeTheme;
     }
 
@@ -192,6 +209,13 @@
                             persistTheme(win, nextTheme);
                             applyTheme(doc, nextTheme);
                         }
+                        return;
+                    }
+                    const toggleBtn = target.closest("[data-theme-toggle]");
+                    if (toggleBtn) {
+                        const nextTheme = getCurrentOrResolvedTheme() === "dark" ? "light" : "dark";
+                        persistTheme(win, nextTheme);
+                        applyTheme(doc, nextTheme);
                     }
                 });
             }

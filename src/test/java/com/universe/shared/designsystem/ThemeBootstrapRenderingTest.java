@@ -205,7 +205,8 @@ class ThemeBootstrapRenderingTest {
                 .doesNotContain("kiemlai-theme")
                 .doesNotContain("kl-ds-fonts.css")
                 .doesNotContain("kl-ds-tokens.css")
-                .doesNotContain("kl-ds-foundation.css");
+                .doesNotContain("kl-ds-foundation.css")
+                .doesNotContain("kl-ds-components.css");
     }
 
     private static void assertRenderedThemeAwareDocument(String html, String route) {
@@ -230,25 +231,29 @@ class ThemeBootstrapRenderingTest {
                 .contains("dataset.bsTheme")
                 .contains("/css/kl-ds-fonts.css")
                 .contains("/css/kl-ds-tokens.css")
-                .contains("/css/kl-ds-foundation.css");
+                .contains("/css/kl-ds-foundation.css")
+                .contains("/css/kl-ds-components.css");
 
         int fontsCssIdx = head.indexOf("/css/kl-ds-fonts.css");
         int tokensCssIdx = head.indexOf("/css/kl-ds-tokens.css");
         int foundationCssIdx = head.indexOf("/css/kl-ds-foundation.css");
+        int componentsCssIdx = head.indexOf("/css/kl-ds-components.css");
         int bootstrapCssIdx = head.indexOf("bootstrap@5.3.2");
         int themeCssIdx = head.indexOf("/css/theme.css");
 
         assertThat(firstBootstrap)
-                .as("%s bootstrap script must precede kl-ds-fonts/tokens/foundation, Bootstrap CSS, and theme.css", route)
+                .as("%s bootstrap script must precede kl-ds-fonts/tokens/foundation/components, Bootstrap CSS, and theme.css", route)
                 .isLessThan(fontsCssIdx)
                 .isLessThan(tokensCssIdx)
                 .isLessThan(foundationCssIdx)
+                .isLessThan(componentsCssIdx)
                 .isLessThan(bootstrapCssIdx)
                 .isLessThan(themeCssIdx);
 
         assertThat(fontsCssIdx).isLessThan(tokensCssIdx);
         assertThat(tokensCssIdx).isLessThan(foundationCssIdx);
-        assertThat(foundationCssIdx).isLessThan(themeCssIdx);
+        assertThat(foundationCssIdx).isLessThan(componentsCssIdx);
+        assertThat(componentsCssIdx).isLessThan(themeCssIdx);
 
         // No blanket font preload links in rendered HTML
         assertThat(html)

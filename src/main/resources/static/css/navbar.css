@@ -1,333 +1,259 @@
-.navbar {
-    --kl-navbar-focus: var(--kl-color-gold-300, #D6B98C);
-}
+/**
+ * KiemLai Universe — Global Navigation Shell Stylesheet (Stage04.2A)
+ * ============================================================================
+ * Authority: Figma 02 — Core Components -> KL / Global Navbar (11:350:
+ *            Desktop 11:305, Mobile 11:330 + Stage03D.2E 44x44px touch boxes)
+ *
+ * Guarantees:
+ *   1. Strictly bound to isolated --kl-shell-* tokens (never recolors per module).
+ *   2. Light/Dark parity automatic via shared design tokens; zero hardcoded dark bars.
+ *   3. Preserves non-sticky position: relative shell height (60px desktop / 56px mobile)
+ *      to protect Novel Reader & Screen Watch layout/anchor geometry.
+ *   4. Preserves all notification, search, profile, and theme-switch contracts.
+ */
 
-.navbar-home-link:focus-visible,
-.navbar-novel-link:focus-visible,
-.navbar-wiki-link:focus-visible,
-.navbar-screen-link:focus-visible,
-.navbar-community-link:focus-visible,
-.navbar-wiki-search-toggle:focus-visible,
-.profile-avatar-button:focus-visible {
-    outline: var(--kl-border-w-focus, 2px) solid var(--kl-navbar-focus, #D6B98C);
-    outline-offset: 2px;
-}
+/* =========================================================
+   1. GLOBAL NAVIGATION SHELL BAR
+   ========================================================= */
 
-.navbar-wiki-search-submit:focus-visible {
-    outline: var(--kl-border-w-focus, 2px) solid var(--kl-navbar-focus, #D6B98C);
-    outline-offset: -2px;
-}
-
-.profile-menu {
+.main-navbar.kl-navbar {
     position: relative;
-    display: inline-block;
-    padding-bottom: 10px;
-    margin-bottom: -10px;
-}
-
-.profile-avatar-button {
-    padding: 0;
-    border: none;
-    background: transparent;
-    border-radius: 50%;
-    cursor: pointer;
-}
-
-.profile-avatar {
-    width: 44px;
-    height: 44px;
-    border-radius: 50%;
-    object-fit: cover;
-    border: 2px solid rgba(255, 255, 255, 0.85);
-    transition:
-        transform 0.2s ease,
-        box-shadow 0.2s ease;
-}
-
-.profile-menu:hover .profile-avatar {
-    transform: scale(1.05);
-    box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.15);
-}
-
-.profile-dropdown {
-    position: absolute;
-    top: calc(100% + 6px);
-    right: 0;
     z-index: 1050;
-    width: 240px;
-    padding: 10px 0;
-    background: #ffffff;
-    border: 1px solid rgba(0, 0, 0, 0.08);
-    border-radius: 12px;
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
-
-    opacity: 0;
-    visibility: hidden;
-    transform: translateY(-8px);
-    pointer-events: none;
-
-    transition:
-        opacity 0.18s ease,
-        transform 0.18s ease,
-        visibility 0.18s ease;
-}
-
-.profile-menu:hover .profile-dropdown,
-.profile-menu:focus-within .profile-dropdown {
-    opacity: 1;
-    visibility: visible;
-    transform: translateY(0);
-    pointer-events: auto;
-}
-
-.profile-dropdown::before {
-    content: "";
-    position: absolute;
-    top: -7px;
-    right: 15px;
-    width: 14px;
-    height: 14px;
-    background: #ffffff;
-    border-top: 1px solid rgba(0, 0, 0, 0.08);
-    border-left: 1px solid rgba(0, 0, 0, 0.08);
-    transform: rotate(45deg);
-}
-
-.profile-dropdown-header {
     display: flex;
-    flex-direction: column;
-    padding: 8px 16px 12px;
-}
-
-.profile-dropdown-header strong {
-    color: #212529;
-    font-size: 15px;
-}
-
-.profile-dropdown-header span {
-    margin-top: 3px;
-    color: #6c757d;
-    font-size: 13px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.profile-dropdown-header .profile-dropdown-handle {
-    margin-top: 1px;
-    margin-bottom: 2px;
-    color: #6c757d;
-    font-size: 13px;
-    font-weight: 500;
-}
-
-.profile-dropdown-divider {
-    height: 1px;
-    margin: 5px 0;
-    background: #eeeeee;
-}
-
-.profile-dropdown-item {
-    display: block;
+    align-items: center;
     width: 100%;
-    padding: 10px 16px;
-    color: #212529;
-    font-size: 14px;
-    text-align: left;
-    text-decoration: none;
-    border: none;
-    background: transparent;
-    cursor: pointer;
+    height: var(--kl-nav-h-desktop, 60px);
+    min-height: var(--kl-nav-h-desktop, 60px);
+    padding: 0;
+    background-color: var(--kl-shell-bg);
+    border-bottom: var(--kl-border-w-hairline, 1px) solid var(--kl-shell-border);
+    color: var(--kl-shell-text);
 }
 
-.profile-dropdown-item:hover,
-.profile-dropdown-item:focus {
-    color: #000000;
-    background: #f3f4f6;
-}
-
-.logout-button {
-    color: #dc3545;
-}
-
-.logout-button:hover,
-.logout-button:focus {
-    color: #b02a37;
-    background: #fff1f2;
-}
-
-.theme-section {
-    padding: 10px 14px;
-}
-
-.theme-section-title {
-    margin-bottom: 8px;
-    color: var(--text-secondary, #8a8f98);
-    font-size: 12px;
-    font-weight: 600;
-    letter-spacing: 0.6px;
-}
-
-.theme-toggle-row {
+.kl-navbar-inner {
+    position: relative;
+    width: 100%;
+    max-width: 1440px;
+    height: 100%;
+    margin: 0 auto;
+    padding: 0 var(--kl-space-10, 40px);
     display: flex;
     align-items: center;
     justify-content: space-between;
-
-    padding: 11px 12px;
-
-    background: var(--surface-secondary, #f4f4f4);
-    border-radius: 8px;
+    gap: var(--kl-space-4, 16px);
 }
 
-.theme-toggle-label {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-
-    color: var(--text-primary, #212529);
-    font-size: 14px;
-    font-weight: 500;
-}
-
-.theme-toggle-label i {
-    width: 18px;
-    text-align: center;
-}
-
-.theme-switch {
-    position: relative;
-    display: inline-block;
-
-    width: 44px;
-    height: 24px;
-
-    margin: 0;
-}
-
-.theme-switch input {
-    width: 0;
-    height: 0;
-    opacity: 0;
-}
-
-.theme-slider {
-    position: absolute;
-    inset: 0;
-
-    background-color: #d7dce1;
-    border-radius: 999px;
-
-    cursor: pointer;
-    transition: background-color 0.2s ease;
-}
-
-.theme-slider::before {
-    content: "";
-
-    position: absolute;
-    left: 3px;
-    bottom: 3px;
-
-    width: 18px;
-    height: 18px;
-
-    background-color: #ffffff;
-    border-radius: 50%;
-    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
-
-    transition: transform 0.2s ease;
-}
-
-.theme-switch input:checked + .theme-slider {
-    background-color: #212529;
-}
-
-.theme-switch input:checked + .theme-slider::before {
-    transform: translateX(20px);
-}
-
-.theme-switch input:focus-visible + .theme-slider {
-    outline: var(--kl-border-w-focus, 2px) solid var(--kl-focus, #2A2724);
-    outline-offset: 2px;
-}
-
-.password-mask {
-    letter-spacing: 3px;
-}
-
-.password-toggle-button {
-    min-width: 46px;
-}
 /* =========================================================
-   NAVBAR LAYOUT
+   2. BRAND LOCKUP ([K] Kiếm Lai)
    ========================================================= */
 
-.main-navbar {
-    position: relative;
+.kl-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    flex-shrink: 0;
+    color: var(--kl-shell-text);
+    text-decoration: none;
+    border-radius: var(--kl-radius-sm, 8px);
+}
+
+.kl-brand:hover {
+    color: var(--kl-shell-text);
+}
+
+.kl-brand-mark {
+    width: 28px;
+    height: 28px;
+    border-radius: 7px;
+    background-color: var(--kl-shell-brand-bg);
+    color: var(--kl-shell-brand-fg);
+    display: inline-grid;
+    place-items: center;
+    font-family: var(--kl-font-ui);
+    font-size: 0.875rem;
+    font-weight: var(--kl-weight-bold, 700);
+    line-height: 1;
+    flex-shrink: 0;
+}
+
+.kl-brand-name {
+    font-family: var(--kl-font-ui);
+    font-size: 1.0625rem;
+    font-weight: var(--kl-weight-bold, 700);
+    letter-spacing: -0.015em;
+    line-height: 1.2;
+    color: var(--kl-shell-text);
+    white-space: nowrap;
+}
+
+/* =========================================================
+   3. DESKTOP PRIMARY MODULE NAVIGATION
+   ========================================================= */
+
+.kl-nav-links {
     display: flex;
     align-items: center;
-    gap: 20px;
-    min-height: 60px;
-    z-index: 1050;
+    gap: var(--kl-space-6, 24px);
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    height: 100%;
+}
+
+.kl-nav-links li {
+    height: 100%;
+    display: flex;
+    align-items: center;
 }
 
 .navbar-home-link,
-.navbar-wiki-link,
 .navbar-novel-link,
 .navbar-screen-link,
+.navbar-wiki-link,
 .navbar-community-link {
+    position: relative;
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    height: 100%;
+    padding: 0 2px;
     flex-shrink: 0;
-    color: rgba(255, 255, 255, 0.88);
-    font-weight: 600;
+    color: var(--kl-shell-text-muted);
+    font-family: var(--kl-font-ui);
+    font-size: var(--kl-text-sm, 0.875rem);
+    font-weight: var(--kl-weight-medium, 500);
     text-decoration: none;
-    transition: color 0.18s ease;
+    white-space: nowrap;
+    transition: color var(--kl-dur-fast, 140ms) var(--kl-ease, ease);
 }
 
 .navbar-home-link:hover,
 .navbar-home-link:focus-visible,
-.navbar-wiki-link:hover,
-.navbar-wiki-link:focus-visible,
 .navbar-novel-link:hover,
 .navbar-novel-link:focus-visible,
 .navbar-screen-link:hover,
 .navbar-screen-link:focus-visible,
+.navbar-wiki-link:hover,
+.navbar-wiki-link:focus-visible,
 .navbar-community-link:hover,
 .navbar-community-link:focus-visible {
-    color: #ffffff;
+    color: var(--kl-shell-text);
 }
 
 .navbar-home-link.active,
-.navbar-wiki-link.active,
 .navbar-novel-link.active,
 .navbar-screen-link.active,
+.navbar-wiki-link.active,
 .navbar-community-link.active,
 .navbar-home-link[aria-current="page"],
-.navbar-wiki-link[aria-current="page"],
 .navbar-novel-link[aria-current="page"],
 .navbar-screen-link[aria-current="page"],
+.navbar-wiki-link[aria-current="page"],
 .navbar-community-link[aria-current="page"] {
-    color: #ffffff;
-    font-weight: 700;
+    color: var(--kl-shell-text);
+    font-weight: var(--kl-weight-bold, 700);
 }
 
-.navbar-home-icon {
-    display: inline-block;
-    width: 18px;
-    height: 18px;
-    flex-shrink: 0;
+.navbar-home-link.active::after,
+.navbar-novel-link.active::after,
+.navbar-screen-link.active::after,
+.navbar-wiki-link.active::after,
+.navbar-community-link.active::after,
+.navbar-home-link[aria-current="page"]::after,
+.navbar-novel-link[aria-current="page"]::after,
+.navbar-screen-link[aria-current="page"]::after,
+.navbar-wiki-link[aria-current="page"]::after,
+.navbar-community-link[aria-current="page"]::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 2px;
+    border-radius: 2px 2px 0 0;
+    background-color: var(--kl-shell-text);
 }
-
-.navbar-account-area {
-    flex-shrink: 0;
-    margin-left: 0;
-}
-
 
 /* =========================================================
-   QUICK WIKI SEARCH
+   4. SHELL ACTION CONTROLS (Search, Bell, Theme, Menu, Avatar)
+   ========================================================= */
+
+.kl-nav-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--kl-space-2, 8px);
+    flex-shrink: 0;
+}
+
+.kl-shell-btn {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--kl-radius-sm, 8px);
+    background: transparent;
+    color: var(--kl-shell-text-muted);
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+.kl-shell-btn-visual {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    border-radius: var(--kl-radius-sm, 8px);
+    border: var(--kl-border-w-hairline, 1px) solid var(--kl-shell-border);
+    background-color: var(--kl-shell-control-bg);
+    color: var(--kl-shell-text-muted);
+    transition:
+        background-color var(--kl-dur-fast, 140ms) var(--kl-ease, ease),
+        border-color var(--kl-dur-fast, 140ms) var(--kl-ease, ease),
+        color var(--kl-dur-fast, 140ms) var(--kl-ease, ease);
+}
+
+.kl-shell-btn:hover .kl-shell-btn-visual,
+.kl-shell-btn:focus-visible .kl-shell-btn-visual,
+.kl-shell-btn[aria-expanded="true"] .kl-shell-btn-visual {
+    background-color: var(--kl-shell-hover-bg);
+    border-color: var(--kl-shell-border-strong);
+    color: var(--kl-shell-text);
+}
+
+.kl-navbar a:focus-visible,
+.kl-navbar button:focus-visible {
+    outline: var(--kl-border-w-focus, 2px) solid var(--kl-focus);
+    outline-offset: var(--kl-focus-offset, 2px);
+}
+
+/* Direct Theme Toggle Icon Polarity */
+.kl-theme-icon-sun,
+.kl-theme-label-light {
+    display: none;
+}
+
+html[data-theme="dark"] .kl-theme-icon-moon,
+html[data-theme="dark"] .kl-theme-label-dark {
+    display: none;
+}
+
+html[data-theme="dark"] .kl-theme-icon-sun,
+html[data-theme="dark"] .kl-theme-label-light {
+    display: inline-block;
+}
+
+.kl-mobile-nav-toggle {
+    display: none;
+}
+
+/* =========================================================
+   5. QUICK GLOBAL SEARCH
    ========================================================= */
 
 .navbar-wiki-search {
@@ -335,9 +261,7 @@
     display: flex;
     align-items: center;
     justify-content: flex-end;
-    gap: 8px;
-    min-width: 44px;
-    margin-left: auto;
+    gap: 6px;
 }
 
 .navbar-wiki-search-form {
@@ -345,195 +269,300 @@
     align-items: center;
     width: 0;
     min-width: 0;
-    height: 42px;
+    height: 36px;
     overflow: hidden;
+    visibility: hidden;
     opacity: 0;
     pointer-events: none;
-    border: 1px solid transparent;
-    border-radius: 8px;
-    background-color: #212529;
+    border: var(--kl-border-w-hairline, 1px) solid transparent;
+    border-radius: var(--kl-radius-sm, 8px);
+    background-color: var(--kl-shell-control-bg);
     transition:
-        width 0.25s ease,
-        opacity 0.18s ease,
-        border-color 0.18s ease;
+        width var(--kl-dur-base, 220ms) var(--kl-ease, ease),
+        opacity var(--kl-dur-fast, 140ms) var(--kl-ease, ease),
+        border-color var(--kl-dur-fast, 140ms) var(--kl-ease, ease),
+        visibility 0s linear var(--kl-dur-base, 220ms);
 }
 
 .navbar-wiki-search.is-open .navbar-wiki-search-form {
-    width: min(420px, 42vw);
+    width: min(320px, 28vw);
+    visibility: visible;
     opacity: 1;
     pointer-events: auto;
-    border-color: #495057;
+    border-color: var(--kl-shell-border-strong);
+    transition:
+        width var(--kl-dur-base, 220ms) var(--kl-ease, ease),
+        opacity var(--kl-dur-fast, 140ms) var(--kl-ease, ease),
+        border-color var(--kl-dur-fast, 140ms) var(--kl-ease, ease),
+        visibility 0s linear 0s;
 }
 
 .navbar-wiki-search-form:focus-within {
-    outline: var(--kl-border-w-focus, 2px) solid var(--kl-navbar-focus, #D6B98C);
+    outline: var(--kl-border-w-focus, 2px) solid var(--kl-focus);
     outline-offset: 2px;
+    border-color: var(--kl-focus);
 }
 
 .navbar-wiki-search-input {
     min-width: 0;
     flex: 1;
     height: 100%;
-    padding: 0 12px;
-    color: #f8f9fa;
+    padding: 0 10px;
+    color: var(--kl-shell-text);
+    font-family: var(--kl-font-ui);
+    font-size: var(--kl-text-sm, 0.875rem);
     border: 0;
     outline: 0;
     background: transparent;
 }
 
 .navbar-wiki-search-input::placeholder {
-    color: #adb5bd;
+    color: var(--kl-shell-text-muted);
+    opacity: 1;
 }
 
-.navbar-wiki-search-input::-webkit-search-cancel-button {
-    filter: invert(1);
-}
-
-.navbar-wiki-search-submit,
-.navbar-wiki-search-toggle {
+.navbar-wiki-search-submit {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
-    width: 42px;
-    height: 42px;
+    width: 34px;
+    height: 34px;
     padding: 0;
-    color: #f8f9fa;
     border: 0;
-    border-radius: 8px;
-    background-color: transparent;
+    border-radius: var(--kl-radius-xs, 6px);
+    background: transparent;
+    color: var(--kl-shell-text-muted);
     cursor: pointer;
     transition:
-        color 0.18s ease,
-        background-color 0.18s ease;
+        color var(--kl-dur-fast, 140ms) ease,
+        background-color var(--kl-dur-fast, 140ms) ease;
 }
 
 .navbar-wiki-search-submit:hover,
-.navbar-wiki-search-toggle:hover,
-.navbar-wiki-search-submit:focus-visible,
-.navbar-wiki-search-toggle:focus-visible {
-    color: #ffffff;
-    background-color: #2b3035;
+.navbar-wiki-search-submit:focus-visible {
+    color: var(--kl-shell-text);
+    background-color: var(--kl-shell-hover-bg);
 }
 
-.navbar-wiki-search-submit svg,
-.navbar-wiki-search-toggle svg {
-    width: 21px;
-    height: 21px;
-    fill: currentColor;
+.navbar-wiki-search-submit:focus-visible {
+    outline: var(--kl-border-w-focus, 2px) solid var(--kl-focus);
+    outline-offset: -2px;
 }
 
 .navbar-wiki-search-toggle .close-icon {
     display: none;
 }
 
-.navbar-wiki-search.is-open
-.navbar-wiki-search-toggle
-.search-icon {
+.navbar-wiki-search.is-open .navbar-wiki-search-toggle .search-icon {
     display: none;
 }
 
-.navbar-wiki-search.is-open
-.navbar-wiki-search-toggle
-.close-icon {
+.navbar-wiki-search.is-open .navbar-wiki-search-toggle .close-icon {
     display: block;
 }
 
-
 /* =========================================================
-   MOBILE NAVBAR SEARCH
+   6. ACCOUNT AREA & PROFILE DROPDOWN
    ========================================================= */
 
-@media (max-width: 767.98px) {
-
-    .main-navbar {
-        flex-wrap: nowrap;
-        gap: 8px;
-        min-height: 54px;
-        padding-left: 12px !important;
-        padding-right: 12px !important;
-    }
-
-    .navbar-home-link,
-    .navbar-wiki-link,
-    .navbar-novel-link,
-    .navbar-screen-link,
-    .navbar-community-link {
-        display: inline-flex;
-        align-items: center;
-        font-size: 13.5px;
-        padding: 4px 2px;
-    }
-
-    .navbar-home-text {
-        display: none;
-    }
-
-    .navbar-home-icon {
-        width: 19px;
-        height: 19px;
-    }
-
-    .profile-avatar {
-        width: 36px;
-        height: 36px;
-    }
-
-    .navbar-wiki-search-submit,
-    .navbar-wiki-search-toggle {
-        width: 36px;
-        height: 36px;
-    }
-
-    .navbar-wiki-search-submit svg,
-    .navbar-wiki-search-toggle svg {
-        width: 19px;
-        height: 19px;
-    }
-
-    .navbar-wiki-search {
-        position: static;
-        min-width: 36px;
-    }
-
-    .navbar-wiki-search-form {
-        position: absolute;
-        top: calc(100% + 8px);
-        left: 12px;
-        right: 12px;
-        width: auto;
-        transform: translateY(-6px);
-        visibility: hidden;
-        opacity: 0;
-        box-shadow: 0 12px 30px rgba(0, 0, 0, 0.28);
-        transition:
-            opacity 0.18s ease,
-            transform 0.18s ease,
-            visibility 0.18s ease;
-    }
-
-    .navbar-wiki-search.is-open
-    .navbar-wiki-search-form {
-        width: auto;
-        visibility: visible;
-        opacity: 1;
-        transform: translateY(0);
-    }
-
-    .navbar-wiki-search-form:focus-within {
-        outline-offset: -2px;
-    }
+.navbar-account-area {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
 }
-
-/* =========================================================
-   NAVBAR NOTIFICATIONS (MS-05K2)
-   ========================================================= */
 
 .navbar-authenticated-group {
     display: inline-flex;
     align-items: center;
-    gap: 12px;
+    gap: var(--kl-space-2, 8px);
 }
+
+.profile-menu {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+}
+
+.profile-avatar-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--kl-radius-pill, 999px);
+    background: transparent;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+.kl-shell-avatar-visual {
+    display: inline-grid;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    border-radius: var(--kl-radius-pill, 999px);
+    border: var(--kl-border-w-hairline, 1px) solid var(--kl-shell-border-strong);
+    background-color: var(--kl-shell-control-bg);
+    color: var(--kl-shell-text);
+    overflow: hidden;
+    transition:
+        border-color var(--kl-dur-fast, 140ms) var(--kl-ease, ease),
+        background-color var(--kl-dur-fast, 140ms) var(--kl-ease, ease);
+}
+
+.profile-avatar-button:hover .kl-shell-avatar-visual,
+.profile-avatar-button[aria-expanded="true"] .kl-shell-avatar-visual {
+    border-color: var(--kl-shell-text);
+    background-color: var(--kl-shell-hover-bg);
+}
+
+.profile-avatar {
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+    object-fit: cover;
+    display: block;
+}
+
+.profile-dropdown {
+    z-index: 1050;
+    width: 260px;
+    max-width: calc(100vw - 24px);
+}
+
+.profile-dropdown-header strong {
+    color: var(--kl-fg-primary);
+    font-size: var(--kl-text-body, 0.9375rem);
+    font-weight: var(--kl-weight-bold, 700);
+    line-height: 1.3;
+}
+
+.profile-dropdown-header span {
+    color: var(--kl-fg-muted);
+    font-size: var(--kl-text-caption, 0.8125rem);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.profile-dropdown-header .profile-dropdown-handle {
+    color: var(--kl-fg-secondary);
+    font-weight: var(--kl-weight-medium, 500);
+}
+
+.kl-menu-item--admin {
+    justify-content: flex-start;
+}
+
+.kl-admin-pill {
+    margin-left: auto;
+    font-size: 0.6875rem;
+    padding: 2px 7px;
+}
+
+.logout-button {
+    color: var(--kl-danger-fg);
+}
+
+/* =========================================================
+   7. THEME SWITCH INSIDE PROFILE DROPDOWN
+   ========================================================= */
+
+.theme-section {
+    padding: 6px 8px;
+}
+
+.theme-section-title {
+    margin-bottom: 6px;
+    color: var(--kl-fg-muted);
+    font-size: var(--kl-text-micro, 0.75rem);
+    font-weight: var(--kl-weight-semibold, 600);
+}
+
+.theme-toggle-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 9px 10px;
+    background-color: var(--kl-bg-surface-alt);
+    border-radius: var(--kl-radius-sm, 8px);
+}
+
+.theme-toggle-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--kl-fg-primary);
+    font-size: var(--kl-text-sm, 0.875rem);
+    font-weight: var(--kl-weight-medium, 500);
+}
+
+.theme-switch {
+    position: relative;
+    display: inline-block;
+    width: 42px;
+    height: 24px;
+    margin: 0;
+    flex-shrink: 0;
+}
+
+.theme-switch input {
+    width: 0;
+    height: 0;
+    opacity: 0;
+    position: absolute;
+}
+
+.theme-slider {
+    position: absolute;
+    inset: 0;
+    background-color: var(--kl-border-strong);
+    border-radius: var(--kl-radius-pill, 999px);
+    cursor: pointer;
+    transition: background-color var(--kl-dur-fast, 140ms) var(--kl-ease, ease);
+}
+
+.theme-slider::before {
+    content: "";
+    position: absolute;
+    left: 2px;
+    bottom: 2px;
+    width: 20px;
+    height: 20px;
+    background-color: var(--kl-color-white, #FFFFFF);
+    border-radius: 50%;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+    transition: transform var(--kl-dur-fast, 140ms) var(--kl-ease, ease);
+}
+
+.theme-switch input:checked + .theme-slider {
+    background-color: var(--kl-accent);
+}
+
+.theme-switch input:checked + .theme-slider::before {
+    transform: translateX(18px);
+}
+
+.theme-switch input:focus-visible + .theme-slider {
+    outline: var(--kl-border-w-focus, 2px) solid var(--kl-focus);
+    outline-offset: 2px;
+}
+
+/* Preserved utility classes used on identity/profile pages */
+.password-mask {
+    letter-spacing: 3px;
+}
+
+.password-toggle-button {
+    min-width: 46px;
+}
+
+/* =========================================================
+   8. NOTIFICATIONS BELL & POPOVER / PANEL (MS-05K2)
+   ========================================================= */
 
 .navbar-notifications {
     position: relative;
@@ -543,96 +572,65 @@
 
 .navbar-bell-button {
     position: relative;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 40px;
-    height: 40px;
-    padding: 0;
-    color: rgba(255, 255, 255, 0.88);
-    background: transparent;
-    border: none;
-    border-radius: 50%;
-    cursor: pointer;
-    transition:
-        color 0.18s ease,
-        background-color 0.18s ease,
-        transform 0.18s ease;
-}
-
-.navbar-bell-button:hover {
-    color: #ffffff;
-    background-color: rgba(255, 255, 255, 0.12);
-    transform: scale(1.05);
-}
-
-.navbar-bell-button:focus-visible {
-    outline: var(--kl-border-w-focus, 2px) solid var(--kl-navbar-focus, #D6B98C);
-    outline-offset: 2px;
 }
 
 .navbar-bell-icon {
-    width: 20px;
-    height: 20px;
+    width: 16px;
+    height: 16px;
 }
 
 .navbar-bell-badge {
     position: absolute;
-    top: 2px;
-    right: 2px;
+    top: -3px;
+    right: -3px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     min-width: 18px;
     height: 18px;
-    padding: 0 4px;
-    font-size: 11px;
-    font-weight: 700;
+    padding: 0 5px;
+    font-size: 0.6875rem;
+    font-weight: var(--kl-weight-bold, 700);
     line-height: 1;
-    color: #ffffff;
-    background-color: #dc3545;
-    border-radius: 999px;
-    box-shadow: 0 0 0 2px #212529;
+    font-variant-numeric: tabular-nums;
+    color: var(--kl-color-white, #FFFFFF);
+    background-color: var(--kl-color-danger-light-fg, #B42318);
+    border-radius: var(--kl-radius-pill, 999px);
+    box-shadow: 0 0 0 2px var(--kl-shell-bg);
     pointer-events: none;
-    transition: transform 0.18s ease, opacity 0.18s ease;
 }
 
 .navbar-bell-badge[hidden] {
-    display: none !important;
+    display: none;
 }
-
-/* =========================================================
-   DESKTOP NOTIFICATIONS POPOVER (>= 768px)
-   ========================================================= */
 
 .navbar-notifications-panel {
     position: absolute;
     top: calc(100% + 8px);
     right: 0;
-    z-index: 1055;
+    z-index: 1065;
     width: 400px;
     max-width: calc(100vw - 24px);
-    max-height: min(580px, calc(100vh - 80px));
+    max-height: min(560px, calc(100dvh - 80px));
     display: flex;
     flex-direction: column;
-    background-color: var(--surface-bg, #ffffff);
-    color: var(--text-primary, #212529);
-    border: 1px solid var(--border-color, #e5e7eb);
-    border-radius: 12px;
-    box-shadow: 0 12px 36px var(--shadow-color, rgba(0, 0, 0, 0.2));
+    background-color: var(--kl-bg-elevated);
+    color: var(--kl-fg-primary);
+    border: var(--kl-border-w-hairline, 1px) solid var(--kl-border-strong);
+    border-radius: var(--kl-radius-md, 12px);
+    box-shadow: var(--kl-shadow-popover);
     overflow: hidden;
 }
 
 .navbar-notifications-panel[hidden] {
-    display: none !important;
+    display: none;
 }
 
-/* Header */
 .notif-panel-header {
     flex-shrink: 0;
-    padding: 14px 16px 10px;
-    border-bottom: 1px solid var(--border-color, #e5e7eb);
-    background-color: var(--surface-bg, #ffffff);
+    padding: 14px 16px 12px;
+    border-bottom: var(--kl-border-w-hairline, 1px) solid var(--kl-border);
+    background-color: var(--kl-bg-elevated);
 }
 
 .notif-header-title-row {
@@ -645,80 +643,43 @@
 
 .notif-mobile-back-button {
     display: none;
-    align-items: center;
-    justify-content: center;
-    width: 32px;
-    height: 32px;
-    padding: 0;
-    background: transparent;
-    border: none;
-    color: var(--text-primary, #212529);
-    border-radius: 6px;
-    cursor: pointer;
 }
 
 .notif-header-title {
     margin: 0;
-    font-size: 16px;
-    font-weight: 700;
-    color: var(--text-primary, #212529);
+    font-size: 1rem;
+    font-weight: var(--kl-weight-bold, 700);
+    color: var(--kl-fg-primary);
 }
 
 .notif-mark-all-btn {
-    padding: 4px 8px;
-    font-size: 12px;
-    font-weight: 500;
-    color: var(--text-secondary, #6c757d);
+    padding: 5px 9px;
+    font-size: var(--kl-text-micro, 0.75rem);
+    font-weight: var(--kl-weight-semibold, 600);
+    color: var(--kl-fg-secondary);
     background: transparent;
-    border: none;
-    border-radius: 4px;
+    border: 0;
+    border-radius: var(--kl-radius-xs, 6px);
     cursor: pointer;
-    transition: color 0.15s ease, background-color 0.15s ease;
+    transition:
+        color var(--kl-dur-fast, 140ms) ease,
+        background-color var(--kl-dur-fast, 140ms) ease;
 }
 
 .notif-mark-all-btn:hover:not(:disabled) {
-    color: var(--text-primary, #212529);
-    background-color: var(--surface-secondary, #f1f3f5);
+    color: var(--kl-fg-primary);
+    background-color: var(--kl-bg-surface-alt);
 }
 
 .notif-mark-all-btn:disabled {
-    opacity: 0.45;
+    opacity: var(--kl-disabled-opacity, 0.48);
     cursor: not-allowed;
 }
 
-/* Filter Tabs */
 .notif-filter-tabs {
-    display: flex;
-    gap: 6px;
+    display: inline-flex;
 }
 
-.notif-filter-btn {
-    padding: 5px 12px;
-    font-size: 13px;
-    font-weight: 600;
-    color: var(--text-secondary, #6c757d);
-    background-color: var(--surface-secondary, #f1f3f5);
-    border: none;
-    border-radius: 999px;
-    cursor: pointer;
-    transition: all 0.15s ease;
-}
-
-.notif-filter-btn:hover {
-    color: var(--text-primary, #212529);
-}
-
-.notif-filter-btn.is-active {
-    color: #ffffff;
-    background-color: #212529;
-}
-
-html[data-theme="dark"] .notif-filter-btn.is-active {
-    color: #111315;
-    background-color: #f1f3f5;
-}
-
-/* Panel Body & Scroll Area */
 .notif-panel-body {
     flex: 1;
     overflow-y: auto;
@@ -731,7 +692,6 @@ html[data-theme="dark"] .notif-filter-btn.is-active {
     flex-direction: column;
 }
 
-/* Notification Item */
 .notif-item {
     position: relative;
     display: flex;
@@ -740,32 +700,28 @@ html[data-theme="dark"] .notif-filter-btn.is-active {
     padding: 12px 16px;
     text-decoration: none;
     color: inherit;
-    border-bottom: 1px solid var(--border-color, #e5e7eb);
-    background-color: var(--surface-bg, #ffffff);
+    border-bottom: var(--kl-border-w-hairline, 1px) solid var(--kl-border);
+    background-color: var(--kl-bg-surface);
     cursor: pointer;
-    transition: background-color 0.15s ease;
+    transition: background-color var(--kl-dur-fast, 140ms) ease;
 }
 
 .notif-item:last-child {
-    border-bottom: none;
+    border-bottom: 0;
 }
 
 .notif-item:hover {
-    background-color: var(--surface-secondary, #f1f3f5);
+    background-color: var(--kl-bg-surface-alt);
 }
 
 .notif-item:focus-visible {
-    background-color: var(--surface-secondary, #f1f3f5);
-    outline: var(--kl-border-w-focus, 2px) solid var(--kl-focus, #2A2724);
+    background-color: var(--kl-bg-surface-alt);
+    outline: var(--kl-border-w-focus, 2px) solid var(--kl-focus);
     outline-offset: -2px;
 }
 
 .notif-item.is-unread {
-    background-color: rgba(59, 130, 246, 0.05);
-}
-
-html[data-theme="dark"] .notif-item.is-unread {
-    background-color: rgba(59, 130, 246, 0.1);
+    background-color: var(--kl-accent-subtle);
 }
 
 .notif-item-icon {
@@ -776,13 +732,13 @@ html[data-theme="dark"] .notif-item.is-unread {
     width: 36px;
     height: 36px;
     border-radius: 50%;
-    background-color: var(--surface-secondary, #f1f3f5);
-    color: var(--text-secondary, #6c757d);
+    background-color: var(--kl-bg-surface-alt);
+    color: var(--kl-fg-secondary);
 }
 
 .notif-item.is-unread .notif-item-icon {
-    background-color: rgba(59, 130, 246, 0.12);
-    color: #3b82f6;
+    background-color: var(--kl-bg-surface);
+    color: var(--kl-accent);
 }
 
 .notif-item-content {
@@ -791,42 +747,42 @@ html[data-theme="dark"] .notif-item.is-unread {
 }
 
 .notif-item-title {
-    font-size: 13.5px;
+    font-size: 0.84375rem;
     line-height: 1.4;
-    color: var(--text-primary, #212529);
+    color: var(--kl-fg-primary);
     word-break: break-word;
 }
 
 .notif-item.is-unread .notif-item-title {
-    font-weight: 600;
+    font-weight: var(--kl-weight-semibold, 600);
 }
 
 .notif-item-subtitle {
     margin-top: 2px;
-    font-size: 12.5px;
+    font-size: 0.78125rem;
     line-height: 1.35;
-    color: var(--text-secondary, #6c757d);
+    color: var(--kl-fg-secondary);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
 .notif-item-detail {
-    margin-top: 4px;
-    padding: 4px 8px;
-    font-size: 12px;
-    line-height: 1.35;
-    color: var(--text-secondary, #6c757d);
-    background-color: var(--surface-secondary, #f1f3f5);
-    border-radius: 4px;
-    border-left: 2px solid #3b82f6;
+    margin-top: 5px;
+    padding: 5px 8px;
+    font-size: var(--kl-text-micro, 0.75rem);
+    line-height: 1.4;
+    color: var(--kl-fg-secondary);
+    background-color: var(--kl-bg-surface-alt);
+    border-radius: var(--kl-radius-xs, 6px);
+    border: var(--kl-border-w-hairline, 1px) solid var(--kl-border);
 }
 
 .notif-item-time {
     display: block;
     margin-top: 4px;
-    font-size: 11.5px;
-    color: var(--text-secondary, #6c757d);
+    font-size: 0.71875rem;
+    color: var(--kl-fg-muted);
 }
 
 .notif-unread-dot {
@@ -834,7 +790,7 @@ html[data-theme="dark"] .notif-item.is-unread {
     width: 8px;
     height: 8px;
     margin-top: 6px;
-    background-color: #3b82f6;
+    background-color: var(--kl-accent);
     border-radius: 50%;
 }
 
@@ -842,195 +798,307 @@ html[data-theme="dark"] .notif-item.is-unread {
     display: none;
 }
 
-/* Footer / Load More */
 .notif-feed-footer {
     padding: 10px 16px;
     text-align: center;
-    border-top: 1px solid var(--border-color, #e5e7eb);
+    border-top: var(--kl-border-w-hairline, 1px) solid var(--kl-border);
 }
 
 .notif-load-more-btn {
     width: 100%;
-    padding: 8px 12px;
-    font-size: 13px;
-    font-weight: 600;
-    color: var(--text-primary, #212529);
-    background-color: var(--surface-secondary, #f1f3f5);
-    border: 1px solid var(--border-color, #e5e7eb);
-    border-radius: 8px;
-    cursor: pointer;
-    transition: background-color 0.15s ease;
 }
 
-.notif-load-more-btn:hover:not(:disabled) {
-    background-color: var(--border-color, #e5e7eb);
-}
-
-.notif-load-more-btn:disabled {
-    opacity: 0.6;
-    cursor: wait;
-}
-
-/* Empty, Loading & Error states */
 .notif-loading,
 .notif-empty,
 .notif-error {
-    padding: 36px 20px;
+    padding: 32px 20px;
     text-align: center;
-    font-size: 13.5px;
-    color: var(--text-secondary, #6c757d);
+    font-size: var(--kl-text-sm, 0.875rem);
+    color: var(--kl-fg-secondary);
 }
 
 .notif-error {
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 8px;
-    color: #dc3545;
+    gap: 10px;
+    color: var(--kl-danger-fg);
 }
 
 .notif-retry-btn {
-    padding: 4px 12px;
-    font-size: 12.5px;
-    font-weight: 600;
-    color: var(--text-primary, #212529);
-    background-color: var(--surface-secondary, #f1f3f5);
-    border: 1px solid var(--border-color, #e5e7eb);
-    border-radius: 6px;
+    padding: 6px 14px;
+    font-size: var(--kl-text-caption, 0.8125rem);
+    font-weight: var(--kl-weight-semibold, 600);
+    color: var(--kl-fg-primary);
+    background-color: var(--kl-bg-surface);
+    border: var(--kl-border-w-hairline, 1px) solid var(--kl-border-strong);
+    border-radius: var(--kl-radius-sm, 8px);
     cursor: pointer;
 }
 
+.notif-retry-btn:hover {
+    background-color: var(--kl-bg-surface-alt);
+}
+
 /* =========================================================
-   MOBILE FULL-SCREEN PANEL (< 768px)
+   9. MOBILE NAVIGATION DRAWER (< 768px)
    ========================================================= */
 
+body.kl-mobile-nav-open {
+    overflow: hidden;
+    touch-action: none;
+}
+
+.kl-mobile-nav-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-bottom: var(--kl-space-2, 8px);
+    border-bottom: var(--kl-border-w-hairline, 1px) solid var(--kl-border);
+}
+
+.kl-mobile-nav-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.kl-mobile-nav-link {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: var(--kl-touch-preferred, 44px);
+    padding: 10px 12px;
+    border: 0;
+    border-radius: var(--kl-radius-sm, 8px);
+    background: transparent;
+    color: var(--kl-fg-secondary);
+    font-family: var(--kl-font-ui);
+    font-size: var(--kl-text-body, 0.9375rem);
+    font-weight: var(--kl-weight-medium, 500);
+    text-align: left;
+    text-decoration: none;
+    cursor: pointer;
+    touch-action: manipulation;
+    transition:
+        background-color var(--kl-dur-fast, 140ms) ease,
+        color var(--kl-dur-fast, 140ms) ease;
+}
+
+.kl-mobile-nav-link:hover {
+    background-color: var(--kl-bg-surface-alt);
+    color: var(--kl-fg-primary);
+}
+
+.kl-mobile-nav-link.active,
+.kl-mobile-nav-link[aria-current="page"] {
+    background-color: var(--kl-accent-subtle);
+    color: var(--kl-fg-primary);
+    font-weight: var(--kl-weight-bold, 700);
+}
+
+.kl-mobile-nav-auth {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--kl-space-2, 8px);
+    margin-top: auto;
+    padding-top: var(--kl-space-3, 12px);
+}
+
+/* =========================================================
+   10. RESPONSIVE BREAKPOINTS (Compact/Tablet <= 1199px / Mobile < 768px / Stress 320px)
+   ========================================================= */
+
+/* Anchored below-navbar search overlay for tablet & compact laptop widths (768px-1199px)
+   prevents horizontal overflow when inline search expansion would crowd nav links + auth actions */
+@media (max-width: 1199.98px) {
+    .navbar-wiki-search {
+        position: static;
+    }
+
+    .navbar-wiki-search-form {
+        position: absolute;
+        top: calc(100% + 6px);
+        right: var(--kl-space-10, 40px);
+        left: auto;
+        z-index: 1060;
+        width: min(380px, calc(100vw - 80px));
+        height: 42px;
+        transform: translateY(-6px);
+        visibility: hidden;
+        opacity: 0;
+        background-color: var(--kl-bg-elevated);
+        box-shadow: var(--kl-shadow-popover);
+        transition:
+            opacity var(--kl-dur-fast, 140ms) ease,
+            transform var(--kl-dur-fast, 140ms) ease,
+            visibility 0s linear var(--kl-dur-fast, 140ms);
+    }
+
+    .navbar-wiki-search.is-open .navbar-wiki-search-form {
+        width: min(380px, calc(100vw - 80px));
+        visibility: visible;
+        opacity: 1;
+        pointer-events: auto;
+        transform: translateY(0);
+        border-color: var(--kl-shell-border-strong);
+        transition:
+            opacity var(--kl-dur-fast, 140ms) ease,
+            transform var(--kl-dur-fast, 140ms) ease,
+            visibility 0s linear 0s;
+    }
+
+    .navbar-wiki-search-form:focus-within {
+        outline-offset: -2px;
+    }
+}
+
+@media (max-width: 1023.98px) {
+    .kl-navbar-inner {
+        padding: 0 var(--kl-space-5, 20px);
+    }
+
+    .kl-nav-links {
+        gap: var(--kl-space-4, 16px);
+    }
+
+    .navbar-wiki-search-form,
+    .navbar-wiki-search.is-open .navbar-wiki-search-form {
+        right: var(--kl-space-5, 20px);
+        width: min(380px, calc(100vw - 40px));
+    }
+}
+
 @media (max-width: 767.98px) {
+    .main-navbar.kl-navbar {
+        height: var(--kl-nav-h-mobile, 56px);
+        min-height: var(--kl-nav-h-mobile, 56px);
+    }
+
+    .kl-navbar-inner {
+        padding: 0 12px 0 16px;
+        gap: var(--kl-space-2, 8px);
+    }
+
+    .kl-nav-links {
+        display: none;
+    }
+
+    .kl-mobile-nav-toggle {
+        display: inline-flex;
+    }
+
+    /* Authenticated mobile keeps Bell directly on bar; Theme lives in Mobile Drawer & Profile Dropdown */
+    .navbar-notifications ~ .kl-shell-theme-btn {
+        display: none;
+    }
+
+    /* Stage03D.2E Mobile Touch Envelopes: 44x44px hit boxes wrapping 36x36px visual pills & 32x32px avatar */
+    .kl-nav-actions {
+        gap: 2px;
+    }
+
+    .kl-shell-btn,
+    .profile-avatar-button {
+        width: var(--kl-touch-preferred, 44px);
+        height: var(--kl-touch-preferred, 44px);
+    }
+
+    .kl-shell-avatar-visual {
+        width: 32px;
+        height: 32px;
+    }
+
+    .navbar-bell-badge {
+        top: 2px;
+        right: 2px;
+    }
+
+    .navbar-wiki-search-form {
+        left: 12px;
+        right: 12px;
+        width: auto;
+        height: 44px;
+    }
+
+    .navbar-wiki-search.is-open .navbar-wiki-search-form {
+        width: auto;
+    }
+
+    /* Mobile Full-Screen Notifications Panel */
     body.notifications-panel-open {
-        overflow: hidden !important;
+        overflow: hidden;
         touch-action: none;
-    }
-
-    .navbar-bell-button {
-        width: 36px;
-        height: 36px;
-    }
-
-    .navbar-bell-icon {
-        width: 19px;
-        height: 19px;
     }
 
     .navbar-notifications-panel {
         position: fixed;
-        top: 0;
-        left: 0;
-        right: 0;
-        bottom: 0;
+        inset: 0;
         width: 100vw;
         max-width: 100vw;
         height: 100dvh;
         max-height: 100dvh;
-        z-index: 1060;
+        z-index: 1095;
         border-radius: 0;
-        border: none;
+        border: 0;
         box-shadow: none;
     }
 
     .notif-mobile-back-button {
         display: inline-flex;
     }
-
-    .notif-panel-header {
-        padding: 12px 14px 10px;
-    }
-
-    .notif-item {
-        padding: 12px 14px;
-    }
 }
 
-/* =========================================================
-   COMPACT MOBILE NAVBAR (<= 480px)
-   ========================================================= */
-
-@media (max-width: 480px) {
-    .main-navbar {
-        gap: 6px;
-        padding-left: 8px !important;
-        padding-right: 8px !important;
-    }
-
-    .navbar-home-link,
-    .navbar-wiki-link,
-    .navbar-novel-link,
-    .navbar-screen-link,
-    .navbar-community-link {
-        font-size: 12.5px;
-        padding: 4px 1px;
-        gap: 3px;
-    }
-
-    .navbar-authenticated-group {
-        gap: 6px;
-    }
-
-    .profile-avatar,
-    .navbar-bell-button,
-    .navbar-wiki-search-toggle {
-        width: 32px;
-        height: 32px;
-    }
-
-    .navbar-bell-icon,
-    .navbar-wiki-search-toggle svg {
-        width: 17px;
-        height: 17px;
-    }
-
-    .navbar-wiki-search {
-        min-width: 32px;
-    }
-}
-
-/* =========================================================
-   EXTRA COMPACT MOBILE NAVBAR (<= 360px)
-   ========================================================= */
-
-@media (max-width: 360px) {
-    .main-navbar {
-        gap: 4px;
-        padding-left: 6px !important;
-        padding-right: 6px !important;
-    }
-
-    .navbar-home-link,
-    .navbar-wiki-link,
-    .navbar-novel-link,
-    .navbar-screen-link,
-    .navbar-community-link {
-        font-size: 11.5px;
-        padding: 3px 1px;
-        gap: 2px;
-    }
-
-    .navbar-authenticated-group {
+/* 320px Stress Width Safety (Zero Overflow, Zero Clipping) */
+@media (max-width: 359.98px) {
+    .kl-navbar-inner {
+        padding: 0 8px 0 12px;
         gap: 4px;
     }
 
-    .profile-avatar,
-    .navbar-bell-button,
-    .navbar-wiki-search-toggle {
-        width: 30px;
-        height: 30px;
+    .kl-brand {
+        gap: 7px;
     }
 
-    .navbar-bell-icon,
-    .navbar-wiki-search-toggle svg {
-        width: 16px;
-        height: 16px;
+    .kl-brand-name {
+        font-size: 0.9375rem;
     }
 
-    .navbar-wiki-search {
-        min-width: 30px;
+    .kl-nav-actions {
+        gap: 0;
+    }
+
+    .kl-shell-btn,
+    .profile-avatar-button {
+        width: 40px;
+        height: 40px;
+    }
+
+    .kl-shell-btn-visual {
+        width: 34px;
+        height: 34px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .navbar-home-link,
+    .navbar-novel-link,
+    .navbar-screen-link,
+    .navbar-wiki-link,
+    .navbar-community-link,
+    .kl-shell-btn-visual,
+    .kl-shell-avatar-visual,
+    .navbar-wiki-search-form,
+    .navbar-wiki-search-submit,
+    .theme-slider,
+    .theme-slider::before,
+    .notif-mark-all-btn,
+    .notif-item,
+    .kl-mobile-nav-link {
+        transition-duration: 0.01ms;
     }
 }

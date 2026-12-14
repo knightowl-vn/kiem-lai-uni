@@ -32,6 +32,7 @@ class DesignSystemFoundationContractTest {
     private static final Path TOKENS_CSS = STATIC_CSS_DIR.resolve("kl-ds-tokens.css");
     private static final Path FONTS_CSS = STATIC_CSS_DIR.resolve("kl-ds-fonts.css");
     private static final Path FOUNDATION_CSS = STATIC_CSS_DIR.resolve("kl-ds-foundation.css");
+    private static final Path COMPONENTS_CSS = STATIC_CSS_DIR.resolve("kl-ds-components.css");
 
     private static final Pattern COMMENT_PATTERN = Pattern.compile("/\\*.*?\\*/", Pattern.DOTALL);
     private static final Pattern RULE_BLOCK_PATTERN = Pattern.compile("([^{}]+)\\{([^{}]*)\\}");
@@ -405,19 +406,22 @@ class DesignSystemFoundationContractTest {
                 .contains("@{/css/kl-ds-fonts.css}")
                 .contains("@{/css/kl-ds-tokens.css}")
                 .contains("@{/css/kl-ds-foundation.css}")
+                .contains("@{/css/kl-ds-components.css}")
                 .doesNotContain("DOMContentLoaded")
                 .doesNotContain("rel=\"preload\"")
                 .doesNotContain("http://")
                 .doesNotContain("https://");
 
-        // Strict ordering inside shared fragment: inline bootstrap -> fonts -> tokens -> foundation
+        // Strict ordering inside shared fragment: inline bootstrap -> fonts -> tokens -> foundation -> components
         int scriptIdx = fragmentBody.indexOf("<script>");
         int fontsIdx = fragmentBody.indexOf("kl-ds-fonts.css");
         int tokensIdx = fragmentBody.indexOf("kl-ds-tokens.css");
         int foundationIdx = fragmentBody.indexOf("kl-ds-foundation.css");
+        int componentsIdx = fragmentBody.indexOf("kl-ds-components.css");
         assertThat(scriptIdx).isGreaterThan(-1).isLessThan(fontsIdx);
         assertThat(fontsIdx).isLessThan(tokensIdx);
         assertThat(tokensIdx).isLessThan(foundationIdx);
+        assertThat(foundationIdx).isLessThan(componentsIdx);
 
         Set<String> expectedIntegratedTemplates = Set.of(
                 "home.html",
@@ -469,7 +473,8 @@ class DesignSystemFoundationContractTest {
                         .as("Template %s must not link kl-ds-* outside shared fragments/head-theme.html", rel)
                         .doesNotContain("kl-ds-tokens.css")
                         .doesNotContain("kl-ds-fonts.css")
-                        .doesNotContain("kl-ds-foundation.css");
+                        .doesNotContain("kl-ds-foundation.css")
+                        .doesNotContain("kl-ds-components.css");
             }
 
             boolean includesBootstrap = content.contains("fragments/head-theme :: themeBootstrap");
@@ -498,11 +503,12 @@ class DesignSystemFoundationContractTest {
             } else if (rel.startsWith("admin/") || rel.startsWith("error/")
                     || (rel.startsWith("identity/") && !rel.equals("identity/profile.html"))) {
                 assertThat(content)
-                        .as("Excluded template %s must remain outside Stage04.1C typography/theme activation", rel)
+                        .as("Excluded template %s must remain outside Stage04.1C/04.2 public activation", rel)
                         .doesNotContain("fragments/head-theme")
                         .doesNotContain("kl-ds-fonts.css")
                         .doesNotContain("kl-ds-tokens.css")
-                        .doesNotContain("kl-ds-foundation.css");
+                        .doesNotContain("kl-ds-foundation.css")
+                        .doesNotContain("kl-ds-components.css");
             }
         }
 
@@ -517,6 +523,7 @@ class DesignSystemFoundationContractTest {
                     .filter(p -> !p.getFileName().toString().equals("kl-ds-tokens.css"))
                     .filter(p -> !p.getFileName().toString().equals("kl-ds-fonts.css"))
                     .filter(p -> !p.getFileName().toString().equals("kl-ds-foundation.css"))
+                    .filter(p -> !p.getFileName().toString().equals("kl-ds-components.css"))
                     .toList();
         }
         assertThat(legacyCssFiles).isNotEmpty();
@@ -528,6 +535,7 @@ class DesignSystemFoundationContractTest {
                     .doesNotContain("kl-ds-tokens.css")
                     .doesNotContain("kl-ds-fonts.css")
                     .doesNotContain("kl-ds-foundation.css")
+                    .doesNotContain("kl-ds-components.css")
                     .doesNotContain("fonts/be-vietnam-pro")
                     .doesNotContain("fonts/source-serif-4");
         }
@@ -543,7 +551,8 @@ class DesignSystemFoundationContractTest {
                             .as("JS %s must not dynamically load kl-ds-* stylesheets", jsFile)
                             .doesNotContain("kl-ds-tokens.css")
                             .doesNotContain("kl-ds-fonts.css")
-                            .doesNotContain("kl-ds-foundation.css");
+                            .doesNotContain("kl-ds-foundation.css")
+                            .doesNotContain("kl-ds-components.css");
                 }
             }
         }
@@ -591,26 +600,20 @@ class DesignSystemFoundationContractTest {
                 .contains(".kl-focus-ring:focus-visible")
                 .contains(".kl-touch-target");
 
-        // Verify navbar surface-aware focus contrast on dark navbar bar vs themed popovers
+        // Verify isolated Global Shell navbar focus rules preserve high-contrast keyboard focus
         String navbarCss = read(STATIC_CSS_DIR.resolve("navbar.css"));
         assertThat(navbarCss)
-                .contains("--kl-navbar-focus:")
+                .contains("var(--kl-shell-bg)")
+                .contains("var(--kl-shell-border)")
+                .contains(".kl-navbar a:focus-visible")
                 .contains(".navbar-wiki-search-form:focus-within")
-                .contains(".navbar-bell-button:focus-visible")
                 .contains(".notif-item:focus-visible");
 
         int searchFocusIdx = navbarCss.indexOf(".navbar-wiki-search-form:focus-within");
         String searchFocusBlock = navbarCss.substring(searchFocusIdx, navbarCss.indexOf('}', searchFocusIdx) + 1);
         assertThat(searchFocusBlock)
-                .as("Dark navbar search form must use high-contrast surface-aware --kl-navbar-focus, not light-mode --kl-focus")
-                .contains("var(--kl-navbar-focus")
-                .doesNotContain("var(--kl-focus");
-
-        int bellFocusIdx = navbarCss.indexOf(".navbar-bell-button:focus-visible");
-        String bellFocusBlock = navbarCss.substring(bellFocusIdx, navbarCss.indexOf('}', bellFocusIdx) + 1);
-        assertThat(bellFocusBlock)
-                .contains("var(--kl-navbar-focus")
-                .doesNotContain("var(--kl-focus");
+                .contains("outline:")
+                .contains("var(--kl-focus");
 
         int notifFocusIdx = navbarCss.indexOf(".notif-item:focus-visible");
         String notifFocusBlock = navbarCss.substring(notifFocusIdx, navbarCss.indexOf('}', notifFocusIdx) + 1);
@@ -630,6 +633,67 @@ class DesignSystemFoundationContractTest {
         assertThat(themeSwitchFocusBlock)
                 .contains("var(--kl-focus")
                 .doesNotContain("rgba(13, 110, 253");
+    }
+
+    @Test
+    @DisplayName("Stage04.2B kl-ds-components.css defines namespaced shared core component families built strictly on --kl-* tokens without global resets")
+    void sharedCoreComponentKitContract() throws Exception {
+        String css = stripComments(read(COMPONENTS_CSS));
+        assertBalancedBraces(css);
+        assertThat(css)
+                .doesNotContain("!important")
+                .doesNotContain("http://")
+                .doesNotContain("https://")
+                .contains("var(--kl-accent)")
+                .contains("var(--kl-bg-surface)")
+                .contains("var(--kl-fg-primary)")
+                .contains("var(--kl-border)")
+                .contains("var(--kl-focus)")
+                .contains("var(--kl-disabled-opacity")
+                .contains("@media (prefers-reduced-motion: reduce)");
+
+        // All 15 required shared core component families
+        for (String selector : List.of(
+                ".kl-btn", ".kl-btn--primary", ".kl-btn--secondary", ".kl-btn--outline", ".kl-btn--ghost", ".kl-btn--danger", ".kl-btn--loading",
+                ".kl-icon-btn", ".kl-spinner",
+                ".kl-field", ".kl-label", ".kl-helper", ".kl-error-msg", ".kl-input", ".kl-select", ".kl-textarea", ".kl-search-box",
+                ".kl-check-row", ".kl-radio-row", ".kl-switch", ".kl-file-zone",
+                ".kl-badge", ".kl-badge--success", ".kl-badge--warning", ".kl-badge--danger", ".kl-badge--info", ".kl-chip",
+                ".kl-card", ".kl-avatar",
+                ".kl-tabs", ".kl-tab", ".kl-segmented",
+                ".kl-dropdown", ".kl-menu", ".kl-menu-item", ".kl-popover",
+                ".kl-backdrop", ".kl-modal", ".kl-drawer", ".kl-sheet",
+                ".kl-alert", ".kl-toast-region", ".kl-toast",
+                ".kl-pagination", ".kl-page-btn", ".kl-page-indicator",
+                ".kl-skeleton", ".kl-state-box", ".kl-state-box--error",
+                ".kl-tooltip-wrap", ".kl-tooltip"
+        )) {
+            assertThat(css)
+                    .as("kl-ds-components.css must define shared primitive selector %s", selector)
+                    .contains(selector);
+        }
+
+        // Verify all --kl-* variable references inside kl-ds-components.css exist in kl-ds-tokens.css
+        String tokensCss = stripComments(read(TOKENS_CSS));
+        Set<String> declaredTokens = new HashSet<>();
+        for (CssRule rule : parseRules(tokensCss)) {
+            for (String prop : rule.declarations().keySet()) {
+                if (prop.startsWith("--kl-")) {
+                    declaredTokens.add(prop);
+                }
+            }
+        }
+        Matcher refMatcher = VAR_REF_PATTERN.matcher(css);
+        Set<String> unresolved = new HashSet<>();
+        while (refMatcher.find()) {
+            String ref = refMatcher.group(1);
+            if (!declaredTokens.contains(ref)) {
+                unresolved.add(ref);
+            }
+        }
+        assertThat(unresolved)
+                .as("Every var(--kl-*) in kl-ds-components.css must resolve against kl-ds-tokens.css")
+                .isEmpty();
     }
 
     private static String read(Path path) throws IOException {

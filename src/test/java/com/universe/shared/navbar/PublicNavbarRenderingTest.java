@@ -279,12 +279,38 @@ class PublicNavbarRenderingTest {
 
     @Test
     @WithAnonymousUser
-    @DisplayName("Navbar omits notification bell button and panel for anonymous user")
+    @DisplayName("Navbar omits notification bell button and panel for anonymous user while exposing guest theme toggle and mobile drawer")
     void navbarOmitsNotificationBellForAnonymousUser() throws Exception {
         mockMvc.perform(get("/home"))
                 .andExpect(status().isOk())
+                .andExpect(content().string(containsString("id=\"navbarThemeToggle\"")))
+                .andExpect(content().string(containsString("data-theme-toggle")))
+                .andExpect(content().string(containsString("id=\"klMobileNavToggle\"")))
+                .andExpect(content().string(containsString("id=\"klMobileNavDrawer\"")))
+                .andExpect(content().string(containsString("navbar-shell.js")))
                 .andExpect(content().string(not(containsString("id=\"navbarNotifications\""))))
                 .andExpect(content().string(not(containsString("id=\"navbarBellButton\""))))
-                .andExpect(content().string(not(containsString("id=\"navbarNotificationsPanel\""))));
+                .andExpect(content().string(not(containsString("id=\"navbarNotificationsPanel\""))))
+                .andExpect(content().string(not(containsString("href=\"/admin/dashboard\""))));
+    }
+
+    @Test
+    @WithMockUser(username = "reader@universe.local", roles = "USER")
+    @DisplayName("Navbar hides Admin dashboard link from standard USER role")
+    void navbarHidesAdminLinkForStandardUser() throws Exception {
+        mockMvc.perform(get("/home"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(not(containsString("href=\"/admin/dashboard\""))))
+                .andExpect(content().string(not(containsString("Quản trị hệ thống"))));
+    }
+
+    @Test
+    @WithMockUser(username = "admin@universe.local", roles = "ADMIN")
+    @DisplayName("Navbar exposes server-rendered Admin dashboard link for authorized ADMIN role")
+    void navbarExposesAdminLinkForAuthorizedAdmin() throws Exception {
+        mockMvc.perform(get("/home"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("href=\"/admin/dashboard\"")))
+                .andExpect(content().string(containsString("Quản trị hệ thống")));
     }
 }

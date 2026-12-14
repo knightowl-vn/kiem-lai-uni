@@ -13,43 +13,40 @@ import static org.assertj.core.api.Assertions.assertThat;
 class NavbarTemplateContractTest {
 
     @Test
-    @DisplayName("Navbar fragment (navbar.html) định nghĩa đầy đủ Home (/home), Novel (/novel), Wiki (/wiki) và logic active state")
+    @DisplayName("Navbar fragment (navbar.html) định nghĩa đầy đủ thương hiệu Kiếm Lai, 5 điểm đến tiếng Việt, điều hướng di động, nút đổi giao diện và logic active state")
     void navbarFragmentDefinesExpectedStructureAndActiveNavigation() throws Exception {
         String navbar = read("src/main/resources/templates/fragments/navbar.html");
 
-        // 1. Fragment definition
+        // 1. Fragment definition & isolated shell brand lockup (Figma 11:350)
         assertThat(navbar).contains("th:fragment=\"navbar\"");
+        assertThat(navbar).contains("class=\"navbar main-navbar kl-navbar\"");
+        assertThat(navbar).contains("class=\"kl-brand\"");
+        assertThat(navbar).contains("class=\"kl-brand-mark\"");
+        assertThat(navbar).contains("Kiếm Lai");
 
-        // 2. Home link to /home with house icon
+        // 2. Approved Vietnamese destinations preserving route contracts
         assertThat(navbar).contains("class=\"navbar-home-link\"");
         assertThat(navbar).contains("th:href=\"@{/home}\"");
-        assertThat(navbar).contains("class=\"navbar-home-icon\"");
-        assertThat(navbar).contains("class=\"navbar-home-text\"");
-        assertThat(navbar).contains("Home");
+        assertThat(navbar).contains("Trang chủ");
         assertThat(navbar).contains("aria-label=\"Trang chủ\"");
-        assertThat(navbar).contains("<svg");
 
-        // 3. Novel link to /novel
         assertThat(navbar).contains("class=\"navbar-novel-link\"");
         assertThat(navbar).contains("th:href=\"@{/novel}\"");
-        assertThat(navbar).contains("Novel");
+        assertThat(navbar).contains("Tiểu thuyết");
 
-        // 4. Wiki link to /wiki
-        assertThat(navbar).contains("class=\"navbar-wiki-link\"");
-        assertThat(navbar).contains("th:href=\"@{/wiki}\"");
-        assertThat(navbar).contains("Wiki");
-
-        // 4b. Community link to /community
-        assertThat(navbar).contains("class=\"navbar-community-link\"");
-        assertThat(navbar).contains("th:href=\"@{/community}\"");
-        assertThat(navbar).contains("Cộng đồng");
-
-        // 4c. Screen link to /screen
         assertThat(navbar).contains("class=\"navbar-screen-link\"");
         assertThat(navbar).contains("th:href=\"@{/screen}\"");
         assertThat(navbar).contains("Phim");
 
-        // 5. Active state evaluation
+        assertThat(navbar).contains("class=\"navbar-wiki-link\"");
+        assertThat(navbar).contains("th:href=\"@{/wiki}\"");
+        assertThat(navbar).contains("Wiki");
+
+        assertThat(navbar).contains("class=\"navbar-community-link\"");
+        assertThat(navbar).contains("th:href=\"@{/community}\"");
+        assertThat(navbar).contains("Cộng đồng");
+
+        // 3. Active state evaluation
         assertThat(navbar).contains("activeNav == 'home'");
         assertThat(navbar).contains("activeNav == 'novel'");
         assertThat(navbar).contains("activeNav == 'wiki'");
@@ -57,16 +54,30 @@ class NavbarTemplateContractTest {
         assertThat(navbar).contains("activeNav == 'community'");
         assertThat(navbar).contains("aria-current");
 
-        // 6. Search control
+        // 4. Search, direct theme toggle (guest + auth), mobile drawer, and shell script
         assertThat(navbar).contains("id=\"navbarWikiSearch\"");
         assertThat(navbar).contains("id=\"navbarWikiSearchForm\"");
         assertThat(navbar).contains("id=\"navbarWikiKeyword\"");
         assertThat(navbar).contains("id=\"navbarWikiSearchToggle\"");
+        assertThat(navbar).contains("id=\"navbarThemeToggle\"");
+        assertThat(navbar).contains("data-theme-toggle");
+        assertThat(navbar).contains("id=\"klMobileNavToggle\"");
+        assertThat(navbar).contains("id=\"klMobileNavDrawer\"");
+        assertThat(navbar).contains("role=\"dialog\" aria-modal=\"true\" aria-label=\"Menu điều hướng di động\"");
+        assertThat(navbar).contains("id=\"klMobileNavClose\"");
+        assertThat(navbar).contains("role=\"search\" aria-hidden=\"true\" inert");
+        assertThat(navbar).contains("th:src=\"@{/js/navbar-shell.js}\"");
 
-        // 7. Account area
+        // 5. Account area, server-side role-gated Admin entry, and zero Font Awesome dependency
         assertThat(navbar).contains("class=\"navbar-account-area\"");
         assertThat(navbar).contains("sec:authorize=\"isAnonymous()\"");
         assertThat(navbar).contains("sec:authorize=\"isAuthenticated()\"");
+        assertThat(navbar).contains("sec:authorize=\"hasAnyRole('ADMIN','SUPER_ADMIN')\"");
+        assertThat(navbar).contains("th:href=\"@{/admin/dashboard}\"");
+        assertThat(navbar).contains("<svg");
+        assertThat(navbar)
+                .as("Global navbar must use inline SVGs rather than Font Awesome CDN icons missing on 17/21 pages")
+                .doesNotContain("fa-solid");
     }
 
     @Test
@@ -112,38 +123,46 @@ class NavbarTemplateContractTest {
     }
 
     @Test
-    @DisplayName("navbar.css định nghĩa styles cho .navbar-home-link, .navbar-novel-link, .navbar-wiki-link, active state và mobile responsive rules hiển thị đầy đủ")
+    @DisplayName("navbar.css định nghĩa isolated Global Shell, active state và mobile drawer responsive rules với vùng chạm 44px")
     void navbarCssDefinesExpectedStylesAndResponsiveRules() throws Exception {
         String css = read("src/main/resources/static/css/navbar.css");
 
-        // Navigation links styling
+        // Isolated Global Shell & navigation links styling
+        assertThat(css).contains("var(--kl-shell-bg)");
+        assertThat(css).contains("var(--kl-shell-border)");
         assertThat(css).contains(".navbar-home-link");
         assertThat(css).contains(".navbar-novel-link");
+        assertThat(css).contains(".navbar-screen-link");
         assertThat(css).contains(".navbar-wiki-link");
         assertThat(css).contains(".navbar-community-link");
 
         // Active state styling
         assertThat(css).contains(".navbar-home-link.active");
         assertThat(css).contains(".navbar-novel-link.active");
+        assertThat(css).contains(".navbar-screen-link.active");
         assertThat(css).contains(".navbar-wiki-link.active");
         assertThat(css).contains(".navbar-community-link.active");
         assertThat(css).contains(".navbar-home-link[aria-current=\"page\"]");
         assertThat(css).contains(".navbar-novel-link[aria-current=\"page\"]");
+        assertThat(css).contains(".navbar-screen-link[aria-current=\"page\"]");
         assertThat(css).contains(".navbar-wiki-link[aria-current=\"page\"]");
         assertThat(css).contains(".navbar-community-link[aria-current=\"page\"]");
         assertThat(css).contains(".profile-dropdown-handle");
 
-        // Mobile breakpoint keeps links visible and compact
+        // Responsive anchored search overlay at tablet/compact widths (<= 1199.98px) & closed-search visibility
+        assertThat(css).contains("visibility: hidden;");
+        assertThat(css).contains("@media (max-width: 1199.98px)");
+        assertThat(css).doesNotContain("overflow-x: hidden");
+
+        // Mobile breakpoint switches to accessible drawer trigger & 44px touch targets (Figma 11:330)
         assertThat(css).contains("@media (max-width: 767.98px)");
         int mediaQueryIndex = css.indexOf("@media (max-width: 767.98px)");
         String mobileCss = css.substring(mediaQueryIndex);
 
-        assertThat(mobileCss).contains(".navbar-home-link");
-        assertThat(mobileCss).contains(".navbar-novel-link");
-        assertThat(mobileCss).contains(".navbar-wiki-link");
-        assertThat(mobileCss).contains(".navbar-community-link");
-        assertThat(mobileCss).contains("display: inline-flex");
-        assertThat(mobileCss).contains("flex-wrap: nowrap");
+        assertThat(mobileCss).contains(".kl-nav-links");
+        assertThat(mobileCss).contains(".kl-mobile-nav-toggle");
+        assertThat(mobileCss).contains("var(--kl-touch-preferred, 44px)");
+        assertThat(mobileCss).contains("@media (max-width: 359.98px)");
     }
 
     @Test
