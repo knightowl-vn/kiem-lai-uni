@@ -106,6 +106,7 @@ test('parseTabFromHash accepts only valid tab keys', () => {
     assert.equal(entryTabs.parseTabFromHash('#tab=info'), 'info');
     assert.equal(entryTabs.parseTabFromHash('#tab=video'), 'video');
     assert.equal(entryTabs.parseTabFromHash('#tab=tracks'), 'tracks');
+    assert.equal(entryTabs.parseTabFromHash('#tab=characters'), 'characters');
     assert.equal(entryTabs.parseTabFromHash('#tab=advanced'), 'advanced');
     assert.equal(entryTabs.parseTabFromHash('#tab=UNKNOWN'), null);
     assert.equal(entryTabs.parseTabFromHash(''), null);

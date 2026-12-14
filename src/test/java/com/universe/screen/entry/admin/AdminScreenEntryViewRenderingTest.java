@@ -978,4 +978,37 @@ class AdminScreenEntryViewRenderingTest {
                 .andExpect(content().string(containsString("id=\"vttFmtFadeOutNum\"")))
                 .andExpect(content().string(containsString("id=\"vttFmtEffectResetBtn\"")));
     }
+
+    @Test
+    @WithMockUser(username = ADMIN_EMAIL, roles = {"ADMIN"})
+    @DisplayName("MS08-K2 Rendering: entry-detail renders lazy Nhân vật tab and character API contract for EPISODE, FEATURE, SPECIAL, and TRAILER")
+    void shouldRenderLazyCharactersTabForAllEligibleEntryTypes() throws Exception {
+        for (ScreenEntryType entryType : List.of(
+                ScreenEntryType.EPISODE,
+                ScreenEntryType.FEATURE,
+                ScreenEntryType.SPECIAL,
+                ScreenEntryType.TRAILER
+        )) {
+            Integer number = entryType == ScreenEntryType.EPISODE ? 1 : null;
+            ScreenEntryDTO typedEntry = new ScreenEntryDTO(
+                    ENTRY_ID, TITLE_ID, "slug-" + entryType.name().toLowerCase(), entryType, number,
+                    "Mục " + entryType.name(), "Tóm tắt", null, null, 600L,
+                    ScreenPublicationStatus.DRAFT, null, Instant.now(), Instant.now()
+            );
+            when(getScreenTitleDetailUseCase.execute(TITLE_ID)).thenReturn(sampleTitle);
+            when(getScreenEntryDetailUseCase.execute(TITLE_ID, ENTRY_ID)).thenReturn(typedEntry);
+
+            mockMvc.perform(get("/admin/screen/titles/{titleId}/entries/{entryId}", TITLE_ID, ENTRY_ID))
+                    .andExpect(status().isOk())
+                    .andExpect(content().string(containsString("id=\"tabBtnCharacters\"")))
+                    .andExpect(content().string(containsString("data-tab-key=\"characters\"")))
+                    .andExpect(content().string(containsString("id=\"tabPanelCharacters\"")))
+                    .andExpect(content().string(containsString("Nhân vật xuất hiện")))
+                    .andExpect(content().string(containsString("data-characters-api=\"/admin/screen/titles/" + TITLE_ID + "/entries/" + ENTRY_ID + "/characters\"")))
+                    .andExpect(content().string(containsString("/js/screen/screen-admin-characters.js")))
+                    .andExpect(content().string(containsString("id=\"characterSearchInput\"")))
+                    .andExpect(content().string(containsString("id=\"charactersSaveBtn\"")))
+                    .andExpect(content().string(containsString("id=\"charactersConflictBox\"")));
+        }
+    }
 }

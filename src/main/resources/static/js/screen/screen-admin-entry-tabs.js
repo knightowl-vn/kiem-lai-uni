@@ -1,12 +1,12 @@
 /**
- * Accessible 4-Tab Controller for Screen Episode Admin Detail Page.
+ * Accessible 5-Tab Controller for Screen Episode Admin Detail Page.
  * Implements WAI-ARIA Tabs (ArrowLeft/ArrowRight/Home/End), URL hash deep-linking
- * (#tab=info|video|tracks|advanced), and custom event notification for lazy tool loading.
+ * (#tab=info|video|tracks|characters|advanced), and custom event notification for lazy tool loading.
  */
 (function (root) {
     'use strict';
 
-    var VALID_TABS = ['info', 'video', 'tracks', 'advanced'];
+    var VALID_TABS = ['info', 'video', 'tracks', 'characters', 'advanced'];
 
     function parseTabFromHash(hashStr) {
         if (!hashStr) return null;

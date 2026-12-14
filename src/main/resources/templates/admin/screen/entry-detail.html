@@ -35,7 +35,8 @@
                  th:data-default-original-audio-name="${defaultOriginalAudioDisplayName}"
                  th:data-default-dubbed-audio-name="${defaultDubbedAudioDisplayName}"
                  th:data-local-first-api="@{/admin/screen/titles/{titleId}/entries/{entryId}/local-first(titleId=${title.id}, entryId=${entry.id})}"
-                 th:data-tracks-api="@{/admin/screen/titles/{titleId}/entries/{entryId}/tracks(titleId=${title.id}, entryId=${entry.id})}">
+                 th:data-tracks-api="@{/admin/screen/titles/{titleId}/entries/{entryId}/tracks(titleId=${title.id}, entryId=${entry.id})}"
+                 th:data-characters-api="@{/admin/screen/titles/{titleId}/entries/{entryId}/characters(titleId=${title.id}, entryId=${entry.id})}">
 
                 <!-- Flash Messages -->
                 <div th:if="${successMessage != null}" class="hls-alert hls-alert-success" th:text="${successMessage}">
@@ -151,6 +152,17 @@
                             tabindex="-1">
                         Âm thanh &amp; Phụ đề
                         <span id="tracksTabCountBadge" class="screen-tab-count" style="display: none;">0</span>
+                    </button>
+                    <button type="button"
+                            id="tabBtnCharacters"
+                            class="screen-tab-btn"
+                            role="tab"
+                            data-tab-key="characters"
+                            aria-selected="false"
+                            aria-controls="tabPanelCharacters"
+                            tabindex="-1">
+                        Nhân vật
+                        <span id="charactersTabCountBadge" class="screen-tab-count" style="display: none;">0</span>
                     </button>
                     <button type="button"
                             id="tabBtnAdvanced"
@@ -1298,7 +1310,108 @@
                 </section>
 
                 <!-- =========================================================
-                     TAB 4: NÂNG CAO (Shared Cross-Resource Diagnostics Only)
+                     TAB 4: NHÂN VẬT (Lazy Wiki Character Associations — MS08-K2)
+                     ========================================================= -->
+                <section id="tabPanelCharacters"
+                         class="screen-tab-panel"
+                         role="tabpanel"
+                         aria-labelledby="tabBtnCharacters"
+                         hidden>
+                    <div class="screen-card">
+                        <div class="screen-card-head screen-char-head">
+                            <div>
+                                <div class="screen-char-heading-row">
+                                    <h3>Nhân vật xuất hiện</h3>
+                                    <span id="charactersCountBadge" class="hls-badge hls-badge-neutral">0 / 250</span>
+                                    <span id="charactersUnsavedBadge" class="hls-badge hls-badge-warning" style="display: none;" hidden>Có thay đổi chưa lưu</span>
+                                </div>
+                                <p class="screen-card-subtitle">
+                                    Gắn và sắp xếp thứ tự các nhân vật Wiki xuất hiện trong mục này. Thay đổi chỉ được lưu khi nhấn <strong>Lưu thay đổi</strong>.
+                                </p>
+                            </div>
+                            <div class="screen-char-head-actions">
+                                <button type="button" id="charactersReloadBtn" class="admin-secondary-button hls-btn-sm">
+                                    Tải lại
+                                </button>
+                                <button type="button" id="charactersResetBtn" class="admin-secondary-button hls-btn-sm" disabled>
+                                    Hủy thay đổi
+                                </button>
+                                <button type="button" id="charactersSaveBtn" class="admin-primary-button hls-btn-sm" disabled>
+                                    Lưu thay đổi
+                                </button>
+                            </div>
+                        </div>
+
+                        <div id="charactersArchivedNotice" class="hls-alert hls-alert-warning" style="display: none;" role="status" hidden>
+                            Mục này đang ở trạng thái <strong>Đã lưu trữ (ARCHIVED)</strong>. Danh sách nhân vật chỉ cho phép xem và không thể chỉnh sửa.
+                        </div>
+
+                        <div id="charactersAlertBox" class="hls-alert" style="display: none;" role="status" aria-live="polite" hidden></div>
+
+                        <div id="charactersConflictBox" class="screen-char-conflict-box" style="display: none;" role="alert" hidden>
+                            <span id="charactersConflictText">
+                                Danh sách nhân vật trên máy chủ đã thay đổi bởi một phiên quản trị khác. Các chỉnh sửa chưa lưu của bạn vẫn được giữ nguyên.
+                            </span>
+                            <button type="button" id="charactersConflictReloadBtn" class="admin-secondary-button hls-btn-sm">
+                                Tải lại dữ liệu mới nhất
+                            </button>
+                        </div>
+
+                        <div id="charactersWikiUnavailableNotice" class="hls-alert hls-alert-warning" style="display: none;" role="status" hidden></div>
+
+                        <div id="charactersLoadingState" class="screen-char-state-box" style="display: none;" role="status" aria-live="polite" hidden>
+                            Đang tải danh sách nhân vật...
+                        </div>
+
+                        <div id="charactersLoadErrorState" class="screen-char-state-box screen-char-state-error" style="display: none;" role="alert" hidden>
+                            <p id="charactersLoadErrorText" style="margin: 0 0 10px 0;">Không thể tải danh sách nhân vật.</p>
+                            <button type="button" id="charactersRetryBtn" class="admin-primary-button hls-btn-sm">
+                                Thử lại
+                            </button>
+                        </div>
+
+                        <div id="charactersWorkspace" class="screen-char-workspace" style="display: none;" hidden>
+                            <div id="charactersPickerCard" class="screen-char-picker-box">
+                                <form id="characterSearchForm" class="screen-char-search-form" novalidate>
+                                    <label for="characterSearchInput" class="screen-char-search-label">Tìm nhân vật Wiki đã xuất bản</label>
+                                    <div class="screen-char-search-row">
+                                        <input type="search"
+                                               id="characterSearchInput"
+                                               class="screen-char-search-input"
+                                               placeholder="Nhập tên hoặc biệt danh nhân vật Wiki..."
+                                               autocomplete="off"
+                                               aria-describedby="characterSearchHelp">
+                                        <button type="submit" id="characterSearchBtn" class="admin-primary-button hls-btn-sm">
+                                            Tìm
+                                        </button>
+                                        <button type="button" id="characterSearchClearBtn" class="admin-secondary-button hls-btn-sm" disabled>
+                                            Xóa
+                                        </button>
+                                    </div>
+                                    <div id="characterSearchHelp" class="hls-subtext">
+                                        Chỉ hiển thị bài viết loại Nhân vật (CHARACTER) đã xuất bản (tối đa 20 kết quả/lần tìm, tối đa 250 nhân vật/mục).
+                                    </div>
+                                </form>
+                                <div id="characterSearchStatus" class="screen-char-search-status" style="display: none;" role="status" aria-live="polite" hidden></div>
+                                <div id="characterSearchResults" class="screen-char-search-results" role="list" aria-label="Kết quả tìm kiếm nhân vật Wiki" style="display: none;" hidden></div>
+                            </div>
+
+                            <div class="screen-char-list-section">
+                                <div class="screen-char-list-head">
+                                    <strong>Thứ tự nhân vật đã chọn</strong>
+                                    <span class="hls-subtext">Dùng nút Lên / Xuống để sắp xếp thứ tự hiển thị; nhấn Lưu thay đổi để ghi nhận.</span>
+                                </div>
+                                <div id="charactersEmptyState" class="screen-char-empty" style="display: none;" hidden>
+                                    Chưa có nhân vật nào được gắn cho mục này.
+                                </div>
+                                <div id="charactersSelectedList" class="screen-char-selected-list" role="list" aria-label="Danh sách nhân vật đã gắn theo thứ tự" style="display: none;" hidden></div>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- =========================================================
+                     TAB 5: NÂNG CAO (Shared Cross-Resource Diagnostics Only)
                      ========================================================= -->
                 <section id="tabPanelAdvanced"
                          class="screen-tab-panel"
@@ -1910,6 +2023,7 @@
 </div>
 
 <script th:src="@{/js/screen/screen-admin-entry-tabs.js}"></script>
+<script th:src="@{/js/screen/screen-admin-characters.js}"></script>
 <script th:src="@{/js/screen/screen-video-recovery.js}"></script>
 <script th:src="@{/js/screen/screen-admin-hls-progress.js}"></script>
 <script th:src="@{/js/screen/screen-webvtt-formatter-core.js}"></script>
