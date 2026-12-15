@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org"
+      xmlns:sec="http://www.thymeleaf.org/extras/spring-security">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="_csrf" th:if="${_csrf != null}" th:content="${_csrf.token}">
+    <meta name="_csrf_header" th:if="${_csrf != null}" th:content="${_csrf.headerName}">
+    <title>Quản lý trang chủ | Kiếm Lai Universe</title>
+    <link rel="stylesheet" th:href="@{/css/admin/dashboard.css}">
+    <link rel="stylesheet" th:href="@{/css/admin/homepage-admin.css}">
+</head>
+
+<body>
+<div class="admin-layout">
+    <div th:replace="~{admin/fragments/sidebar :: sidebar(${activeMenu})}"></div>
+
+    <main class="admin-main">
+        <div th:replace="~{admin/fragments/header :: header(${pageTitle})}"></div>
+
+        <section class="dashboard-content hp-admin-content" id="hpAdminApp"
+                 th:attr="data-api-base=@{/admin/homepage/api},data-preview-url=@{/admin/homepage/preview}">
+
+            <!-- Compact Publication Summary -->
+            <section class="hp-summary-bar" aria-label="Trạng thái xuất bản trang chủ">
+                <div class="hp-summary-meta">
+                    <span class="hp-pill hp-pill--live" id="hpPublishedBadge">Đang tải…</span>
+                    <span class="hp-pill hp-pill--neutral" id="hpDraftBadge" hidden>Có thay đổi chưa lưu</span>
+                    <span class="hp-summary-note" id="hpSummaryTimestamp"></span>
+                </div>
+                <div class="hp-summary-actions">
+                    <button type="button" class="hp-btn hp-btn--secondary" id="btnOpenHistory">Lịch sử</button>
+                    <button type="button" class="hp-btn hp-btn--secondary" id="btnOpenPreview">Xem trước</button>
+                    <button type="button" class="hp-btn hp-btn--secondary" id="btnSaveDraft" disabled>Lưu nháp</button>
+                    <button type="button" class="hp-btn hp-btn--primary" id="btnOpenPublish">Xuất bản</button>
+                </div>
+            </section>
+
+            <!-- Contextual Error / Conflict Banner -->
+            <div id="hpBannerHost" class="hp-banner-host" aria-live="polite"></div>
+
+            <!-- 6 Fixed Scene Rows -->
+            <section class="hp-panel" aria-label="Danh sách 6 phân cảnh trang chủ">
+                <div class="hp-scene-list" id="hpSceneListHost">
+                    <div class="hp-loading-row">Đang tải cấu hình trang chủ…</div>
+                </div>
+            </section>
+        </section>
+    </main>
+</div>
+
+<!-- SLIDE-OVER: SCENE EDITOR -->
+<div class="hp-backdrop" id="hpEditorBackdrop" hidden></div>
+<section class="hp-drawer" id="hpEditorDrawer" role="dialog" aria-modal="true" aria-labelledby="hpEditorTitle" hidden>
+    <div class="hp-drawer-header">
+        <h2 id="hpEditorTitle">Chỉnh sửa phân cảnh</h2>
+        <button type="button" class="hp-icon-btn" id="btnCloseEditor" aria-label="Đóng trình chỉnh sửa">×</button>
+    </div>
+    <div class="hp-drawer-body" id="hpEditorBody"></div>
+    <div class="hp-drawer-footer">
+        <button type="button" class="hp-btn hp-btn--ghost" id="btnRestoreSceneDefault">Khôi phục mặc định</button>
+        <div class="hp-drawer-footer-right">
+            <button type="button" class="hp-btn hp-btn--secondary" id="btnEditorPreview">Xem trước</button>
+            <button type="button" class="hp-btn hp-btn--primary" id="btnEditorSaveDraft">Lưu nháp</button>
+        </div>
+    </div>
+</section>
+
+<!-- SLIDE-OVER: REVISION HISTORY -->
+<div class="hp-backdrop" id="hpHistoryBackdrop" hidden></div>
+<section class="hp-drawer hp-drawer--narrow" id="hpHistoryDrawer" role="dialog" aria-modal="true" aria-labelledby="hpHistoryTitle" hidden>
+    <div class="hp-drawer-header">
+        <h2 id="hpHistoryTitle">Lịch sử phiên bản</h2>
+        <button type="button" class="hp-icon-btn" id="btnCloseHistory" aria-label="Đóng lịch sử phiên bản">×</button>
+    </div>
+    <div class="hp-drawer-body" id="hpHistoryBody"></div>
+    <div class="hp-drawer-footer">
+        <button type="button" class="hp-btn hp-btn--ghost" id="btnRestoreAllDefaults">Khôi phục mặc định toàn trang</button>
+    </div>
+</section>
+
+<!-- MODAL: MEDIA PICKER -->
+<div class="hp-modal-wrap" id="hpMediaModal" hidden>
+    <div class="hp-backdrop hp-backdrop--modal" data-close-modal="media"></div>
+    <div class="hp-modal" role="dialog" aria-modal="true" aria-labelledby="hpMediaModalTitle">
+        <div class="hp-modal-header">
+            <h2 id="hpMediaModalTitle">Chọn ảnh</h2>
+            <button type="button" class="hp-icon-btn" id="btnCloseMediaModal" aria-label="Đóng thư viện Media">×</button>
+        </div>
+        <div class="hp-modal-body" id="hpMediaModalBody"></div>
+        <div class="hp-modal-footer">
+            <span class="hp-muted" id="hpMediaModalStatus"></span>
+            <div class="hp-drawer-footer-right">
+                <button type="button" class="hp-btn hp-btn--secondary" id="btnCancelMediaPick">Hủy</button>
+                <button type="button" class="hp-btn hp-btn--primary" id="btnConfirmMediaPick" disabled>Chọn tài sản</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- MODAL: RESPONSIVE PREVIEW -->
+<div class="hp-modal-wrap" id="hpPreviewModal" hidden>
+    <div class="hp-backdrop hp-backdrop--modal" data-close-modal="preview"></div>
+    <div class="hp-modal hp-modal--preview" role="dialog" aria-modal="true" aria-labelledby="hpPreviewTitle">
+        <div class="hp-modal-header">
+            <div class="hp-modal-header-left">
+                <h2 id="hpPreviewTitle">Xem trước trang chủ</h2>
+                <span class="hp-pill hp-pill--neutral">Xem trước quản trị</span>
+            </div>
+            <button type="button" class="hp-icon-btn" id="btnClosePreviewModal" aria-label="Đóng xem trước">×</button>
+        </div>
+        <div class="hp-preview-toolbar">
+            <div class="hp-segmented" role="group" aria-label="Khung thiết bị">
+                <button type="button" data-preview-device="desktop-16-10" class="is-active">Desktop 1280×800</button>
+                <button type="button" data-preview-device="desktop-16-9">Desktop 1280×720</button>
+                <button type="button" data-preview-device="tablet">Tablet 834×1024</button>
+                <button type="button" data-preview-device="mobile-390">Mobile 390×844</button>
+                <button type="button" data-preview-device="mobile-375">Mobile 375×667</button>
+            </div>
+            <div class="hp-segmented" role="group" aria-label="Giao diện">
+                <button type="button" data-preview-theme="light" class="is-active">Sáng</button>
+                <button type="button" data-preview-theme="dark">Tối</button>
+            </div>
+            <div class="hp-segmented" role="group" aria-label="Nguồn xem trước">
+                <button type="button" data-preview-source="working" id="btnPreviewSourceWorking" hidden>Chưa lưu</button>
+                <button type="button" data-preview-source="draft" class="is-active">Nháp đã lưu</button>
+                <button type="button" data-preview-source="published">Đang xuất bản</button>
+            </div>
+        </div>
+        <div class="hp-preview-stage" id="hpPreviewStage">
+            <div class="hp-preview-frame-shell" id="hpPreviewFrameShell">
+                <iframe id="hpPreviewIframe" name="hpPreviewIframe" class="hp-preview-iframe" title="Xem trước trang chủ" src="about:blank"></iframe>
+            </div>
+        </div>
+        <form id="hpWorkingPreviewForm" method="post" th:action="@{/admin/homepage/preview}" target="hpPreviewIframe" hidden>
+            <input type="hidden" name="payloadJson" id="hpWorkingPreviewPayload">
+            <input type="hidden" name="theme" id="hpWorkingPreviewTheme" value="light">
+        </form>
+    </div>
+</div>
+
+<!-- MODAL: PUBLISH CONFIRMATION -->
+<div class="hp-modal-wrap" id="hpPublishModal" hidden>
+    <div class="hp-backdrop hp-backdrop--modal" data-close-modal="publish"></div>
+    <div class="hp-modal hp-modal--compact" role="dialog" aria-modal="true" aria-labelledby="hpPublishTitle">
+        <div class="hp-modal-header">
+            <h2 id="hpPublishTitle">Xuất bản trang chủ</h2>
+            <button type="button" class="hp-icon-btn" id="btnClosePublishModal" aria-label="Đóng hộp thoại xuất bản">×</button>
+        </div>
+        <div class="hp-modal-body" id="hpPublishBody"></div>
+        <div class="hp-modal-footer">
+            <button type="button" class="hp-btn hp-btn--secondary" id="btnCancelPublish">Hủy</button>
+            <button type="button" class="hp-btn hp-btn--primary" id="btnConfirmPublish">Xác nhận xuất bản</button>
+        </div>
+    </div>
+</div>
+
+<div class="hp-toast-region" id="hpToastRegion" aria-live="polite" aria-atomic="true"></div>
+
+<script th:src="@{/js/admin/homepage-geometry-adapter.js}" defer></script>
+<script th:src="@{/js/admin/homepage-admin.js}" defer></script>
+</body>
+</html>

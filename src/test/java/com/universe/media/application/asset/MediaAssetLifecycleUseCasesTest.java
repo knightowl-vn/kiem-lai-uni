@@ -123,7 +123,7 @@ class MediaAssetLifecycleUseCasesTest {
         @DisplayName("successful visibility change mutates asset and saves")
         void shouldChangeVisibilitySuccessfully() {
             MediaAsset asset = createActiveAsset();
-            when(mediaAssetRepositoryPort.findById(ASSET_ID))
+            when(mediaAssetRepositoryPort.findByIdForUpdate(ASSET_ID))
                     .thenReturn(Optional.of(asset));
 
             changeVisibilityUseCase.execute(
@@ -141,7 +141,7 @@ class MediaAssetLifecycleUseCasesTest {
         @Test
         @DisplayName("asset not found throws MediaAssetNotFoundException")
         void shouldThrowWhenAssetNotFound() {
-            when(mediaAssetRepositoryPort.findById(ASSET_ID))
+            when(mediaAssetRepositoryPort.findByIdForUpdate(ASSET_ID))
                     .thenReturn(Optional.empty());
 
             assertThatThrownBy(() -> changeVisibilityUseCase.execute(
@@ -156,7 +156,7 @@ class MediaAssetLifecycleUseCasesTest {
         @DisplayName("same visibility is a no-op and does not call save")
         void shouldNotCallSaveWhenVisibilityIsUnchanged() {
             MediaAsset asset = createActiveAsset();
-            when(mediaAssetRepositoryPort.findById(ASSET_ID))
+            when(mediaAssetRepositoryPort.findByIdForUpdate(ASSET_ID))
                     .thenReturn(Optional.of(asset));
 
             changeVisibilityUseCase.execute(
@@ -172,7 +172,7 @@ class MediaAssetLifecycleUseCasesTest {
             MediaAsset asset = createActiveAsset();
             asset.markDeleted(T0);
 
-            when(mediaAssetRepositoryPort.findById(ASSET_ID))
+            when(mediaAssetRepositoryPort.findByIdForUpdate(ASSET_ID))
                     .thenReturn(Optional.of(asset));
 
             assertThatThrownBy(() -> changeVisibilityUseCase.execute(
@@ -181,6 +181,61 @@ class MediaAssetLifecycleUseCasesTest {
                     .hasMessageContaining("DELETED");
 
             verify(mediaAssetRepositoryPort, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("PUBLIC to PRIVATE downgrade on referenced asset throws MediaAssetReferencedException without saving")
+        void shouldBlockPublicDowngradeWhenAssetIsReferenced() {
+            MediaAsset asset = createActiveAsset();
+            when(mediaAssetRepositoryPort.findByIdForUpdate(ASSET_ID))
+                    .thenReturn(Optional.of(asset));
+            when(referenceCheckPort.supports(MediaTypeDTO.IMAGE))
+                    .thenReturn(true);
+            doThrow(new MediaAssetReferencedException(ASSET_ID))
+                    .when(referenceCheckPort).ensureNotReferenced(ASSET_ID);
+
+            ChangeMediaVisibilityUseCase guardedUseCase = new ChangeMediaVisibilityUseCase(
+                    mediaAssetRepositoryPort,
+                    FIXED_CLOCK,
+                    List.of(referenceCheckPort)
+            );
+
+            assertThatThrownBy(() -> guardedUseCase.execute(
+                    new ChangeMediaVisibilityCommand(ASSET_ID, MediaVisibility.PRIVATE)
+            )).isInstanceOf(MediaAssetReferencedException.class)
+                    .hasMessageContaining(ASSET_ID.toString());
+
+            verify(referenceCheckPort).ensureNotReferenced(ASSET_ID);
+            verify(mediaAssetRepositoryPort, never()).save(any());
+            assertThat(asset.getVisibility()).isEqualTo(MediaVisibility.PUBLIC);
+        }
+
+        @Test
+        @DisplayName("PRIVATE to PUBLIC upgrade skips reference-downgrade check and saves")
+        void shouldAllowPrivateToPublicUpgradeWithoutBlockingReferenceCheck() {
+            MediaAsset asset = MediaAsset.registerInitial(
+                    ASSET_ID,
+                    MediaType.IMAGE,
+                    MediaVisibility.PRIVATE,
+                    T0
+            );
+            when(mediaAssetRepositoryPort.findByIdForUpdate(ASSET_ID))
+                    .thenReturn(Optional.of(asset));
+
+            ChangeMediaVisibilityUseCase guardedUseCase = new ChangeMediaVisibilityUseCase(
+                    mediaAssetRepositoryPort,
+                    FIXED_CLOCK,
+                    List.of(referenceCheckPort)
+            );
+
+            guardedUseCase.execute(
+                    new ChangeMediaVisibilityCommand(ASSET_ID, MediaVisibility.PUBLIC)
+            );
+
+            verify(referenceCheckPort, never()).ensureNotReferenced(any());
+            ArgumentCaptor<MediaAsset> captor = ArgumentCaptor.forClass(MediaAsset.class);
+            verify(mediaAssetRepositoryPort).save(captor.capture());
+            assertThat(captor.getValue().getVisibility()).isEqualTo(MediaVisibility.PUBLIC);
         }
     }
 

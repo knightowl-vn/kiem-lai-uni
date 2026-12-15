@@ -1163,4 +1163,35 @@ public class MediaFacade implements MediaContract {
         }
         return resolveMediaPublicImageDeliveryUrlUseCase.executeBatch(assetIds, variantKey, fallbackToSource);
     }
+
+    @Override
+    public Optional<MediaVersionDTO> getAssetVersion(UUID assetId, UUID versionId) {
+        if (resolveMediaPublicImageDeliveryUrlUseCase == null || assetId == null || versionId == null) {
+            return Optional.empty();
+        }
+        return resolveMediaPublicImageDeliveryUrlUseCase.findPinnedVersion(assetId, versionId)
+                .map(v -> new MediaVersionDTO(
+                        v.getId(),
+                        v.getAssetId(),
+                        v.getVersionNumber(),
+                        v.getPublicUrl(),
+                        v.getMimeType().value(),
+                        v.getSizeBytes(),
+                        v.getOriginalFilename(),
+                        v.getCreatedAt()
+                ));
+    }
+
+    @Override
+    public Optional<String> resolvePublicImageVersionDeliveryUrl(
+            UUID assetId,
+            UUID versionId,
+            String variantKey,
+            boolean fallbackToSource
+    ) {
+        if (resolveMediaPublicImageDeliveryUrlUseCase == null || assetId == null || versionId == null) {
+            return Optional.empty();
+        }
+        return resolveMediaPublicImageDeliveryUrlUseCase.executeForVersion(assetId, versionId, variantKey, fallbackToSource);
+    }
 }

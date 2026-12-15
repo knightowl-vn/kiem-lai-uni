@@ -524,4 +524,25 @@ public interface MediaContract extends MediaStreamingContract {
     default Map<UUID, String> resolvePublicImageDeliveryUrls(Collection<UUID> assetIds, String variantKey, boolean fallbackToSource) {
         return Collections.emptyMap();
     }
+
+    /**
+     * Retrieves an exact immutable version snapshot owned by the specified {@code assetId}.
+     * Never substitutes the current version if {@code versionId} does not exist or belongs to another asset.
+     */
+    default Optional<com.universe.media.contracts.dto.MediaVersionDTO> getAssetVersion(UUID assetId, UUID versionId) {
+        return Optional.empty();
+    }
+
+    /**
+     * Resolves an approved direct Cloudinary public delivery URL for an exact pinned immutable version
+     * of an {@code ACTIVE} and {@code PUBLIC} image asset.
+     */
+    default Optional<String> resolvePublicImageVersionDeliveryUrl(
+            UUID assetId,
+            UUID versionId,
+            String variantKey,
+            boolean fallbackToSource
+    ) {
+        return Optional.empty();
+    }
 }
