@@ -237,6 +237,80 @@ public class ResolveMediaPublicImageDeliveryUrlUseCase {
         return validateCloudinaryPublicUrl(candidateUrl);
     }
 
+    /**
+     * Resolves an exact immutable {@link MediaAssetVersion} owned by the specified {@code assetId}.
+     * Never substitutes the asset's current version when {@code versionId} does not exist or belongs elsewhere.
+     */
+    public Optional<MediaAssetVersion> findPinnedVersion(UUID assetId, UUID versionId) {
+        if (assetId == null || versionId == null) {
+            return Optional.empty();
+        }
+        return mediaAssetVersionRepositoryPort.findById(versionId)
+                .filter(v -> assetId.equals(v.getAssetId()));
+    }
+
+    /**
+     * Resolves an approved direct Cloudinary delivery URL for an exact pinned immutable {@link MediaAssetVersion}
+     * of an {@code ACTIVE}, {@code PUBLIC}, {@code IMAGE} asset (ADM-F05).
+     *
+     * <p>Fails closed ({@link Optional#empty()}) if the asset is not ACTIVE/PUBLIC/IMAGE, if the pinned version
+     * does not exist or belongs to another asset, if storage provenance is not Cloudinary, or if the URL fails validation.
+     */
+    public Optional<String> executeForVersion(
+            UUID assetId,
+            UUID versionId,
+            String variantKey,
+            boolean fallbackToSource
+    ) {
+        if (assetId == null || versionId == null) {
+            return Optional.empty();
+        }
+
+        Optional<MediaAsset> assetOpt = mediaAssetRepositoryPort.findById(assetId);
+        if (assetOpt.isEmpty()) {
+            return Optional.empty();
+        }
+        MediaAsset asset = assetOpt.get();
+        if (asset.getMediaType() != MediaType.IMAGE
+                || asset.getStatus() != MediaAssetStatus.ACTIVE
+                || asset.getVisibility() != MediaVisibility.PUBLIC) {
+            return Optional.empty();
+        }
+
+        Optional<MediaAssetVersion> versionOpt = findPinnedVersion(assetId, versionId);
+        if (versionOpt.isEmpty()) {
+            return Optional.empty();
+        }
+        MediaAssetVersion pinnedVersion = versionOpt.get();
+
+        StorageLocation location = pinnedVersion.getStorageLocation();
+        if (location == null || !CLOUDINARY_PROVIDER_ID.equals(location.providerId())) {
+            return Optional.empty();
+        }
+
+        String candidateUrl;
+        if (variantKey != null && !variantKey.isBlank()) {
+            String normalizedVariantKey = variantKey.trim().toLowerCase(Locale.ROOT);
+            Optional<MediaImageVariant> variantOpt = mediaImageVariantRepositoryPort
+                    .findByVersionIdAndVariantKey(pinnedVersion.getId(), normalizedVariantKey);
+            if (variantOpt.isPresent() && variantOpt.get().hasPublicUrl()) {
+                candidateUrl = variantOpt.get().getPublicUrl();
+            } else if (fallbackToSource) {
+                candidateUrl = pinnedVersion.getPublicUrl();
+            } else {
+                return Optional.empty();
+            }
+        } else {
+            candidateUrl = pinnedVersion.getPublicUrl();
+        }
+
+        if (candidateUrl == null || candidateUrl.isBlank()) {
+            return Optional.empty();
+        }
+
+        return validateCloudinaryPublicUrl(candidateUrl);
+    }
+
     private Optional<String> validateCloudinaryPublicUrl(String url) {
         try {
             URI uri = URI.create(url.trim());

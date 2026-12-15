@@ -30,6 +30,12 @@
                     : ''">
 
 				<span class="menu-icon">⌂</span> <span>Tổng quan</span>
+			</a> <a th:href="@{/admin/homepage}" class="sidebar-link"
+				th:classappend="${activeMenu == 'homepage'}
+                    ? ' active'
+                    : ''">
+
+				<span class="menu-icon">◈</span> <span>Trang chủ</span>
 			</a> <a th:href="@{/admin/users}" class="sidebar-link"
 				th:classappend="${activeMenu == 'users'}
                     ? ' active'
