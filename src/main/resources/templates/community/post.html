@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="vi" xmlns:th="http://www.thymeleaf.org"
+<html lang="vi" data-module="community" xmlns:th="http://www.thymeleaf.org"
 	xmlns:sec="http://www.thymeleaf.org/extras/spring-security">
 <head>
 <meta charset="UTF-8">
@@ -17,15 +17,13 @@
 <link
 	href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css"
 	rel="stylesheet">
-<link rel="stylesheet"
-	href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
 
 <link rel="stylesheet" th:href="@{/css/theme.css}">
 <link rel="stylesheet" th:href="@{/css/navbar.css}">
-<link rel="stylesheet" th:href="@{/css/community/community.css}">
 <link rel="stylesheet" th:href="@{/css/shared/comments.css}">
 <link rel="stylesheet" th:href="@{/css/shared/interaction-reactions.css}">
 <link rel="stylesheet" th:href="@{/css/shared/comment-report-modal.css}">
+<link rel="stylesheet" th:href="@{/css/community/community.css}">
 </head>
 
 <body>
@@ -34,6 +32,16 @@
 
 	<main class="community-permalink-container"
 		th:attr="data-authenticated=${#authorization.expression('isAuthenticated()') ? 'true' : 'false'},data-current-user-id=${currentUser != null ? currentUser.id : ''}">
+
+		<nav class="community-back-nav" aria-label="Điều hướng cộng đồng">
+			<a th:href="@{/community}" class="community-back-link">
+				<svg class="kl-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+					<path d="m12 19-7-7 7-7"/>
+					<path d="M19 12H5"/>
+				</svg>
+				<span>Cộng đồng</span>
+			</a>
+		</nav>
 
 		<div class="community-permalink-content">
 			<th:block th:replace="~{community/fragments/post-card :: postCard(${item})}"/>

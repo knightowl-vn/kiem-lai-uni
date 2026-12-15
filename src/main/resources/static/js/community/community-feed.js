@@ -45,6 +45,13 @@
     let activeLoadingGeneration = 0;
     let initialized = false;
 
+    // Isolated Public Member Profile cursor pagination state
+    let profileHandle = null;
+    let profileNextCursor = null;
+    let profileHasNext = false;
+    let profileIsLoading = false;
+    let profileGeneration = 0;
+
     function initFeed(doc) {
         currentDoc = doc || (typeof document !== 'undefined' ? document : null);
         if (!currentDoc) {
@@ -53,6 +60,7 @@
 
         const feedListEl = currentDoc.getElementById('communityFeedList');
         if (!feedListEl) {
+            initProfileFeed(currentDoc);
             return;
         }
 
@@ -151,6 +159,8 @@
                 },
                 switchFeed: switchFeed,
                 loadMorePosts: loadMorePosts,
+                initProfileFeed: initProfileFeed,
+                loadMoreProfilePosts: loadMoreProfilePosts,
                 getCurrentFeed: function () {
                     return currentFeed;
                 },
@@ -163,6 +173,227 @@
         }
 
         initialized = true;
+    }
+
+    // =========================================================================
+    // Public Member Profile Cursor Pagination (GET /api/community/profiles/{handle}/posts)
+    // =========================================================================
+
+    function initProfileFeed(doc) {
+        const d = doc || currentDoc || (typeof document !== 'undefined' ? document : null);
+        if (!d) return false;
+        currentDoc = d;
+
+        const profileListEl = d.getElementById('communityProfilePostList');
+        if (!profileListEl) return false;
+
+        profileHandle = profileListEl.getAttribute('data-profile-handle') || null;
+        profileNextCursor = profileListEl.getAttribute('data-next-cursor') || null;
+        profileHasNext = profileListEl.getAttribute('data-has-next') === 'true';
+        profileIsLoading = false;
+        profileGeneration++;
+
+        const loadMoreBtn = d.getElementById('communityProfileLoadMoreBtn');
+        if (loadMoreBtn && !loadMoreBtn._profileFeedBound) {
+            loadMoreBtn._profileFeedBound = true;
+            loadMoreBtn.addEventListener('click', function () {
+                if (!profileIsLoading && profileHasNext) {
+                    loadMoreProfilePosts(d);
+                }
+            });
+        }
+
+        if (typeof window !== 'undefined') {
+            window.CommunityFeed = window.CommunityFeed || {};
+            window.CommunityFeed.initProfileFeed = initProfileFeed;
+            window.CommunityFeed.loadMoreProfilePosts = loadMoreProfilePosts;
+            window.CommunityFeed.resetForTesting = resetForTesting;
+        }
+
+        return true;
+    }
+
+    function setProfileLoading(loading, doc) {
+        profileIsLoading = loading;
+        const d = doc || currentDoc || (typeof document !== 'undefined' ? document : null);
+        if (!d) return;
+
+        const spinner = d.getElementById('profileFeedLoadingSpinner');
+        const loadMoreBtn = d.getElementById('communityProfileLoadMoreBtn');
+        const container = d.querySelector ? d.querySelector('.community-profile-load-more') : null;
+
+        if (spinner) {
+            if (loading) {
+                spinner.removeAttribute('hidden');
+            } else {
+                spinner.setAttribute('hidden', '');
+            }
+        }
+        if (loadMoreBtn) {
+            loadMoreBtn.disabled = loading;
+            if (loading) {
+                loadMoreBtn.setAttribute('hidden', '');
+            } else if (profileHasNext) {
+                loadMoreBtn.removeAttribute('hidden');
+            } else {
+                loadMoreBtn.setAttribute('hidden', '');
+            }
+        }
+        if (container && !loading) {
+            if (profileHasNext) {
+                container.removeAttribute('hidden');
+            } else {
+                container.setAttribute('hidden', '');
+            }
+        }
+    }
+
+    function showProfileFeedError(doc, message, retryCallback) {
+        const d = doc || currentDoc || (typeof document !== 'undefined' ? document : null);
+        if (!d) return;
+
+        const profileListEl = d.getElementById('communityProfilePostList');
+        let errEl = d.getElementById('profileFeedErrorMessage');
+        if (!errEl && profileListEl) {
+            errEl = d.createElement('div');
+            errEl.id = 'profileFeedErrorMessage';
+            errEl.className = 'community-feed-error-card alert alert-warning text-center my-3';
+            errEl.setAttribute('role', 'alert');
+            profileListEl.appendChild(errEl);
+        }
+
+        if (errEl) {
+            errEl.innerHTML = '';
+            const msgSpan = d.createElement('span');
+            msgSpan.className = 'feed-error-text me-2';
+            msgSpan.textContent = message || 'Không thể tải thêm bài viết. Vui lòng thử lại.';
+            errEl.appendChild(msgSpan);
+
+            const retryBtn = d.createElement('button');
+            retryBtn.type = 'button';
+            retryBtn.className = 'kl-community-btn kl-community-btn--secondary feed-retry-btn';
+            retryBtn.setAttribute('data-action', 'retry-profile-feed');
+            retryBtn.textContent = 'Thử lại';
+            retryBtn.addEventListener('click', function () {
+                hideProfileFeedError(d);
+                if (typeof retryCallback === 'function') {
+                    retryCallback();
+                }
+            });
+            errEl.appendChild(retryBtn);
+            errEl.removeAttribute('hidden');
+        }
+    }
+
+    function hideProfileFeedError(doc) {
+        const d = doc || currentDoc || (typeof document !== 'undefined' ? document : null);
+        if (!d) return;
+        const errEl = d.getElementById('profileFeedErrorMessage');
+        if (errEl) {
+            errEl.setAttribute('hidden', '');
+        }
+    }
+
+    function loadMoreProfilePosts(doc) {
+        const d = doc || currentDoc || (typeof document !== 'undefined' ? document : null);
+        if (!d) return Promise.resolve(false);
+
+        const profileListEl = d.getElementById('communityProfilePostList');
+        if (!profileListEl || !profileHandle || profileIsLoading || !profileHasNext) {
+            return Promise.resolve(false);
+        }
+
+        const gen = profileGeneration;
+        hideProfileFeedError(d);
+        setProfileLoading(true, d);
+
+        let url = '/api/community/profiles/' + encodeURIComponent(profileHandle) + '/posts?size=' + PAGE_SIZE;
+        if (profileNextCursor) {
+            url += '&cursor=' + encodeURIComponent(profileNextCursor);
+        }
+
+        const fetchFn = (typeof fetch === 'function') ? fetch : (typeof globalThis !== 'undefined' && globalThis.fetch ? globalThis.fetch : null);
+        if (!fetchFn) {
+            setProfileLoading(false, d);
+            return Promise.resolve(false);
+        }
+
+        return fetchFn(url, { headers: { 'Accept': 'application/json' } })
+            .then(function (res) {
+                if (gen !== profileGeneration) return null;
+                if (!res || !res.ok) {
+                    throw new Error('Không thể tải thêm bài viết');
+                }
+                return res.json();
+            })
+            .then(function (data) {
+                if (!data || gen !== profileGeneration) return false;
+
+                const items = Array.isArray(data.items) ? data.items : [];
+                profileHasNext = Boolean(data.hasNext);
+                profileNextCursor = data.nextCursor || null;
+
+                const emptyMsgEl = d.getElementById('emptyProfileMessage') || profileListEl.querySelector('.empty-feed-card');
+                const isAuth = profileListEl.getAttribute('data-authenticated') === 'true';
+                const currentUserId = profileListEl.getAttribute('data-current-user-id') || null;
+                const postCardModule = (typeof window !== 'undefined' && window.CommunityPostCard) ? window.CommunityPostCard : injectedPostCard;
+                const relTimeModule = (typeof window !== 'undefined' && window.RelativeTime) ? window.RelativeTime : injectedRelativeTime;
+                const reactionsModule = (typeof window !== 'undefined' && window.InteractionReactions) ? window.InteractionReactions : injectedReactions;
+
+                if (items.length > 0 && emptyMsgEl) {
+                    emptyMsgEl.setAttribute('hidden', '');
+                }
+
+                items.forEach(function (item) {
+                    if (!item || !item.id) return;
+                    // Deduplicate by post ID to prevent duplicate DOM cards
+                    const existing = profileListEl.querySelector('.community-post-card[data-post-id="' + String(item.id) + '"]');
+                    if (existing) return;
+
+                    let card = null;
+                    if (postCardModule && typeof postCardModule.create === 'function') {
+                        card = postCardModule.create(item, { isAuthenticated: isAuth, currentUserId: currentUserId }, d);
+                    }
+                    if (!card) return;
+
+                    if (emptyMsgEl && emptyMsgEl.parentNode === profileListEl) {
+                        profileListEl.insertBefore(card, emptyMsgEl);
+                    } else {
+                        profileListEl.appendChild(card);
+                    }
+
+                    if (relTimeModule && typeof relTimeModule.formatTree === 'function') {
+                        relTimeModule.formatTree(card);
+                    } else if (typeof window !== 'undefined' && window.RelativeTime && typeof window.RelativeTime.formatTree === 'function') {
+                        window.RelativeTime.formatTree(card);
+                    }
+
+                    if (reactionsModule && typeof reactionsModule.hydrate === 'function') {
+                        reactionsModule.hydrate(card);
+                    } else if (typeof window !== 'undefined' && window.InteractionReactions && typeof window.InteractionReactions.hydrate === 'function') {
+                        window.InteractionReactions.hydrate(card);
+                    }
+                });
+
+                profileListEl.setAttribute('data-next-cursor', profileNextCursor || '');
+                profileListEl.setAttribute('data-has-next', profileHasNext ? 'true' : 'false');
+                return true;
+            })
+            .catch(function (err) {
+                if (gen !== profileGeneration) return false;
+                console.error('Error fetching profile posts:', err);
+                showProfileFeedError(d, 'Không thể tải thêm bài viết. Vui lòng thử lại.', function () {
+                    if (gen === profileGeneration) {
+                        loadMoreProfilePosts(d);
+                    }
+                });
+                return false;
+            })
+            .finally(function () {
+                if (gen === profileGeneration) {
+                    setProfileLoading(false, d);
+                }
+            });
     }
 
     function switchFeed(feedType, doc) {
@@ -483,6 +714,11 @@
         currentFeedGeneration = 0;
         activeLoadingGeneration = 0;
         initialized = false;
+        profileHandle = null;
+        profileNextCursor = null;
+        profileHasNext = false;
+        profileIsLoading = false;
+        profileGeneration = 0;
     }
 
     if (typeof document !== 'undefined' && document.addEventListener) {
@@ -493,15 +729,20 @@
 
     return {
         init: initFeed,
+        initProfileFeed: initProfileFeed,
         switchFeed: switchFeed,
         refreshFeed: refreshFeed,
         loadMorePosts: loadMorePosts,
+        loadMoreProfilePosts: loadMoreProfilePosts,
         getCurrentFeed: function () { return currentFeed; },
         getCurrentGeneration: function () { return currentFeedGeneration; },
         getIsLoading: function () { return isLoading; },
         getHasNext: function () { return hasNext; },
         getNextCursor: function () { return nextCursor; },
         getNextPage: function () { return nextPage; },
+        getProfileHasNext: function () { return profileHasNext; },
+        getProfileNextCursor: function () { return profileNextCursor; },
+        getProfileIsLoading: function () { return profileIsLoading; },
         showFeedError: showFeedError,
         hideFeedError: hideFeedError,
         resetForTesting: resetForTesting

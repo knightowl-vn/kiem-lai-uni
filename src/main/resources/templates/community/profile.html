@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="vi" xmlns:th="http://www.thymeleaf.org"
+<html lang="vi" data-module="community" xmlns:th="http://www.thymeleaf.org"
 	xmlns:sec="http://www.thymeleaf.org/extras/spring-security">
 <head>
 <meta charset="UTF-8">
@@ -17,15 +17,13 @@
 <link
 	href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css"
 	rel="stylesheet">
-<link rel="stylesheet"
-	href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
 
 <link rel="stylesheet" th:href="@{/css/theme.css}">
 <link rel="stylesheet" th:href="@{/css/navbar.css}">
-<link rel="stylesheet" th:href="@{/css/community/community.css}">
 <link rel="stylesheet" th:href="@{/css/shared/comments.css}">
 <link rel="stylesheet" th:href="@{/css/shared/interaction-reactions.css}">
 <link rel="stylesheet" th:href="@{/css/shared/comment-report-modal.css}">
+<link rel="stylesheet" th:href="@{/css/community/community.css}">
 </head>
 
 <body>
@@ -35,41 +33,83 @@
 	<main class="community-profile-container"
 		th:attr="data-authenticated=${#authorization.expression('isAuthenticated()') ? 'true' : 'false'},data-current-user-id=${currentUser != null ? currentUser.id : ''}">
 
-		<!-- Profile Header -->
+		<!-- Top Bar: Back link + Own Profile Edit Action -->
+		<div class="community-profile-topbar">
+			<a th:href="@{/community}" class="community-back-link">
+				<svg class="kl-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+					<path d="m12 19-7-7 7-7"/>
+					<path d="M19 12H5"/>
+				</svg>
+				<span>Cộng đồng</span>
+			</a>
+
+			<a sec:authorize="isAuthenticated()"
+				th:if="${currentUser != null and currentUser.publicHandle != null and currentUser.publicHandle == profile.publicHandle}"
+				th:href="@{/profile}"
+				class="community-profile-edit-btn"
+				aria-label="Chỉnh sửa hồ sơ"
+				title="Chỉnh sửa hồ sơ">
+				<svg class="kl-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+					<path d="M12 20h9"/>
+					<path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>
+				</svg>
+				<span class="community-profile-edit-label">Chỉnh sửa hồ sơ</span>
+			</a>
+		</div>
+
+		<!-- Borderless Profile Header (369:5937 — strictly 4 public fields) -->
 		<section class="profile-header-card" aria-label="Thông tin tác giả">
-			<img th:if="${profile.avatarUrl != null and !profile.avatarUrl.isBlank()}"
-				th:src="${profile.avatarUrl}"
-				src="/images/default_avatar.jpg"
-				alt="Ảnh đại diện tác giả"
-				class="profile-header-avatar"
-				onerror="this.onerror=null;this.src='/images/default_avatar.jpg';">
+			<div class="profile-header-identity">
+				<img th:if="${profile.avatarUrl != null and !profile.avatarUrl.isBlank()}"
+					th:src="${profile.avatarUrl}"
+					src="/images/default_avatar.jpg"
+					alt="Ảnh đại diện tác giả"
+					class="profile-header-avatar"
+					onerror="this.onerror=null;this.src='/images/default_avatar.jpg';">
 
-			<img th:unless="${profile.avatarUrl != null and !profile.avatarUrl.isBlank()}"
-				th:src="@{/images/default_avatar.jpg}"
-				src="/images/default_avatar.jpg"
-				alt="Ảnh đại diện mặc định"
-				class="profile-header-avatar">
+				<img th:unless="${profile.avatarUrl != null and !profile.avatarUrl.isBlank()}"
+					th:src="@{/images/default_avatar.jpg}"
+					src="/images/default_avatar.jpg"
+					alt="Ảnh đại diện mặc định"
+					class="profile-header-avatar">
 
-			<div class="profile-header-info">
-				<h1 class="profile-display-name" th:text="${profile.displayName}">Tên người dùng</h1>
-				<span class="profile-handle" th:text="'@' + ${profile.publicHandle}">@handle</span>
-				<p class="profile-bio" th:if="${profile.bio != null and !profile.bio.isBlank()}" th:text="${profile.bio}">Tiểu sử</p>
+				<div class="profile-header-info">
+					<h1 class="profile-display-name" th:text="${profile.displayName}">Tên người dùng</h1>
+					<span class="profile-handle" th:text="'@' + ${profile.publicHandle}">@handle</span>
+				</div>
 			</div>
+
+			<p class="profile-bio" th:if="${profile.bio != null and !profile.bio.isBlank()}" th:text="${profile.bio}">Tiểu sử</p>
 		</section>
 
 		<!-- Authored Posts -->
-		<section aria-label="Bài viết của tác giả">
-			<h2 class="profile-posts-title">Bài viết cộng đồng</h2>
+		<section class="community-profile-posts-section" aria-label="Bài viết của tác giả">
+			<h2 class="profile-posts-title">Bài viết</h2>
 
-			<div th:if="${!profile.posts.items.isEmpty()}">
+			<div id="communityProfilePostList"
+				class="community-profile-post-list"
+				th:attr="data-profile-handle=${profile.publicHandle},data-next-cursor=${profile.posts.nextCursor},data-has-next=${profile.posts.hasNext},data-authenticated=${#authorization.expression('isAuthenticated()') ? 'true' : 'false'},data-current-user-id=${currentUser != null ? currentUser.id : ''}">
+
 				<th:block th:each="post : ${profile.posts.items}">
 					<th:block th:replace="~{community/fragments/post-card :: postCard(${post})}"/>
 				</th:block>
+
+				<div id="emptyProfileMessage" class="empty-feed-card" th:hidden="${!profile.posts.items.isEmpty()}">
+					<svg class="kl-icon empty-feed-icon" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+						<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+					</svg>
+					<p class="empty-feed-text">Chưa có bài viết nào từ tác giả này.</p>
+				</div>
 			</div>
 
-			<div class="empty-feed-card" th:hidden="${!profile.posts.items.isEmpty()}">
-				<i class="fa-regular fa-comments empty-feed-icon" aria-hidden="true"></i>
-				<p class="empty-feed-text">Chưa có bài viết nào từ tác giả này.</p>
+			<!-- Profile Cursor Pagination Load More -->
+			<div class="community-load-more-container community-profile-load-more" th:hidden="${!profile.posts.hasNext}">
+				<button type="button" id="communityProfileLoadMoreBtn" class="kl-community-btn kl-community-btn--secondary load-more-btn">
+					Xem thêm bài viết
+				</button>
+				<div id="profileFeedLoadingSpinner" class="spinner-border feed-spinner" role="status" hidden>
+					<span class="visually-hidden">Đang tải...</span>
+				</div>
 			</div>
 		</section>
 
@@ -83,5 +123,6 @@
 	<script th:src="@{/js/shared/comment-report-modal.js}"></script>
 	<script th:src="@{/js/community/community-comments.js}"></script>
 	<script th:src="@{/js/community/community-post-card.js}"></script>
+	<script th:src="@{/js/community/community-feed.js}"></script>
 </body>
 </html>

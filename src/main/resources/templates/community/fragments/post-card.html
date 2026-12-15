@@ -82,7 +82,11 @@
 					aria-expanded="false"
 					aria-label="Tùy chọn bài viết"
 					title="Tùy chọn">
-					<i class="fa-solid fa-ellipsis" aria-hidden="true"></i>
+					<svg class="kl-icon" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+						<circle cx="5" cy="12" r="1.75"/>
+						<circle cx="12" cy="12" r="1.75"/>
+						<circle cx="19" cy="12" r="1.75"/>
+					</svg>
 				</button>
 				<div class="post-actions-menu" role="menu" hidden>
 					<button type="button"
@@ -90,7 +94,10 @@
 						role="menuitem"
 						data-action="edit-post"
 						th:attr="data-post-id=${item.id}">
-						<i class="fa-regular fa-pen-to-square me-2" aria-hidden="true"></i>
+						<svg class="kl-icon post-actions-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+							<path d="M12 20h9"/>
+							<path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>
+						</svg>
 						<span>Chỉnh sửa bài viết</span>
 					</button>
 					<button type="button"
@@ -98,7 +105,10 @@
 						role="menuitem"
 						data-action="delete-post"
 						th:attr="data-post-id=${item.id}">
-						<i class="fa-regular fa-trash-can me-2" aria-hidden="true"></i>
+						<svg class="kl-icon post-actions-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+							<polyline points="3 6 5 6 21 6"/>
+							<path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+						</svg>
 						<span>Xóa bài viết</span>
 					</button>
 				</div>
@@ -115,15 +125,22 @@
 					aria-expanded="false"
 					aria-label="Tùy chọn bài viết"
 					title="Tùy chọn">
-					<i class="fa-solid fa-ellipsis" aria-hidden="true"></i>
+					<svg class="kl-icon" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+						<circle cx="5" cy="12" r="1.75"/>
+						<circle cx="12" cy="12" r="1.75"/>
+						<circle cx="19" cy="12" r="1.75"/>
+					</svg>
 				</button>
 				<div class="post-actions-menu" role="menu" hidden>
 					<button type="button"
-						class="post-actions-item text-danger"
+						class="post-actions-item post-actions-item--danger text-danger"
 						role="menuitem"
 						data-action="report-post"
 						th:attr="data-post-id=${item.id}">
-						<i class="fa-regular fa-flag me-2" aria-hidden="true"></i>
+						<svg class="kl-icon post-actions-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+							<path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/>
+							<line x1="4" y1="22" x2="4" y2="15"/>
+						</svg>
 						<span>Báo cáo bài viết</span>
 					</button>
 				</div>
@@ -152,20 +169,26 @@
 			<a sec:authorize="isAnonymous()"
 				th:href="@{/login(returnTo=${returnTo != null and !#strings.isEmpty(returnTo) ? returnTo : '/community'})}"
 				class="post-metric post-metric--login-link"
-				title="Đăng nhập để thích">
-				<i class="fa-regular fa-thumbs-up me-1" aria-hidden="true"></i>
-				<span th:text="${item.reactionCount}">0</span> lượt thích
+				title="Đăng nhập để thích"
+				th:attr="aria-label=${item.reactionCount} + ' lượt thích — Đăng nhập để thích'">
+				<svg class="kl-icon post-metric-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+					<path d="M7 10v12"/>
+					<path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/>
+				</svg>
+				<span class="post-metric-count" th:text="${item.reactionCount}">0</span>
 			</a>
 
 			<!-- Comment Toggle Button -->
 			<button type="button"
 				class="post-metric post-comment-toggle-btn"
 				data-action="toggle-comments"
-				th:attr="data-post-id=${item.id}"
+				th:attr="data-post-id=${item.id},aria-label=${item.commentCount} + ' bình luận'"
 				aria-expanded="false"
 				title="Bình luận">
-				<i class="fa-regular fa-comment me-1" aria-hidden="true"></i>
-				<span class="post-comment-count" th:text="${item.commentCount}">0</span> bình luận
+				<svg class="kl-icon post-metric-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+					<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+				</svg>
+				<span class="post-comment-count" th:text="${item.commentCount}">0</span>
 			</button>
 		</footer>
 
