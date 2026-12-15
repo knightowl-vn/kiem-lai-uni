@@ -37,6 +37,7 @@ class PublicWikiStage04UiContractTest {
         assertThat(html).contains("wiki-discovery-search-input");
         assertThat(html).contains("wiki-category-chips-desktop");
         assertThat(html).contains("wiki-category-more-sheet");
+        assertThat(html).contains("wiki-discovery.js");
         assertThat(html).contains("Nhân vật", "Cảnh giới", "Con đường tu hành", "Thế lực", "Vật phẩm", "Công pháp", "Địa danh", "Thế giới", "Sự kiện");
         assertThat(html).doesNotContain("<button");
     }
@@ -51,7 +52,10 @@ class PublicWikiStage04UiContractTest {
         assertThat(html).contains("id=\"wikiReadingSettingsBackdrop\"");
         assertThat(html).contains("id=\"wikiSummaryToggleBtn\"");
         assertThat(html).contains("id=\"wikiContributionTypeGrid\"");
+        assertThat(html).contains("aria-labelledby=\"wikiContributionTypeLabel\"");
         assertThat(html).contains("wiki-contribution-type-pill");
+        assertThat(html).contains("id=\"wikiContributionTypeSelect\" class=\"wiki-contribution-select kl-sr-only\" required hidden tabindex=\"-1\" aria-hidden=\"true\"");
+        assertThat(html).contains("id=\"wikiContextualLookupContainer\" class=\"wiki-contextual-lookup-container\" role=\"dialog\" aria-label=\"Kết quả tra cứu Wiki\" tabindex=\"-1\" hidden");
         assertThat(html).contains("wiki-article-footer-meta");
         assertThat(html).contains("has-no-sidebar");
         assertThat(html).doesNotContain("style=\"font-size: 13px; color: var(--text-muted");
@@ -96,6 +100,7 @@ class PublicWikiStage04UiContractTest {
         assertThat(css).contains("--kl-wiki-link: #36517a;");
         assertThat(css).contains("--kl-wiki-link: #8cb0e0;");
         assertThat(css).contains(".wiki-table-scroll-container.has-fade-right::after");
+        assertThat(css).contains(".wiki-public-reading-sidebar:not(.is-toc-open) .wiki-table-of-contents");
     }
 
     private String read(String relativePath) throws Exception {

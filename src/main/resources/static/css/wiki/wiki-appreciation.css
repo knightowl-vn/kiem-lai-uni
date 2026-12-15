@@ -312,9 +312,9 @@ html[data-module="wiki"] .wiki-appreciation-widget {
     width: 100%;
     max-width: 100%;
     margin-top: auto;
-    padding-top: 14px;
-    border-top: 1px solid var(--kl-border, #e3e0d8);
-    gap: 6px;
+    padding-top: 8px;
+    border-top: none;
+    gap: 4px;
 }
 
 html[data-module="wiki"] .wiki-appreciation-body {
@@ -390,8 +390,9 @@ html[data-module="wiki"] .wiki-appreciation-feedback.is-success {
 
 @media (max-width: 767.98px) {
     html[data-module="wiki"] .wiki-appreciation-widget {
-        margin-top: 14px;
-        padding-top: 12px;
+        margin-top: 12px;
+        padding-top: 6px;
+        border-top: none;
         align-items: stretch;
         text-align: left;
     }
@@ -399,16 +400,66 @@ html[data-module="wiki"] .wiki-appreciation-feedback.is-success {
     html[data-module="wiki"] .wiki-appreciation-body {
         flex-direction: row-reverse;
         align-items: center;
-        flex-wrap: wrap;
+        flex-wrap: nowrap;
         gap: 8px;
     }
 
     html[data-module="wiki"] .wiki-appreciation-stars {
         margin-left: auto;
         gap: 1px;
+        flex-shrink: 0;
+    }
+
+    html[data-module="wiki"] .wiki-star-slot,
+    html[data-module="wiki"] .wiki-star-slot--split {
+        width: 34px;
+        height: 36px;
+    }
+
+    html[data-module="wiki"] .wiki-star-btn {
+        min-height: 36px;
+        height: 36px;
+    }
+
+    html[data-module="wiki"] .wiki-star-btn--full {
+        width: 34px;
+        min-width: 34px;
+    }
+
+    html[data-module="wiki"] .wiki-star-btn--half-left,
+    html[data-module="wiki"] .wiki-star-btn--half-right {
+        width: 17px;
+        min-width: 17px;
+    }
+
+    html[data-module="wiki"] .wiki-appreciation-stats {
+        justify-content: flex-start;
+        text-align: left;
+        gap: 3px;
+        flex-shrink: 1;
+        min-width: 0;
     }
 
     html[data-module="wiki"] .wiki-appreciation-feedback {
         text-align: left;
+    }
+}
+
+@media (max-width: 359.98px) {
+    html[data-module="wiki"] .wiki-star-slot,
+    html[data-module="wiki"] .wiki-star-slot--split {
+        width: 30px;
+        height: 34px;
+    }
+
+    html[data-module="wiki"] .wiki-star-btn--full {
+        width: 30px;
+        min-width: 30px;
+    }
+
+    html[data-module="wiki"] .wiki-star-btn--half-left,
+    html[data-module="wiki"] .wiki-star-btn--half-right {
+        width: 15px;
+        min-width: 15px;
     }
 }

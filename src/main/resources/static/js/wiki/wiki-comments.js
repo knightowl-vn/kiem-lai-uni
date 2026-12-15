@@ -2692,6 +2692,18 @@
         const cleanCommentId = String(commentId).trim();
         const submitUrl = '/api/wiki/articles/' + encodeURIComponent(articleId) + '/comments/' + encodeURIComponent(cleanCommentId) + '/reports';
 
+        if (d && typeof d.dispatchEvent === 'function') {
+            try {
+                if (typeof CustomEvent === 'function') {
+                    d.dispatchEvent(new CustomEvent('kl:overlay-open', { detail: { source: 'wiki-comment-report' } }));
+                } else {
+                    d.dispatchEvent({ type: 'kl:overlay-open', detail: { source: 'wiki-comment-report' } });
+                }
+            } catch (_) {
+                // Ignore mock document environments without CustomEvent
+            }
+        }
+
         return modal.open({
             commentId: cleanCommentId,
             submitUrl: submitUrl,

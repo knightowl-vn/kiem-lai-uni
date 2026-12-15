@@ -9,6 +9,10 @@
 
     const MOBILE_BREAKPOINT =
         991.98;
+    const OVERLAY_EVENT =
+        "kl:overlay-open";
+    const OVERLAY_SOURCE =
+        "wiki-mobile-toc";
     const mobileMediaQuery =
         window.matchMedia(
             `(max-width: ${MOBILE_BREAKPOINT}px)`
@@ -102,7 +106,28 @@
     }
 
 
+    function dispatchOverlayOpen() {
+        if (typeof document.dispatchEvent !== "function") {
+            return;
+        }
+        const detail = { source: OVERLAY_SOURCE };
+        try {
+            if (typeof CustomEvent === "function") {
+                document.dispatchEvent(new CustomEvent(OVERLAY_EVENT, { detail }));
+            } else {
+                document.dispatchEvent({ type: OVERLAY_EVENT, detail });
+            }
+        } catch (_) {
+            document.dispatchEvent({ type: OVERLAY_EVENT, detail });
+        }
+    }
+
+
     function openToc() {
+
+        if (isMobileLayout() && !opened) {
+            dispatchOverlayOpen();
+        }
 
         opened = true;
 
@@ -229,10 +254,26 @@
         "click",
         () => {
 
-            opened =
-                !opened;
+            if (opened) {
+                closeToc();
+            } else {
+                openToc();
+            }
+        }
+    );
 
-            render();
+    document.addEventListener(
+        OVERLAY_EVENT,
+        (event) => {
+            if (
+                !event
+                || !event.detail
+                || event.detail.source !== OVERLAY_SOURCE
+            ) {
+                if (isMobileLayout() && opened) {
+                    closeToc();
+                }
+            }
         }
     );
 

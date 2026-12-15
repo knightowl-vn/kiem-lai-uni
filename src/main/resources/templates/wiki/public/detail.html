@@ -260,6 +260,7 @@
 				<div class="card-body wiki-public-article-inner">
 
 					<header class="wiki-public-article-header wiki-public-profile-header">
+						<div class="wiki-public-profile-topbar" hidden aria-hidden="true"></div>
 
 						<!-- PROFILE BODY: 4:5 PORTRAIT (LEFT / MOBILE FLOAT-WRAP) + INFO & APPRECIATION -->
 						<div class="wiki-public-profile-body"
@@ -325,7 +326,7 @@
 									         data-login-url=@{/login(returnTo=${'/wiki/' + articleTypePath + '/' + article.slug})},
 									         data-csrf-token=${_csrf != null ? _csrf.token : ''},
 									         data-csrf-header=${_csrf != null ? _csrf.headerName : ''}">
-									<div class="wiki-appreciation-label kl-sr-only">Mức độ yêu thích</div>
+									<div class="wiki-appreciation-label">Mức độ yêu thích</div>
 									<div class="wiki-appreciation-body">
 										<div class="wiki-appreciation-stars" role="group" aria-label="Đánh giá mức độ yêu thích từ 1 đến 5 sao">
 											<!-- Star 1: 1.0 -->
@@ -752,8 +753,8 @@
 		<!-- ================================================= -->
 		<!-- CONTEXTUAL WIKI LOOKUP PRESENTATION               -->
 		<!-- ================================================= -->
-		<div id="wikiContextualLookupBackdrop" class="wiki-contextual-lookup-backdrop" aria-hidden="true"></div>
-		<div id="wikiContextualLookupContainer" class="wiki-contextual-lookup-container" role="dialog" aria-label="Kết quả tra cứu Wiki" tabindex="-1">
+		<div id="wikiContextualLookupBackdrop" class="wiki-contextual-lookup-backdrop" hidden aria-hidden="true"></div>
+		<div id="wikiContextualLookupContainer" class="wiki-contextual-lookup-container" role="dialog" aria-label="Kết quả tra cứu Wiki" tabindex="-1" hidden>
 			<div class="wiki-contextual-lookup-header">
 				<div class="wiki-contextual-lookup-header-title">
 					<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -811,16 +812,16 @@
 
 							<!-- Contribution type 2x3 Sage Pill Grid + Synced Contract Select -->
 							<div class="wiki-contribution-field">
-								<label for="wikiContributionTypeSelect" class="wiki-contribution-label">Loại đóng góp <span class="wiki-required-mark">*</span></label>
-								<div id="wikiContributionTypeGrid" class="wiki-contribution-type-grid" role="radiogroup" aria-label="Chọn loại đóng góp">
-									<button type="button" class="wiki-contribution-type-pill" data-contribution-type="INCORRECT_INFORMATION" role="radio" aria-checked="false">Thông tin sai</button>
-									<button type="button" class="wiki-contribution-type-pill" data-contribution-type="MISSING_INFORMATION" role="radio" aria-checked="false">Thiếu thông tin</button>
-									<button type="button" class="wiki-contribution-type-pill" data-contribution-type="OUTDATED_INFORMATION" role="radio" aria-checked="false">Thông tin đã lỗi thời</button>
-									<button type="button" class="wiki-contribution-type-pill" data-contribution-type="WORDING" role="radio" aria-checked="false">Câu chữ / cách diễn đạt</button>
-									<button type="button" class="wiki-contribution-type-pill" data-contribution-type="SOURCE_REFERENCE" role="radio" aria-checked="false">Nguồn tham khảo</button>
-									<button type="button" class="wiki-contribution-type-pill" data-contribution-type="OTHER" role="radio" aria-checked="false">Khác</button>
+								<span id="wikiContributionTypeLabel" class="wiki-contribution-label">Loại đóng góp <span class="wiki-required-mark">*</span></span>
+								<div id="wikiContributionTypeGrid" class="wiki-contribution-type-grid" role="radiogroup" aria-labelledby="wikiContributionTypeLabel" aria-required="true">
+									<button type="button" class="wiki-contribution-type-pill" data-contribution-type="INCORRECT_INFORMATION" role="radio" aria-checked="false" tabindex="0">Thông tin sai</button>
+									<button type="button" class="wiki-contribution-type-pill" data-contribution-type="MISSING_INFORMATION" role="radio" aria-checked="false" tabindex="-1">Thiếu thông tin</button>
+									<button type="button" class="wiki-contribution-type-pill" data-contribution-type="OUTDATED_INFORMATION" role="radio" aria-checked="false" tabindex="-1">Thông tin đã lỗi thời</button>
+									<button type="button" class="wiki-contribution-type-pill" data-contribution-type="WORDING" role="radio" aria-checked="false" tabindex="-1">Câu chữ / cách diễn đạt</button>
+									<button type="button" class="wiki-contribution-type-pill" data-contribution-type="SOURCE_REFERENCE" role="radio" aria-checked="false" tabindex="-1">Nguồn tham khảo</button>
+									<button type="button" class="wiki-contribution-type-pill" data-contribution-type="OTHER" role="radio" aria-checked="false" tabindex="-1">Khác</button>
 								</div>
-								<select id="wikiContributionTypeSelect" class="wiki-contribution-select kl-sr-only" required tabindex="-1" aria-hidden="true">
+								<select id="wikiContributionTypeSelect" class="wiki-contribution-select kl-sr-only" required hidden tabindex="-1" aria-hidden="true">
 									<option value="" disabled selected>Chọn loại góp ý</option>
 									<option value="INCORRECT_INFORMATION">Thông tin sai</option>
 									<option value="MISSING_INFORMATION">Thiếu thông tin</option>

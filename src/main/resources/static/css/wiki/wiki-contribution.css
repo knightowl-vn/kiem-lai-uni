@@ -652,6 +652,11 @@
    4. CONTEXTUAL WIKI LOOKUP PRESENTATION (Sage Harmonized)
    ========================================================= */
 
+.wiki-contextual-lookup-backdrop[hidden],
+.wiki-contextual-lookup-container[hidden] {
+    display: none !important;
+}
+
 .wiki-contextual-lookup-backdrop {
     position: fixed;
     inset: 0;
