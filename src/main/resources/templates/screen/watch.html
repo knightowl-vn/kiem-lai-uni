@@ -388,14 +388,165 @@
                                      id="screenPlayerSettingsMenu"
                                      role="menu"
                                      aria-label="Cài đặt phát video"
+                                     data-active-view="hub"
                                      hidden>
-                                    <div class="screen-player-settings-header">Cài đặt</div>
-                                    <div class="screen-player-settings-section">
-                                        <div class="screen-player-settings-section-title">
+                                    <!-- Mobile Sheet Chrome (visible on portrait bottom sheet / landscape side drawer only) -->
+                                    <div class="screen-player-settings-sheet-handle" aria-hidden="true"></div>
+                                    <div class="screen-player-settings-sheet-topbar">
+                                        <span class="screen-player-settings-sheet-title">Cài đặt phát</span>
+                                        <button type="button"
+                                                class="screen-player-settings-close-btn"
+                                                id="screenPlayerSettingsCloseBtn"
+                                                aria-label="Đóng cài đặt">
+                                            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                <line x1="18" y1="6" x2="6" y2="18"></line>
+                                                <line x1="6" y1="6" x2="18" y2="18"></line>
+                                            </svg>
+                                        </button>
+                                    </div>
+
+                                    <!-- Level 1: Main Settings Hub (Figma Section 27 — 174:4998 / 174:5204 / 177:5531 / 183:5913) -->
+                                    <div class="screen-player-settings-hub"
+                                         id="screenPlayerSettingsHub"
+                                         data-settings-view="hub"
+                                         role="group"
+                                         aria-label="Danh mục cài đặt phát">
+                                        <button type="button"
+                                                class="screen-player-settings-hub-row"
+                                                id="screenPlayerSettingsRowQuality"
+                                                role="menuitem"
+                                                aria-haspopup="true"
+                                                data-settings-nav="quality"
+                                                hidden>
+                                            <span class="screen-player-settings-row-left">
+                                                <svg class="screen-player-settings-row-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                    <line x1="4" y1="21" x2="4" y2="14"></line>
+                                                    <line x1="4" y1="10" x2="4" y2="3"></line>
+                                                    <line x1="12" y1="21" x2="12" y2="12"></line>
+                                                    <line x1="12" y1="8" x2="12" y2="3"></line>
+                                                    <line x1="20" y1="21" x2="20" y2="16"></line>
+                                                    <line x1="20" y1="12" x2="20" y2="3"></line>
+                                                    <line x1="1" y1="14" x2="7" y2="14"></line>
+                                                    <line x1="9" y1="8" x2="15" y2="8"></line>
+                                                    <line x1="17" y1="16" x2="23" y2="16"></line>
+                                                </svg>
+                                                <span class="screen-player-settings-row-label">Chất lượng</span>
+                                            </span>
+                                            <span class="screen-player-settings-row-right">
+                                                <span class="screen-player-settings-row-value" id="screenPlayerSettingsValueQuality">Tự động</span>
+                                                <svg class="screen-player-settings-row-chevron" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                    <polyline points="9 18 15 12 9 6"></polyline>
+                                                </svg>
+                                            </span>
+                                        </button>
+
+                                        <button type="button"
+                                                class="screen-player-settings-hub-row"
+                                                id="screenPlayerSettingsRowAudio"
+                                                role="menuitem"
+                                                aria-haspopup="true"
+                                                data-settings-nav="audio"
+                                                hidden>
+                                            <span class="screen-player-settings-row-left">
+                                                <svg class="screen-player-settings-row-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                                                    <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                                                    <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+                                                </svg>
+                                                <span class="screen-player-settings-row-label">Âm thanh</span>
+                                            </span>
+                                            <span class="screen-player-settings-row-right">
+                                                <span class="screen-player-settings-row-value" id="screenPlayerSettingsValueAudio">Mặc định</span>
+                                                <svg class="screen-player-settings-row-chevron" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                    <polyline points="9 18 15 12 9 6"></polyline>
+                                                </svg>
+                                            </span>
+                                        </button>
+
+                                        <button type="button"
+                                                class="screen-player-settings-hub-row"
+                                                id="screenPlayerSettingsRowSubtitles"
+                                                role="menuitem"
+                                                aria-haspopup="true"
+                                                data-settings-nav="subtitles"
+                                                hidden>
+                                            <span class="screen-player-settings-row-left">
+                                                <svg class="screen-player-settings-row-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                    <rect x="2" y="4" width="20" height="16" rx="2"></rect>
+                                                    <path d="M7 15h4"></path>
+                                                    <path d="M15 15h2"></path>
+                                                    <path d="M7 11h2"></path>
+                                                    <path d="M13 11h4"></path>
+                                                </svg>
+                                                <span class="screen-player-settings-row-label">Phụ đề</span>
+                                            </span>
+                                            <span class="screen-player-settings-row-right">
+                                                <span class="screen-player-settings-row-value" id="screenPlayerSettingsValueSubtitles">Tắt</span>
+                                                <svg class="screen-player-settings-row-chevron" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                    <polyline points="9 18 15 12 9 6"></polyline>
+                                                </svg>
+                                            </span>
+                                        </button>
+
+                                        <button type="button"
+                                                class="screen-player-settings-hub-row"
+                                                id="screenPlayerSettingsRowSpeed"
+                                                role="menuitem"
+                                                aria-haspopup="true"
+                                                data-settings-nav="speed">
+                                            <span class="screen-player-settings-row-left">
+                                                <svg class="screen-player-settings-row-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                    <circle cx="12" cy="12" r="9"></circle>
+                                                    <polyline points="12 7 12 12 15.5 14"></polyline>
+                                                </svg>
+                                                <span class="screen-player-settings-row-label">Tốc độ phát</span>
+                                            </span>
+                                            <span class="screen-player-settings-row-right">
+                                                <span class="screen-player-settings-row-value screen-player-settings-speed-badge" id="screenPlayerSettingsSpeedBadge">1x</span>
+                                                <svg class="screen-player-settings-row-chevron" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                    <polyline points="9 18 15 12 9 6"></polyline>
+                                                </svg>
+                                            </span>
+                                        </button>
+
+                                        <button type="button"
+                                                class="screen-player-settings-hub-row"
+                                                id="screenPlayerSettingsRowSubtitleStyle"
+                                                role="menuitem"
+                                                aria-haspopup="true"
+                                                data-settings-nav="subtitle-style">
+                                            <span class="screen-player-settings-row-left">
+                                                <svg class="screen-player-settings-row-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                    <path d="M4 7V4h16v3"></path>
+                                                    <path d="M9 20h6"></path>
+                                                    <path d="M12 4v16"></path>
+                                                </svg>
+                                                <span class="screen-player-settings-row-label">Kiểu phụ đề</span>
+                                            </span>
+                                            <span class="screen-player-settings-row-right">
+                                                <span class="screen-player-settings-row-value" id="screenPlayerSettingsValueSubtitleStyle">Mặc định</span>
+                                                <svg class="screen-player-settings-row-chevron" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                    <polyline points="9 18 15 12 9 6"></polyline>
+                                                </svg>
+                                            </span>
+                                        </button>
+                                    </div>
+
+                                    <!-- Level 2 Submenu: Playback Speed (Figma 174:5115) -->
+                                    <div id="screenPlayerSpeedSubmenu"
+                                         class="screen-player-settings-section screen-player-settings-subview"
+                                         data-settings-panel="speed"
+                                         aria-label="Tốc độ phát">
+                                        <button type="button"
+                                                class="screen-player-settings-back-btn"
+                                                data-settings-back="hub"
+                                                aria-label="Quay lại Cài đặt">
+                                            <svg class="screen-player-settings-back-icon" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                <polyline points="15 18 9 12 15 6"></polyline>
+                                            </svg>
                                             <span>Tốc độ phát</span>
-                                            <span class="screen-player-settings-speed-badge" id="screenPlayerSettingsSpeedBadge">1x</span>
-                                        </div>
-                                        <div class="screen-player-settings-speed-options" role="group" aria-label="Tốc độ phát">
+                                        </button>
+                                        <div class="screen-player-settings-speed-options screen-player-settings-option-list" role="group" aria-label="Tốc độ phát">
                                             <button type="button" class="screen-player-speed-option" role="menuitemradio" aria-checked="false" data-speed="0.5">0.5×</button>
                                             <button type="button" class="screen-player-speed-option" role="menuitemradio" aria-checked="false" data-speed="0.75">0.75×</button>
                                             <button type="button" class="screen-player-speed-option is-active" role="menuitemradio" aria-checked="true" data-speed="1">1×</button>
@@ -404,16 +555,39 @@
                                             <button type="button" class="screen-player-speed-option" role="menuitemradio" aria-checked="false" data-speed="2">2×</button>
                                         </div>
                                     </div>
-                                    <div id="screenPlayerSubtitleSettings" class="screen-player-settings-section" hidden>
-                                        <div class="screen-player-settings-section-title">
+
+                                    <!-- Level 2 Submenu: Subtitles (Figma 174:5099) -->
+                                    <div id="screenPlayerSubtitleSettings"
+                                         class="screen-player-settings-section screen-player-settings-subview"
+                                         data-settings-panel="subtitles"
+                                         aria-label="Phụ đề"
+                                         hidden>
+                                        <button type="button"
+                                                class="screen-player-settings-back-btn"
+                                                data-settings-back="hub"
+                                                aria-label="Quay lại Cài đặt">
+                                            <svg class="screen-player-settings-back-icon" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                <polyline points="15 18 9 12 15 6"></polyline>
+                                            </svg>
                                             <span>Phụ đề</span>
-                                        </div>
-                                        <div id="screenPlayerSubtitleOptions" class="screen-player-settings-speed-options screen-player-settings-track-options" role="group" aria-label="Chọn phụ đề"></div>
+                                        </button>
+                                        <div id="screenPlayerSubtitleOptions" class="screen-player-settings-speed-options screen-player-settings-track-options screen-player-settings-option-list" role="group" aria-label="Chọn phụ đề"></div>
                                     </div>
-                                    <div id="screenPlayerSubtitleStyleSettings" class="screen-player-settings-section screen-player-substyle-section">
-                                        <div class="screen-player-settings-section-title">
+
+                                    <!-- Level 2 Submenu: Subtitle Appearance Preferences (Figma Section 28 — 175:5282 / 175:5319 / 175:5356; preserved before #screenPlayerHybridSettings per VSP-15) -->
+                                    <div id="screenPlayerSubtitleStyleSettings"
+                                         class="screen-player-settings-section screen-player-substyle-section screen-player-settings-subview"
+                                         data-settings-panel="subtitle-style"
+                                         aria-label="Kiểu phụ đề">
+                                        <button type="button"
+                                                class="screen-player-settings-back-btn"
+                                                data-settings-back="hub"
+                                                aria-label="Quay lại Cài đặt">
+                                            <svg class="screen-player-settings-back-icon" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                <polyline points="15 18 9 12 15 6"></polyline>
+                                            </svg>
                                             <span>Kiểu phụ đề</span>
-                                        </div>
+                                        </button>
                                         <div class="screen-player-substyle-group">
                                             <span class="screen-player-substyle-label">Cỡ chữ</span>
                                             <div class="screen-player-substyle-grid screen-player-substyle-grid--3" role="group" aria-label="Cỡ chữ phụ đề">
@@ -473,18 +647,41 @@
                                             Khôi phục mặc định phim
                                         </button>
                                     </div>
+
+                                    <!-- Level 2 Submenus: Hybrid HLS Quality & Audio (Figma 174:5051 / 174:5070 / 174:5082) -->
                                     <div id="screenPlayerHybridSettings" hidden>
-                                        <div id="screenPlayerQualitySection" class="screen-player-settings-section">
-                                            <div class="screen-player-settings-section-title">
+                                        <div id="screenPlayerQualitySection"
+                                             class="screen-player-settings-section screen-player-settings-subview"
+                                             data-settings-panel="quality"
+                                             aria-label="Chất lượng">
+                                            <button type="button"
+                                                    class="screen-player-settings-back-btn"
+                                                    data-settings-back="hub"
+                                                    aria-label="Quay lại Cài đặt">
+                                                <svg class="screen-player-settings-back-icon" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                    <polyline points="15 18 9 12 15 6"></polyline>
+                                                </svg>
                                                 <span>Chất lượng</span>
-                                            </div>
-                                            <div id="screenPlayerQualityOptions" class="screen-player-settings-speed-options screen-player-settings-track-options" role="group" aria-label="Chất lượng video"></div>
+                                            </button>
+                                            <div id="screenPlayerQualityOptions" class="screen-player-settings-speed-options screen-player-settings-track-options screen-player-settings-option-list" role="group" aria-label="Chất lượng video"></div>
+                                            <p id="screenPlayerQualitySingleNote" class="screen-player-settings-subview-note" hidden>
+                                                Chỉ có 1 mức chất lượng khả dụng cho nguồn phát này.
+                                            </p>
                                         </div>
-                                        <div id="screenPlayerAudioSection" class="screen-player-settings-section">
-                                            <div class="screen-player-settings-section-title">
+                                        <div id="screenPlayerAudioSection"
+                                             class="screen-player-settings-section screen-player-settings-subview"
+                                             data-settings-panel="audio"
+                                             aria-label="Âm thanh">
+                                            <button type="button"
+                                                    class="screen-player-settings-back-btn"
+                                                    data-settings-back="hub"
+                                                    aria-label="Quay lại Cài đặt">
+                                                <svg class="screen-player-settings-back-icon" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                    <polyline points="15 18 9 12 15 6"></polyline>
+                                                </svg>
                                                 <span>Âm thanh</span>
-                                            </div>
-                                            <div id="screenPlayerAudioOptions" class="screen-player-settings-speed-options screen-player-settings-track-options" role="group" aria-label="Chọn âm thanh"></div>
+                                            </button>
+                                            <div id="screenPlayerAudioOptions" class="screen-player-settings-speed-options screen-player-settings-track-options screen-player-settings-option-list" role="group" aria-label="Chọn âm thanh"></div>
                                         </div>
                                     </div>
                                 </div>
@@ -570,13 +767,41 @@
             </div>
         </section>
 
-        <!-- Lower Editorial Band: Adaptive Main + 303px Character Rail (Figma 190:7429 / 152:219) -->
+        <!-- Lower Editorial Band: Adaptive Main + 303px Character Rail (Figma 190:7143 / 190:7429 / 152:57 / 152:219) -->
         <div class="screen-watch-lower-layout"
+             id="screenWatchLowerLayout"
+             data-mobile-watch-panel="none"
              th:classappend="${watchCharacters != null and watchCharacters.hasCharacters()} ? ' has-watch-characters' : ''">
-            <div class="screen-watch-lower-primary">
 
-        <!-- Compact Title Context Strip (Real SSR fields from PublicScreenWatchView — Figma 190:7429) -->
-        <section class="screen-watch-title-overview" aria-label="Thông tin tác phẩm đang xem">
+        <!-- Mobile Lightweight Peer Underline Disclosures (Figma 152:375 / 163:4155 / 163:4266; hidden on Desktop) -->
+        <div class="screen-watch-mobile-disclosures" id="screenWatchMobileDisclosures" role="group" aria-label="Thông tin bổ sung của phim">
+            <button type="button"
+                    class="screen-watch-mobile-tab"
+                    id="screenWatchMobileInfoTab"
+                    data-mobile-watch-toggle="info"
+                    aria-expanded="false"
+                    aria-controls="screenWatchTitleOverview">
+                <span>Thông tin phim</span>
+                <svg class="screen-watch-mobile-tab-chevron" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="6 9 12 15 18 9"></polyline>
+                </svg>
+            </button>
+            <button th:if="${watchCharacters != null}"
+                    type="button"
+                    class="screen-watch-mobile-tab"
+                    id="screenWatchMobileCharactersTab"
+                    data-mobile-watch-toggle="characters"
+                    aria-expanded="false"
+                    aria-controls="screenWatchCharacters">
+                <span>Nhân vật</span>
+                <svg class="screen-watch-mobile-tab-chevron" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="6 9 12 15 18 9"></polyline>
+                </svg>
+            </button>
+        </div>
+
+        <!-- Complete Compact Movie Information (Figma 190:7143 / 190:7429 / 152:57 / 163:4155) -->
+        <section id="screenWatchTitleOverview" class="screen-watch-title-overview" aria-label="Thông tin phim">
             <a th:if="${watchView.isPlayable() and watchView.posterMediaAssetId != null}"
                th:href="@{/screen/{slug}(slug=${watchView.titleSlug})}"
                class="screen-watch-overview-poster-link"
@@ -590,21 +815,43 @@
                      onerror="if (!this.getAttribute('data-tried-fallback') &amp;&amp; this.getAttribute('data-fallback-src') &amp;&amp; this.getAttribute('src') !== this.getAttribute('data-fallback-src')) { this.setAttribute('data-tried-fallback', 'true'); this.src = this.getAttribute('data-fallback-src'); } else { this.style.display='none'; }">
             </a>
             <div class="screen-watch-overview-body">
-                <a th:href="@{/screen/{slug}(slug=${watchView.titleSlug})}" class="screen-watch-overview-title-link">
-                    <span th:text="${watchView.titleDisplayName}">Kiếm Lai Phần 1</span>
-                    <span class="screen-watch-overview-chevron" aria-hidden="true">&rsaquo;</span>
-                </a>
+                <div class="screen-watch-overview-heading-row">
+                    <a th:href="@{/screen/{slug}(slug=${watchView.titleSlug})}" class="screen-watch-overview-title-link">
+                        <span th:text="${watchView.titleDisplayName}">Kiếm Lai Phần 1</span>
+                        <svg class="screen-watch-overview-chevron" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <polyline points="9 18 15 12 9 6"></polyline>
+                        </svg>
+                    </a>
+                    <span th:if="${watchView.hasTitleAiringStatus()}"
+                          class="screen-watch-overview-status"
+                          th:text="${watchView.titleAiringStatusDisplayName()}">Đang chiếu</span>
+                </div>
                 <div class="screen-watch-overview-meta">
-                    <span th:text="${watchView.titleStructure.name() == 'FEATURE' ? 'Phim lẻ' : 'Phim bộ'}">Phim bộ</span>
+                    <span th:text="${watchView.structureDisplayName()}">Phim bộ</span>
                     <span aria-hidden="true">&middot;</span>
-                    <span th:text="${watchView.displayHeading()}">Tập 1</span>
+                    <span th:text="${watchView.presentationDisplayName()}">Hoạt hình 3D</span>
+                    <th:block th:if="${watchView.hasTitleReleaseYear()}">
+                        <span aria-hidden="true">&middot;</span>
+                        <span th:text="${watchView.titleReleaseYear}">2024</span>
+                    </th:block>
+                    <th:block th:if="${watchView.titleStructure.name() == 'SERIES' and !watchView.episodes().isEmpty()}">
+                        <span aria-hidden="true">&middot;</span>
+                        <span th:text="${watchView.episodes().size()} + ' tập'">12 tập</span>
+                    </th:block>
                     <th:block th:if="${watchView.formattedDuration() != null}">
                         <span aria-hidden="true">&middot;</span>
                         <span th:text="${watchView.formattedDuration()}">26:00</span>
                     </th:block>
                 </div>
+                <p th:if="${watchView.hasTitleSynopsis()}"
+                   class="screen-watch-overview-synopsis"
+                   th:text="${watchView.titleSynopsis}">
+                    Tóm tắt nội dung bộ phim.
+                </p>
             </div>
         </section>
+
+            <div class="screen-watch-lower-primary">
 
         <!-- Sequential Previous / Next Episode Navigation (SERIES EPISODEs) -->
         <nav th:if="${watchView.titleStructure.name() == 'SERIES' and (watchView.hasPrevious() or watchView.hasNext())}"
@@ -905,6 +1152,28 @@
             }
             if (window.ScreenTitleComments && typeof window.ScreenTitleComments.init === 'function') {
                 window.ScreenTitleComments.init(document);
+            }
+            var lowerLayout = document.getElementById('screenWatchLowerLayout');
+            var mobileBar = document.getElementById('screenWatchMobileDisclosures');
+            if (lowerLayout && mobileBar) {
+                var toggleBtns = mobileBar.querySelectorAll('[data-mobile-watch-toggle]');
+                var syncMobileTabs = function (activePanel) {
+                    lowerLayout.setAttribute('data-mobile-watch-panel', activePanel);
+                    for (var i = 0; i < toggleBtns.length; i++) {
+                        var btn = toggleBtns[i];
+                        var key = btn.getAttribute('data-mobile-watch-toggle');
+                        var expanded = key === activePanel;
+                        btn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+                        btn.classList.toggle('is-active', expanded);
+                    }
+                };
+                for (var j = 0; j < toggleBtns.length; j++) {
+                    toggleBtns[j].addEventListener('click', function () {
+                        var key = this.getAttribute('data-mobile-watch-toggle');
+                        var current = lowerLayout.getAttribute('data-mobile-watch-panel') || 'none';
+                        syncMobileTabs(current === key ? 'none' : key);
+                    });
+                }
             }
         });
     </script>

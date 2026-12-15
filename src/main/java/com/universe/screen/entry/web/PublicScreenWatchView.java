@@ -3,6 +3,7 @@ package com.universe.screen.entry.web;
 import com.universe.media.contracts.support.MediaDeliveryUrlSupport;
 import com.universe.screen.application.dto.PublicScreenSubtitleDTO;
 import com.universe.screen.application.dto.PublicScreenWatchDTO;
+import com.universe.screen.domain.ScreenAiringStatus;
 import com.universe.screen.domain.ScreenEntryType;
 import com.universe.screen.domain.ScreenPresentation;
 import com.universe.screen.domain.ScreenStructure;
@@ -49,7 +50,10 @@ public record PublicScreenWatchView(
         String directStageImageUrl,
         List<PublicScreenSubtitleDTO> subtitles,
         String videoProgressKey,
-        String hybridBootstrapManifestUrl
+        String hybridBootstrapManifestUrl,
+        String titleSynopsis,
+        Integer titleReleaseYear,
+        ScreenAiringStatus titleAiringStatus
 ) {
 
     public PublicScreenWatchView {
@@ -64,6 +68,54 @@ public record PublicScreenWatchView(
         Objects.requireNonNull(entryTitle, "Entry title cannot be null.");
         playlist = playlist != null ? List.copyOf(playlist) : List.of();
         subtitles = subtitles != null ? List.copyOf(subtitles) : List.of();
+    }
+
+    /**
+     * Backward-compatible convenience constructor omitting title-level overview metadata.
+     */
+    public PublicScreenWatchView(
+            UUID titleId,
+            String titleSlug,
+            String titleDisplayName,
+            ScreenStructure titleStructure,
+            ScreenPresentation titlePresentation,
+            UUID posterMediaAssetId,
+            UUID backdropMediaAssetId,
+            UUID entryId,
+            String entrySlug,
+            ScreenEntryType entryType,
+            Integer entryNumber,
+            String entryTitle,
+            String entrySynopsis,
+            Long durationSeconds,
+            UUID thumbnailMediaAssetId,
+            boolean isPlayable,
+            String videoDeliveryUrl,
+            String videoMimeType,
+            PublicScreenEntryView previousEntry,
+            PublicScreenEntryView nextEntry,
+            List<PublicScreenEntryView> playlist,
+            Long effectiveIntroStartSeconds,
+            Long effectiveIntroEndSeconds,
+            boolean hasEffectiveIntro,
+            Long effectiveOutroStartSeconds,
+            Long effectiveOutroEndSeconds,
+            boolean hasEffectiveOutro,
+            String directStageImageUrl,
+            List<PublicScreenSubtitleDTO> subtitles,
+            String videoProgressKey,
+            String hybridBootstrapManifestUrl
+    ) {
+        this(
+                titleId, titleSlug, titleDisplayName, titleStructure, titlePresentation,
+                posterMediaAssetId, backdropMediaAssetId, entryId, entrySlug, entryType,
+                entryNumber, entryTitle, entrySynopsis, durationSeconds, thumbnailMediaAssetId,
+                isPlayable, videoDeliveryUrl, videoMimeType, previousEntry, nextEntry, playlist,
+                effectiveIntroStartSeconds, effectiveIntroEndSeconds, hasEffectiveIntro,
+                effectiveOutroStartSeconds, effectiveOutroEndSeconds, hasEffectiveOutro,
+                directStageImageUrl, subtitles, videoProgressKey, hybridBootstrapManifestUrl,
+                null, null, null
+        );
     }
 
     /**
@@ -418,7 +470,10 @@ public record PublicScreenWatchView(
                 dto.directStageImageUrl(),
                 dto.subtitles(),
                 dto.videoProgressKey(),
-                dto.hybridBootstrapManifestUrl()
+                dto.hybridBootstrapManifestUrl(),
+                dto.titleSynopsis(),
+                dto.titleReleaseYear(),
+                dto.titleAiringStatus()
         );
     }
 
@@ -697,6 +752,36 @@ public record PublicScreenWatchView(
         return playlist.stream()
                 .filter(e -> e.type() == ScreenEntryType.FEATURE)
                 .toList();
+    }
+
+    public String structureDisplayName() {
+        return switch (titleStructure) {
+            case SERIES -> "Phim bộ";
+            case FEATURE -> "Phim lẻ";
+        };
+    }
+
+    public String presentationDisplayName() {
+        return switch (titlePresentation) {
+            case ANIMATION_3D -> "Hoạt hình 3D";
+            case LIVE_ACTION -> "Người đóng";
+        };
+    }
+
+    public boolean hasTitleReleaseYear() {
+        return titleReleaseYear != null;
+    }
+
+    public boolean hasTitleAiringStatus() {
+        return titleAiringStatus != null;
+    }
+
+    public String titleAiringStatusDisplayName() {
+        return titleAiringStatus != null ? titleAiringStatus.getDisplayName() : null;
+    }
+
+    public boolean hasTitleSynopsis() {
+        return titleSynopsis != null && !titleSynopsis.isBlank();
     }
 
     public boolean hasDistinctTitle() {

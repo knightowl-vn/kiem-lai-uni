@@ -358,8 +358,22 @@
             || context.querySelector('.screen-player-settings-btn');
         var settingsMenu = context.querySelector('#screenPlayerSettingsMenu')
             || context.querySelector('.screen-player-settings-menu');
+        var settingsHub = context.querySelector('#screenPlayerSettingsHub');
+        var settingsCloseBtn = context.querySelector('#screenPlayerSettingsCloseBtn');
+        var settingsRowQuality = context.querySelector('#screenPlayerSettingsRowQuality');
+        var settingsRowAudio = context.querySelector('#screenPlayerSettingsRowAudio');
+        var settingsRowSubtitles = context.querySelector('#screenPlayerSettingsRowSubtitles');
+        var settingsRowSpeed = context.querySelector('#screenPlayerSettingsRowSpeed');
+        var settingsRowSubtitleStyle = context.querySelector('#screenPlayerSettingsRowSubtitleStyle');
+        var settingsValueQuality = context.querySelector('#screenPlayerSettingsValueQuality');
+        var settingsValueAudio = context.querySelector('#screenPlayerSettingsValueAudio');
+        var settingsValueSubtitles = context.querySelector('#screenPlayerSettingsValueSubtitles');
+        var settingsValueSubtitleStyle = context.querySelector('#screenPlayerSettingsValueSubtitleStyle');
         var settingsSpeedBadge = context.querySelector('#screenPlayerSettingsSpeedBadge')
             || (settingsMenu && settingsMenu.querySelector ? settingsMenu.querySelector('.screen-player-settings-speed-badge') : null);
+        var hasHierarchicalSettings = Boolean(settingsMenu && settingsHub);
+        var activeSettingsView = 'hub';
+        var lastSettingsHubNav = null;
         var subtitleStyleSection = context.querySelector('#screenPlayerSubtitleStyleSettings');
         var subtitleLayerStageEl = context.querySelector('#screenWatchSubtitleLayerStage');
         var subtitleStyleResetBtn = context.querySelector('#screenPlayerSubtitleStyleResetBtn');
@@ -1660,7 +1674,126 @@
             }
         }
 
+        function getSettingsRowForView(viewName) {
+            if (viewName === 'quality') return settingsRowQuality;
+            if (viewName === 'audio') return settingsRowAudio;
+            if (viewName === 'subtitles') return settingsRowSubtitles;
+            if (viewName === 'speed') return settingsRowSpeed;
+            if (viewName === 'subtitle-style') return settingsRowSubtitleStyle;
+            return null;
+        }
+
+        function isSettingsViewAvailable(viewName) {
+            if (viewName === 'hub') return true;
+            if (viewName === 'speed' || viewName === 'subtitle-style') return true;
+            var row = getSettingsRowForView(viewName);
+            return Boolean(row && !row.hidden);
+        }
+
+        function focusSettingsViewTarget(viewName) {
+            if (!settingsMenu || settingsMenu.hidden) {
+                return;
+            }
+            if (viewName === 'hub') {
+                var returnRow = lastSettingsHubNav ? getSettingsRowForView(lastSettingsHubNav) : null;
+                if (returnRow && !returnRow.hidden && typeof returnRow.focus === 'function') {
+                    try { returnRow.focus(); } catch (e) {}
+                    return;
+                }
+                if (settingsHub && typeof settingsHub.querySelectorAll === 'function') {
+                    var rows = settingsHub.querySelectorAll('.screen-player-settings-hub-row');
+                    for (var i = 0; i < rows.length; i++) {
+                        if (!rows[i].hidden && typeof rows[i].focus === 'function') {
+                            try { rows[i].focus(); } catch (e) {}
+                            return;
+                        }
+                    }
+                }
+                return;
+            }
+            if (typeof settingsMenu.querySelector === 'function') {
+                var panel = settingsMenu.querySelector('[data-settings-panel="' + viewName + '"]');
+                if (panel && typeof panel.querySelector === 'function') {
+                    var backBtn = panel.querySelector('.screen-player-settings-back-btn');
+                    if (backBtn && typeof backBtn.focus === 'function') {
+                        try { backBtn.focus(); } catch (e) {}
+                    }
+                }
+            }
+        }
+
+        function setSettingsView(viewName, manageFocus) {
+            if (!hasHierarchicalSettings) {
+                return 'hub';
+            }
+            var targetView = (typeof viewName === 'string' && viewName) ? viewName : 'hub';
+            if (targetView !== 'hub' && !isSettingsViewAvailable(targetView)) {
+                targetView = 'hub';
+            }
+            if (targetView !== 'hub') {
+                lastSettingsHubNav = targetView;
+            }
+            activeSettingsView = targetView;
+            if (settingsMenu && typeof settingsMenu.setAttribute === 'function') {
+                settingsMenu.setAttribute('data-active-view', targetView);
+            }
+            if (settingsHub && typeof settingsHub.setAttribute === 'function') {
+                settingsHub.setAttribute('aria-hidden', targetView === 'hub' ? 'false' : 'true');
+            }
+            if (settingsMenu && typeof settingsMenu.querySelectorAll === 'function') {
+                var panels = settingsMenu.querySelectorAll('[data-settings-panel]');
+                for (var pIdx = 0; pIdx < panels.length; pIdx++) {
+                    var panel = panels[pIdx];
+                    var panelName = typeof panel.getAttribute === 'function' ? panel.getAttribute('data-settings-panel') : '';
+                    if (typeof panel.setAttribute === 'function') {
+                        panel.setAttribute('aria-hidden', panelName === targetView ? 'false' : 'true');
+                    }
+                }
+            }
+            if (manageFocus) {
+                focusSettingsViewTarget(targetView);
+            }
+            return targetView;
+        }
+
+        function syncSettingsCapabilities(update) {
+            if (!update || typeof update !== 'object') {
+                return;
+            }
+            if (update.quality) {
+                setElementHidden(settingsRowQuality, !update.quality.available);
+                if (settingsValueQuality && typeof update.quality.label === 'string' && update.quality.label) {
+                    settingsValueQuality.textContent = update.quality.label;
+                }
+                if (hasHierarchicalSettings && activeSettingsView === 'quality' && !update.quality.available) {
+                    setSettingsView('hub', false);
+                }
+            }
+            if (update.audio) {
+                setElementHidden(settingsRowAudio, !update.audio.available);
+                if (settingsValueAudio && typeof update.audio.label === 'string' && update.audio.label) {
+                    settingsValueAudio.textContent = update.audio.label;
+                }
+                if (hasHierarchicalSettings && activeSettingsView === 'audio' && !update.audio.available) {
+                    setSettingsView('hub', false);
+                }
+            }
+            if (update.subtitles) {
+                setElementHidden(settingsRowSubtitles, !update.subtitles.available);
+                if (settingsValueSubtitles && typeof update.subtitles.label === 'string' && update.subtitles.label) {
+                    settingsValueSubtitles.textContent = update.subtitles.label;
+                }
+                if (hasHierarchicalSettings && activeSettingsView === 'subtitles' && !update.subtitles.available) {
+                    setSettingsView('hub', false);
+                }
+            }
+        }
+
         function setSettingsMenuOpen(open, restoreFocus) {
+            if (hasHierarchicalSettings) {
+                lastSettingsHubNav = null;
+                setSettingsView('hub', false);
+            }
             setElementHidden(settingsMenu, !open);
             if (settingsBtn && typeof settingsBtn.setAttribute === 'function') {
                 settingsBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
@@ -1688,7 +1821,9 @@
             video.playbackRate = validRate;
             syncSpeedUI(validRate);
             setSpeedMenuOpen(false);
-            setSettingsMenuOpen(false);
+            if (!hasHierarchicalSettings) {
+                setSettingsMenuOpen(false);
+            }
             if (storage && typeof storage.setItem === 'function') {
                 try {
                     storage.setItem(SPEED_STORAGE_KEY, String(validRate));
@@ -1798,16 +1933,19 @@
                 if (appBtn.classList) appBtn.classList.toggle('is-active', appMatch);
                 if (typeof appBtn.setAttribute === 'function') appBtn.setAttribute('aria-checked', appMatch ? 'true' : 'false');
             }
+            var atDefault;
+            if (effectiveRelSize) {
+                atDefault = (SubtitlePrefsApi && typeof SubtitlePrefsApi.isDefaultPreferences === 'function')
+                    ? SubtitlePrefsApi.isDefaultPreferences(clean)
+                    : (clean.size === 'medium' && clean.font === 'default' && clean.appearance === 'default');
+            } else {
+                atDefault = (clean.font === 'default' && clean.appearance === 'default');
+            }
             if (subtitleStyleResetBtn) {
-                var atDefault;
-                if (effectiveRelSize) {
-                    atDefault = (SubtitlePrefsApi && typeof SubtitlePrefsApi.isDefaultPreferences === 'function')
-                        ? SubtitlePrefsApi.isDefaultPreferences(clean)
-                        : (clean.size === 'medium' && clean.font === 'default' && clean.appearance === 'default');
-                } else {
-                    atDefault = (clean.font === 'default' && clean.appearance === 'default');
-                }
                 subtitleStyleResetBtn.disabled = atDefault;
+            }
+            if (settingsValueSubtitleStyle) {
+                settingsValueSubtitleStyle.textContent = atDefault ? 'Mặc định' : 'Tùy chỉnh';
             }
         }
 
@@ -2932,6 +3070,10 @@
                     return true;
                 }
                 if (settingsMenu && !settingsMenu.hidden) {
+                    if (hasHierarchicalSettings && activeSettingsView !== 'hub') {
+                        setSettingsView('hub', true);
+                        return true;
+                    }
                     setSettingsMenuOpen(false, true);
                     return true;
                 }
@@ -3282,6 +3424,55 @@
             setSpeedMenuOpen(!isOpen);
         }
 
+        function findClosestWithAttr(node, attrName) {
+            var cur = node;
+            while (cur && cur !== settingsMenu) {
+                if (typeof cur.getAttribute === 'function' && cur.getAttribute(attrName) !== null) {
+                    return cur;
+                }
+                cur = cur.parentNode || cur.parentElement || null;
+            }
+            return null;
+        }
+
+        function onSettingsMenuClick(e) {
+            if (e && typeof e.stopPropagation === 'function') {
+                e.stopPropagation();
+            }
+            var target = e && e.target;
+            if (!target) {
+                return;
+            }
+            if (settingsCloseBtn && (target === settingsCloseBtn || (typeof settingsCloseBtn.contains === 'function' && settingsCloseBtn.contains(target)))) {
+                if (e && typeof e.preventDefault === 'function') {
+                    e.preventDefault();
+                }
+                setSettingsMenuOpen(false, true);
+                return;
+            }
+            if (!hasHierarchicalSettings) {
+                return;
+            }
+            var navBtn = findClosestWithAttr(target, 'data-settings-nav');
+            if (navBtn) {
+                if (e && typeof e.preventDefault === 'function') {
+                    e.preventDefault();
+                }
+                var navTarget = navBtn.getAttribute('data-settings-nav');
+                if (navTarget) {
+                    setSettingsView(navTarget, true);
+                }
+                return;
+            }
+            var backBtn = findClosestWithAttr(target, 'data-settings-back');
+            if (backBtn) {
+                if (e && typeof e.preventDefault === 'function') {
+                    e.preventDefault();
+                }
+                setSettingsView('hub', true);
+            }
+        }
+
         function onSettingsBtnClick(e) {
             if (e && typeof e.preventDefault === 'function') {
                 e.preventDefault();
@@ -3417,6 +3608,9 @@
         }
         if (settingsBtn && typeof settingsBtn.addEventListener === 'function') {
             settingsBtn.addEventListener('click', onSettingsBtnClick);
+        }
+        if (settingsMenu && typeof settingsMenu.addEventListener === 'function') {
+            settingsMenu.addEventListener('click', onSettingsMenuClick);
         }
         for (var k = 0; k < speedOptions.length; k++) {
             if (typeof speedOptions[k].addEventListener === 'function') {
@@ -3599,6 +3793,9 @@
             if (settingsBtn && typeof settingsBtn.removeEventListener === 'function') {
                 settingsBtn.removeEventListener('click', onSettingsBtnClick);
             }
+            if (settingsMenu && typeof settingsMenu.removeEventListener === 'function') {
+                settingsMenu.removeEventListener('click', onSettingsMenuClick);
+            }
             for (var m = 0; m < speedOptions.length; m++) {
                 if (typeof speedOptions[m].removeEventListener === 'function') {
                     speedOptions[m].removeEventListener('click', onSpeedOptionClick);
@@ -3775,6 +3972,9 @@
             settingsMenu: settingsMenu,
             setSettingsMenuOpen: setSettingsMenuOpen,
             isSettingsMenuOpen: function () { return settingsMenu ? !settingsMenu.hidden : false; },
+            getSettingsView: function () { return activeSettingsView; },
+            setSettingsView: setSettingsView,
+            syncSettingsCapabilities: syncSettingsCapabilities,
             pipBtn: pipBtn,
             fullscreenBtn: fullscreenBtn,
             getPipMode: function () { return documentPipController ? documentPipController.getMode() : 'NONE'; },

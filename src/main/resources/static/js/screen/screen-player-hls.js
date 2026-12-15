@@ -264,6 +264,47 @@
         return created;
     }
 
+    function syncSettingsHubFromHls(doc, playerController, partial) {
+        if (!partial || typeof partial !== 'object') {
+            return;
+        }
+        var ctrl = playerController;
+        if (!ctrl && doc && typeof doc.getElementById === 'function') {
+            var vidEl = doc.getElementById('screenWatchVideo');
+            if (vidEl && vidEl._screenPlayerController) {
+                ctrl = vidEl._screenPlayerController;
+            }
+        }
+        if (ctrl && typeof ctrl.syncSettingsCapabilities === 'function') {
+            ctrl.syncSettingsCapabilities(partial);
+            return;
+        }
+        if (!doc || typeof doc.getElementById !== 'function') {
+            return;
+        }
+        if (partial.quality) {
+            setSectionHidden(doc.getElementById('screenPlayerSettingsRowQuality'), !partial.quality.available);
+            var qVal = doc.getElementById('screenPlayerSettingsValueQuality');
+            if (qVal && typeof partial.quality.label === 'string' && partial.quality.label) {
+                qVal.textContent = partial.quality.label;
+            }
+        }
+        if (partial.audio) {
+            setSectionHidden(doc.getElementById('screenPlayerSettingsRowAudio'), !partial.audio.available);
+            var aVal = doc.getElementById('screenPlayerSettingsValueAudio');
+            if (aVal && typeof partial.audio.label === 'string' && partial.audio.label) {
+                aVal.textContent = partial.audio.label;
+            }
+        }
+        if (partial.subtitles) {
+            setSectionHidden(doc.getElementById('screenPlayerSettingsRowSubtitles'), !partial.subtitles.available);
+            var sVal = doc.getElementById('screenPlayerSettingsValueSubtitles');
+            if (sVal && typeof partial.subtitles.label === 'string' && partial.subtitles.label) {
+                sVal.textContent = partial.subtitles.label;
+            }
+        }
+    }
+
     function renderSubtitleOptions(doc, sectionEl, container, video, playerController) {
         if (!doc || !container || !video) {
             return;
@@ -305,11 +346,16 @@
         container.replaceChildren();
         if (trackList.length === 0) {
             setSectionHidden(sectionEl, true);
+            syncSettingsHubFromHls(doc, ctrl, { subtitles: { available: false, label: 'Tắt' } });
             return;
         }
         setSectionHidden(sectionEl, false);
 
-        var anyShowing = trackList.some(function (t) { return t.isActive; });
+        var activeTrack = trackList.find(function (t) { return t.isActive; }) || null;
+        var anyShowing = Boolean(activeTrack);
+        syncSettingsHubFromHls(doc, ctrl, {
+            subtitles: { available: true, label: activeTrack ? activeTrack.label : 'Tắt' }
+        });
 
         var offBtn = doc.createElement('button');
         offBtn.type = 'button';
@@ -357,9 +403,11 @@
         var tracks = (hls && Array.isArray(hls.audioTracks)) ? hls.audioTracks : [];
         if (tracks.length === 0) {
             setSectionHidden(sectionEl, true);
+            syncSettingsHubFromHls(doc, null, { audio: { available: false, label: '' } });
             return 0;
         }
         setSectionHidden(sectionEl, false);
+        var activeAudioLabel = '';
         tracks.forEach(function (track, idx) {
             var btn = doc.createElement('button');
             btn.type = 'button';
@@ -375,7 +423,11 @@
                 btn.setAttribute('aria-disabled', 'true');
                 btn.disabled = true;
             }
-            btn.textContent = (track.name || track.lang || ('Âm thanh ' + (idx + 1)));
+            var labelText = (track.name || track.lang || ('Âm thanh ' + (idx + 1)));
+            btn.textContent = labelText;
+            if (isActive || (!activeAudioLabel && !trackDenied)) {
+                activeAudioLabel = labelText;
+            }
             btn.addEventListener('click', function () {
                 if (trackDenied) {
                     return;
@@ -385,6 +437,7 @@
             });
             container.appendChild(btn);
         });
+        syncSettingsHubFromHls(doc, null, { audio: { available: true, label: activeAudioLabel || 'Mặc định' } });
         return tracks.length;
     }
 
@@ -397,6 +450,7 @@
         var nativeTracks = video.audioTracks;
         if (!nativeTracks || typeof nativeTracks.length !== 'number' || nativeTracks.length === 0) {
             setSectionHidden(sectionEl, true);
+            syncSettingsHubFromHls(doc, video && video._screenPlayerController, { audio: { available: false, label: '' } });
             return 0;
         }
         var items = [];
@@ -408,9 +462,14 @@
         }
         if (items.length === 0) {
             setSectionHidden(sectionEl, true);
+            syncSettingsHubFromHls(doc, video && video._screenPlayerController, { audio: { available: false, label: '' } });
             return 0;
         }
         setSectionHidden(sectionEl, false);
+        var activeNativeAudio = items.find(function (it) { return it.enabled; }) || items[0];
+        syncSettingsHubFromHls(doc, video && video._screenPlayerController, {
+            audio: { available: true, label: activeNativeAudio ? activeNativeAudio.label : 'Mặc định' }
+        });
         items.forEach(function (item) {
             var btn = doc.createElement('button');
             btn.type = 'button';
@@ -527,6 +586,10 @@
         if (hybridPanel) {
             setSectionHidden(hybridPanel, true);
         }
+        syncSettingsHubFromHls(doc, playerController, {
+            quality: { available: false, label: '' },
+            audio: { available: false, label: '' }
+        });
         if (wrap && typeof wrap.setAttribute === 'function') {
             wrap.setAttribute('data-playback-mode', 'HLS_UNAVAILABLE');
         }
@@ -552,17 +615,24 @@
     }
 
     function renderQualityOptions(doc, container, hls, qualityState, sectionEl) {
+        var singleNoteEl = (doc && typeof doc.getElementById === 'function')
+            ? doc.getElementById('screenPlayerQualitySingleNote')
+            : null;
         if (!doc || !container || !hls || !Array.isArray(hls.levels) || hls.levels.length === 0) {
             if (container && typeof container.replaceChildren === 'function') {
                 container.replaceChildren();
             }
+            setSectionHidden(singleNoteEl, true);
             setSectionHidden(sectionEl, true);
+            syncSettingsHubFromHls(doc, null, { quality: { available: false, label: '' } });
             return 0;
         }
         var choices = buildQualityChoices(hls.levels);
         container.replaceChildren();
         if (choices.length === 0) {
+            setSectionHidden(singleNoteEl, true);
             setSectionHidden(sectionEl, true);
+            syncSettingsHubFromHls(doc, null, { quality: { available: false, label: '' } });
             return 0;
         }
         setSectionHidden(sectionEl, false);
@@ -579,8 +649,11 @@
             singleBtn.setAttribute('data-quality-single', 'true');
             singleBtn.textContent = singleChoice.label;
             container.appendChild(singleBtn);
+            setSectionHidden(singleNoteEl, false);
+            syncSettingsHubFromHls(doc, null, { quality: { available: true, label: singleChoice.label } });
             return 1;
         }
+        setSectionHidden(singleNoteEl, true);
 
         var autoActive = isAutoQualityEnabled(hls, qualityState);
         var deliveredIdx = getDeliveredQualityLevelIndex(hls);
@@ -617,8 +690,14 @@
         });
         container.appendChild(autoBtn);
 
+        var activeQualitySummary = (autoActive && deliveredLabel)
+            ? ('Tự động (' + deliveredLabel + ')')
+            : (autoActive ? 'Tự động' : '');
         choices.forEach(function (choice) {
             var isManualActive = !autoActive && choice.matchedIndices.indexOf(activeManualIdx) !== -1;
+            if (isManualActive) {
+                activeQualitySummary = choice.label;
+            }
             var btn = doc.createElement('button');
             btn.type = 'button';
             btn.className = 'screen-player-speed-option' + (isManualActive ? ' is-active' : '');
@@ -636,6 +715,9 @@
             container.appendChild(btn);
         });
 
+        syncSettingsHubFromHls(doc, null, {
+            quality: { available: true, label: activeQualitySummary || 'Tự động' }
+        });
         return choices.length;
     }
 
@@ -836,6 +918,10 @@
         if (hybridPanel) {
             setSectionHidden(hybridPanel, true);
         }
+        syncSettingsHubFromHls(doc, playerController, {
+            quality: { available: false, label: '' },
+            audio: { available: false, label: '' }
+        });
         if (!hasMp4Fallback(wrap)) {
             return showHlsUnavailableState(
                 doc,
@@ -1017,6 +1103,10 @@
         function handleUnavailableOrFallback(reasonMessage) {
             setSectionHidden(qualitySection, true);
             setSectionHidden(audioSection, true);
+            syncSettingsHubFromHls(doc, playerController, {
+                quality: { available: false, label: '' },
+                audio: { available: false, label: '' }
+            });
             if (!hasMp4Fallback(wrap)) {
                 currentMode = showHlsUnavailableState(doc, wrap, hybridPanel, reasonMessage, playerController);
                 return { mode: currentMode, destroy: destroy, retry: retryPlayback };

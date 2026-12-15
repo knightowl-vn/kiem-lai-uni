@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..', '..', '..');
 const TEMPLATES_DIR = path.join(REPO_ROOT, 'src', 'main', 'resources', 'templates', 'screen');
@@ -191,4 +194,416 @@ test('CORRECTIVE01: Title Detail Direction B full-bleed backdrop & Watch Mobile 
         /@media\s*\(max-width:\s*767\.98px\)[\s\S]*?\.screen-watch-header-bar\s*\{[\s\S]*?flex-wrap:\s*nowrap;[\s\S]*?min-height:\s*44px;/,
         'Mobile Watch header uses compact single-row layout with 44px touch height'
     );
+});
+
+test('OWNER-UAT-CORRECTIVE01: Title Detail and Watch character grids use borderless circular avatars with centered names', () => {
+    const marker = 'UIUX-STAGE04.4 — PUBLIC SCREEN CINEMATIC PREMIUM DESIGN SYSTEM OVERLAY';
+    const commentStart = screenCss.lastIndexOf('/*', screenCss.indexOf(marker));
+    const stage044Decls = screenCss.slice(commentStart).replace(/\/\*[\s\S]*?\*\//g, '');
+
+    assert.match(stage044Decls, /html\[data-module="screen"\]\s+\.screen-character-card\s*\{[\s\S]*?flex-direction:\s*column;[\s\S]*?text-align:\s*center;[\s\S]*?background:\s*transparent;/,
+        'Title Detail character items must be vertical borderless transparent items');
+    assert.match(stage044Decls, /html\[data-module="screen"\]\s+\.screen-character-avatar\s*\{[\s\S]*?width:\s*64px;[\s\S]*?height:\s*64px;[\s\S]*?border-radius:\s*999px;/,
+        'Title Detail desktop avatars must be 64px circles');
+    assert.match(stage044Decls, /html\[data-module="screen"\]\s+\.screen-character-card-name\s*\{[\s\S]*?text-align:\s*center;/,
+        'Title Detail character names must be centered underneath circular avatars');
+    assert.match(stage044Decls, /@media\s*\(max-width:\s*767\.98px\)[\s\S]*?html\[data-module="screen"\]\s+\.screen-character-avatar\s*\{[\s\S]*?width:\s*52px;[\s\S]*?height:\s*52px;/,
+        'Title Detail mobile avatars must scale cleanly to 52px circles');
+    assert.match(stage044Decls, /html\[data-module="screen"\]\s+\.screen-watch-lower-rail\s+\.screen-character-avatar\s*\{[\s\S]*?width:\s*48px;[\s\S]*?height:\s*48px;/,
+        'Watch desktop character avatars must be 48px circles');
+    assert.match(stage044Decls, /@media\s*\(max-width:\s*767\.98px\)[\s\S]*?html\[data-module="screen"\]\s+\.screen-watch-lower-rail\s+\.screen-character-avatar\s*\{[\s\S]*?width:\s*44px;[\s\S]*?height:\s*44px;/,
+        'Watch mobile character strip avatars must be 44px circles');
+});
+
+test('OWNER-UAT-CORRECTIVE01: Watch template renders complete movie overview, mobile peer disclosures, and 5-row hierarchical Player Settings Hub', () => {
+    assert.match(watchHtml, /id="screenWatchTitleOverview"/);
+    assert.match(watchHtml, /titleAiringStatusDisplayName/);
+    assert.match(watchHtml, /watchView\.titleSynopsis/);
+    assert.match(watchHtml, /watchView\.entrySynopsis/);
+    assert.match(watchHtml, /id="screenWatchMobileDisclosures"/);
+    assert.match(watchHtml, /id="screenWatchMobileInfoTab"/);
+    assert.match(watchHtml, /id="screenWatchMobileCharactersTab"/);
+    assert.match(watchHtml, /data-mobile-watch-panel="none"/);
+    assert.doesNotMatch(watchHtml, /screenWatchFranchise|franchise-selector/i, 'Must not fabricate future franchise selector');
+
+    const qPos = watchHtml.indexOf('id="screenPlayerSettingsRowQuality"');
+    const aPos = watchHtml.indexOf('id="screenPlayerSettingsRowAudio"');
+    const sPos = watchHtml.indexOf('id="screenPlayerSettingsRowSubtitles"');
+    const spPos = watchHtml.indexOf('id="screenPlayerSettingsRowSpeed"');
+    const stPos = watchHtml.indexOf('id="screenPlayerSettingsRowSubtitleStyle"');
+    assert.ok(qPos > 0 && aPos > qPos && sPos > aPos && spPos > sPos && stPos > spPos,
+        'Settings Hub rows must be in exact Figma order: Chất lượng -> Âm thanh -> Phụ đề -> Tốc độ phát -> Kiểu phụ đề');
+    assert.match(watchHtml, /id="screenPlayerSettingsCloseBtn"/);
+    assert.match(watchHtml, /id="screenPlayerSpeedSubmenu"/);
+    assert.match(watchHtml, /id="screenPlayerQualitySingleNote"/);
+
+    // Guard against percentage max-height collapsing settings menu inside 34px settings-wrap
+    assert.doesNotMatch(screenCss, /\.screen-player-settings-menu\s*\{[^}]*max-height:\s*[^;]*100%/,
+        'Desktop settings popover must use viewport-relative max-height, never % of its 34px trigger wrapper');
+});
+
+test('OWNER-UAT-CORRECTIVE01 Runtime: Hierarchical Player Settings navigation, Escape two-step, Back focus, capability sync & Subtitle Style state', () => {
+    const ScreenPlayer = require(path.join(REPO_ROOT, 'src', 'main', 'resources', 'static', 'js', 'screen', 'screen-player.js'));
+    const ScreenPlayerHls = require(path.join(REPO_ROOT, 'src', 'main', 'resources', 'static', 'js', 'screen', 'screen-player-hls.js'));
+
+    let focusedElement = null;
+    function createEl(tag, attrs = {}, text = '') {
+        const listeners = {};
+        const attributes = { ...attrs };
+        const classSet = new Set((attrs.class || '').split(/\s+/).filter(Boolean));
+        const children = [];
+        const el = {
+            tagName: tag.toUpperCase(),
+            id: attrs.id || '',
+            style: {},
+            children,
+            parentNode: null,
+            hidden: 'hidden' in attributes,
+            disabled: 'disabled' in attributes,
+            textContent: text,
+            classList: {
+                add: (c) => classSet.add(c),
+                remove: (c) => classSet.delete(c),
+                contains: (c) => classSet.has(c),
+                toggle: (c, force) => {
+                    if (force === undefined) {
+                        if (classSet.has(c)) { classSet.delete(c); return false; }
+                        classSet.add(c); return true;
+                    }
+                    if (force) { classSet.add(c); return true; }
+                    classSet.delete(c); return false;
+                }
+            },
+            get className() { return Array.from(classSet).join(' '); },
+            set className(v) {
+                classSet.clear();
+                String(v || '').split(/\s+/).filter(Boolean).forEach(c => classSet.add(c));
+            },
+            getAttribute: (k) => (k in attributes ? attributes[k] : null),
+            setAttribute: (k, v) => {
+                attributes[k] = String(v);
+                if (k === 'id') el.id = String(v);
+                if (k === 'hidden') el.hidden = true;
+            },
+            removeAttribute: (k) => {
+                delete attributes[k];
+                if (k === 'hidden') el.hidden = false;
+            },
+            hasAttribute: (k) => k in attributes,
+            appendChild: (child) => {
+                child.parentNode = el;
+                children.push(child);
+                return child;
+            },
+            replaceChildren: (...nodes) => {
+                children.length = 0;
+                for (const n of nodes) {
+                    n.parentNode = el;
+                    children.push(n);
+                }
+            },
+            contains: (other) => {
+                let cur = other;
+                while (cur) {
+                    if (cur === el) return true;
+                    cur = cur.parentNode;
+                }
+                return false;
+            },
+            closest: (sel) => {
+                let cur = el;
+                while (cur) {
+                    if (matches(cur, sel)) return cur;
+                    cur = cur.parentNode;
+                }
+                return null;
+            },
+            querySelector: (sel) => {
+                const all = el.querySelectorAll(sel);
+                return all.length ? all[0] : null;
+            },
+            querySelectorAll: (sel) => {
+                const res = [];
+                (function walk(node) {
+                    for (const c of node.children) {
+                        if (matches(c, sel)) res.push(c);
+                        walk(c);
+                    }
+                })(el);
+                return res;
+            },
+            addEventListener: (type, fn) => {
+                listeners[type] = listeners[type] || [];
+                listeners[type].push(fn);
+            },
+            removeEventListener: (type, fn) => {
+                if (listeners[type]) listeners[type] = listeners[type].filter(h => h !== fn);
+            },
+            dispatchEvent: (evt) => {
+                const e = typeof evt === 'string' ? { type: evt } : evt;
+                e.target = e.target || el;
+                e.currentTarget = el;
+                e.preventDefault = e.preventDefault || (() => { e.defaultPrevented = true; });
+                e.stopPropagation = e.stopPropagation || (() => { e.propagationStopped = true; });
+                let cur = el;
+                while (cur && !e.propagationStopped) {
+                    const hs = cur._listeners[e.type] ? [...cur._listeners[e.type]] : [];
+                    for (const h of hs) h(e);
+                    cur = cur.parentNode;
+                }
+            },
+            focus: () => { focusedElement = el; },
+            _listeners: listeners
+        };
+        return el;
+    }
+
+    function matches(el, selector) {
+        for (const rawPart of selector.split(',')) {
+            const sel = rawPart.trim();
+            if (!sel) continue;
+            if (sel.startsWith('#') && el.id === sel.slice(1)) return true;
+            if (sel.startsWith('.') && el.classList.contains(sel.slice(1))) return true;
+            if (/^[a-zA-Z0-9]+$/.test(sel) && el.tagName === sel.toUpperCase()) return true;
+            const attrMatch = sel.match(/^\[([a-zA-Z0-9_-]+)(?:="([^"]*)")?\]$/);
+            if (attrMatch) {
+                const val = el.getAttribute(attrMatch[1]);
+                if (attrMatch[2] === undefined ? val !== null : val === attrMatch[2]) return true;
+            }
+            const tagAttr = sel.match(/^([a-zA-Z0-9_-]+)\[([a-zA-Z0-9_-]+)="([^"]*)"\]$/);
+            if (tagAttr && el.tagName === tagAttr[1].toUpperCase() && el.getAttribute(tagAttr[2]) === tagAttr[3]) return true;
+            const classAttr = sel.match(/^\.([a-zA-Z0-9_-]+)\[([a-zA-Z0-9_-]+)(?:="([^"]*)")?\]$/);
+            if (classAttr && el.classList.contains(classAttr[1])) {
+                const v = el.getAttribute(classAttr[2]);
+                if (classAttr[3] === undefined ? v !== null : v === classAttr[3]) return true;
+            }
+            if (sel === 'button:not([disabled])' && el.tagName === 'BUTTON' && !el.disabled) return true;
+            if (sel === 'button.is-active' && el.tagName === 'BUTTON' && el.classList.contains('is-active')) return true;
+            if (sel === '.screen-player-speed-option.is-active' && el.classList.contains('screen-player-speed-option') && el.classList.contains('is-active')) return true;
+            if (sel === '.screen-player-option.is-active' && el.classList.contains('screen-player-option') && el.classList.contains('is-active')) return true;
+        }
+        return false;
+    }
+
+    const byId = {};
+    function reg(el) { if (el.id) byId[el.id] = el; return el; }
+
+    const wrap = reg(createEl('div', { id: 'screenPlayerWrap', class: 'screen-watch-player-wrap', 'data-entry-id': 'ep-1' }));
+    const video = reg(createEl('video', { id: 'screenWatchVideo', class: 'screen-watch-video' }));
+    video.playbackRate = 1;
+    video.paused = true;
+    video.duration = 1200;
+    video.currentTime = 0;
+    video.play = () => Promise.resolve();
+    video.pause = () => {};
+    video.load = () => {};
+    video.textTracks = [];
+    const errorBox = reg(createEl('div', { id: 'screenPlayerError', class: 'screen-watch-player-error', hidden: '' }));
+    const errorMsg = reg(createEl('p', { id: 'screenPlayerErrorMessage' }));
+    const retryBtn = reg(createEl('button', { id: 'screenPlayerRetryBtn' }));
+    const controls = reg(createEl('div', { id: 'screenPlayerControls', class: 'screen-player-controls' }));
+    const settingsWrap = reg(createEl('div', { id: 'screenPlayerSettingsWrap' }));
+    const settingsBtn = reg(createEl('button', { id: 'screenPlayerSettingsBtn', 'aria-expanded': 'false' }));
+    const settingsMenu = reg(createEl('div', {
+        id: 'screenPlayerSettingsMenu',
+        class: 'screen-player-settings-menu',
+        hidden: '',
+        'data-active-view': 'hub'
+    }));
+    const closeBtn = reg(createEl('button', { id: 'screenPlayerSettingsCloseBtn' }));
+    const hub = reg(createEl('div', { id: 'screenPlayerSettingsHub', class: 'screen-player-settings-hub', 'data-settings-view': 'hub' }));
+
+    const hubQualityRow = reg(createEl('button', { id: 'screenPlayerSettingsRowQuality', 'data-settings-nav': 'quality', hidden: '' }));
+    const hubQualityVal = reg(createEl('span', { id: 'screenPlayerSettingsValueQuality' }, 'Tự động'));
+    hubQualityRow.appendChild(hubQualityVal);
+
+    const hubAudioRow = reg(createEl('button', { id: 'screenPlayerSettingsRowAudio', 'data-settings-nav': 'audio', hidden: '' }));
+    const hubAudioVal = reg(createEl('span', { id: 'screenPlayerSettingsValueAudio' }, 'Mặc định'));
+    hubAudioRow.appendChild(hubAudioVal);
+
+    const hubSubRow = reg(createEl('button', { id: 'screenPlayerSettingsRowSubtitles', 'data-settings-nav': 'subtitles', hidden: '' }));
+    const hubSubVal = reg(createEl('span', { id: 'screenPlayerSettingsValueSubtitles' }, 'Tắt'));
+    hubSubRow.appendChild(hubSubVal);
+
+    const hubSpeedRow = reg(createEl('button', { id: 'screenPlayerSettingsRowSpeed', 'data-settings-nav': 'speed' }));
+    const speedBadge = reg(createEl('span', { id: 'screenPlayerSettingsSpeedBadge' }, '1x'));
+    hubSpeedRow.appendChild(speedBadge);
+
+    const hubStyleRow = reg(createEl('button', { id: 'screenPlayerSettingsRowSubtitleStyle', 'data-settings-nav': 'subtitle-style' }));
+    const hubStyleVal = reg(createEl('span', { id: 'screenPlayerSettingsValueSubtitleStyle' }, 'Mặc định'));
+    hubStyleRow.appendChild(hubStyleVal);
+
+    hub.appendChild(hubQualityRow);
+    hub.appendChild(hubAudioRow);
+    hub.appendChild(hubSubRow);
+    hub.appendChild(hubSpeedRow);
+    hub.appendChild(hubStyleRow);
+
+    const speedSubmenu = reg(createEl('div', { id: 'screenPlayerSpeedSubmenu', 'data-settings-panel': 'speed', hidden: '' }));
+    const speedBackBtn = reg(createEl('button', { 'data-settings-back': 'hub' }, 'Tốc độ phát'));
+    const speedOptList = reg(createEl('div', { class: 'screen-player-settings-speed-options' }));
+    const speedOpt1 = reg(createEl('button', { class: 'screen-player-speed-option is-active', 'data-speed': '1' }, '1×'));
+    const speedOpt15 = reg(createEl('button', { class: 'screen-player-speed-option', 'data-speed': '1.5' }, '1.5×'));
+    speedOptList.appendChild(speedOpt1);
+    speedOptList.appendChild(speedOpt15);
+    speedSubmenu.appendChild(speedBackBtn);
+    speedSubmenu.appendChild(speedOptList);
+
+    const subSubmenu = reg(createEl('div', { id: 'screenPlayerSubtitleSettings', 'data-settings-panel': 'subtitles', hidden: '' }));
+    const subBackBtn = reg(createEl('button', { 'data-settings-back': 'hub' }, 'Phụ đề'));
+    const subOptions = reg(createEl('div', { id: 'screenPlayerSubtitleOptions' }));
+    subSubmenu.appendChild(subBackBtn);
+    subSubmenu.appendChild(subOptions);
+
+    const styleSubmenu = reg(createEl('div', { id: 'screenPlayerSubtitleStyleSettings', 'data-settings-panel': 'subtitle-style', hidden: '' }));
+    const styleBackBtn = reg(createEl('button', { 'data-settings-back': 'hub' }, 'Kiểu phụ đề'));
+    const styleSizeLarge = reg(createEl('button', { 'data-sub-size': 'large' }, 'Lớn'));
+    const styleResetBtn = reg(createEl('button', { id: 'screenPlayerSubtitleStyleResetBtn' }, 'Khôi phục mặc định phim'));
+    styleSubmenu.appendChild(styleBackBtn);
+    styleSubmenu.appendChild(styleSizeLarge);
+    styleSubmenu.appendChild(styleResetBtn);
+
+    const hybridWrap = reg(createEl('div', { id: 'screenPlayerHybridSettings', hidden: '' }));
+    const qualitySection = reg(createEl('div', { id: 'screenPlayerQualitySection', 'data-settings-panel': 'quality', hidden: '' }));
+    const qualityBackBtn = reg(createEl('button', { 'data-settings-back': 'hub' }, 'Chất lượng'));
+    const qualityOptions = reg(createEl('div', { id: 'screenPlayerQualityOptions' }));
+    const qualitySingleNote = reg(createEl('div', { id: 'screenPlayerQualitySingleNote', hidden: '' }));
+    qualitySection.appendChild(qualityBackBtn);
+    qualitySection.appendChild(qualityOptions);
+    qualitySection.appendChild(qualitySingleNote);
+
+    const audioSection = reg(createEl('div', { id: 'screenPlayerAudioSection', 'data-settings-panel': 'audio', hidden: '' }));
+    const audioBackBtn = reg(createEl('button', { 'data-settings-back': 'hub' }, 'Âm thanh'));
+    const audioOptions = reg(createEl('div', { id: 'screenPlayerAudioOptions' }));
+    audioSection.appendChild(audioBackBtn);
+    audioSection.appendChild(audioOptions);
+
+    hybridWrap.appendChild(qualitySection);
+    hybridWrap.appendChild(audioSection);
+
+    settingsMenu.appendChild(closeBtn);
+    settingsMenu.appendChild(hub);
+    settingsMenu.appendChild(speedSubmenu);
+    settingsMenu.appendChild(subSubmenu);
+    settingsMenu.appendChild(styleSubmenu);
+    settingsMenu.appendChild(hybridWrap);
+
+    settingsWrap.appendChild(settingsBtn);
+    settingsWrap.appendChild(settingsMenu);
+    controls.appendChild(settingsWrap);
+    wrap.appendChild(video);
+    wrap.appendChild(controls);
+    wrap.appendChild(errorBox);
+    errorBox.appendChild(errorMsg);
+    errorBox.appendChild(retryBtn);
+
+    const docListeners = {};
+    const mockDoc = {
+        getElementById: (id) => byId[id] || null,
+        querySelector: (sel) => wrap.querySelector(sel),
+        querySelectorAll: (sel) => wrap.querySelectorAll(sel),
+        createElement: (t) => createEl(t),
+        addEventListener: (type, fn) => {
+            docListeners[type] = docListeners[type] || [];
+            docListeners[type].push(fn);
+        },
+        removeEventListener: (type, fn) => {
+            if (docListeners[type]) docListeners[type] = docListeners[type].filter(h => h !== fn);
+        },
+        dispatchDocEvent: (evt) => {
+            const hs = docListeners[evt.type] ? [...docListeners[evt.type]] : [];
+            for (const h of hs) h(evt);
+        },
+        body: createEl('body')
+    };
+
+    const instance = ScreenPlayer.init(mockDoc);
+    assert.ok(instance, 'ScreenPlayer must initialize hierarchical settings fixture');
+
+    // 1. Default state: closed, hub active, unavailable dynamic rows hidden
+    assert.equal(settingsMenu.hidden, true);
+    assert.equal(hubQualityRow.hidden, true, 'Empty Quality row hidden');
+    assert.equal(hubAudioRow.hidden, true, 'Empty Audio row hidden');
+    assert.equal(hubSubRow.hidden, true, 'Empty Subtitles row hidden');
+    assert.equal(hubSpeedRow.hidden, false, 'Speed row visible');
+    assert.equal(hubStyleRow.hidden, false, 'Subtitle Style row visible');
+
+    // 2. Open settings -> starts at Hub with all submenus marked aria-hidden="true"
+    settingsBtn.dispatchEvent({ type: 'click' });
+    assert.equal(settingsMenu.hidden, false);
+    assert.equal(settingsMenu.getAttribute('data-active-view'), 'hub');
+    assert.equal(instance.getSettingsView(), 'hub');
+    assert.equal(hub.getAttribute('aria-hidden'), 'false');
+    assert.equal(speedSubmenu.getAttribute('aria-hidden'), 'true');
+    assert.equal(styleSubmenu.getAttribute('aria-hidden'), 'true');
+
+    // 3. Navigate Hub -> Speed -> select 1.5x (keeps menu open, syncs hub badge)
+    hubSpeedRow.dispatchEvent({ type: 'click' });
+    assert.equal(settingsMenu.getAttribute('data-active-view'), 'speed');
+    assert.equal(hub.getAttribute('aria-hidden'), 'true');
+    assert.equal(speedSubmenu.getAttribute('aria-hidden'), 'false');
+    speedOpt15.dispatchEvent({ type: 'click' });
+    assert.equal(video.playbackRate, 1.5);
+    assert.equal(speedBadge.textContent, '1.5x');
+    assert.equal(settingsMenu.hidden, false, 'Hierarchical settings stay open after speed selection');
+
+    // 4. Two-step Escape: submenu -> hub (open), then hub -> closed + restores trigger focus
+    speedOpt15.dispatchEvent({ type: 'keydown', key: 'Escape', target: speedOpt15, preventDefault() {} });
+    assert.equal(settingsMenu.hidden, false, 'First Escape returns from submenu to hub');
+    assert.equal(settingsMenu.getAttribute('data-active-view'), 'hub');
+    assert.equal(focusedElement, hubSpeedRow, 'Returning to hub restores focus to originating hub row');
+
+    hubSpeedRow.dispatchEvent({ type: 'keydown', key: 'Escape', target: hubSpeedRow, preventDefault() {} });
+    assert.equal(settingsMenu.hidden, true, 'Second Escape closes settings menu');
+    assert.equal(focusedElement, settingsBtn, 'Closing settings menu restores focus to trigger button');
+
+    // 5. Populate Quality (multi-tier), Audio, and Subtitles via syncSettingsCapabilities (HLS bridge contract)
+    instance.syncSettingsCapabilities({
+        quality: { available: true, label: 'Tự động (1080p)' },
+        audio: { available: true, label: 'Tiếng Việt' },
+        subtitles: { available: true, label: 'Tiếng Việt' }
+    });
+
+    settingsBtn.dispatchEvent({ type: 'click' });
+    assert.equal(hubQualityRow.hidden, false, 'Multi-tier Quality row shown');
+    assert.equal(hubQualityVal.textContent, 'Tự động (1080p)');
+    assert.equal(hubAudioRow.hidden, false, 'Audio row shown');
+    assert.equal(hubAudioVal.textContent, 'Tiếng Việt');
+    assert.equal(hubSubRow.hidden, false, 'Subtitles row shown');
+    assert.equal(hubSubVal.textContent, 'Tiếng Việt');
+
+    // Navigate Hub -> Quality, then Back restores hubQualityRow focus
+    hubQualityRow.dispatchEvent({ type: 'click' });
+    assert.equal(settingsMenu.getAttribute('data-active-view'), 'quality');
+    assert.equal(qualitySection.getAttribute('aria-hidden'), 'false');
+    assert.equal(audioSection.getAttribute('aria-hidden'), 'true');
+    qualityBackBtn.dispatchEvent({ type: 'click' });
+    assert.equal(settingsMenu.getAttribute('data-active-view'), 'hub');
+    assert.equal(focusedElement, hubQualityRow);
+
+    // 6. Capability loss while in 'quality' falls back cleanly to 'hub'
+    hubQualityRow.dispatchEvent({ type: 'click' });
+    assert.equal(settingsMenu.getAttribute('data-active-view'), 'quality');
+    instance.syncSettingsCapabilities({
+        quality: { available: false, label: 'Tự động' }
+    });
+    assert.equal(settingsMenu.getAttribute('data-active-view'), 'hub');
+    assert.equal(hubQualityRow.hidden, true);
+
+    // 7. Mobile sheet close button closes cleanly and restores trigger focus
+    closeBtn.dispatchEvent({ type: 'click' });
+    assert.equal(settingsMenu.hidden, true);
+    assert.equal(focusedElement, settingsBtn);
+
+    // 8. Rapid open/close/reopen always opens cleanly at 'hub'
+    for (let i = 0; i < 4; i++) {
+        settingsBtn.dispatchEvent({ type: 'click' });
+        assert.equal(settingsMenu.hidden, false);
+        assert.equal(settingsMenu.getAttribute('data-active-view'), 'hub');
+        settingsBtn.dispatchEvent({ type: 'click' });
+        assert.equal(settingsMenu.hidden, true);
+    }
+
+    assert.equal(typeof ScreenPlayerHls.init, 'function', 'ScreenPlayerHls exports intact');
+    instance.destroy();
 });

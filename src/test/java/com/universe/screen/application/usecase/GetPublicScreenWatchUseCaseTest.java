@@ -8,6 +8,7 @@ import com.universe.screen.application.ports.ScreenEntryRepositoryPort;
 import com.universe.screen.application.ports.ScreenStageImageDeliveryPort;
 import com.universe.screen.application.ports.ScreenTitleRepositoryPort;
 import com.universe.screen.application.ports.ScreenVideoDeliveryPort;
+import com.universe.screen.domain.ScreenAiringStatus;
 import com.universe.screen.domain.ScreenEntry;
 import com.universe.screen.domain.ScreenEntryType;
 import com.universe.screen.domain.ScreenPresentation;
@@ -29,8 +30,10 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -746,6 +749,76 @@ class GetPublicScreenWatchUseCaseTest {
             assertThat(result.isPlayable()).isTrue();
             assertThat(result.videoDeliveryUrl()).isNull();
             assertThat(result.videoProgressKey()).isEqualTo("hls:" + videoAssetId + ":v2");
+        }
+
+        @Test
+        @DisplayName("UIUX-STAGE04.4-OWNER-UAT-CORRECTIVE01: Populates title-level movie metadata from already-loaded ScreenTitle with zero extra repository queries")
+        void populatesTitleLevelMetadataDistinctFromEntrySynopsisWithoutExtraQueries() {
+            UUID titleId = UUID.randomUUID();
+            UUID entryId = UUID.randomUUID();
+            UUID videoAssetId = UUID.randomUUID();
+
+            ScreenTitle title = new ScreenTitle(
+                    titleId, "kiem-lai-1", "Kiếm Lai Phần 1", null,
+                    "Đại thiên thế giới, không gì không có. Trần Bình An từ trấn nhỏ bước vào giang hồ.",
+                    ScreenStructure.SERIES, ScreenPresentation.ANIMATION_3D,
+                    UUID.randomUUID(), UUID.randomUUID(),
+                    ScreenPublicationStatus.PUBLISHED, now, now, now,
+                    26, ScreenAiringStatus.ONGOING, 2024, "CN", null, null, null
+            );
+            ScreenEntry entry = new ScreenEntry(
+                    entryId, titleId, "tap-1", ScreenEntryType.EPISODE, 1,
+                    "Tập 1: Khởi Hành", "Tóm tắt riêng của tập 1.",
+                    videoAssetId, UUID.randomUUID(), 1500L,
+                    ScreenPublicationStatus.PUBLISHED, now, now, now
+            );
+
+            when(titleRepositoryPort.findPublishedBySlug("kiem-lai-1")).thenReturn(Optional.of(title));
+            when(entryRepositoryPort.findPublishedByTitleIdAndSlug(titleId, "tap-1")).thenReturn(Optional.of(entry));
+            when(videoDeliveryPort.resolvePlaybackDelivery(videoAssetId))
+                    .thenReturn(Optional.of(new ScreenPlaybackDeliveryInfo(videoAssetId, "/media/assets/" + videoAssetId + "/content", "video/mp4")));
+            when(entryRepositoryPort.findPublishedByTitleId(titleId)).thenReturn(List.of(entry));
+
+            PublicScreenWatchDTO result = useCase.execute("kiem-lai-1", "tap-1");
+
+            assertThat(result.titleSynopsis()).isEqualTo("Đại thiên thế giới, không gì không có. Trần Bình An từ trấn nhỏ bước vào giang hồ.");
+            assertThat(result.entrySynopsis()).isEqualTo("Tóm tắt riêng của tập 1.");
+            assertThat(result.titleSynopsis()).isNotEqualTo(result.entrySynopsis());
+            assertThat(result.titleReleaseYear()).isEqualTo(2024);
+            assertThat(result.titleAiringStatus()).isEqualTo(ScreenAiringStatus.ONGOING);
+            verify(titleRepositoryPort, times(1)).findPublishedBySlug("kiem-lai-1");
+            verifyNoMoreInteractions(titleRepositoryPort);
+        }
+
+        @Test
+        @DisplayName("UIUX-STAGE04.4-OWNER-UAT-CORRECTIVE01: Handles missing optional title metadata safely without fabrication")
+        void handlesMissingOptionalTitleMetadataSafely() {
+            UUID titleId = UUID.randomUUID();
+            UUID entryId = UUID.randomUUID();
+
+            ScreenTitle title = new ScreenTitle(
+                    titleId, "kiem-lai-minimal", "Kiếm Lai Minimal", null, null,
+                    ScreenStructure.FEATURE, ScreenPresentation.LIVE_ACTION,
+                    null, null,
+                    ScreenPublicationStatus.PUBLISHED, now, now, now,
+                    null, null, null, null, null, null, null
+            );
+            ScreenEntry entry = new ScreenEntry(
+                    entryId, titleId, "ban-chieu-chinh", ScreenEntryType.FEATURE, null,
+                    "Bản Chiếu Chính", null,
+                    null, null, 5400L,
+                    ScreenPublicationStatus.PUBLISHED, now, now, now
+            );
+
+            when(titleRepositoryPort.findPublishedBySlug("kiem-lai-minimal")).thenReturn(Optional.of(title));
+            when(entryRepositoryPort.findPublishedByTitleIdAndSlug(titleId, "ban-chieu-chinh")).thenReturn(Optional.of(entry));
+            when(entryRepositoryPort.findPublishedByTitleId(titleId)).thenReturn(List.of(entry));
+
+            PublicScreenWatchDTO result = useCase.execute("kiem-lai-minimal", "ban-chieu-chinh");
+
+            assertThat(result.titleSynopsis()).isNull();
+            assertThat(result.titleReleaseYear()).isNull();
+            assertThat(result.titleAiringStatus()).isNull();
         }
     }
 }
