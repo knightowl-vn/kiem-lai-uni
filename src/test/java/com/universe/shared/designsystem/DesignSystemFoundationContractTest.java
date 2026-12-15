@@ -494,12 +494,24 @@ class DesignSystemFoundationContractTest {
                         .isGreaterThan(headStart)
                         .isLessThan(headEnd);
 
-                int firstBootstrapCss = content.indexOf("bootstrap@");
-                int firstThemeCss = content.indexOf("css/theme.css");
-                assertThat(firstIdx)
-                        .as("Template %s must place head-theme bootstrap before Bootstrap CSS and theme.css", rel)
-                        .isLessThan(firstBootstrapCss)
-                        .isLessThan(firstThemeCss);
+                if (rel.equals("home.html")) {
+                    int firstNavbarCss = content.indexOf("css/navbar.css");
+                    int firstHomeCinemaCss = content.indexOf("css/home-cinema.css");
+                    assertThat(firstIdx)
+                            .as("Template %s must place head-theme bootstrap before navbar.css and home-cinema.css", rel)
+                            .isLessThan(firstNavbarCss)
+                            .isLessThan(firstHomeCinemaCss);
+                    assertThat(firstNavbarCss)
+                            .as("Template %s must place navbar.css before home-cinema.css", rel)
+                            .isLessThan(firstHomeCinemaCss);
+                } else {
+                    int firstBootstrapCss = content.indexOf("bootstrap@");
+                    int firstThemeCss = content.indexOf("css/theme.css");
+                    assertThat(firstIdx)
+                            .as("Template %s must place head-theme bootstrap before Bootstrap CSS and theme.css", rel)
+                            .isLessThan(firstBootstrapCss)
+                            .isLessThan(firstThemeCss);
+                }
             } else if (rel.startsWith("admin/") || rel.startsWith("error/")
                     || (rel.startsWith("identity/") && !rel.equals("identity/profile.html"))) {
                 assertThat(content)
