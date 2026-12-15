@@ -5,11 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="robots" content="noindex, nofollow">
     <title>Xem trước trang chủ | Kiếm Lai Universe</title>
-    <link rel="stylesheet" th:href="@{/css/kl-ds-fonts.css}">
+    <link rel="stylesheet" th:href="@{/css/typography.css}">
     <style>
         :root {
-            --kl-font-ui: "Be Vietnam Pro", system-ui, -apple-system, sans-serif;
-            --kl-font-editorial: "Source Serif 4", Georgia, serif;
+            --kl-font-ui: var(--font-ui, "Be Vietnam Pro", system-ui, -apple-system, sans-serif);
+            --kl-font-editorial: var(--font-reading-serif, "Source Serif 4", Georgia, serif);
             --bg-page: #F6F5F1;
             --ink-page: #181A1E;
         }
