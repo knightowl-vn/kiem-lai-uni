@@ -147,13 +147,53 @@ class ThemeBootstrapRenderingTest {
 
     @Test
     @WithAnonymousUser
-    @DisplayName("Rendered /home HTML places pre-paint theme bootstrap once in <head> before stylesheets and keeps fonts inactive")
+    @DisplayName("Rendered / root HTML places pre-paint theme bootstrap once in <head> before navbar/home stylesheets and renders 6 semantic scenes")
+    void renderedRootPlacesBootstrapBeforeStylesheets() throws Exception {
+        MvcResult result = mockMvc.perform(get("/"))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        String html = result.getResponse().getContentAsString();
+        assertRenderedThemeAwareDocument(html, "/", false);
+
+        assertThat(html)
+                .contains("id=\"sceneHero\"")
+                .contains("id=\"sceneNovel\"")
+                .contains("id=\"sceneScreen\"")
+                .contains("id=\"sceneWiki\"")
+                .contains("id=\"sceneCommunity\"")
+                .contains("id=\"sceneFooter\"")
+                .contains("class=\"kl-skip-link\" href=\"#mainContent\"")
+                .contains("id=\"mainContent\" tabindex=\"-1\"");
+    }
+
+    @Test
+    @WithAnonymousUser
+    @DisplayName("Rendered /home HTML places pre-paint theme bootstrap once in <head> before navbar/home stylesheets and renders 6 semantic scenes")
     void renderedHomePlacesBootstrapBeforeStylesheets() throws Exception {
         MvcResult result = mockMvc.perform(get("/home"))
                 .andExpect(status().isOk())
                 .andReturn();
 
-        assertRenderedThemeAwareDocument(result.getResponse().getContentAsString(), "/home");
+        String html = result.getResponse().getContentAsString();
+        assertRenderedThemeAwareDocument(html, "/home", false);
+
+        assertThat(html)
+                .contains("id=\"sceneHero\"")
+                .contains("id=\"sceneNovel\"")
+                .contains("id=\"sceneScreen\"")
+                .contains("id=\"sceneWiki\"")
+                .contains("id=\"sceneCommunity\"")
+                .contains("id=\"sceneFooter\"")
+                .contains("href=\"/wiki?type=character\"")
+                .contains("href=\"/wiki?type=realm\"")
+                .contains("href=\"/wiki?type=faction\"")
+                .contains("href=\"/wiki?type=location\"")
+                .contains("href=\"/wiki?type=timeline-event\"")
+                .doesNotContain("bootstrap@5.3.2")
+                .doesNotContain("/css/theme.css")
+                .doesNotContain("/credits")
+                .doesNotContain("/guidelines");
     }
 
     @Test
@@ -172,7 +212,7 @@ class ThemeBootstrapRenderingTest {
                 .andExpect(status().isOk())
                 .andReturn();
 
-        assertRenderedThemeAwareDocument(result.getResponse().getContentAsString(), "/wiki");
+        assertRenderedThemeAwareDocument(result.getResponse().getContentAsString(), "/wiki", true);
     }
 
     @Test
@@ -189,7 +229,7 @@ class ThemeBootstrapRenderingTest {
                 .andExpect(status().isOk())
                 .andReturn();
 
-        assertRenderedThemeAwareDocument(result.getResponse().getContentAsString(), "/novel");
+        assertRenderedThemeAwareDocument(result.getResponse().getContentAsString(), "/novel", true);
     }
 
     @Test
@@ -209,7 +249,7 @@ class ThemeBootstrapRenderingTest {
                 .doesNotContain("kl-ds-components.css");
     }
 
-    private static void assertRenderedThemeAwareDocument(String html, String route) {
+    private static void assertRenderedThemeAwareDocument(String html, String route, boolean expectsLegacyBootstrapAndTheme) {
         String lower = html.toLowerCase();
         int headStart = lower.indexOf("<head");
         int headEnd = lower.indexOf("</head>");
@@ -238,22 +278,37 @@ class ThemeBootstrapRenderingTest {
         int tokensCssIdx = head.indexOf("/css/kl-ds-tokens.css");
         int foundationCssIdx = head.indexOf("/css/kl-ds-foundation.css");
         int componentsCssIdx = head.indexOf("/css/kl-ds-components.css");
-        int bootstrapCssIdx = head.indexOf("bootstrap@5.3.2");
-        int themeCssIdx = head.indexOf("/css/theme.css");
 
         assertThat(firstBootstrap)
-                .as("%s bootstrap script must precede kl-ds-fonts/tokens/foundation/components, Bootstrap CSS, and theme.css", route)
+                .as("%s bootstrap script must precede kl-ds-fonts/tokens/foundation/components", route)
                 .isLessThan(fontsCssIdx)
                 .isLessThan(tokensCssIdx)
                 .isLessThan(foundationCssIdx)
-                .isLessThan(componentsCssIdx)
-                .isLessThan(bootstrapCssIdx)
-                .isLessThan(themeCssIdx);
+                .isLessThan(componentsCssIdx);
 
         assertThat(fontsCssIdx).isLessThan(tokensCssIdx);
         assertThat(tokensCssIdx).isLessThan(foundationCssIdx);
         assertThat(foundationCssIdx).isLessThan(componentsCssIdx);
-        assertThat(componentsCssIdx).isLessThan(themeCssIdx);
+
+        if (expectsLegacyBootstrapAndTheme) {
+            int bootstrapCssIdx = head.indexOf("bootstrap@5.3.2");
+            int themeCssIdx = head.indexOf("/css/theme.css");
+
+            assertThat(firstBootstrap)
+                    .as("%s bootstrap script must precede Bootstrap CSS and theme.css", route)
+                    .isLessThan(bootstrapCssIdx)
+                    .isLessThan(themeCssIdx);
+            assertThat(componentsCssIdx).isLessThan(themeCssIdx);
+        } else {
+            int navbarCssIdx = head.indexOf("/css/navbar.css");
+            int homeCinemaCssIdx = head.indexOf("/css/home-cinema.css");
+
+            assertThat(componentsCssIdx)
+                    .as("%s Stage04 components must precede navbar.css and home-cinema.css", route)
+                    .isLessThan(navbarCssIdx)
+                    .isLessThan(homeCinemaCssIdx);
+            assertThat(navbarCssIdx).isLessThan(homeCinemaCssIdx);
+        }
 
         // No blanket font preload links in rendered HTML
         assertThat(html)
