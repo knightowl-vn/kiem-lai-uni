@@ -1,6 +1,8 @@
 package com.universe.shared.designsystem;
 
 import com.universe.configuration.SecurityBeanConfig;
+import com.universe.homepage.application.PublicHomepageSnapshotMapper;
+import com.universe.homepage.contracts.interfaces.PublicHomepageReadContract;
 import com.universe.identity.application.ports.CurrentUserQueryPort;
 import com.universe.identity.contracts.interfaces.UserIdentityContract;
 import com.universe.identity.entry.web.IdentityPageController;
@@ -134,8 +136,13 @@ class ThemeBootstrapRenderingTest {
     @MockBean
     private GetPublicWikiArticleDetailUseCase getPublicWikiArticleDetailUseCase;
 
+    @MockBean
+    private PublicHomepageReadContract publicHomepageReadContract;
+
     @BeforeEach
     void setUp() throws Exception {
+        when(publicHomepageReadContract.getActivePublishedSnapshot())
+                .thenReturn(PublicHomepageSnapshotMapper.builtInDefaultsSnapshot());
         doAnswer(invocation -> {
             ServletRequest request = invocation.getArgument(0);
             ServletResponse response = invocation.getArgument(1);

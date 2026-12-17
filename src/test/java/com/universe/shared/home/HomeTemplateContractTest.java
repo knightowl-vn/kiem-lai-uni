@@ -127,14 +127,20 @@ class HomeTemplateContractTest {
                 .doesNotContain("/forum")
                 .doesNotContain("/multimedia");
 
-        // Zero pending-rights static binaries, prototype hooks, or unfinished Admin backend bindings
+        // Zero pending-rights static binaries, prototype hooks, or unescaped Thymeleaf injection
         assertThat(home)
                 .doesNotContain("assets/images/")
                 .doesNotContain("assets/video/")
                 .doesNotContain("kl-js-enhanced")
                 .doesNotContain("com.universe.homepage")
-                .doesNotContain("isAdminPreview")
-                .doesNotContain("${homepage");
+                .doesNotContain("th:utext")
+                .contains("homepage.hero()")
+                .contains("homepage.novel()")
+                .contains("homepage.screen()")
+                .contains("homepage.wiki()")
+                .contains("homepage.community()")
+                .contains("homepage.footer()")
+                .contains("isAdminPreview");
 
         // HOME06B.2 modular script contracts: bootstrap scripts deferred, heavy engines loaded conditionally via data-script-*
         assertThat(home)
@@ -155,6 +161,7 @@ class HomeTemplateContractTest {
         List<String> modules = List.of(
                 "src/main/resources/static/js/home/home-media-policy.js",
                 "src/main/resources/static/js/home/home-content-position.js",
+                "src/main/resources/static/js/home/home-text-motion.js",
                 "src/main/resources/static/js/home/home-responsive-coordinator.js",
                 "src/main/resources/static/js/home/home-desktop-fullpage.js",
                 "src/main/resources/static/js/home/home-mobile-cinema.js",

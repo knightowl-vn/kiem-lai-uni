@@ -60,7 +60,7 @@ body.kl-home-body {
   margin: 0;
   height: auto;
   min-height: 100svh;
-  overflow-y: auto;
+  overflow-y: visible;
   overflow-x: clip;
   font-family: var(--kl-font-ui);
   font-size: 15px;
@@ -345,12 +345,13 @@ html.kl-home-page[data-home-mode="mobile"][data-media-mode="enhanced"] .kl-scene
  * ============================================================================ */
 .kl-home-body .kl-ink-seam-wrap {
   position: relative;
-  height: 84px;
-  margin-top: -68px;
+  height: 40px;
+  margin-top: -24px;
   margin-bottom: -16px;
   z-index: 12;
   pointer-events: none;
   overflow: hidden;
+  opacity: 0.45;
 }
 
 .kl-home-body .kl-ink-seam-canvas,
@@ -560,15 +561,14 @@ html.kl-home-page[data-home-mode="mobile"][data-media-mode="enhanced"] .kl-hero-
 }
 
 .kl-home-body .kl-scene--novel .kl-scene__scrim {
+  /* CLOSE06 Addendum: restrained lower readability fade only (<= 38% height),
+     never an oversized white band rising across the Mobile 390x844 subject. */
   background: linear-gradient(
-    180deg,
-    rgba(244, 241, 236, 0.68) 0%,
-    rgba(244, 241, 236, 0.14) 16%,
-    rgba(244, 241, 236, 0.00) 34%,
-    rgba(244, 241, 236, 0.44) 56%,
-    rgba(244, 241, 236, 0.88) 70%,
-    rgba(244, 241, 236, 0.96) 84%,
-    rgba(244, 241, 236, 0.99) 100%
+    0deg,
+    rgba(244, 241, 236, 0.78) 0%,
+    rgba(244, 241, 236, 0.42) 18%,
+    rgba(244, 241, 236, 0.00) 38%,
+    rgba(244, 241, 236, 0.00) 100%
   );
 }
 
@@ -610,14 +610,11 @@ html.kl-home-page[data-theme="dark"] .kl-scene--novel .kl-scene__video {
 
 html.kl-home-page[data-theme="dark"] .kl-scene--novel .kl-scene__scrim {
   background: linear-gradient(
-    180deg,
-    rgba(20, 19, 18, 0.72) 0%,
-    rgba(20, 19, 18, 0.22) 18%,
-    rgba(20, 19, 18, 0.14) 38%,
-    rgba(20, 19, 18, 0.62) 58%,
-    rgba(20, 19, 18, 0.92) 73%,
-    rgba(20, 19, 18, 0.97) 88%,
-    rgba(14, 14, 14, 0.99) 100%
+    0deg,
+    rgba(18, 17, 16, 0.80) 0%,
+    rgba(18, 17, 16, 0.44) 20%,
+    rgba(18, 17, 16, 0.00) 40%,
+    rgba(18, 17, 16, 0.00) 100%
   );
 }
 
@@ -661,14 +658,11 @@ html.kl-home-page[data-theme="dark"] .kl-scene--novel .kl-scene__cta {
 
 .kl-home-body .kl-scene--screen .kl-scene__scrim {
   background: linear-gradient(
-    180deg,
-    rgba(6, 8, 12, 0.50) 0%,
-    rgba(6, 8, 12, 0.06) 16%,
-    rgba(6, 8, 12, 0.00) 40%,
-    rgba(6, 8, 12, 0.56) 54%,
-    rgba(6, 8, 12, 0.89) 67%,
-    rgba(6, 8, 12, 0.96) 82%,
-    rgba(6, 8, 12, 0.99) 100%
+    0deg,
+    rgba(6, 8, 12, 0.82) 0%,
+    rgba(6, 8, 12, 0.44) 20%,
+    rgba(6, 8, 12, 0.00) 42%,
+    rgba(6, 8, 12, 0.00) 100%
   );
 }
 
@@ -694,14 +688,11 @@ html.kl-home-page[data-theme="dark"] .kl-scene--novel .kl-scene__cta {
 
 .kl-home-body .kl-scene--wiki .kl-scene__scrim {
   background: linear-gradient(
-    180deg,
-    rgba(13, 18, 20, 0.44) 0%,
-    rgba(13, 18, 20, 0.04) 18%,
-    rgba(13, 18, 20, 0.02) 42%,
-    rgba(13, 18, 20, 0.56) 56%,
-    rgba(12, 17, 19, 0.90) 69%,
-    rgba(11, 15, 17, 0.96) 84%,
-    rgba(11, 15, 17, 0.99) 100%
+    0deg,
+    rgba(11, 15, 17, 0.82) 0%,
+    rgba(11, 15, 17, 0.42) 20%,
+    rgba(11, 15, 17, 0.00) 42%,
+    rgba(11, 15, 17, 0.00) 100%
   );
 }
 
@@ -725,14 +716,11 @@ html.kl-home-page[data-theme="dark"] .kl-scene--novel .kl-scene__cta {
 
 .kl-home-body .kl-scene--community .kl-scene__scrim {
   background: linear-gradient(
-    180deg,
-    rgba(20, 15, 12, 0.38) 0%,
-    rgba(20, 15, 12, 0.02) 18%,
-    rgba(20, 15, 12, 0.00) 46%,
-    rgba(22, 16, 12, 0.52) 60%,
-    rgba(20, 15, 11, 0.88) 74%,
-    rgba(18, 13, 10, 0.96) 88%,
-    rgba(16, 12, 10, 0.99) 100%
+    0deg,
+    rgba(16, 12, 10, 0.80) 0%,
+    rgba(16, 12, 10, 0.40) 20%,
+    rgba(16, 12, 10, 0.00) 42%,
+    rgba(16, 12, 10, 0.00) 100%
   );
 }
 
@@ -1296,6 +1284,7 @@ html.kl-home-page[data-media-mode="standard"] .kl-media-dot {
     height: 148px;
     margin-top: -108px;
     margin-bottom: -40px;
+    opacity: 1;
   }
 
   .kl-home-body .kl-mist-bridge {
@@ -1597,22 +1586,37 @@ html.kl-home-page[data-media-mode="standard"] .kl-media-dot {
     z-index: 15;
   }
 
+  /* CLOSE08A: Rectangular translucent card with feathered perimeter (square corners, never elliptical) */
+  .kl-home-body .kl-scene.kl-scene--custom-pos-mobile:not(.kl-scene--pos-overflow-fallback) .kl-scene__copy,
+  .kl-home-body .kl-scene.kl-scene--custom-pos-mobile:not(.kl-scene--pos-overflow-fallback) .kl-hero-brand {
+    isolation: isolate;
+  }
+
   .kl-home-body .kl-scene.kl-scene--custom-pos-mobile:not(.kl-scene--pos-overflow-fallback) .kl-scene__copy::before,
   .kl-home-body .kl-scene.kl-scene--custom-pos-mobile:not(.kl-scene--pos-overflow-fallback) .kl-hero-brand::before {
     content: "";
     position: absolute;
     inset: -34px -38px;
+    border-radius: 0;
     z-index: -1;
     pointer-events: none;
-    background: radial-gradient(ellipse 72% 72% at 50% 50%, rgba(10, 14, 18, 0.56) 0%, rgba(10, 14, 18, 0.24) 55%, rgba(10, 14, 18, 0) 100%);
+    background: linear-gradient(0deg, rgba(10, 14, 18, 0.580), rgba(10, 14, 18, 0.580));
+    -webkit-mask-image: linear-gradient(90deg, rgba(0,0,0,0) 0%, rgba(0,0,0,0.42) 6.5%, rgba(0,0,0,1) 14.4%, rgba(0,0,0,1) 85.6%, rgba(0,0,0,0.42) 93.5%, rgba(0,0,0,0) 100%), linear-gradient(180deg, rgba(0,0,0,0) 0%, rgba(0,0,0,0.42) 6.5%, rgba(0,0,0,1) 14.4%, rgba(0,0,0,1) 85.6%, rgba(0,0,0,0.42) 93.5%, rgba(0,0,0,0) 100%);
+    mask-image: linear-gradient(90deg, rgba(0,0,0,0) 0%, rgba(0,0,0,0.42) 6.5%, rgba(0,0,0,1) 14.4%, rgba(0,0,0,1) 85.6%, rgba(0,0,0,0.42) 93.5%, rgba(0,0,0,0) 100%), linear-gradient(180deg, rgba(0,0,0,0) 0%, rgba(0,0,0,0.42) 6.5%, rgba(0,0,0,1) 14.4%, rgba(0,0,0,1) 85.6%, rgba(0,0,0,0.42) 93.5%, rgba(0,0,0,0) 100%);
+    -webkit-mask-composite: source-in;
+    mask-composite: intersect;
+    -webkit-mask-size: 100% 100%;
+    mask-size: 100% 100%;
+    -webkit-mask-repeat: no-repeat;
+    mask-repeat: no-repeat;
   }
 
   .kl-home-body .kl-scene--novel.kl-scene--custom-pos-mobile:not(.kl-scene--pos-overflow-fallback) .kl-scene__copy::before {
-    background: radial-gradient(ellipse 72% 72% at 50% 50%, rgba(244, 241, 236, 0.84) 0%, rgba(244, 241, 236, 0.44) 55%, rgba(244, 241, 236, 0) 100%);
+    background: linear-gradient(0deg, rgba(244, 241, 236, 0.780), rgba(244, 241, 236, 0.780));
   }
 
   html.kl-home-page[data-theme="dark"] .kl-scene--novel.kl-scene--custom-pos-mobile:not(.kl-scene--pos-overflow-fallback) .kl-scene__copy::before {
-    background: radial-gradient(ellipse 72% 72% at 50% 50%, rgba(20, 19, 18, 0.78) 0%, rgba(20, 19, 18, 0.36) 55%, rgba(20, 19, 18, 0) 100%);
+    background: linear-gradient(0deg, rgba(20, 19, 18, 0.720), rgba(20, 19, 18, 0.720));
   }
 }
 
@@ -1648,31 +1652,54 @@ html.kl-home-page[data-media-mode="standard"] .kl-media-dot {
     max-width: var(--kl-content-max-w, min(416px, 80%, calc(100% - 236px)));
   }
 
-  /* Feathered radial atmospheric scrim (never an opaque rectangular card) */
+  /* CLOSE08A: Rectangular translucent card with feathered perimeter (square corners, never elliptical) */
+  .kl-home-body .kl-scene.kl-scene--custom-pos-desktop:not(.kl-scene--pos-overflow-fallback) .kl-scene__copy,
+  .kl-home-body .kl-scene.kl-scene--custom-pos-desktop:not(.kl-scene--pos-overflow-fallback) .kl-hero-brand {
+    isolation: isolate;
+  }
+
   .kl-home-body .kl-scene.kl-scene--custom-pos-desktop:not(.kl-scene--pos-overflow-fallback) .kl-scene__copy::before {
     content: "";
     position: absolute;
     inset: -44px -48px;
+    border-radius: 0;
     z-index: -1;
     pointer-events: none;
-    background: radial-gradient(ellipse 74% 74% at 50% 50%, rgba(10, 14, 18, 0.56) 0%, rgba(10, 14, 18, 0.24) 54%, rgba(10, 14, 18, 0) 100%);
+    background: linear-gradient(0deg, rgba(10, 14, 18, 0.580), rgba(10, 14, 18, 0.580));
+    -webkit-mask-image: linear-gradient(90deg, rgba(0,0,0,0) 0%, rgba(0,0,0,0.42) 6.5%, rgba(0,0,0,1) 14.4%, rgba(0,0,0,1) 85.6%, rgba(0,0,0,0.42) 93.5%, rgba(0,0,0,0) 100%), linear-gradient(180deg, rgba(0,0,0,0) 0%, rgba(0,0,0,0.42) 6.5%, rgba(0,0,0,1) 14.4%, rgba(0,0,0,1) 85.6%, rgba(0,0,0,0.42) 93.5%, rgba(0,0,0,0) 100%);
+    mask-image: linear-gradient(90deg, rgba(0,0,0,0) 0%, rgba(0,0,0,0.42) 6.5%, rgba(0,0,0,1) 14.4%, rgba(0,0,0,1) 85.6%, rgba(0,0,0,0.42) 93.5%, rgba(0,0,0,0) 100%), linear-gradient(180deg, rgba(0,0,0,0) 0%, rgba(0,0,0,0.42) 6.5%, rgba(0,0,0,1) 14.4%, rgba(0,0,0,1) 85.6%, rgba(0,0,0,0.42) 93.5%, rgba(0,0,0,0) 100%);
+    -webkit-mask-composite: source-in;
+    mask-composite: intersect;
+    -webkit-mask-size: 100% 100%;
+    mask-size: 100% 100%;
+    -webkit-mask-repeat: no-repeat;
+    mask-repeat: no-repeat;
   }
 
   .kl-home-body .kl-scene--hero.kl-scene--custom-pos-desktop:not(.kl-scene--pos-overflow-fallback) .kl-hero-brand::before {
     content: "";
     position: absolute;
-    inset: -40px -48px;
+    inset: -44px -48px;
+    border-radius: 0;
     z-index: -1;
     pointer-events: none;
-    background: radial-gradient(ellipse 74% 74% at 50% 50%, rgba(236, 242, 242, 0.52) 0%, rgba(226, 235, 235, 0.22) 52%, rgba(11, 18, 22, 0) 100%);
+    background: linear-gradient(0deg, rgba(236, 242, 242, 0.520), rgba(236, 242, 242, 0.520));
+    -webkit-mask-image: linear-gradient(90deg, rgba(0,0,0,0) 0%, rgba(0,0,0,0.42) 6.5%, rgba(0,0,0,1) 14.4%, rgba(0,0,0,1) 85.6%, rgba(0,0,0,0.42) 93.5%, rgba(0,0,0,0) 100%), linear-gradient(180deg, rgba(0,0,0,0) 0%, rgba(0,0,0,0.42) 6.5%, rgba(0,0,0,1) 14.4%, rgba(0,0,0,1) 85.6%, rgba(0,0,0,0.42) 93.5%, rgba(0,0,0,0) 100%);
+    mask-image: linear-gradient(90deg, rgba(0,0,0,0) 0%, rgba(0,0,0,0.42) 6.5%, rgba(0,0,0,1) 14.4%, rgba(0,0,0,1) 85.6%, rgba(0,0,0,0.42) 93.5%, rgba(0,0,0,0) 100%), linear-gradient(180deg, rgba(0,0,0,0) 0%, rgba(0,0,0,0.42) 6.5%, rgba(0,0,0,1) 14.4%, rgba(0,0,0,1) 85.6%, rgba(0,0,0,0.42) 93.5%, rgba(0,0,0,0) 100%);
+    -webkit-mask-composite: source-in;
+    mask-composite: intersect;
+    -webkit-mask-size: 100% 100%;
+    mask-size: 100% 100%;
+    -webkit-mask-repeat: no-repeat;
+    mask-repeat: no-repeat;
   }
 
   .kl-home-body .kl-scene--novel.kl-scene--custom-pos-desktop:not(.kl-scene--pos-overflow-fallback) .kl-scene__copy::before {
-    background: radial-gradient(ellipse 74% 74% at 50% 50%, rgba(244, 241, 236, 0.86) 0%, rgba(244, 241, 236, 0.44) 54%, rgba(244, 241, 236, 0) 100%);
+    background: linear-gradient(0deg, rgba(244, 241, 236, 0.780), rgba(244, 241, 236, 0.780));
   }
 
   html.kl-home-page[data-theme="dark"] .kl-scene--novel.kl-scene--custom-pos-desktop:not(.kl-scene--pos-overflow-fallback) .kl-scene__copy::before {
-    background: radial-gradient(ellipse 74% 74% at 50% 50%, rgba(20, 19, 18, 0.78) 0%, rgba(20, 19, 18, 0.36) 54%, rgba(20, 19, 18, 0) 100%);
+    background: linear-gradient(0deg, rgba(20, 19, 18, 0.720), rgba(20, 19, 18, 0.720));
   }
 }
 
@@ -1921,6 +1948,11 @@ html.kl-home-page[data-media-mode="standard"] .kl-media-dot {
   100% { transform: scale(1.000) translate3d(0, 0, 0); }
 }
 
+@keyframes klMobSmoothSettle {
+  from { opacity: 0.88; transform: scale(1.03); }
+  to   { opacity: 1;    transform: scale(1); }
+}
+
 @keyframes klMobHeroMist {
   from { opacity: 0.32; transform: scale(1.055); }
   to   { opacity: 1;    transform: scale(1); }
@@ -2002,18 +2034,25 @@ html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"]:not([data-media-mode="
   html.kl-home-page.kl-js-enhanced[data-home-mode="desktop"]:not([data-media-mode="static"]):not([data-reduced-motion="true"]) .kl-scene.is-animating [data-anim="meta-up"] { animation: klDeskTextRise calc(480ms * var(--kl-home-scene-scale)) var(--kl-ease) calc(560ms * var(--kl-home-scene-scale)) both; }
   html.kl-home-page.kl-js-enhanced[data-home-mode="desktop"]:not([data-media-mode="static"]):not([data-reduced-motion="true"]) .kl-scene.is-animating [data-anim="cta-up"] { animation: klDeskTextRise calc(500ms * var(--kl-home-scene-scale)) var(--kl-ease) calc(680ms * var(--kl-home-scene-scale)) both; }
 
-  /* Mobile / Tablet Waiting & Animating */
-  html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"]:not([data-media-mode="static"]):not([data-reduced-motion="true"]) .kl-scene.is-waiting[data-reveal-mobile="ink-brush"] .kl-scene__media { opacity: 0.35; clip-path: polygon(100% 0%, 100% 0%, 100% 100%, 42% 100%); }
-  html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"]:not([data-media-mode="static"]):not([data-reduced-motion="true"]) .kl-scene.is-waiting[data-reveal-mobile="cinema-curtain"] .kl-scene__media { opacity: 0.30; clip-path: inset(0 0 18% 0); }
-  html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"]:not([data-media-mode="static"]):not([data-reduced-motion="true"]) .kl-scene.is-waiting[data-reveal-mobile="scroll-unroll"] .kl-scene__media { opacity: 0.25; clip-path: inset(15% 0 15% 0); }
-  html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"]:not([data-media-mode="static"]):not([data-reduced-motion="true"]) .kl-scene.is-waiting[data-reveal-mobile="lantern-bloom"] .kl-scene__media { opacity: 0.32; clip-path: inset(16% 0 0 0); }
+  /* Mobile / Tablet Waiting & Animating — CLOSE08D: full-bleed atmospheric settle
+     (no harsh clip-path wedges or low-opacity voids during native finger swipes) */
+  html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"]:not([data-media-mode="static"]):not([data-reduced-motion="true"]) .kl-scene.is-waiting[data-reveal-mobile="ink-brush"] .kl-scene__media,
+  html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"]:not([data-media-mode="static"]):not([data-reduced-motion="true"]) .kl-scene.is-waiting[data-reveal-mobile="cinema-curtain"] .kl-scene__media,
+  html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"]:not([data-media-mode="static"]):not([data-reduced-motion="true"]) .kl-scene.is-waiting[data-reveal-mobile="scroll-unroll"] .kl-scene__media,
+  html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"]:not([data-media-mode="static"]):not([data-reduced-motion="true"]) .kl-scene.is-waiting[data-reveal-mobile="lantern-bloom"] .kl-scene__media {
+    opacity: 0.88;
+    clip-path: none;
+    transform: scale(1.03);
+  }
 
-  html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"]:not([data-media-mode="static"]):not([data-reduced-motion="true"]) .kl-scene.is-animating[data-reveal-mobile="hero-mist"] .kl-scene__media { animation: klMobHeroMist 780ms var(--kl-home-ease-wipe) 0ms both; }
-  html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"]:not([data-media-mode="static"]):not([data-reduced-motion="true"]) .kl-scene.is-animating[data-reveal-mobile="ink-brush"] .kl-scene__media { animation: klMobInkBrush 820ms var(--kl-home-ease-wipe) 0ms both; }
-  html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"]:not([data-media-mode="static"]):not([data-reduced-motion="true"]) .kl-scene.is-animating[data-reveal-mobile="cinema-curtain"] .kl-scene__media { animation: klMobCinemaAperture 800ms var(--kl-home-ease-wipe) 0ms both; }
-  html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"]:not([data-media-mode="static"]):not([data-reduced-motion="true"]) .kl-scene.is-animating[data-reveal-mobile="scroll-unroll"] .kl-scene__media { animation: klMobScrollUnroll 840ms var(--kl-home-ease-wipe) 0ms both; }
-  html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"]:not([data-media-mode="static"]):not([data-reduced-motion="true"]) .kl-scene.is-animating[data-reveal-mobile="lantern-bloom"] .kl-scene__media { animation: klMobLanternBloom 820ms var(--kl-home-ease-wipe) 0ms both; }
-  html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"]:not([data-media-mode="static"]):not([data-reduced-motion="true"]) .kl-scene.is-animating[data-reveal-mobile="horizon-settle"] .kl-footer-horizon { animation: klMobHeroMist 620ms var(--kl-ease) 0ms both; }
+  html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"]:not([data-media-mode="static"]):not([data-reduced-motion="true"]) .kl-scene.is-animating[data-reveal-mobile="hero-mist"] .kl-scene__media,
+  html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"]:not([data-media-mode="static"]):not([data-reduced-motion="true"]) .kl-scene.is-animating[data-reveal-mobile="ink-brush"] .kl-scene__media,
+  html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"]:not([data-media-mode="static"]):not([data-reduced-motion="true"]) .kl-scene.is-animating[data-reveal-mobile="cinema-curtain"] .kl-scene__media,
+  html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"]:not([data-media-mode="static"]):not([data-reduced-motion="true"]) .kl-scene.is-animating[data-reveal-mobile="scroll-unroll"] .kl-scene__media,
+  html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"]:not([data-media-mode="static"]):not([data-reduced-motion="true"]) .kl-scene.is-animating[data-reveal-mobile="lantern-bloom"] .kl-scene__media {
+    animation: klMobSmoothSettle 560ms var(--kl-home-ease-wipe) 0ms both;
+  }
+  html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"]:not([data-media-mode="static"]):not([data-reduced-motion="true"]) .kl-scene.is-animating[data-reveal-mobile="horizon-settle"] .kl-footer-horizon { animation: klMobSmoothSettle 520ms var(--kl-ease) 0ms both; }
 
   html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"]:not([data-media-mode="static"]):not([data-reduced-motion="true"]) .kl-scene.is-animating [data-anim="rule"] { animation: klMobRuleDraw 420ms var(--kl-ease) 180ms both; }
   html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"]:not([data-media-mode="static"]):not([data-reduced-motion="true"]) .kl-scene.is-animating [data-anim="heading-left"] { animation: klMobTextSlide 520ms var(--kl-ease) 220ms both; }
@@ -2069,5 +2108,382 @@ html.kl-home-page[data-reduced-motion="true"] .kl-scene__atmo {
   html.kl-home-page .kl-scene__atmo {
     animation: none !important;
     opacity: 0 !important;
+  }
+}
+
+/* ============================================================================
+ * 10. UNIFIED ADMIN PREVIEW BANNER (SCOPED EXCLUSIVELY TO ADMIN PREVIEW)
+ *     Non-layout-shifting floating indicator; never emitted on Public routes.
+ * ============================================================================ */
+html.kl-home-page[data-admin-preview="true"] .kl-admin-preview-banner {
+  position: fixed;
+  left: 50%;
+  bottom: max(12px, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 95;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100vw - 24px);
+  padding: 6px 14px;
+  border-radius: 999px;
+  background-color: rgba(14, 17, 22, 0.84);
+  color: #F4F0E8;
+  border: 1px solid rgba(214, 185, 140, 0.38);
+  font-family: var(--kl-font-ui);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.35;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  pointer-events: none;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+}
+
+html.kl-home-page[data-admin-preview="true"] .kl-admin-preview-banner__error {
+  color: #FCA5A5;
+  font-weight: 500;
+}
+
+/* ============================================================================
+ * 11. DYNAMIC CUSTOM CINEMATIC SCENES & SHARED TEXT MOTION (Contract v1.3)
+ * ============================================================================ */
+.kl-home-body .kl-motion-wrap {
+  display: block;
+  width: 100%;
+}
+
+.kl-home-body .kl-scene--custom {
+  --scene-accent: #D6B98C;
+  background-color: #0D1218;
+  color: #F4F0E8;
+}
+
+.kl-home-body .kl-scene--custom .kl-scene__scrim {
+  background: linear-gradient(
+    90deg,
+    rgba(9, 13, 18, 0.78) 0%,
+    rgba(9, 13, 18, 0.42) 48%,
+    rgba(9, 13, 18, 0.14) 100%
+  );
+}
+
+@media (max-width: 899.98px) {
+  .kl-home-body .kl-scene--custom .kl-scene__scrim {
+    background: linear-gradient(
+      0deg,
+      rgba(9, 13, 18, 0.78) 0%,
+      rgba(9, 13, 18, 0.38) 20%,
+      rgba(9, 13, 18, 0.00) 40%,
+      rgba(9, 13, 18, 0.00) 100%
+    );
+  }
+}
+
+/* ============================================================================
+ * 12. ADMIN-CONTROLLED PER-DEVICE SCRIM OVERLAYS & CLEAN SCENE BOUNDARIES
+ *     (UIUX-HOME06C.2C-CLOSE06 / CLOSE07-MASTER)
+ *     Strictly above media (z-index: 2), below text/CTA (z-index: 4+),
+ *     pointer-events: none. Independent Desktop (>=900px) & Mobile (<900px).
+ *     Suppresses overlapping legacy mist/ink seams whenever an adjacent scene
+ *     configures a custom or disabled scrim, preventing 3-band edge artifacts.
+ * ============================================================================ */
+@media (max-width: 899.98px) {
+  /* CLOSE08D Addition 01: Native CSS Scroll Snap baseline for Mobile (< 900px) ONLY.
+     Desktop (>= 900px) and wide coarse-pointer tablets (>= 900px) are strictly excluded.
+     Tall scenes (height > 100dvh) and Footer scroll naturally without trapping. */
+  html.kl-home-page {
+    scroll-snap-type: y mandatory;
+  }
+
+  /* CLOSE08D.1: When JS responsive snap completion is mounted on Mobile (< 900px),
+     disable competing native compositor snap tail (~695ms) so bounded release-to-snap
+     completion settles decisively (~300-400ms) without double-snapping or oscillation.
+     No-JS and failed-enhancement retain native CSS y mandatory automatically. */
+  html.kl-home-page[data-mobile-snap="true"] {
+    scroll-snap-type: none;
+  }
+
+  .kl-home-body .kl-scene--hero {
+    min-height: calc(100svh - var(--kl-nav-h-mobile, 56px));
+    min-height: calc(100dvh - var(--kl-nav-h-mobile, 56px));
+    scroll-snap-align: start;
+    scroll-margin-top: var(--kl-nav-h-mobile, 56px);
+    scroll-snap-stop: always;
+  }
+
+  .kl-home-body .kl-scene:not(.kl-scene--hero):not(.kl-scene--footer) {
+    min-height: 100svh;
+    min-height: 100dvh;
+  }
+
+  .kl-home-body .kl-scene--snap:not(.kl-scene--hero) {
+    scroll-snap-align: start;
+    scroll-snap-stop: always;
+  }
+
+  .kl-home-body .kl-scene[data-scene-tall="true"],
+  .kl-home-body .kl-scene.kl-scene--pos-overflow-fallback {
+    scroll-snap-stop: normal;
+  }
+
+  .kl-home-body .kl-scene--footer {
+    min-height: auto;
+    scroll-snap-align: start;
+    scroll-snap-stop: normal;
+  }
+
+  /* CLOSE08D UAT-F03: Restrained scene-internal atmospheric edge dissolve softens
+     scene-to-scene transitions without opaque stripes, extra flow height, or text interference. */
+  .kl-home-body .kl-scene:not(.kl-scene--footer)::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    pointer-events: none;
+    background:
+      linear-gradient(180deg, rgba(8, 11, 15, 0.30) 0%, rgba(8, 11, 15, 0) 36px),
+      linear-gradient(0deg, rgba(8, 11, 15, 0.36) 0%, rgba(8, 11, 15, 0) 44px);
+  }
+
+  .kl-home-body .kl-scene--hero::after {
+    background: linear-gradient(0deg, rgba(8, 11, 15, 0.36) 0%, rgba(8, 11, 15, 0) 44px);
+  }
+
+  .kl-home-body .kl-scene[data-scrim-mobile="custom"],
+  .kl-home-body .kl-scene[data-scrim-mobile="off"] {
+    overflow: clip;
+  }
+
+  .kl-home-body .kl-scene--novel[data-scrim-mobile="custom"],
+  .kl-home-body .kl-scene--novel[data-scrim-mobile="off"] {
+    padding-top: 0;
+  }
+
+  /* Preserve -18px vertical media bleed for micro-parallax (prevents 14px empty edge bars) */
+  .kl-home-body .kl-scene[data-scrim-mobile="custom"] .kl-scene__media,
+  .kl-home-body .kl-scene[data-scrim-mobile="off"] .kl-scene__media {
+    inset: -18px 0;
+  }
+
+  .kl-home-body .kl-scene[data-scrim-mobile="custom"] .kl-scene__scrim {
+    background: var(--kl-scrim-mobile, none) !important;
+  }
+
+  .kl-home-body .kl-scene[data-scrim-mobile="off"] .kl-scene__scrim {
+    background: none !important;
+  }
+
+  .kl-home-body .kl-ink-seam-wrap.kl-seam--suppressed-mobile,
+  .kl-home-body .kl-scene[data-scrim-mobile] + .kl-ink-seam-wrap,
+  .kl-home-body .kl-ink-seam-wrap:has(+ .kl-scene[data-scrim-mobile]),
+  .kl-home-body .kl-scene[data-scrim-mobile] + .kl-mist-bridge,
+  .kl-home-body .kl-mist-bridge:has(+ .kl-scene[data-scrim-mobile]) {
+    display: none !important;
+    height: 0;
+    margin: 0;
+  }
+}
+
+@media (min-width: 900px) {
+  .kl-home-body .kl-scene[data-scrim-desktop="custom"],
+  .kl-home-body .kl-scene[data-scrim-desktop="off"] {
+    overflow: clip;
+  }
+
+  .kl-home-body .kl-scene--novel[data-scrim-desktop="custom"],
+  .kl-home-body .kl-scene--novel[data-scrim-desktop="off"] {
+    padding-top: 0;
+  }
+
+  .kl-home-body .kl-scene[data-scrim-desktop="custom"] .kl-scene__scrim {
+    background: var(--kl-scrim-desktop, none) !important;
+  }
+
+  .kl-home-body .kl-scene[data-scrim-desktop="off"] .kl-scene__scrim {
+    background: none !important;
+  }
+
+  .kl-home-body .kl-ink-seam-wrap.kl-seam--suppressed-desktop,
+  .kl-home-body .kl-scene[data-scrim-desktop] + .kl-ink-seam-wrap,
+  .kl-home-body .kl-ink-seam-wrap:has(+ .kl-scene[data-scrim-desktop]),
+  .kl-home-body .kl-scene[data-scrim-desktop] + .kl-mist-bridge,
+  .kl-home-body .kl-mist-bridge:has(+ .kl-scene[data-scrim-desktop]) {
+    display: none !important;
+    height: 0;
+    margin: 0;
+  }
+}
+
+/* ============================================================================
+ * 12B. ADMIN-CONTROLLED PER-DEVICE TEXT-LOCAL READABILITY BACKDROP (CLOSE08)
+ *      Strictly scoped to .kl-scene__copy / .kl-hero-brand paint layer (::before),
+ *      independent from scene-wide Scrim, clipped inside .kl-scene (never bleeds
+ *      into adjacent scenes), works on both default and custom positions.
+ * ============================================================================ */
+@media (max-width: 899.98px) {
+  .kl-home-body .kl-scene[data-text-backdrop-mobile="custom"] {
+    overflow: clip;
+  }
+
+  .kl-home-body .kl-scene[data-text-backdrop-mobile="custom"] .kl-scene__copy,
+  .kl-home-body .kl-scene[data-text-backdrop-mobile="custom"] .kl-hero-brand {
+    position: relative;
+    z-index: 5;
+    isolation: isolate;
+  }
+
+  .kl-home-body .kl-scene.kl-scene--custom-pos-mobile:not(.kl-scene--pos-overflow-fallback)[data-text-backdrop-mobile="custom"] .kl-scene__copy,
+  .kl-home-body .kl-scene.kl-scene--custom-pos-mobile:not(.kl-scene--pos-overflow-fallback)[data-text-backdrop-mobile="custom"] .kl-hero-brand {
+    position: absolute;
+  }
+
+  .kl-home-body .kl-scene[data-text-backdrop-mobile="custom"] .kl-scene__copy::before,
+  .kl-home-body .kl-scene[data-text-backdrop-mobile="custom"] .kl-hero-brand::before {
+    content: "";
+    position: absolute;
+    inset: var(--kl-tb-inset-mobile, -34px -38px) !important;
+    border-radius: 0 !important;
+    z-index: -1;
+    pointer-events: none;
+    background: var(--kl-tb-bg-mobile, none) !important;
+    -webkit-mask-image: var(--kl-tb-mask-mobile, none) !important;
+    mask-image: var(--kl-tb-mask-mobile, none) !important;
+    -webkit-mask-composite: source-in;
+    mask-composite: intersect;
+    -webkit-mask-size: 100% 100%;
+    mask-size: 100% 100%;
+    -webkit-mask-repeat: no-repeat;
+    mask-repeat: no-repeat;
+  }
+
+  .kl-home-body .kl-scene[data-text-backdrop-mobile="off"] .kl-scene__copy::before,
+  .kl-home-body .kl-scene[data-text-backdrop-mobile="off"] .kl-hero-brand::before {
+    content: none !important;
+    display: none !important;
+    background: none !important;
+    -webkit-mask-image: none !important;
+    mask-image: none !important;
+  }
+}
+
+@media (min-width: 900px) {
+  .kl-home-body .kl-scene[data-text-backdrop-desktop="custom"] {
+    overflow: clip;
+  }
+
+  .kl-home-body .kl-scene[data-text-backdrop-desktop="custom"] .kl-scene__copy,
+  .kl-home-body .kl-scene[data-text-backdrop-desktop="custom"] .kl-hero-brand {
+    position: relative;
+    z-index: 5;
+    isolation: isolate;
+  }
+
+  .kl-home-body .kl-scene--hero[data-text-backdrop-desktop="custom"]:not(.kl-scene--pos-overflow-fallback) .kl-hero-brand,
+  .kl-home-body .kl-scene.kl-scene--custom-pos-desktop:not(.kl-scene--pos-overflow-fallback)[data-text-backdrop-desktop="custom"] .kl-scene__copy,
+  .kl-home-body .kl-scene.kl-scene--custom-pos-desktop:not(.kl-scene--pos-overflow-fallback)[data-text-backdrop-desktop="custom"] .kl-hero-brand {
+    position: absolute;
+  }
+
+  .kl-home-body .kl-scene[data-text-backdrop-desktop="custom"] .kl-scene__copy::before,
+  .kl-home-body .kl-scene[data-text-backdrop-desktop="custom"] .kl-hero-brand::before {
+    content: "";
+    position: absolute;
+    inset: var(--kl-tb-inset-desktop, -44px -48px) !important;
+    border-radius: 0 !important;
+    z-index: -1;
+    pointer-events: none;
+    background: var(--kl-tb-bg-desktop, none) !important;
+    -webkit-mask-image: var(--kl-tb-mask-desktop, none) !important;
+    mask-image: var(--kl-tb-mask-desktop, none) !important;
+    -webkit-mask-composite: source-in;
+    mask-composite: intersect;
+    -webkit-mask-size: 100% 100%;
+    mask-size: 100% 100%;
+    -webkit-mask-repeat: no-repeat;
+    mask-repeat: no-repeat;
+  }
+
+  .kl-home-body .kl-scene[data-text-backdrop-desktop="off"] .kl-scene__copy::before,
+  .kl-home-body .kl-scene[data-text-backdrop-desktop="off"] .kl-hero-brand::before {
+    content: none !important;
+    display: none !important;
+    background: none !important;
+    -webkit-mask-image: none !important;
+    mask-image: none !important;
+  }
+}
+
+.kl-home-body .kl-scene--custom .kl-scene__eyebrow {
+  margin: 0 0 10px;
+  font-family: var(--kl-font-ui);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--scene-accent, #D6B98C);
+}
+
+.kl-home-body .kl-scene--custom .kl-scene__tagline {
+  margin: 0 0 12px;
+  font-family: var(--kl-font-editorial);
+  font-style: italic;
+  font-size: clamp(1.05rem, 1.45vw, 1.3rem);
+  line-height: 1.45;
+  color: rgba(244, 240, 232, 0.9);
+}
+
+.kl-home-body .kl-scene[data-typo-sub-scale] .kl-scene__eyebrow {
+  font-size: calc(0.75rem * var(--kl-sub-scale, 1));
+}
+
+.kl-home-body .kl-scene[data-typo-sub-scale] .kl-scene__tagline {
+  font-size: calc(clamp(1.05rem, 1.45vw, 1.3rem) * var(--kl-sub-scale, 1));
+}
+
+.kl-home-body .kl-scene[data-typo-color] .kl-scene__eyebrow,
+.kl-home-body .kl-scene[data-typo-color] .kl-scene__tagline {
+  color: var(--kl-typo-color);
+}
+
+/* Support up to 10 scenes in right-edge desktop rail without clipping */
+.kl-home-body .kl-doc-rail {
+  max-height: calc(100vh - 136px);
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.kl-home-body .kl-doc-rail::-webkit-scrollbar {
+  display: none;
+}
+
+/* When a scene uses custom text motion (including NONE), suppress native CSS [data-anim]
+   text choreography so shared KiemLaiHomeTextMotion owns the inner [data-motion-wrap] cleanly
+   without altering background/media reveal animations. */
+html.kl-home-page .kl-scene[data-custom-text-motion="true"].is-waiting [data-anim],
+html.kl-home-page .kl-scene[data-custom-text-motion="true"].is-animating [data-anim] {
+  animation: none !important;
+  opacity: 1 !important;
+  transform: none !important;
+}
+
+/* Static mode & OS Reduced Motion hard guarantees for custom text motion targets */
+html.kl-home-page[data-media-mode="static"] .kl-scene [data-motion-wrap],
+html.kl-home-page[data-media-mode="static"] .kl-scene [data-motion-role],
+html.kl-home-page[data-reduced-motion="true"] .kl-scene [data-motion-wrap],
+html.kl-home-page[data-reduced-motion="true"] .kl-scene [data-motion-role] {
+  animation: none !important;
+  opacity: 1 !important;
+  transform: none !important;
+  filter: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html.kl-home-page .kl-scene [data-motion-wrap],
+  html.kl-home-page .kl-scene [data-motion-role] {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+    filter: none !important;
   }
 }

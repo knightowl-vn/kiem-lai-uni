@@ -107,10 +107,25 @@
     let mediaReason = detected.reason;
     let userOverrodeSaveData = false;
 
+    function isAdminPreview() {
+      const rootEl = d.documentElement;
+      return !!(rootEl && typeof rootEl.getAttribute === 'function' && rootEl.getAttribute('data-admin-preview') === 'true');
+    }
+
+    function isAdminPreviewPosterFirst() {
+      const rootEl = d.documentElement;
+      return isAdminPreview() && rootEl.getAttribute('data-preview-poster-first') === 'true';
+    }
+
     function resolveInitialPreference() {
       if (isReducedMotion()) {
         requestedMediaMode = 'static';
         mediaReason = 'reduced-motion-enforced';
+        return;
+      }
+      if (isAdminPreviewPosterFirst()) {
+        requestedMediaMode = 'standard';
+        mediaReason = 'admin-preview-poster-first';
         return;
       }
       if (isSaveDataActive()) {
@@ -207,7 +222,7 @@
         }
         requestedMediaMode = mode;
         mediaReason = persist ? 'user-selected' : 'api-selected';
-        if (persist) {
+        if (persist && !isAdminPreview()) {
           try {
             if (w.localStorage) w.localStorage.setItem(MEDIA_KEY, mode);
           } catch (_err) {

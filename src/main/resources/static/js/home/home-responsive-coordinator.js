@@ -45,14 +45,27 @@
 
   const DESKTOP_ELIGIBLE_QUERY = '(min-width: 900px) and (pointer: fine) and (hover: hover)';
   const MAX_SCRIPT_RETRIES = 2;
-  const VALID_SCENE_IDS = new Set([
+  const CORE_SCENE_IDS = new Set([
     'sceneHero', 'sceneNovel', 'sceneScreen', 'sceneWiki', 'sceneCommunity', 'sceneFooter'
   ]);
+  const CUSTOM_SCENE_ID_PATTERN = /^sceneCustom_[A-Z0-9]{8,32}$/;
 
-  function resolveHashSceneId(win) {
+  function isValidSceneId(candidate, doc) {
+    if (!candidate || typeof candidate !== 'string') return false;
+    if (!CORE_SCENE_IDS.has(candidate) && !CUSTOM_SCENE_ID_PATTERN.test(candidate)) return false;
+    if (doc && typeof doc.getElementById === 'function') {
+      const el = doc.getElementById(candidate);
+      if (el) return true;
+      // Allow core IDs in lightweight unit tests without full DOM, require DOM presence for custom IDs
+      return CORE_SCENE_IDS.has(candidate);
+    }
+    return true;
+  }
+
+  function resolveHashSceneId(win, doc) {
     if (!win || !win.location || !win.location.hash) return null;
     const raw = String(win.location.hash).replace(/^#/, '').trim();
-    return VALID_SCENE_IDS.has(raw) ? raw : null;
+    return isValidSceneId(raw, doc || (win && win.document)) ? raw : null;
   }
 
   function resolveHomeMode(win) {
@@ -259,7 +272,7 @@
           : null;
         pendingPreservedSceneId = visibleId || ctrlId || pendingPreservedSceneId || 'sceneHero';
       } else {
-        pendingPreservedSceneId = opts.initialSceneId || resolveHashSceneId(w) || pendingPreservedSceneId || 'sceneHero';
+        pendingPreservedSceneId = opts.initialSceneId || resolveHashSceneId(w, d) || pendingPreservedSceneId || 'sceneHero';
       }
 
       if (activeController) {
@@ -273,6 +286,13 @@
       if (d.documentElement) {
         if (d.documentElement.classList) d.documentElement.classList.add('kl-js-enhanced');
         d.documentElement.setAttribute('data-home-mode', nextMode);
+      }
+
+      if (w.KiemLaiHomeTextMotion && typeof w.KiemLaiHomeTextMotion.syncSceneModeAttribute === 'function'
+          && typeof d.querySelectorAll === 'function') {
+        Array.from(d.querySelectorAll('.kl-scene[data-scene-id]')).forEach(function (sc) {
+          w.KiemLaiHomeTextMotion.syncSceneModeAttribute(sc, nextMode);
+        });
       }
 
       return ensureModeEngine(nextMode).then(function () {

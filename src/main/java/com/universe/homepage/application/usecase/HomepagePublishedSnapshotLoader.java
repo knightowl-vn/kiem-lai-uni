@@ -12,18 +12,22 @@ import com.universe.homepage.domain.HomepageConfigState;
 import com.universe.homepage.domain.HomepageRevision;
 import com.universe.homepage.domain.HomepageRightsStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.UUID;
 
 /**
  * Short read-only transactional loader invoked exclusively on cold cache miss or AFTER_COMMIT refresh.
  *
- * <p>Resolves every published media slot by its exact pinned {@code (assetId, versionId)} identity (ADM-F05).
+ * <p>Uses {@link Propagation#REQUIRES_NEW} so invocations triggered inside Spring {@code TransactionSynchronization.afterCommit()}
+ * always execute in a fresh read-only transaction seeing committed database state (INT-F01).
+ *
+ * <p>Resolves every published media slot and usage-rights check by its exact pinned
+ * {@code (assetId, versionId)} identity (ADM-F05 / INT-F02).
  */
 @Service
 public class HomepagePublishedSnapshotLoader {
@@ -42,7 +46,7 @@ public class HomepagePublishedSnapshotLoader {
         this.rightsRepository = Objects.requireNonNull(rightsRepository, "rightsRepository must not be null");
     }
 
-    @Transactional(readOnly = true)
+    @Transactional(propagation = Propagation.REQUIRES_NEW, readOnly = true)
     public PublicHomepageSnapshotDTO loadPublishedFromDatabase() {
         Optional<HomepageConfigState> stateOpt = repository.findState();
         if (stateOpt.isEmpty() || stateOpt.get().publishedRevisionId() == null) {
@@ -54,9 +58,17 @@ public class HomepagePublishedSnapshotLoader {
         }
         HomepageRevision rev = revOpt.get();
         List<HomepageAssetVersionRef> refs = rev.payload().extractAssetVersionRefs();
-        List<UUID> assetIds = rev.payload().sortedDistinctAssetIds();
+        List<HomepageAssetVersionKey> versionKeys = refs.stream()
+                .map(HomepageAssetVersionKey::of)
+                .distinct()
+                .toList();
         Map<HomepageAssetVersionKey, HomepageMediaAssetInfo> mediaByVersionKey = mediaGateway.inspectPinnedRefs(refs);
-        Map<UUID, HomepageRightsStatus> rightsById = rightsRepository.findRightsByAssetIds(assetIds);
-        return PublicHomepageSnapshotMapper.toPublishedSnapshotOrSafeDefaultByVersion(rev, mediaByVersionKey, rightsById);
+        Map<HomepageAssetVersionKey, HomepageRightsStatus> rightsByVersionKey =
+                rightsRepository.findRightsByAssetVersionKeys(versionKeys);
+        return PublicHomepageSnapshotMapper.toPublishedSnapshotOrSafeDefaultByVersion(
+                rev,
+                mediaByVersionKey,
+                rightsByVersionKey
+        );
     }
 }

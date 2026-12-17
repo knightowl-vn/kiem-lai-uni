@@ -292,6 +292,9 @@
         clearTimeout(entranceTimers.get(sc.id));
         sceneGen.set(sc.id, (sceneGen.get(sc.id) || 0) + 1);
         sc.classList.remove('is-waiting', 'is-animating', 'is-holding');
+        if (w.KiemLaiHomeTextMotion && typeof w.KiemLaiHomeTextMotion.deactivateScene === 'function') {
+          w.KiemLaiHomeTextMotion.deactivateScene(sc);
+        }
         sceneStates.set(sc.id, 'settled');
         return;
       }
@@ -303,6 +306,9 @@
       sc.classList.remove('is-waiting', 'is-animating', 'is-holding');
       void sc.offsetWidth;
       sc.classList.add('is-animating');
+      if (w.KiemLaiHomeTextMotion && typeof w.KiemLaiHomeTextMotion.activateScene === 'function') {
+        w.KiemLaiHomeTextMotion.activateScene(sc, 'desktop');
+      }
       sceneStates.set(sc.id, 'animating');
       replayCounts.set(sc.id, (replayCounts.get(sc.id) || 0) + 1);
 
@@ -323,6 +329,9 @@
       sceneGen.set(sc.id, (sceneGen.get(sc.id) || 0) + 1);
       sc.classList.remove('is-animating', 'is-holding');
       sc.classList.add('is-waiting');
+      if (w.KiemLaiHomeTextMotion && typeof w.KiemLaiHomeTextMotion.deactivateScene === 'function') {
+        w.KiemLaiHomeTextMotion.deactivateScene(sc);
+      }
       sceneStates.set(sc.id, 'waiting');
     }
 
@@ -771,6 +780,9 @@
           clearTimeout(entranceTimers.get(sc.id));
           sceneGen.set(sc.id, (sceneGen.get(sc.id) || 0) + 1);
           sc.classList.remove('is-waiting', 'is-animating', 'is-holding');
+          if (w.KiemLaiHomeTextMotion && typeof w.KiemLaiHomeTextMotion.deactivateScene === 'function') {
+            w.KiemLaiHomeTextMotion.deactivateScene(sc);
+          }
           sceneStates.set(sc.id, 'settled');
         });
       } else {
