@@ -92,13 +92,19 @@ test('ADM-F07 / ADM-F09: zero-travel axis preservation and live overflow detecti
     assert.equal(overflow.overflowY, true);
 });
 
-test('ADM-F09: verified self-hosted WOFF2 weight mapping and shared runtime delegation', () => {
+test('ADM-F09 / INT-F04: verified self-hosted WOFF2 weight mapping and real shared Public runtime delegation with zero duplicate fallback', async () => {
+    const fs = await import('node:fs');
+    const adapterSrc = fs.readFileSync(new URL('../../../main/resources/static/js/admin/homepage-geometry-adapter.js', import.meta.url), 'utf8');
+    assert.equal(adapterSrc.includes('TEMPORARY_PRE_INT_V12_RUNTIME'), false, 'Temporary duplicate geometry runtime must be removed after integration');
+
+    // Adapter delegates directly to real Public KiemLaiHomeVisualRuntime without any fake injection
+    assert.equal(geom.isUsingSharedPublicRuntime(), true);
     assert.equal(geom.resolveWoff2HeadingWeight('SOURCE_SERIF_4', 'MEDIUM'), 600);
     assert.equal(geom.resolveWoff2HeadingWeight(null, 'MEDIUM'), 600);
     assert.equal(geom.resolveWoff2HeadingWeight('BE_VIETNAM_PRO', 'MEDIUM'), 500);
     assert.equal(geom.resolveWoff2HeadingWeight('BE_VIETNAM_PRO', 'BOLD'), 700);
 
-    // When shared Public runtime is injected at HOME06B-INT, adapter delegates directly to it
+    // Explicit injection override still works when supplied
     let delegated = false;
     const fakeSharedRuntime = {
         getSafeBounds(w, h) {

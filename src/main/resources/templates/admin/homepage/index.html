@@ -40,8 +40,15 @@
             <!-- Contextual Error / Conflict Banner -->
             <div id="hpBannerHost" class="hp-banner-host" aria-live="polite"></div>
 
-            <!-- 6 Fixed Scene Rows -->
-            <section class="hp-panel" aria-label="Danh sách 6 phân cảnh trang chủ">
+            <!-- Scene Overview List (6 mandatory core scenes + up to 4 custom scenes) -->
+            <section class="hp-panel" aria-label="Danh sách phân cảnh trang chủ">
+                <div class="hp-panel-head">
+                    <div class="hp-panel-head-left">
+                        <h3 class="hp-panel-title">Phân cảnh trang chủ</h3>
+                        <span class="hp-pill hp-pill--neutral" id="hpSceneCountBadge">6/10 phân cảnh</span>
+                    </div>
+                    <button type="button" class="hp-btn hp-btn--primary hp-btn--sm" id="btnOpenAddScene">+ Thêm phân cảnh</button>
+                </div>
                 <div class="hp-scene-list" id="hpSceneListHost">
                     <div class="hp-loading-row">Đang tải cấu hình trang chủ…</div>
                 </div>
@@ -50,15 +57,18 @@
     </main>
 </div>
 
-<!-- SLIDE-OVER: SCENE EDITOR -->
+<!-- CANVAS-FIRST VISUAL STUDIO: SCENE EDITOR (CLOSE07-MASTER) -->
 <div class="hp-backdrop" id="hpEditorBackdrop" hidden></div>
-<section class="hp-drawer" id="hpEditorDrawer" role="dialog" aria-modal="true" aria-labelledby="hpEditorTitle" hidden>
-    <div class="hp-drawer-header">
-        <h2 id="hpEditorTitle">Chỉnh sửa phân cảnh</h2>
+<section class="hp-drawer hp-drawer--studio" id="hpEditorDrawer" role="dialog" aria-modal="true" aria-labelledby="hpEditorTitle" hidden>
+    <div class="hp-drawer-header hp-studio-header">
+        <div class="hp-studio-header-left">
+            <h2 id="hpEditorTitle">Chỉnh sửa phân cảnh</h2>
+        </div>
+        <div class="hp-studio-header-controls" id="hpEditorHeaderControls"></div>
         <button type="button" class="hp-icon-btn" id="btnCloseEditor" aria-label="Đóng trình chỉnh sửa">×</button>
     </div>
-    <div class="hp-drawer-body" id="hpEditorBody"></div>
-    <div class="hp-drawer-footer">
+    <div class="hp-drawer-body hp-studio-body" id="hpEditorBody"></div>
+    <div class="hp-drawer-footer hp-studio-footer">
         <button type="button" class="hp-btn hp-btn--ghost" id="btnRestoreSceneDefault">Khôi phục mặc định</button>
         <div class="hp-drawer-footer-right">
             <button type="button" class="hp-btn hp-btn--secondary" id="btnEditorPreview">Xem trước</button>
@@ -85,15 +95,19 @@
     <div class="hp-backdrop hp-backdrop--modal" data-close-modal="media"></div>
     <div class="hp-modal" role="dialog" aria-modal="true" aria-labelledby="hpMediaModalTitle">
         <div class="hp-modal-header">
-            <h2 id="hpMediaModalTitle">Chọn ảnh</h2>
-            <button type="button" class="hp-icon-btn" id="btnCloseMediaModal" aria-label="Đóng thư viện Media">×</button>
+            <h2 id="hpMediaModalTitle">Thay nền</h2>
+            <button type="button" class="hp-icon-btn" id="btnCloseMediaModal" aria-label="Đóng hộp thoại chọn nền">×</button>
+        </div>
+        <div class="hp-picker-tabs" role="tablist" aria-label="Nguồn nền trang chủ">
+            <button type="button" role="tab" class="hp-picker-tab" id="tabPickerUpload" data-picker-tab="upload" aria-selected="false">Tải lên</button>
+            <button type="button" role="tab" class="hp-picker-tab is-active" id="tabPickerLibrary" data-picker-tab="library" aria-selected="true">Thư viện Media</button>
         </div>
         <div class="hp-modal-body" id="hpMediaModalBody"></div>
         <div class="hp-modal-footer">
             <span class="hp-muted" id="hpMediaModalStatus"></span>
             <div class="hp-drawer-footer-right">
                 <button type="button" class="hp-btn hp-btn--secondary" id="btnCancelMediaPick">Hủy</button>
-                <button type="button" class="hp-btn hp-btn--primary" id="btnConfirmMediaPick" disabled>Chọn tài sản</button>
+                <button type="button" class="hp-btn hp-btn--primary" id="btnConfirmMediaPick" disabled>Sử dụng nền này</button>
             </div>
         </div>
     </div>
@@ -127,6 +141,10 @@
                 <button type="button" data-preview-source="draft" class="is-active">Nháp đã lưu</button>
                 <button type="button" data-preview-source="published">Đang xuất bản</button>
             </div>
+            <div class="hp-segmented" role="group" aria-label="Chế độ chuyển động xem trước">
+                <button type="button" data-preview-motion="standard" class="is-active">Ảnh tĩnh</button>
+                <button type="button" data-preview-motion="enhanced">Chuyển động</button>
+            </div>
         </div>
         <div class="hp-preview-stage" id="hpPreviewStage">
             <div class="hp-preview-frame-shell" id="hpPreviewFrameShell">
@@ -156,8 +174,43 @@
     </div>
 </div>
 
+<!-- MODAL: ADD CUSTOM SCENE -->
+<div class="hp-modal-wrap" id="hpAddSceneModal" hidden>
+    <div class="hp-backdrop hp-backdrop--modal" data-close-modal="add-scene"></div>
+    <div class="hp-modal hp-modal--compact" role="dialog" aria-modal="true" aria-labelledby="hpAddSceneTitle">
+        <div class="hp-modal-header">
+            <h2 id="hpAddSceneTitle">Thêm phân cảnh mới</h2>
+            <button type="button" class="hp-icon-btn" id="btnCloseAddSceneModal" aria-label="Đóng hộp thoại thêm phân cảnh">×</button>
+        </div>
+        <div class="hp-modal-body" id="hpAddSceneBody"></div>
+        <div class="hp-modal-footer">
+            <button type="button" class="hp-btn hp-btn--secondary" id="btnCancelAddScene">Hủy</button>
+            <button type="button" class="hp-btn hp-btn--primary" id="btnConfirmAddScene">Tạo phân cảnh</button>
+        </div>
+    </div>
+</div>
+
+<!-- MODAL: DELETE CUSTOM SCENE CONFIRMATION -->
+<div class="hp-modal-wrap" id="hpDeleteSceneModal" hidden>
+    <div class="hp-backdrop hp-backdrop--modal" data-close-modal="delete-scene"></div>
+    <div class="hp-modal hp-modal--compact" role="dialog" aria-modal="true" aria-labelledby="hpDeleteSceneTitle">
+        <div class="hp-modal-header">
+            <h2 id="hpDeleteSceneTitle">Xóa phân cảnh tùy chỉnh</h2>
+            <button type="button" class="hp-icon-btn" id="btnCloseDeleteSceneModal" aria-label="Đóng xác nhận xóa phân cảnh">×</button>
+        </div>
+        <div class="hp-modal-body" id="hpDeleteSceneBody"></div>
+        <div class="hp-modal-footer">
+            <button type="button" class="hp-btn hp-btn--secondary" id="btnCancelDeleteScene">Hủy</button>
+            <button type="button" class="hp-btn hp-btn--danger" id="btnConfirmDeleteScene">Xác nhận xóa</button>
+        </div>
+    </div>
+</div>
+
 <div class="hp-toast-region" id="hpToastRegion" aria-live="polite" aria-atomic="true"></div>
 
+<script th:src="@{/js/home/home-content-position.js}" defer></script>
+<script th:src="@{/js/home/home-text-motion.js}" defer></script>
+<script th:src="@{/js/home/home-scrim.js}" defer></script>
 <script th:src="@{/js/admin/homepage-geometry-adapter.js}" defer></script>
 <script th:src="@{/js/admin/homepage-admin.js}" defer></script>
 </body>
