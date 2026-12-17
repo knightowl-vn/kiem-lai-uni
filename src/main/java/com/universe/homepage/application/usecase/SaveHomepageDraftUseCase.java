@@ -12,7 +12,6 @@ import com.universe.homepage.domain.HomepageConfigurationValidator;
 import com.universe.homepage.domain.HomepageRevision;
 import com.universe.homepage.domain.HomepageRevisionStatus;
 import com.universe.homepage.domain.HomepageSceneConfig;
-import com.universe.homepage.domain.HomepageSceneKey;
 import com.universe.homepage.domain.HomepageValidationResult;
 import com.universe.homepage.domain.exception.HomepageOptimisticLockException;
 import com.universe.homepage.domain.exception.HomepageValidationException;
@@ -22,7 +21,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
-import java.util.EnumMap;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -122,11 +121,15 @@ public class SaveHomepageDraftUseCase {
             HomepageConfigurationPayload payload,
             Map<HomepageAssetVersionKey, HomepageMediaAssetInfo> mediaByKey
     ) {
-        Map<HomepageSceneKey, HomepageSceneConfig> out = new EnumMap<>(HomepageSceneKey.class);
-        for (HomepageSceneKey key : HomepageSceneKey.values()) {
-            HomepageSceneConfig s = payload.scene(key);
-            out.put(key, new HomepageSceneConfig(
-                    key,
+        List<HomepageSceneConfig> out = new ArrayList<>(payload.orderedScenes().size());
+        for (HomepageSceneConfig s : payload.orderedScenes()) {
+            out.add(new HomepageSceneConfig(
+                    s.sceneIdKey(),
+                    s.custom(),
+                    s.enabled(),
+                    s.adminName(),
+                    s.navLabel(),
+                    s.ctaDestination(),
                     s.desktopImageAssetId(),
                     preserveOrPinNew(s.desktopImageAssetId(), s.desktopImageVersionId(), mediaByKey),
                     s.mobileImageAssetId(),
@@ -153,7 +156,15 @@ public class SaveHomepageDraftUseCase {
                     s.copyrightLine(),
                     s.altText(),
                     s.typographyDesktop() != null ? s.typographyDesktop().normalized() : null,
-                    s.typographyMobile() != null ? s.typographyMobile().normalized() : null
+                    s.typographyMobile() != null ? s.typographyMobile().normalized() : null,
+                    s.motionDesktop() != null ? s.motionDesktop().normalized() : null,
+                    s.motionMobile() != null ? s.motionMobile().normalized() : null,
+                    s.desktopPosterProvenance() != null ? s.desktopPosterProvenance().normalized() : null,
+                    s.mobilePosterProvenance() != null ? s.mobilePosterProvenance().normalized() : null,
+                    s.scrimDesktop() != null ? s.scrimDesktop().normalized() : null,
+                    s.scrimMobile() != null ? s.scrimMobile().normalized() : null,
+                    s.textBackdropDesktop() != null ? s.textBackdropDesktop().normalized() : null,
+                    s.textBackdropMobile() != null ? s.textBackdropMobile().normalized() : null
             ));
         }
         return new HomepageConfigurationPayload(HomepageConfigurationPayload.CURRENT_SCHEMA_VERSION, out);

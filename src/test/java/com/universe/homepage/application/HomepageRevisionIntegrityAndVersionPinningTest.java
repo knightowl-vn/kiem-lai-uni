@@ -185,7 +185,9 @@ class HomepageRevisionIntegrityAndVersionPinningTest {
         when(repo.findRevisionById(draftId)).thenReturn(Optional.of(draftWithV1));
         when(repo.findMaxRevisionNumber()).thenReturn(2);
         when(ids.generate()).thenReturn(UUID.randomUUID());
-        when(rightsRepo.findRightsByAssetIds(anyCollection())).thenReturn(Map.of(assetA, HomepageRightsStatus.PUBLIC_RIGHTS_APPROVED));
+        when(rightsRepo.findRightsByAssetVersionKeys(anyCollection())).thenReturn(Map.of(
+                HomepageAssetVersionKey.of(assetA, verV1), HomepageRightsStatus.PUBLIC_RIGHTS_APPROVED
+        ));
         when(loader.loadPublishedFromDatabase()).thenReturn(PublicHomepageSnapshotMapper.builtInDefaultsSnapshot());
 
         PublishHomepageDraftUseCase publishUseCase = new PublishHomepageDraftUseCase(
@@ -271,7 +273,9 @@ class HomepageRevisionIntegrityAndVersionPinningTest {
         when(mediaGateway.inspectPinnedRefs(any())).thenReturn(Map.of(
                 HomepageAssetVersionKey.of(assetA, verV1Id), versionInfo(assetA, verV1Id, 1, true, V1_URL)
         ));
-        when(rightsRepo.findRightsByAssetIds(anyCollection())).thenReturn(Map.of(assetA, HomepageRightsStatus.PUBLIC_RIGHTS_APPROVED));
+        when(rightsRepo.findRightsByAssetVersionKeys(anyCollection())).thenReturn(Map.of(
+                HomepageAssetVersionKey.of(assetA, verV1Id), HomepageRightsStatus.PUBLIC_RIGHTS_APPROVED
+        ));
 
         HomepagePublishedSnapshotLoader loader = new HomepagePublishedSnapshotLoader(hpRepo, mediaGateway, rightsRepo);
         PublicHomepageSnapshotDTO dto = loader.loadPublishedFromDatabase();
@@ -279,6 +283,31 @@ class HomepageRevisionIntegrityAndVersionPinningTest {
         assertThat(dto.usingBuiltInDefaults()).isFalse();
         assertThat(dto.hero().desktopImageVersionId()).isEqualTo(verV1Id);
         assertThat(dto.hero().desktopImageUrl()).isEqualTo(V1_URL);
+
+        // CLOSE01 Addendum: Explicitly REVOKED V2 fails closed to built-in defaults, while absent/PENDING_RIGHTS eligible V2 is permitted
+        UUID verV2Id = UUID.randomUUID();
+        HomepageRevision revWithV2 = new HomepageRevision(
+                UUID.randomUUID(), 4, HomepageRevisionStatus.PUBLISHED,
+                payloadWithSingleAssetAndVersion(assetA, verV2Id), "V2 revoked", null, NOW, null, NOW, null
+        );
+        PublicHomepageSnapshotDTO v2RevokedSnap = PublicHomepageSnapshotMapper.toPublishedSnapshotOrSafeDefaultByVersion(
+                revWithV2,
+                Map.of(HomepageAssetVersionKey.of(assetA, verV2Id), versionInfo(assetA, verV2Id, 2, true, V2_URL)),
+                Map.of(
+                        HomepageAssetVersionKey.of(assetA, verV1Id), HomepageRightsStatus.PUBLIC_RIGHTS_APPROVED,
+                        HomepageAssetVersionKey.of(assetA, verV2Id), HomepageRightsStatus.REVOKED
+                )
+        );
+        assertThat(v2RevokedSnap.usingBuiltInDefaults()).isTrue();
+        assertThat(v2RevokedSnap.hero().desktopImageUrl()).isNull();
+
+        PublicHomepageSnapshotDTO v2EligibleSnap = PublicHomepageSnapshotMapper.toPublishedSnapshotOrSafeDefaultByVersion(
+                revWithV2,
+                Map.of(HomepageAssetVersionKey.of(assetA, verV2Id), versionInfo(assetA, verV2Id, 2, true, V2_URL)),
+                Map.of()
+        );
+        assertThat(v2EligibleSnap.usingBuiltInDefaults()).isFalse();
+        assertThat(v2EligibleSnap.hero().desktopImageUrl()).isEqualTo(V2_URL);
 
         // Retained historical revision protects assetA from delete/archive/purge
         when(hpRepo.findProtectedReferencingRevisionIds(eq(assetA), anyInt())).thenReturn(List.of(pubId));

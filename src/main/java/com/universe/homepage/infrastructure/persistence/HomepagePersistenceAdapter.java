@@ -7,6 +7,10 @@ import com.universe.homepage.domain.HomepageRevision;
 import com.universe.homepage.domain.HomepageRevisionStatus;
 import com.universe.homepage.domain.exception.HomepageOptimisticLockException;
 import com.universe.shared.time.ClockPort;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
+import jakarta.persistence.OptimisticLockException;
+import jakarta.persistence.PersistenceContext;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.stereotype.Component;
@@ -28,6 +32,8 @@ public class HomepagePersistenceAdapter implements HomepageConfigurationReposito
     private final SpringDataHomepageRevisionAssetRefJpaRepository assetRefRepo;
     private final HomepagePayloadJsonCodec payloadCodec;
     private final ClockPort clockPort;
+    @PersistenceContext
+    private EntityManager entityManager;
 
     public HomepagePersistenceAdapter(
             SpringDataHomepageConfigStateJpaRepository stateRepo,
@@ -50,20 +56,41 @@ public class HomepagePersistenceAdapter implements HomepageConfigurationReposito
 
     @Override
     public Optional<HomepageConfigState> findStateForUpdate() {
-        return stateRepo.findByConfigKeyForUpdate(HomepageConfigState.DEFAULT_KEY).map(this::toDomainState);
+        try {
+            return stateRepo.findByConfigKeyForUpdate(HomepageConfigState.DEFAULT_KEY).map(this::toDomainState);
+        } catch (ObjectOptimisticLockingFailureException | OptimisticLockException ex) {
+            throw new HomepageOptimisticLockException(
+                    "Cấu hình trang chủ đã bị thay đổi đồng thời bởi phiên khác. Vui lòng tải lại trước khi lưu hoặc xuất bản."
+            );
+        }
     }
 
     @Override
     public HomepageConfigState saveState(HomepageConfigState state) {
         Objects.requireNonNull(state, "state must not be null");
         try {
-            HomepageConfigStateJpaEntity entity = stateRepo.findById(state.configKey())
-                    .orElseGet(() -> {
-                        HomepageConfigStateJpaEntity created = new HomepageConfigStateJpaEntity();
-                        created.setConfigKey(state.configKey());
-                        created.setVersion(state.version());
-                        return created;
-                    });
+            Optional<HomepageConfigStateJpaEntity> existingOpt = stateRepo.findById(state.configKey());
+            if (existingOpt.isEmpty()) {
+                if (state.version() != 0L) {
+                    throw new HomepageOptimisticLockException(
+                            "Cấu hình trang chủ đã được quản trị viên khác cập nhật. Vui lòng tải lại trước khi lưu hoặc xuất bản."
+                    );
+                }
+                HomepageConfigStateJpaEntity created = new HomepageConfigStateJpaEntity();
+                created.setConfigKey(state.configKey());
+                created.setUpdatedAt(state.updatedAt());
+                HomepageConfigStateJpaEntity inserted = stateRepo.saveAndFlush(created);
+                inserted.setPublishedRevisionId(uuidToStr(state.publishedRevisionId()));
+                inserted.setDraftRevisionId(uuidToStr(state.draftRevisionId()));
+                inserted.setUpdatedByUserId(uuidToStr(state.updatedByUserId()));
+                if (inserted.getPublishedRevisionId() == null && inserted.getDraftRevisionId() == null) {
+                    inserted.setUpdatedAt(state.updatedAt().plusNanos(1_000_000L));
+                }
+                HomepageConfigStateJpaEntity saved = stateRepo.saveAndFlush(inserted);
+                return toDomainState(saved);
+            }
+
+            HomepageConfigStateJpaEntity entity = existingOpt.get();
             if (entity.getVersion() != state.version()) {
                 throw new HomepageOptimisticLockException(
                         "Cấu hình trang chủ đã được quản trị viên khác cập nhật. Vui lòng tải lại trước khi lưu hoặc xuất bản."
@@ -74,8 +101,12 @@ public class HomepagePersistenceAdapter implements HomepageConfigurationReposito
             entity.setUpdatedAt(state.updatedAt());
             entity.setUpdatedByUserId(uuidToStr(state.updatedByUserId()));
             HomepageConfigStateJpaEntity saved = stateRepo.saveAndFlush(entity);
+            if (entityManager != null && saved.getVersion() == state.version()) {
+                entityManager.lock(saved, LockModeType.OPTIMISTIC_FORCE_INCREMENT);
+                entityManager.flush();
+            }
             return toDomainState(saved);
-        } catch (ObjectOptimisticLockingFailureException ex) {
+        } catch (ObjectOptimisticLockingFailureException | OptimisticLockException ex) {
             throw new HomepageOptimisticLockException(
                     "Cấu hình trang chủ đã bị thay đổi đồng thời bởi phiên khác. Vui lòng tải lại."
             );
@@ -117,7 +148,7 @@ public class HomepagePersistenceAdapter implements HomepageConfigurationReposito
             entity.setPublishedByUserId(uuidToStr(revision.publishedByUserId()));
             HomepageRevisionJpaEntity saved = revisionRepo.saveAndFlush(entity);
             return toDomainRevision(saved);
-        } catch (ObjectOptimisticLockingFailureException ex) {
+        } catch (ObjectOptimisticLockingFailureException | OptimisticLockException ex) {
             throw new HomepageOptimisticLockException(
                     "Phiên bản trang chủ đã bị thay đổi đồng thời. Vui lòng tải lại."
             );
@@ -136,7 +167,7 @@ public class HomepagePersistenceAdapter implements HomepageConfigurationReposito
         List<HomepageRevisionAssetRefJpaEntity> entities = new ArrayList<>(refs.size());
         for (HomepageAssetVersionRef ref : refs) {
             HomepageRevisionAssetRefJpaEntity entity = new HomepageRevisionAssetRefJpaEntity();
-            entity.setId(new HomepageRevisionAssetRefId(revIdStr, ref.sceneKey().name(), ref.slotKey().name()));
+            entity.setId(new HomepageRevisionAssetRefId(revIdStr, ref.sceneKey(), ref.slotKey().name()));
             entity.setMediaAssetId(ref.mediaAssetId().toString());
             entity.setMediaVersionId(uuidToStr(ref.mediaVersionId()));
             entity.setCreatedAt(now);

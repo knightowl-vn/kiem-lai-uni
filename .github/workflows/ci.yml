@@ -188,6 +188,8 @@ jobs:
           -Dscreen.ffmpeg.ci.required=true
           -Dscreen.mysql.allowDestructiveSchemaReset=true
           -Dscreen.mysql.destructiveResetDb=kiemlai_screen_schema_test
+          -Dhomepage.migration.fresh.schema=kiemlai_homepage_fresh_v111_test
+          -Dhomepage.migration.incremental.schema=kiemlai_homepage_inc_v108_v111_test
           test
 
       - name: Run Node.js JavaScript test suites

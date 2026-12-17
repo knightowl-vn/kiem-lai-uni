@@ -7,6 +7,7 @@ import com.universe.homepage.contracts.dto.PublicHomepageSnapshotDTO;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -14,6 +15,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
@@ -136,6 +138,81 @@ class HomepageCacheGenerationAndRevocationConcurrencyTest {
         } finally {
             pool.shutdownNow();
         }
+    }
+
+    @Test
+    void boundedLastKnownGoodServesWithinWindowNeverExtendsOnReadAndExpiresToBuiltInDefaults() {
+        Instant t0 = Instant.parse("2026-12-16T08:00:00Z");
+        AtomicReference<Instant> now = new AtomicReference<>(t0);
+        CaffeinePublicHomepageSnapshotCache cache = new CaffeinePublicHomepageSnapshotCache(
+                Duration.ofMinutes(5),
+                Duration.ofMinutes(10),
+                now::get
+        );
+        HomepagePublishedSnapshotLoader loader = mock(HomepagePublishedSnapshotLoader.class);
+        AtomicInteger loaderCalls = new AtomicInteger(0);
+        when(loader.loadPublishedFromDatabase()).thenAnswer(inv -> {
+            loaderCalls.incrementAndGet();
+            return snapshotForRev(4);
+        });
+
+        GetActivePublishedHomepageSnapshotUseCase useCase = new GetActivePublishedHomepageSnapshotUseCase(cache, loader);
+
+        // 1. Cold load at t0 -> populates cache + lastKnownGood(validatedAt = t0)
+        assertThat(useCase.getActivePublishedSnapshot().revisionNumber()).isEqualTo(4);
+        assertThat(loaderCalls.get()).isEqualTo(1);
+
+        // 2. Warm reads within active TTL (t0 + 2m) execute 0 DB loads
+        now.set(t0.plus(Duration.ofMinutes(2)));
+        assertThat(useCase.getActivePublishedSnapshot().revisionNumber()).isEqualTo(4);
+        assertThat(useCase.getActivePublishedSnapshot().revisionNumber()).isEqualTo(4);
+        assertThat(loaderCalls.get()).isEqualTo(1);
+
+        // 3. Active TTL expires at t0 + 6m; DB outage starts -> serves bounded lastKnownGood within 10m window
+        now.set(t0.plus(Duration.ofMinutes(6)));
+        when(loader.loadPublishedFromDatabase()).thenThrow(new RuntimeException("DB outage"));
+        assertThat(useCase.getActivePublishedSnapshot().revisionNumber()).isEqualTo(4);
+
+        // 4. Repeated fallback reads at t0 + 8m and t0 + 9m30s DO NOT extend lastKnownGood lifetime!
+        now.set(t0.plus(Duration.ofMinutes(8)));
+        assertThat(useCase.getActivePublishedSnapshot().revisionNumber()).isEqualTo(4);
+        now.set(t0.plus(Duration.ofMinutes(9)).plusSeconds(30));
+        assertThat(useCase.getActivePublishedSnapshot().revisionNumber()).isEqualTo(4);
+
+        // 5. At t0 + 10m00s, age since authoritative validatedAt == 10m >= maxAge -> EXPIRED -> safe built-in defaults!
+        now.set(t0.plus(Duration.ofMinutes(10)));
+        PublicHomepageSnapshotDTO expiredFallback = useCase.getActivePublishedSnapshot();
+        assertThat(expiredFallback.usingBuiltInDefaults()).isTrue();
+        assertThat(expiredFallback.revisionNumber()).isEqualTo(0);
+
+        // 6. Even if clock stayed at boundary or moved forward, expired lastKnownGood was cleared and stays safe defaults
+        now.set(t0.plus(Duration.ofMinutes(11)));
+        assertThat(useCase.getActivePublishedSnapshot().usingBuiltInDefaults()).isTrue();
+    }
+
+    @Test
+    void localRevocationImmediatelyClearsBoundedLastKnownGoodEvenInsideFreshnessWindow() {
+        Instant t0 = Instant.parse("2026-12-16T08:00:00Z");
+        AtomicReference<Instant> now = new AtomicReference<>(t0);
+        CaffeinePublicHomepageSnapshotCache cache = new CaffeinePublicHomepageSnapshotCache(
+                Duration.ofMinutes(5),
+                Duration.ofMinutes(10),
+                now::get
+        );
+        HomepagePublishedSnapshotLoader loader = mock(HomepagePublishedSnapshotLoader.class);
+        when(loader.loadPublishedFromDatabase()).thenReturn(snapshotForRev(9));
+
+        GetActivePublishedHomepageSnapshotUseCase useCase = new GetActivePublishedHomepageSnapshotUseCase(cache, loader);
+        assertThat(useCase.getActivePublishedSnapshot().revisionNumber()).isEqualTo(9);
+
+        // Revoke at t0 + 1m (well inside 10m LKG window), then DB fails -> MUST NOT serve rev 9!
+        now.set(t0.plus(Duration.ofMinutes(1)));
+        cache.invalidateIncludingLastKnownGood();
+        when(loader.loadPublishedFromDatabase()).thenThrow(new RuntimeException("DB unavailable after revoke"));
+
+        PublicHomepageSnapshotDTO afterRevoke = useCase.getActivePublishedSnapshot();
+        assertThat(afterRevoke.usingBuiltInDefaults()).isTrue();
+        assertThat(afterRevoke.revisionNumber()).isEqualTo(0);
     }
 
     private static void awaitLatch(CountDownLatch latch) {

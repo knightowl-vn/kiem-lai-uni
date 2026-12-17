@@ -12,7 +12,7 @@ public class HomepageRevisionAssetRefId implements Serializable {
     @Column(name = "revision_id", nullable = false, length = 36, columnDefinition = "CHAR(36)")
     private String revisionId;
 
-    @Column(name = "scene_key", nullable = false, length = 24)
+    @Column(name = "scene_key", nullable = false, length = 48)
     private String sceneKey;
 
     @Column(name = "slot_key", nullable = false, length = 24)

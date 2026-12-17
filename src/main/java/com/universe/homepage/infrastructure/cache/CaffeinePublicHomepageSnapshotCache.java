@@ -5,12 +5,15 @@ import com.github.benmanes.caffeine.cache.Caffeine;
 import com.universe.homepage.application.PublicHomepageSnapshotMapper;
 import com.universe.homepage.application.ports.PublicHomepageSnapshotCachePort;
 import com.universe.homepage.contracts.dto.PublicHomepageSnapshotDTO;
+import com.universe.shared.time.ClockPort;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -19,7 +22,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
 /**
- * Generation-fenced, single-flight Caffeine cache for the active published Homepage snapshot (ADM-F06).
+ * Generation-fenced, single-flight Caffeine cache for the active published Homepage snapshot (ADM-F06 / INT-F10).
  *
  * <p>Guarantees:
  * <ul>
@@ -27,10 +30,11 @@ import java.util.function.Supplier;
  *   <li>Strict generation fencing on BOTH cache insertion AND caller return: an in-flight load started under
  *       generation G1 is neither installed nor returned after generation advances to G2; callers re-evaluate
  *       under G2 (bounded retries, failing safely to built-in HOME04 defaults under sustained churn).</li>
- *   <li>Revocation-safe {@code lastKnownGood} fallback: explicitly cleared both on
- *       {@link #invalidateIncludingLastKnownGood()} AND whenever a successful load transitions to built-in
- *       safe defaults (e.g., no published config or revoked/ineligible media), ensuring ineligible snapshots
- *       can never reappear during a subsequent transient DB outage.</li>
+ *   <li>Bounded, revocation-safe {@code lastKnownGood} fallback (INT-F10): tracks the timestamp of the last
+ *       authoritative DB eligibility load ({@code validatedAt}) and expires strictly once age reaches
+ *       {@code homepage.cache.last-known-good-max-age} (default 10m). Repeated fallback reads never extend its
+ *       lifetime. Local revocation ({@link #invalidateIncludingLastKnownGood()}) or a safe-default transition
+ *       clears {@code lastKnownGood} immediately.</li>
  * </ul>
  */
 @Component
@@ -39,23 +43,53 @@ public class CaffeinePublicHomepageSnapshotCache implements PublicHomepageSnapsh
     private static final Logger log = LoggerFactory.getLogger(CaffeinePublicHomepageSnapshotCache.class);
     private static final String CANONICAL_KEY = "HOMEPAGE_PUBLISHED_SNAPSHOT";
     private static final int MAX_GENERATION_RETRIES = 4;
+    public static final Duration DEFAULT_TTL = Duration.ofMinutes(5);
+    public static final Duration DEFAULT_LAST_KNOWN_GOOD_MAX_AGE = Duration.ofMinutes(10);
 
     private final AtomicLong generation = new AtomicLong(0L);
     private final AtomicReference<InFlightLoad> inFlightLoad = new AtomicReference<>();
     private final AtomicReference<VersionedSnapshot> lastKnownGood = new AtomicReference<>();
     private final Object populationLock = new Object();
     private final Cache<String, VersionedSnapshot> dataCache;
+    private final Duration effectiveTtl;
+    private final Duration effectiveLastKnownGoodMaxAge;
+    private final ClockPort clock;
 
+    @Autowired
     public CaffeinePublicHomepageSnapshotCache(
-            @Value("${homepage.cache.ttl:5m}") Duration ttl
+            @Value("${homepage.cache.ttl:5m}") Duration ttl,
+            @Value("${homepage.cache.last-known-good-max-age:10m}") Duration lastKnownGoodMaxAge,
+            ClockPort clock
     ) {
-        Duration effectiveTtl = (ttl == null || ttl.isNegative() || ttl.isZero())
-                ? Duration.ofMinutes(5)
+        this.effectiveTtl = (ttl == null || ttl.isNegative() || ttl.isZero())
+                ? DEFAULT_TTL
                 : ttl;
+        this.effectiveLastKnownGoodMaxAge = (lastKnownGoodMaxAge == null || lastKnownGoodMaxAge.isNegative() || lastKnownGoodMaxAge.isZero())
+                ? DEFAULT_LAST_KNOWN_GOOD_MAX_AGE
+                : lastKnownGoodMaxAge;
+        this.clock = Objects.requireNonNull(clock, "clock must not be null");
+
+        Instant tickerOrigin = this.clock.now();
         this.dataCache = Caffeine.newBuilder()
                 .maximumSize(1)
-                .expireAfterWrite(effectiveTtl)
+                .expireAfterWrite(this.effectiveTtl)
+                .ticker(() -> {
+                    Duration elapsed = Duration.between(tickerOrigin, this.clock.now());
+                    return elapsed.isNegative() ? 0L : elapsed.toNanos();
+                })
                 .build();
+    }
+
+    public CaffeinePublicHomepageSnapshotCache(Duration ttl) {
+        this(ttl, DEFAULT_LAST_KNOWN_GOOD_MAX_AGE, Instant::now);
+    }
+
+    public Duration effectiveTtl() {
+        return effectiveTtl;
+    }
+
+    public Duration effectiveLastKnownGoodMaxAge() {
+        return effectiveLastKnownGoodMaxAge;
     }
 
     @Override
@@ -97,11 +131,12 @@ public class CaffeinePublicHomepageSnapshotCache implements PublicHomepageSnapsh
                         loader.get(),
                         "Homepage snapshot loader must not return null"
                 );
+                Instant validatedAt = clock.now();
 
                 boolean accepted;
                 synchronized (populationLock) {
                     if (generation.get() == requestedGeneration) {
-                        VersionedSnapshot entry = new VersionedSnapshot(requestedGeneration, loaded);
+                        VersionedSnapshot entry = new VersionedSnapshot(requestedGeneration, loaded, validatedAt);
                         dataCache.put(CANONICAL_KEY, entry);
                         if (loaded.usingBuiltInDefaults()) {
                             // ADM-F06: Safe-default transition clears stale lastKnownGood so a subsequent
@@ -131,7 +166,7 @@ public class CaffeinePublicHomepageSnapshotCache implements PublicHomepageSnapsh
                     if (generation.get() != requestedGeneration) {
                         generationChanged = true;
                     } else {
-                        validLkg = lastKnownGood.get();
+                        validLkg = getEligibleLastKnownGoodOrClearLocked();
                     }
                 }
                 if (generationChanged) {
@@ -140,8 +175,8 @@ public class CaffeinePublicHomepageSnapshotCache implements PublicHomepageSnapsh
                     continue;
                 }
                 if (validLkg != null) {
-                    log.warn("Homepage snapshot load failed; serving valid lastKnownGood revision {}: {}",
-                            validLkg.snapshot().revisionNumber(), failure.getMessage());
+                    log.warn("Homepage snapshot load failed; serving bounded lastKnownGood revision {} (validatedAt={}): {}",
+                            validLkg.snapshot().revisionNumber(), validLkg.validatedAt(), failure.getMessage());
                     newLoad.result().complete(LoadOutcome.accepted(validLkg.snapshot()));
                     return validLkg.snapshot();
                 }
@@ -189,9 +224,10 @@ public class CaffeinePublicHomepageSnapshotCache implements PublicHomepageSnapsh
                     loader.get(),
                     "Homepage snapshot loader must not return null"
             );
+            Instant validatedAt = clock.now();
             synchronized (populationLock) {
                 if (generation.get() == expectedGeneration) {
-                    VersionedSnapshot entry = new VersionedSnapshot(expectedGeneration, loaded);
+                    VersionedSnapshot entry = new VersionedSnapshot(expectedGeneration, loaded, validatedAt);
                     dataCache.put(CANONICAL_KEY, entry);
                     if (loaded.usingBuiltInDefaults()) {
                         lastKnownGood.set(null);
@@ -210,6 +246,26 @@ public class CaffeinePublicHomepageSnapshotCache implements PublicHomepageSnapsh
         return generation.get();
     }
 
+    private VersionedSnapshot getEligibleLastKnownGoodOrClearLocked() {
+        VersionedSnapshot lkg = lastKnownGood.get();
+        if (lkg == null) {
+            return null;
+        }
+        Instant now = clock.now();
+        if (now.isBefore(lkg.validatedAt())) {
+            lastKnownGood.set(null);
+            return null;
+        }
+        Duration age = Duration.between(lkg.validatedAt(), now);
+        if (age.compareTo(effectiveLastKnownGoodMaxAge) >= 0) {
+            log.warn("Homepage lastKnownGood revision {} expired after {} (limit={}); clearing fallback.",
+                    lkg.snapshot().revisionNumber(), age, effectiveLastKnownGoodMaxAge);
+            lastKnownGood.set(null);
+            return null;
+        }
+        return lkg;
+    }
+
     private LoadOutcome awaitOutcome(CompletableFuture<LoadOutcome> future, long requestedGeneration) {
         try {
             LoadOutcome outcome = future.join();
@@ -219,12 +275,15 @@ public class CaffeinePublicHomepageSnapshotCache implements PublicHomepageSnapsh
             }
             return outcome;
         } catch (CompletionException ex) {
-            if (generation.get() != requestedGeneration) {
-                return LoadOutcome.stale();
+            VersionedSnapshot validLkg;
+            synchronized (populationLock) {
+                if (generation.get() != requestedGeneration) {
+                    return LoadOutcome.stale();
+                }
+                validLkg = getEligibleLastKnownGoodOrClearLocked();
             }
-            VersionedSnapshot lkg = lastKnownGood.get();
-            if (lkg != null) {
-                return LoadOutcome.accepted(lkg.snapshot());
+            if (validLkg != null) {
+                return LoadOutcome.accepted(validLkg.snapshot());
             }
             if (ex.getCause() instanceof RuntimeException runtime) {
                 throw runtime;
@@ -246,9 +305,10 @@ public class CaffeinePublicHomepageSnapshotCache implements PublicHomepageSnapsh
         }
     }
 
-    private record VersionedSnapshot(long generation, PublicHomepageSnapshotDTO snapshot) {
+    private record VersionedSnapshot(long generation, PublicHomepageSnapshotDTO snapshot, Instant validatedAt) {
         VersionedSnapshot {
             Objects.requireNonNull(snapshot, "snapshot must not be null");
+            Objects.requireNonNull(validatedAt, "validatedAt must not be null");
         }
     }
 

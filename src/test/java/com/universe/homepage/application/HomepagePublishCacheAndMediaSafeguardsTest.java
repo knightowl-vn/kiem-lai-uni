@@ -137,9 +137,9 @@ class HomepagePublishCacheAndMediaSafeguardsTest {
                 com.universe.homepage.domain.HomepageAssetVersionKey.of(assetHigh, verHigh), eligibleInfo(assetHigh, verHigh)
         );
         when(mediaGateway.lockAndInspectPinnedRefsInOrder(any())).thenReturn(lockedMedia);
-        when(rightsRepo.findRightsByAssetIds(anyCollection())).thenReturn(Map.of(
-                assetLow, HomepageRightsStatus.PUBLIC_RIGHTS_APPROVED,
-                assetHigh, HomepageRightsStatus.PUBLIC_RIGHTS_APPROVED
+        when(rightsRepo.findRightsByAssetVersionKeys(anyCollection())).thenReturn(Map.of(
+                com.universe.homepage.domain.HomepageAssetVersionKey.of(assetLow, verLow), HomepageRightsStatus.PUBLIC_RIGHTS_APPROVED,
+                com.universe.homepage.domain.HomepageAssetVersionKey.of(assetHigh, verHigh), HomepageRightsStatus.PUBLIC_RIGHTS_APPROVED
         ));
         when(loader.loadPublishedFromDatabase()).thenReturn(snapshotForRev(5));
 
@@ -161,6 +161,75 @@ class HomepagePublishCacheAndMediaSafeguardsTest {
         order.verify(mediaGateway).lockAndInspectPinnedRefsInOrder(any());
         order.verify(repo).findStateForUpdate();
         verify(cache).invalidateAndAdvanceGeneration();
+    }
+
+    @Test
+    void close08dUatF04FindStateForUpdateStaleObjectTranslatesToOptimisticLockWithoutMutationOrCacheInvalidation() {
+        // 1. Adapter-level reproduction of UAT-F04: findByConfigKeyForUpdate throws ObjectOptimisticLockingFailureException(StaleObjectStateException)
+        var stateRepo = mock(com.universe.homepage.infrastructure.persistence.SpringDataHomepageConfigStateJpaRepository.class);
+        var revRepo = mock(com.universe.homepage.infrastructure.persistence.SpringDataHomepageRevisionJpaRepository.class);
+        var refRepo = mock(com.universe.homepage.infrastructure.persistence.SpringDataHomepageRevisionAssetRefJpaRepository.class);
+        var codec = mock(com.universe.homepage.infrastructure.persistence.HomepagePayloadJsonCodec.class);
+        ClockPort clock = () -> FIXED_NOW;
+
+        var adapter = new com.universe.homepage.infrastructure.persistence.HomepagePersistenceAdapter(
+                stateRepo, revRepo, refRepo, codec, clock
+        );
+        var staleCause = new org.hibernate.StaleObjectStateException(
+                "com.universe.homepage.infrastructure.persistence.HomepageConfigStateJpaEntity", "DEFAULT"
+        );
+        when(stateRepo.findByConfigKeyForUpdate("DEFAULT"))
+                .thenThrow(new org.springframework.orm.ObjectOptimisticLockingFailureException(
+                        "com.universe.homepage.infrastructure.persistence.HomepageConfigStateJpaEntity", "DEFAULT", staleCause
+                ));
+
+        assertThatThrownBy(adapter::findStateForUpdate)
+                .isInstanceOf(HomepageOptimisticLockException.class)
+                .hasMessageContaining("thay đổi đồng thời");
+
+        // Also translates raw jakarta.persistence.OptimisticLockException on lock-read
+        org.mockito.Mockito.doThrow(new jakarta.persistence.OptimisticLockException("stale row"))
+                .when(stateRepo).findByConfigKeyForUpdate("DEFAULT");
+        assertThatThrownBy(adapter::findStateForUpdate)
+                .isInstanceOf(HomepageOptimisticLockException.class);
+
+        // 2. Use-case-level invariant: concurrent conflict during findStateForUpdate aborts cleanly with ZERO retries, ZERO writes, ZERO cache invalidation
+        HomepageConfigurationRepositoryPort repo = mock(HomepageConfigurationRepositoryPort.class);
+        HomepageMediaGatewayPort mediaGateway = mock(HomepageMediaGatewayPort.class);
+        HomepageMediaRightsRepositoryPort rightsRepo = mock(HomepageMediaRightsRepositoryPort.class);
+        PublicHomepageSnapshotCachePort cache = mock(PublicHomepageSnapshotCachePort.class);
+        HomepagePublishedSnapshotLoader loader = mock(HomepagePublishedSnapshotLoader.class);
+        IdGeneratorPort ids = mock(IdGeneratorPort.class);
+
+        UUID draftId = UUID.randomUUID();
+        UUID actorId = UUID.randomUUID();
+        HomepageRevision draft = new HomepageRevision(
+                draftId, 0, HomepageRevisionStatus.DRAFT, HomepageDefaultsFactory.defaultPayload(),
+                null, null, FIXED_NOW, actorId, null, null
+        );
+        HomepageConfigState preReadState = new HomepageConfigState("DEFAULT", null, draftId, 4L, FIXED_NOW, actorId);
+
+        when(repo.findState()).thenReturn(Optional.of(preReadState));
+        when(repo.findRevisionById(draftId)).thenReturn(Optional.of(draft));
+        when(mediaGateway.lockAndInspectPinnedRefsInOrder(any())).thenReturn(Map.of());
+        when(repo.findStateForUpdate()).thenThrow(new HomepageOptimisticLockException("concurrent state mutation"));
+
+        PublishHomepageDraftUseCase publishUseCase = new PublishHomepageDraftUseCase(
+                repo, mediaGateway, rightsRepo, cache, loader, ids, clock
+        );
+
+        assertThatThrownBy(() -> publishUseCase.execute(new PublishHomepageDraftCommand(4L, "Concurrent publish", actorId)))
+                .isInstanceOf(HomepageOptimisticLockException.class);
+
+        // Media locked before state lock attempt; ZERO retries, ZERO writes, ZERO cache invalidation
+        InOrder order = inOrder(mediaGateway, repo);
+        order.verify(mediaGateway).lockAndInspectPinnedRefsInOrder(any());
+        order.verify(repo).findStateForUpdate();
+        verify(repo, never()).saveRevision(any());
+        verify(repo, never()).saveState(any());
+        verify(repo, never()).replaceRevisionAssetRefs(any(), anyList());
+        verify(cache, never()).invalidateAndAdvanceGeneration();
+        verify(cache, never()).invalidateIncludingLastKnownGood();
     }
 
     @Test
@@ -194,15 +263,41 @@ class HomepagePublishCacheAndMediaSafeguardsTest {
     }
 
     @Test
-    void revokingMediaRightsInvalidatesLastKnownGoodAndVisibilityDowngradeBlocksProtectedAsset() {
+    void revokingMediaRightsLocksMediaFirstInvalidatesLastKnownGoodAndVisibilityDowngradeBlocksProtectedAsset() {
         HomepageMediaRightsRepositoryPort rightsRepo = mock(HomepageMediaRightsRepositoryPort.class);
         PublicHomepageSnapshotCachePort cache = mock(PublicHomepageSnapshotCachePort.class);
+        HomepageMediaGatewayPort mediaGateway = mock(HomepageMediaGatewayPort.class);
         ClockPort clock = () -> FIXED_NOW;
         UUID assetId = UUID.randomUUID();
+        UUID versionId = UUID.randomUUID();
         UUID actorId = UUID.randomUUID();
 
-        UpdateHomepageMediaRightsUseCase rightsUseCase = new UpdateHomepageMediaRightsUseCase(rightsRepo, cache, clock);
+        UpdateHomepageMediaRightsUseCase rightsUseCase = new UpdateHomepageMediaRightsUseCase(rightsRepo, cache, mediaGateway, clock);
+
+        // INT-F02: Approving PUBLIC_RIGHTS_APPROVED without explicit mediaVersionId must fail closed
+        assertThatThrownBy(() -> rightsUseCase.execute(
+                new UpdateHomepageMediaRightsCommand(assetId, HomepageRightsStatus.PUBLIC_RIGHTS_APPROVED, "broad", actorId)
+        )).isInstanceOf(IllegalArgumentException.class);
+        verify(rightsRepo, never()).upsertRights(any(), any(), any(), any(), any());
+
+        // INT-F02: Approving specific version succeeds, validates exact asset/version ownership, and acquires media lock FIRST (INT-F03 / INT-F09)
+        com.universe.homepage.domain.HomepageAssetVersionKey exactKey =
+                com.universe.homepage.domain.HomepageAssetVersionKey.of(assetId, versionId);
+        when(mediaGateway.lockAndInspectPinnedKeysInOrder(List.of(exactKey))).thenReturn(Map.of(exactKey, eligibleInfo(assetId, versionId)));
+        when(mediaGateway.lockAndInspectAssetsInOrder(List.of(assetId))).thenReturn(Map.of(assetId, eligibleInfo(assetId, versionId)));
+        when(rightsRepo.findRightsByAssetId(assetId)).thenReturn(HomepageRightsStatus.PENDING_RIGHTS);
+
+        rightsUseCase.execute(new UpdateHomepageMediaRightsCommand(
+                assetId, versionId, HomepageRightsStatus.PUBLIC_RIGHTS_APPROVED, "Approved v1", actorId
+        ));
+        InOrder approveOrder = inOrder(mediaGateway, rightsRepo);
+        approveOrder.verify(mediaGateway).lockAndInspectPinnedKeysInOrder(List.of(exactKey));
+        approveOrder.verify(rightsRepo).upsertVersionRights(assetId, versionId, HomepageRightsStatus.PUBLIC_RIGHTS_APPROVED, "Approved v1", FIXED_NOW, actorId);
+        verify(cache, never()).invalidateIncludingLastKnownGood();
+
+        // Revoking at asset level locks media FIRST and invalidates BOTH cache and lastKnownGood
         rightsUseCase.execute(new UpdateHomepageMediaRightsCommand(assetId, HomepageRightsStatus.REVOKED, "Rights expired", actorId));
+        verify(mediaGateway).lockAndInspectAssetsInOrder(List.of(assetId));
         verify(cache).invalidateIncludingLastKnownGood();
 
         // ChangeMediaVisibilityUseCase must lock FOR UPDATE and block PUBLIC -> PRIVATE when Homepage references asset

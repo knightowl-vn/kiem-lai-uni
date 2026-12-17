@@ -4,7 +4,7 @@ import java.util.Objects;
 
 public record HomepageValidationIssue(
         Severity severity,
-        HomepageSceneKey sceneKey,
+        String sceneKey,
         String field,
         String code,
         String message

@@ -124,17 +124,21 @@ public class PublishHomepageDraftUseCase {
                 : repository.findRevisionById(lockedState.draftRevisionId())
                 .orElseThrow(() -> new HomepageOptimisticLockException("Bản nháp hiện tại không còn tồn tại. Vui lòng tải lại."));
 
-        // ADM-F05: Never silently replace pinned versions during publish; validate the exact pinned versions!
+        // ADM-F05 / INT-F02: Never silently replace pinned versions during publish; validate exact pinned versions & version-scoped rights!
         HomepageConfigurationPayload exactPayload = activeDraft.payload();
-        List<UUID> sortedAssetIds = exactPayload.sortedDistinctAssetIds();
-        Map<UUID, HomepageRightsStatus> rightsById = rightsRepository.findRightsByAssetIds(sortedAssetIds);
+        List<HomepageAssetVersionKey> pinnedKeys = exactPayload.extractAssetVersionRefs().stream()
+                .map(HomepageAssetVersionKey::of)
+                .distinct()
+                .toList();
+        Map<HomepageAssetVersionKey, HomepageRightsStatus> rightsByVersionKey =
+                rightsRepository.findRightsByAssetVersionKeys(pinnedKeys);
 
         Map<HomepageAssetVersionKey, HomepageMediaEligibilitySnapshot> eligibilityByKey = new HashMap<>();
         for (Map.Entry<HomepageAssetVersionKey, HomepageMediaAssetInfo> entry : lockedMediaByKey.entrySet()) {
             HomepageAssetVersionKey key = entry.getKey();
             HomepageMediaAssetInfo info = entry.getValue();
             if (info != null) {
-                HomepageRightsStatus rights = rightsById.getOrDefault(key.assetId(), HomepageRightsStatus.PENDING_RIGHTS);
+                HomepageRightsStatus rights = rightsByVersionKey.getOrDefault(key, HomepageRightsStatus.PENDING_RIGHTS);
                 eligibilityByKey.put(key, info.toEligibilitySnapshot(rights));
             }
         }

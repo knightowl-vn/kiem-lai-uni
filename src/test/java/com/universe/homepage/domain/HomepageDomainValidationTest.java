@@ -39,7 +39,7 @@ class HomepageDomainValidationTest {
 
     @Test
     void rejectsFooterContentPositionTypographyAndUnsupportedVideoSlots() {
-        Map<HomepageSceneKey, HomepageSceneConfig> scenes = new EnumMap<>(HomepageDefaultsFactory.defaultPayload().scenes());
+        Map<HomepageSceneKey, HomepageSceneConfig> scenes = new EnumMap<>(HomepageDefaultsFactory.defaultPayload().coreScenes());
         HomepageSceneConfig footer = scenes.get(HomepageSceneKey.FOOTER);
         scenes.put(HomepageSceneKey.FOOTER, new HomepageSceneConfig(
                 HomepageSceneKey.FOOTER,
@@ -78,7 +78,7 @@ class HomepageDomainValidationTest {
 
     @Test
     void enforcesTypographyAllowlistsResponsiveBoundsAndVerifiedWoff2Weights() {
-        Map<HomepageSceneKey, HomepageSceneConfig> scenes = new EnumMap<>(HomepageDefaultsFactory.defaultPayload().scenes());
+        Map<HomepageSceneKey, HomepageSceneConfig> scenes = new EnumMap<>(HomepageDefaultsFactory.defaultPayload().coreScenes());
         HomepageSceneConfig novel = scenes.get(HomepageSceneKey.NOVEL);
         scenes.put(HomepageSceneKey.NOVEL, new HomepageSceneConfig(
                 HomepageSceneKey.NOVEL,
@@ -120,10 +120,10 @@ class HomepageDomainValidationTest {
     }
 
     @Test
-    void publishValidationBlocksPendingRightsAndPrivateAssetsAndPassesWhenAllApproved() {
+    void publishValidationAllowsEligiblePendingRightsAssetsAndBlocksRevokedAndPrivateAssets() {
         Map<HomepageSceneKey, HomepageSceneConfig> scenes = new EnumMap<>(HomepageSceneKey.class);
-        Map<UUID, HomepageMediaEligibilitySnapshot> approvedMedia = new HashMap<>();
-        Map<UUID, HomepageMediaEligibilitySnapshot> pendingMedia = new HashMap<>();
+        Map<UUID, HomepageMediaEligibilitySnapshot> eligiblePendingMedia = new HashMap<>();
+        Map<UUID, HomepageMediaEligibilitySnapshot> blockedRevokedAndPrivateMedia = new HashMap<>();
 
         for (HomepageSceneKey key : HomepageSceneKey.values()) {
             HomepageSceneConfig d = HomepageDefaultsFactory.defaultScene(key);
@@ -141,30 +141,31 @@ class HomepageDomainValidationTest {
                     d.heading(), d.subtitle(), d.tagline(), d.description(), d.ctaLabel(), d.copyrightLine(), d.altText(),
                     null, null
             ));
-            approvedMedia.put(deskId, new HomepageMediaEligibilitySnapshot(deskId, deskVer, true, true, true, true, true, false, false, true, HomepageRightsStatus.PUBLIC_RIGHTS_APPROVED));
-            approvedMedia.put(mobId, new HomepageMediaEligibilitySnapshot(mobId, mobVer, true, true, true, true, true, false, false, true, HomepageRightsStatus.PUBLIC_RIGHTS_APPROVED));
+            eligiblePendingMedia.put(deskId, new HomepageMediaEligibilitySnapshot(deskId, deskVer, true, true, true, true, true, false, false, true, HomepageRightsStatus.PENDING_RIGHTS));
+            eligiblePendingMedia.put(mobId, new HomepageMediaEligibilitySnapshot(mobId, mobVer, true, true, true, true, true, false, false, true, HomepageRightsStatus.PUBLIC_RIGHTS_APPROVED));
 
-            pendingMedia.put(deskId, new HomepageMediaEligibilitySnapshot(deskId, deskVer, true, true, true, true, true, false, false, true, HomepageRightsStatus.PENDING_RIGHTS));
-            pendingMedia.put(mobId, new HomepageMediaEligibilitySnapshot(mobId, mobVer, true, true, true, false, true, false, false, true, HomepageRightsStatus.PUBLIC_RIGHTS_APPROVED));
+            blockedRevokedAndPrivateMedia.put(deskId, new HomepageMediaEligibilitySnapshot(deskId, deskVer, true, true, true, true, true, false, false, true, HomepageRightsStatus.REVOKED));
+            blockedRevokedAndPrivateMedia.put(mobId, new HomepageMediaEligibilitySnapshot(mobId, mobVer, true, true, true, false, true, false, false, true, HomepageRightsStatus.PUBLIC_RIGHTS_APPROVED));
         }
 
         HomepageConfigurationPayload payload = new HomepageConfigurationPayload(2, scenes);
 
-        HomepageValidationResult pendingResult = HomepageConfigurationValidator.validateForPublish(payload, pendingMedia);
-        assertThat(pendingResult.isValid()).isFalse();
-        assertThat(pendingResult.blockers()).extracting(HomepageValidationIssue::code).contains(
-                "PUBLIC_RIGHTS_NOT_APPROVED",
+        HomepageValidationResult blockedResult = HomepageConfigurationValidator.validateForPublish(payload, blockedRevokedAndPrivateMedia);
+        assertThat(blockedResult.isValid()).isFalse();
+        assertThat(blockedResult.blockers()).extracting(HomepageValidationIssue::code).contains(
+                "MEDIA_RIGHTS_REVOKED",
                 "MEDIA_NOT_PUBLIC"
         );
 
-        HomepageValidationResult approvedResult = HomepageConfigurationValidator.validateForPublish(payload, approvedMedia);
-        assertThat(approvedResult.isValid()).isTrue();
+        // Owner policy (CLOSE01 Addendum): eligible assets with PENDING_RIGHTS or PUBLIC_RIGHTS_APPROVED pass without manual approval
+        HomepageValidationResult eligibleResult = HomepageConfigurationValidator.validateForPublish(payload, eligiblePendingMedia);
+        assertThat(eligibleResult.isValid()).isTrue();
     }
 
     @Test
     void payloadJsonCodecRoundTripsSchemaV2WithTypographyAndPinnedVersions() {
         HomepagePayloadJsonCodec codec = new HomepagePayloadJsonCodec(new ObjectMapper());
-        Map<HomepageSceneKey, HomepageSceneConfig> scenes = new EnumMap<>(HomepageDefaultsFactory.defaultPayload().scenes());
+        Map<HomepageSceneKey, HomepageSceneConfig> scenes = new EnumMap<>(HomepageDefaultsFactory.defaultPayload().coreScenes());
         HomepageSceneConfig hero = scenes.get(HomepageSceneKey.HERO);
         UUID assetId = UUID.fromString("11111111-1111-1111-1111-111111111111");
         UUID versionId = UUID.fromString("22222222-2222-2222-2222-222222222222");

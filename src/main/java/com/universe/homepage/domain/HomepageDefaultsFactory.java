@@ -1,10 +1,11 @@
 package com.universe.homepage.domain;
 
-import java.util.EnumMap;
-import java.util.Map;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
- * Produces exact locked HOME04 default configuration payloads (without seeding pending-rights binaries).
+ * Produces exact locked HOME04 default configuration payloads (without seeding pending-rights binaries)
+ * and factory defaults for controlled administrator-created custom scenes (v1.3).
  */
 public final class HomepageDefaultsFactory {
 
@@ -12,11 +13,59 @@ public final class HomepageDefaultsFactory {
     }
 
     public static HomepageConfigurationPayload defaultPayload() {
-        Map<HomepageSceneKey, HomepageSceneConfig> scenes = new EnumMap<>(HomepageSceneKey.class);
+        List<HomepageSceneConfig> ordered = new ArrayList<>(HomepageSceneKey.values().length);
         for (HomepageSceneKey key : HomepageSceneKey.values()) {
-            scenes.put(key, defaultScene(key));
+            ordered.add(defaultScene(key));
         }
-        return new HomepageConfigurationPayload(HomepageConfigurationPayload.CURRENT_SCHEMA_VERSION, scenes);
+        return new HomepageConfigurationPayload(HomepageConfigurationPayload.CURRENT_SCHEMA_VERSION, ordered);
+    }
+
+    public static HomepageSceneConfig defaultCustomScene(
+            String customSceneKey,
+            String adminName,
+            String navLabel,
+            String heading,
+            String description,
+            String subtitle,
+            String tagline,
+            String ctaLabel,
+            String ctaDestination
+    ) {
+        String validKey = HomepageSceneId.requireValidKey(customSceneKey);
+        if (!HomepageSceneId.isCustomKey(validKey)) {
+            throw new IllegalArgumentException("Custom scene key must match CUSTOM_<id>: " + customSceneKey);
+        }
+        return new HomepageSceneConfig(
+                validKey,
+                true,
+                true,
+                adminName,
+                navLabel,
+                ctaDestination,
+                null, null,
+                null, null,
+                false, null, null,
+                false, null, null,
+                HomepageSceneConfig.CUSTOM_DEFAULT_FOCAL_DESKTOP_X,
+                HomepageSceneConfig.CUSTOM_DEFAULT_FOCAL_DESKTOP_Y,
+                HomepageSceneConfig.CUSTOM_DEFAULT_FOCAL_MOBILE_X,
+                HomepageSceneConfig.CUSTOM_DEFAULT_FOCAL_MOBILE_Y,
+                HomepageSceneConfig.CUSTOM_DEFAULT_CONTENT_DESKTOP_X,
+                HomepageSceneConfig.CUSTOM_DEFAULT_CONTENT_DESKTOP_Y,
+                HomepageSceneConfig.CUSTOM_DEFAULT_CONTENT_MOBILE_X,
+                HomepageSceneConfig.CUSTOM_DEFAULT_CONTENT_MOBILE_Y,
+                heading,
+                subtitle,
+                tagline,
+                description,
+                ctaLabel,
+                null,
+                "Khung cảnh " + (heading != null && !heading.isBlank() ? heading.trim() : "mới") + " Kiếm Lai Universe.",
+                null,
+                null,
+                HomepageTextMotionConfig.defaultCustomMotion(),
+                HomepageTextMotionConfig.defaultCustomMotion()
+        );
     }
 
     public static HomepageSceneConfig defaultScene(HomepageSceneKey key) {

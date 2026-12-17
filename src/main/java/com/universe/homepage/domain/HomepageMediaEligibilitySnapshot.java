@@ -26,7 +26,7 @@ public record HomepageMediaEligibilitySnapshot(
         if (!exists || !active || !publicVisibility || protectedMediaSource) {
             return false;
         }
-        if (rightsStatus != HomepageRightsStatus.PUBLIC_RIGHTS_APPROVED) {
+        if (!HomepageRightsStatus.isPermittedForHomepage(rightsStatus)) {
             return false;
         }
         if (slotKey.isVideoSlot()) {

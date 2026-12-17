@@ -15,6 +15,7 @@ import com.universe.homepage.domain.HomepageConfigState;
 import com.universe.homepage.domain.HomepageConfigurationPayload;
 import com.universe.homepage.domain.HomepageConfigurationValidator;
 import com.universe.homepage.domain.HomepageDefaultsFactory;
+import com.universe.homepage.domain.HomepageDestinationRegistry;
 import com.universe.homepage.domain.HomepageMediaEligibilitySnapshot;
 import com.universe.homepage.domain.HomepageRevision;
 import com.universe.homepage.domain.HomepageRightsStatus;
@@ -75,20 +76,23 @@ public class GetAdminHomepageStateUseCase {
         allRefs.addAll(draftPayload.extractAssetVersionRefs());
         allRefs.addAll(publishedPayload.extractAssetVersionRefs());
 
-        Set<UUID> allAssetIds = new LinkedHashSet<>();
-        allAssetIds.addAll(draftPayload.sortedDistinctAssetIds());
-        allAssetIds.addAll(publishedPayload.sortedDistinctAssetIds());
+        Set<HomepageAssetVersionKey> allVersionKeys = new LinkedHashSet<>();
+        for (HomepageAssetVersionRef ref : allRefs) {
+            allVersionKeys.add(HomepageAssetVersionKey.of(ref));
+        }
 
         Map<HomepageAssetVersionKey, HomepageMediaAssetInfo> mediaByVersionKey = mediaGateway.inspectPinnedRefs(allRefs);
-        Map<UUID, HomepageRightsStatus> rightsById = rightsRepository.findRightsByAssetIds(allAssetIds);
+        Map<HomepageAssetVersionKey, HomepageRightsStatus> rightsByVersionKey =
+                rightsRepository.findRightsByAssetVersionKeys(allVersionKeys);
 
         Map<HomepageAssetVersionKey, HomepageMediaEligibilitySnapshot> eligibilityByKey = new HashMap<>();
         Map<UUID, AdminHomepageMediaCandidateDTO> referencedMedia = new LinkedHashMap<>();
+        Map<String, AdminHomepageMediaCandidateDTO> referencedMediaByVersion = new LinkedHashMap<>();
 
         for (Map.Entry<HomepageAssetVersionKey, HomepageMediaAssetInfo> entry : mediaByVersionKey.entrySet()) {
             HomepageAssetVersionKey key = entry.getKey();
             HomepageMediaAssetInfo info = entry.getValue();
-            HomepageRightsStatus rights = rightsById.getOrDefault(key.assetId(), HomepageRightsStatus.PENDING_RIGHTS);
+            HomepageRightsStatus rights = rightsByVersionKey.getOrDefault(key, HomepageRightsStatus.PENDING_RIGHTS);
             if (info != null) {
                 HomepageMediaEligibilitySnapshot snap = info.toEligibilitySnapshot(rights);
                 eligibilityByKey.put(key, snap);
@@ -96,9 +100,9 @@ public class GetAdminHomepageStateUseCase {
                         && snap.active()
                         && snap.publicVisibility()
                         && !snap.protectedMediaSource()
-                        && rights == HomepageRightsStatus.PUBLIC_RIGHTS_APPROVED
+                        && HomepageRightsStatus.isPermittedForHomepage(rights)
                         && snap.hasPublicDeliveryUrl();
-                referencedMedia.putIfAbsent(key.assetId(), new AdminHomepageMediaCandidateDTO(
+                AdminHomepageMediaCandidateDTO dto = new AdminHomepageMediaCandidateDTO(
                         info.assetId(),
                         info.currentVersionId(),
                         info.currentVersionNumber(),
@@ -113,7 +117,11 @@ public class GetAdminHomepageStateUseCase {
                         info.protectedMediaSource(),
                         rights.name(),
                         publishEligible
-                ));
+                );
+                referencedMedia.putIfAbsent(key.assetId(), dto);
+                if (info.pinnedVersionExists() && info.currentVersionId() != null) {
+                    referencedMediaByVersion.put(key.assetId() + ":" + info.currentVersionId(), dto);
+                }
             }
         }
 
@@ -152,7 +160,10 @@ public class GetAdminHomepageStateUseCase {
                 publishedPayload,
                 publishValidation,
                 referencedMedia,
-                history
+                history,
+                referencedMediaByVersion,
+                HomepageDestinationRegistry.allowedOptions(),
+                HomepageConfigurationPayload.MAX_CUSTOM_SCENES
         );
     }
 
@@ -188,15 +199,19 @@ public class GetAdminHomepageStateUseCase {
     ) {
         HomepageConfigurationPayload effective = payload != null ? payload : HomepageDefaultsFactory.defaultPayload();
         List<HomepageAssetVersionRef> refs = effective.extractAssetVersionRefs();
-        List<UUID> assetIds = effective.sortedDistinctAssetIds();
+        List<HomepageAssetVersionKey> versionKeys = refs.stream()
+                .map(HomepageAssetVersionKey::of)
+                .distinct()
+                .toList();
         Map<HomepageAssetVersionKey, HomepageMediaAssetInfo> mediaByVersionKey = mediaGateway.inspectPinnedRefs(refs);
-        Map<UUID, HomepageRightsStatus> rightsById = rightsRepository.findRightsByAssetIds(assetIds);
+        Map<HomepageAssetVersionKey, HomepageRightsStatus> rightsByVersionKey =
+                rightsRepository.findRightsByAssetVersionKeys(versionKeys);
         return PublicHomepageSnapshotMapper.toAdminPreviewSnapshotByVersion(
                 revisionId,
                 revisionNumber,
                 effective,
                 mediaByVersionKey,
-                rightsById
+                rightsByVersionKey
         );
     }
 }

@@ -54,9 +54,13 @@ public class ValidateHomepageDraftUseCase {
 
     public HomepageValidationResult validatePayload(HomepageConfigurationPayload payload) {
         List<HomepageAssetVersionRef> refs = payload.extractAssetVersionRefs();
-        List<UUID> assetIds = payload.sortedDistinctAssetIds();
+        List<HomepageAssetVersionKey> versionKeys = refs.stream()
+                .map(HomepageAssetVersionKey::of)
+                .distinct()
+                .toList();
         Map<HomepageAssetVersionKey, HomepageMediaAssetInfo> mediaByVersionKey = mediaGateway.inspectPinnedRefs(refs);
-        Map<UUID, HomepageRightsStatus> rightsById = rightsRepository.findRightsByAssetIds(assetIds);
+        Map<HomepageAssetVersionKey, HomepageRightsStatus> rightsByVersionKey =
+                rightsRepository.findRightsByAssetVersionKeys(versionKeys);
 
         Map<HomepageAssetVersionKey, HomepageMediaEligibilitySnapshot> eligibilityByKey = new HashMap<>();
         for (Map.Entry<HomepageAssetVersionKey, HomepageMediaAssetInfo> entry : mediaByVersionKey.entrySet()) {
@@ -65,7 +69,7 @@ public class ValidateHomepageDraftUseCase {
             if (info != null) {
                 eligibilityByKey.put(
                         key,
-                        info.toEligibilitySnapshot(rightsById.getOrDefault(key.assetId(), HomepageRightsStatus.PENDING_RIGHTS))
+                        info.toEligibilitySnapshot(rightsByVersionKey.getOrDefault(key, HomepageRightsStatus.PENDING_RIGHTS))
                 );
             }
         }
