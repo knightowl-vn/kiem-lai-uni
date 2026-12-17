@@ -590,9 +590,9 @@
 
 .screen-detail-hero.has-backdrop .screen-action-btn--disabled,
 .screen-detail-hero.has-backdrop .screen-action-btn[disabled] {
-    background: var(--surface-secondary, #f1f3f5) !important;
-    color: var(--text-secondary, #6c757d) !important;
-    border-color: var(--border-color, #e5e7eb) !important;
+    background: var(--surface-secondary, #f1f3f5);
+    color: var(--text-secondary, #6c757d);
+    border-color: var(--border-color, #e5e7eb);
 }
 
 .screen-detail-hero.has-backdrop .screen-detail-poster-wrap {
@@ -686,9 +686,9 @@ html[data-theme="dark"] .screen-detail-hero.has-backdrop .screen-action-btn--sec
 
 html[data-theme="dark"] .screen-detail-hero.has-backdrop .screen-action-btn--disabled,
 html[data-theme="dark"] .screen-detail-hero.has-backdrop .screen-action-btn[disabled] {
-    background: rgba(255, 255, 255, 0.1) !important;
-    color: rgba(255, 255, 255, 0.6) !important;
-    border-color: rgba(255, 255, 255, 0.15) !important;
+    background: rgba(255, 255, 255, 0.08);
+    color: rgba(255, 255, 255, 0.56);
+    border-color: rgba(255, 255, 255, 0.14);
 }
 
 html[data-theme="dark"] .screen-detail-hero.has-backdrop .screen-detail-poster-wrap {
@@ -2480,7 +2480,7 @@ video.screen-watch-video::cue {
 }
 
 .screen-watch-unavailable-icon {
-    color: #93c5fd;
+    color: var(--kl-accent, #D4A14B);
     flex-shrink: 0;
     display: flex;
     align-items: center;
@@ -2690,11 +2690,11 @@ video.screen-watch-video::cue {
 
 .screen-watch-grid .screen-episode-chip.is-current,
 .screen-watch-chip.is-current {
-    background: var(--accent-color, #1a73e8) !important;
-    border-color: var(--accent-color, #1a73e8) !important;
-    color: #ffffff !important;
+    background: var(--kl-accent, #D4A14B);
+    border-color: var(--kl-accent, #D4A14B);
+    color: var(--kl-accent-fg, #101215);
     cursor: default;
-    box-shadow: 0 2px 6px rgba(26, 115, 232, 0.35);
+    box-shadow: none;
 }
 
 .screen-watch-subgroup {
@@ -2790,29 +2790,7 @@ video.screen-watch-video::cue {
     background: #000000;
 }
 
-/* In-page Mini-Player & Document Picture-in-Picture (VRS-16, VRS-17) */
-.screen-watch-player-wrap.is-mini-player {
-    position: fixed;
-    right: 16px;
-    bottom: 16px;
-    width: min(380px, calc(100vw - 24px));
-    max-height: 45vh;
-    z-index: 950;
-    border-radius: 12px;
-    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
-}
-
-.screen-watch-player-wrap.is-mini-player .screen-player-controls {
-    padding: 8px 10px 6px;
-}
-
-.screen-watch-player-wrap.is-mini-player .screen-player-volume-slider,
-.screen-watch-player-wrap.is-mini-player .screen-player-next-ep-label,
-.screen-watch-player-wrap.is-mini-player .screen-player-speed-wrap {
-    display: none;
-}
-
-.screen-player-mini-placeholder,
+/* Document Picture-in-Picture (VRS-17; In-page Mini-Player removed per UD-12 / ODC-01) */
 .screen-player-pip-placeholder {
     display: flex;
     flex-direction: column;
@@ -2961,10 +2939,12 @@ video.screen-watch-video::cue {
 
 .screen-player-big-play:hover,
 .screen-player-big-play:focus-visible {
-    background: rgba(26, 115, 232, 0.92);
-    border-color: rgba(255, 255, 255, 0.65);
+    background: var(--kl-color-screen-gold-400, #D4A14B);
+    border-color: rgba(255, 255, 255, 0.72);
+    color: #101215;
     transform: translate(-50%, -50%) scale(1.06);
-    outline: none;
+    outline: 2px solid var(--kl-color-screen-gold-400, #D4A14B);
+    outline-offset: 3px;
 }
 
 .screen-watch-player-wrap.is-playing .screen-player-big-play {
@@ -2992,7 +2972,7 @@ video.screen-watch-video::cue {
     width: 28px;
     height: 28px;
     border: 3px solid rgba(255, 255, 255, 0.25);
-    border-top-color: #60a5fa;
+    border-top-color: var(--kl-color-screen-gold-400, #D4A14B);
     border-radius: 50%;
     animation: screenPlayerSpin 0.8s linear infinite;
 }
@@ -3549,7 +3529,7 @@ video.screen-watch-video::cue {
 .screen-player-substyle-chip:focus-visible,
 .screen-player-substyle-swatch:focus-visible,
 .screen-player-substyle-reset-btn:focus-visible {
-    outline: 2px solid #93c5fd;
+    outline: 2px solid var(--kl-color-screen-gold-400, #D4A14B);
     outline-offset: 1px;
 }
 
@@ -4440,5 +4420,2934 @@ video.screen-watch-video::cue {
     .screen-character-grid,
     .screen-character-grid--compact {
         grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+/* ============================================================================
+   UIUX-STAGE04.4 — PUBLIC SCREEN CINEMATIC PREMIUM DESIGN SYSTEM OVERLAY
+   Authority: Figma 07 — Screen (87:2)
+     - 04.4A Catalog:      90:42 (L) / 90:138 (D), 91:168 (M-L) / 91:263 (M-D)
+     - 04.4B Title Detail: Direction B Streaming Editorial 190:6069 / 190:6348 / 190:6627 / 190:6885
+     - 04.4C Watch/Player: W1 Adaptive Wide Cinema 190:7143 / 190:7429 / 190:7715 / 190:7957 + Sec 24/26-32
+     - 04.4D Interactions: Convention 12 Screen Gold + KL / Interaction Context = Screen (328:5)
+   Guarantees:
+     - Strictly scoped to html[data-module="screen"] (0 --kl-shell-* mutations; 0 Admin impact).
+     - Eliminates legacy #1a73e8 blue accent leaks across all Screen surfaces & discussion.
+     - Preserves 100% of MS08 HLS/ABR/MP4/WebVTT/PiP/Fullscreen/Resume/Skip/Character hooks.
+   ============================================================================ */
+
+html[data-module="screen"],
+html[data-module="screen"][data-theme="dark"] {
+    /* Bridge all legacy Screen & shared-discussion/reaction/report-modal CSS variables onto canonical Screen tokens */
+    --page-bg: var(--kl-bg-page);
+    --bg-color: var(--kl-bg-page);
+    --surface-bg: var(--kl-bg-surface);
+    --card-bg: var(--kl-bg-surface);
+    --surface-secondary: var(--kl-bg-surface-alt);
+    --surface-hover: var(--kl-bg-surface-alt);
+    --text-primary: var(--kl-fg-primary);
+    --text-secondary: var(--kl-fg-secondary);
+    --text-muted: var(--kl-fg-muted);
+    --border-color: var(--kl-border);
+    --input-bg: var(--kl-bg-surface);
+    --input-text: var(--kl-fg-primary);
+    --accent-color: var(--kl-accent);
+    --accent-hover: var(--kl-accent-hover);
+    --primary-color: var(--kl-accent);
+    --shadow-color: rgba(5, 6, 8, 0.14);
+
+    /* Bridge shared comments.css & comment-report-modal.css (--reader-* / --theme-*) */
+    --reader-surface: var(--kl-bg-surface);
+    --reader-surface-soft: var(--kl-bg-surface-alt);
+    --reader-text: var(--kl-fg-primary);
+    --reader-text-muted: var(--kl-fg-secondary);
+    --reader-border: var(--kl-border);
+    --reader-primary: var(--kl-accent);
+    --theme-surface: var(--kl-bg-surface);
+    --theme-surface-soft: var(--kl-bg-surface-alt);
+    --theme-text: var(--kl-fg-primary);
+    --theme-text-muted: var(--kl-fg-secondary);
+    --theme-border: var(--kl-border);
+    --theme-primary: var(--kl-accent);
+
+    /* Bridge shared interaction-reactions.css (--kl-* legacy aliases) */
+    --kl-text-main: var(--kl-fg-primary);
+    --kl-text-muted: var(--kl-fg-secondary);
+    --kl-primary-text: var(--kl-accent);
+    --kl-surface-card: var(--kl-bg-surface);
+    --kl-surface-hover: var(--kl-bg-surface-alt);
+    --kl-border-subtle: var(--kl-border);
+    --kl-primary-subtle: var(--kl-accent-subtle);
+    --kl-primary-border: var(--kl-accent);
+    --color-danger: var(--kl-danger-fg, #DC2626);
+}
+
+html[data-module="screen"][data-theme="dark"] {
+    --shadow-color: rgba(0, 0, 0, 0.48);
+    --color-danger: var(--kl-danger-fg, #F87171);
+}
+
+html[data-module="screen"] body,
+html[data-module="screen"][data-theme="dark"] body {
+    background-color: var(--kl-bg-page);
+    color: var(--kl-fg-primary);
+    font-family: var(--kl-font-ui);
+}
+
+/* ----------------------------------------------------------------------------
+   04.4A — SCREEN CATALOG & DISCOVERY (Figma 90:42 / 90:138 / 91:168 / 91:263)
+   ---------------------------------------------------------------------------- */
+
+html[data-module="screen"] .screen-catalog-container {
+    max-width: 1440px;
+    margin: 0 auto;
+    padding: 36px 60px 56px;
+}
+
+html[data-module="screen"] .screen-catalog-hero {
+    margin-bottom: 24px;
+}
+
+html[data-module="screen"] .screen-catalog-title {
+    font-family: var(--kl-font-ui);
+    font-size: 1.375rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    line-height: 1.27;
+    margin: 0;
+    color: var(--kl-fg-primary);
+}
+
+html[data-module="screen"] .screen-catalog-grid {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 28px 20px;
+    margin-bottom: 40px;
+}
+
+html[data-module="screen"] .screen-card-link {
+    border-radius: 10px;
+}
+
+html[data-module="screen"] .screen-card-poster-wrap {
+    aspect-ratio: 2 / 3;
+    border-radius: 10px;
+    background: var(--kl-bg-surface-alt);
+    border: 1px solid var(--kl-border);
+    box-shadow: 0 4px 16px var(--shadow-color);
+    transition: transform 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+}
+
+html[data-module="screen"] .screen-card-link:hover .screen-card-poster-wrap {
+    transform: translateY(-2px);
+    border-color: var(--kl-accent);
+    box-shadow: 0 10px 26px var(--shadow-color);
+}
+
+html[data-module="screen"] .screen-card-link:focus-visible .screen-card-poster-wrap {
+    outline: 2px solid var(--kl-focus);
+    outline-offset: 3px;
+    border-color: var(--kl-focus);
+}
+
+html[data-module="screen"] .screen-card-poster-placeholder {
+    background: linear-gradient(160deg, var(--kl-bg-surface-alt) 0%, var(--kl-bg-surface) 100%);
+    color: var(--kl-fg-secondary);
+}
+
+html[data-module="screen"] .screen-card-episode-badge {
+    top: 10px;
+    left: 10px;
+    background: rgba(13, 15, 19, 0.86);
+    color: #F4F5F7;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    font-size: 0.75rem;
+    font-weight: 600;
+    padding: 4px 8px;
+    border-radius: 6px;
+    font-variant-numeric: tabular-nums;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+}
+
+/* Left-aligned 2-line title clamp (neutralizes legacy 0,4,0 hover-marquee jump cleanly) */
+html[data-module="screen"] .screen-card-info {
+    padding-top: 10px;
+    text-align: left;
+}
+
+html[data-module="screen"] .screen-card-title {
+    font-family: var(--kl-font-ui);
+    font-size: 0.9375rem;
+    font-weight: 600;
+    line-height: 1.35;
+    color: var(--kl-fg-primary);
+    text-align: left;
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+html[data-module="screen"] .screen-card-title .screen-card-title-text,
+html[data-module="screen"] .screen-card-title.is-overflowing:hover .screen-card-title-text,
+html[data-module="screen"] .screen-card-link:hover .screen-card-title.is-overflowing .screen-card-title-text {
+    display: inline;
+    white-space: normal;
+    transform: none;
+    transition: none;
+    animation: none;
+}
+
+html[data-module="screen"] .screen-card-link:hover .screen-card-title {
+    color: var(--kl-accent);
+}
+
+html[data-module="screen"] .screen-card-original-title {
+    font-size: 0.78125rem;
+    line-height: 1.35;
+    margin: 3px 0 0;
+    color: var(--kl-fg-secondary);
+    text-align: left;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+html[data-module="screen"] .screen-card-original-title .screen-card-title-text,
+html[data-module="screen"] .screen-card-original-title.is-overflowing:hover .screen-card-title-text,
+html[data-module="screen"] .screen-card-link:hover .screen-card-original-title.is-overflowing .screen-card-title-text {
+    display: inline;
+    transform: none;
+    transition: none;
+    animation: none;
+}
+
+/* Compact KL / Pagination (Figma 96:367) */
+html[data-module="screen"] .screen-pagination {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    margin-top: 16px;
+}
+
+html[data-module="screen"] .screen-pagination-btn {
+    min-height: 38px;
+    padding: 0 14px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    border-radius: 8px;
+    border: 1px solid var(--kl-border);
+    background: var(--kl-bg-surface);
+    color: var(--kl-fg-primary);
+    font-size: 0.84375rem;
+    font-weight: 600;
+    text-decoration: none;
+    transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+html[data-module="screen"] .screen-pagination-btn:hover:not(.is-disabled) {
+    border-color: var(--kl-accent);
+    color: var(--kl-accent);
+    background: var(--kl-accent-subtle);
+}
+
+html[data-module="screen"] .screen-pagination-btn:focus-visible {
+    outline: 2px solid var(--kl-focus);
+    outline-offset: 2px;
+}
+
+html[data-module="screen"] .screen-pagination-btn.is-disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+    background: var(--kl-bg-surface-alt);
+    color: var(--kl-fg-secondary);
+}
+
+html[data-module="screen"] .screen-pagination-status {
+    font-size: 0.84375rem;
+    color: var(--kl-fg-secondary);
+    font-variant-numeric: tabular-nums;
+    padding: 0 6px;
+}
+
+html[data-module="screen"] .screen-pagination-status strong {
+    color: var(--kl-fg-primary);
+    font-weight: 700;
+}
+
+html[data-module="screen"] .screen-empty-state,
+html[data-module="screen"] .screen-out-of-range-state,
+html[data-module="screen"] .screen-not-found-card {
+    background: var(--kl-bg-surface);
+    border: 1px solid var(--kl-border);
+    border-radius: 14px;
+    color: var(--kl-fg-primary);
+}
+
+html[data-module="screen"] .screen-out-of-range-btn {
+    min-height: 44px;
+    padding: 10px 20px;
+    border-radius: 8px;
+    background: var(--kl-accent);
+    color: var(--kl-accent-fg);
+    border: 1px solid transparent;
+    font-weight: 600;
+    text-decoration: none;
+}
+
+html[data-module="screen"] .screen-out-of-range-btn:hover {
+    background: var(--kl-accent-hover);
+    color: var(--kl-accent-fg);
+}
+
+@media (max-width: 1279.98px) {
+    html[data-module="screen"] .screen-catalog-container {
+        padding: 28px 24px 56px;
+    }
+}
+
+@media (max-width: 1199.98px) {
+    html[data-module="screen"] .screen-catalog-grid {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 899.98px) {
+    html[data-module="screen"] .screen-catalog-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 18px 16px;
+    }
+}
+
+@media (max-width: 639.98px) {
+    html[data-module="screen"] .screen-catalog-container {
+        padding: 20px 14px 48px;
+    }
+
+    html[data-module="screen"] .screen-catalog-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 16px 12px;
+    }
+
+    html[data-module="screen"] .screen-card-episode-badge {
+        top: 8px;
+        left: 8px;
+        font-size: 0.6875rem;
+        padding: 3px 6px;
+        border-radius: 5px;
+    }
+
+    html[data-module="screen"] .screen-pagination-btn {
+        min-height: 44px;
+        padding: 0 12px;
+    }
+}
+
+/* ----------------------------------------------------------------------------
+   04.4B — TITLE DETAIL (Direction B Streaming Editorial — Figma 190:6069 / 6348)
+   ---------------------------------------------------------------------------- */
+
+html[data-module="screen"] .screen-detail-container {
+    position: relative;
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    padding: 0 0 72px;
+}
+
+html[data-module="screen"] .screen-detail-container > .screen-franchise-container,
+html[data-module="screen"] .screen-detail-container > .screen-content-tabs-section,
+html[data-module="screen"] .screen-detail-container > #screenDiscussion {
+    width: min(1200px, calc(100% - 48px));
+    margin-left: auto;
+    margin-right: auto;
+}
+
+html[data-module="screen"] .screen-detail-breadcrumb {
+    position: relative;
+    z-index: 6;
+    width: min(1200px, calc(100% - 48px));
+    margin: 20px auto 16px;
+}
+
+/* Float breadcrumb pill cleanly over upper-left of flush backdrop (Figma 190:6069 / 6348) */
+html[data-module="screen"] .screen-detail-container:has(.screen-detail-hero.has-backdrop) > .screen-detail-breadcrumb {
+    position: absolute;
+    top: 20px;
+    left: 0;
+    right: 0;
+    margin: 0 auto;
+    pointer-events: none;
+}
+
+html[data-module="screen"] .screen-detail-back-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 36px;
+    padding: 6px 14px;
+    border-radius: 999px;
+    background: var(--kl-bg-surface);
+    border: 1px solid var(--kl-border);
+    color: var(--kl-fg-primary);
+    font-size: 0.84375rem;
+    font-weight: 600;
+    text-decoration: none;
+    pointer-events: auto;
+    transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+html[data-module="screen"] .screen-detail-container:has(.screen-detail-hero.has-backdrop) .screen-detail-back-link {
+    background: rgba(255, 255, 255, 0.88);
+    border-color: rgba(15, 23, 42, 0.14);
+    color: #0F172A;
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+}
+
+html[data-module="screen"][data-theme="dark"] .screen-detail-container:has(.screen-detail-hero.has-backdrop) .screen-detail-back-link {
+    background: rgba(13, 15, 19, 0.72);
+    border-color: rgba(255, 255, 255, 0.16);
+    color: #F4F5F7;
+}
+
+html[data-module="screen"] .screen-detail-back-link:hover {
+    border-color: var(--kl-accent);
+    color: var(--kl-accent);
+}
+
+html[data-module="screen"] .screen-detail-back-link:focus-visible {
+    outline: 2px solid var(--kl-focus);
+    outline-offset: 2px;
+}
+
+/* Direction B Hero: Full-bleed edge-to-edge 480px backdrop flush below Navbar dissolving seamlessly into --kl-bg-page */
+html[data-module="screen"] .screen-detail-hero {
+    position: relative;
+    display: grid;
+    grid-template-columns: 220px minmax(0, 1fr);
+    gap: 32px;
+    align-items: start;
+    width: min(1200px, calc(100% - 48px));
+    margin: 0 auto 24px;
+    padding: 28px;
+    border-radius: 16px;
+    background: var(--kl-bg-surface);
+    border: 1px solid var(--kl-border);
+    overflow: hidden;
+    box-shadow: none;
+}
+
+html[data-module="screen"] .screen-detail-hero.has-backdrop,
+html[data-module="screen"][data-theme="dark"] .screen-detail-hero.has-backdrop {
+    width: 100%;
+    max-width: none;
+    margin: 0 0 28px;
+    padding: 312px 0 32px;
+    grid-template-columns: minmax(24px, 1fr) 220px 32px minmax(0, 948px) minmax(24px, 1fr);
+    gap: 0;
+    border-radius: 0;
+    background: var(--kl-bg-page);
+    border: 0;
+}
+
+html[data-module="screen"] .screen-detail-hero.has-backdrop .screen-detail-poster-wrap {
+    grid-column: 2;
+}
+
+html[data-module="screen"] .screen-detail-hero.has-backdrop .screen-detail-info {
+    grid-column: 4;
+}
+
+html[data-module="screen"] .screen-detail-backdrop-wrap,
+html[data-module="screen"][data-theme="dark"] .screen-detail-backdrop-wrap {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 480px;
+    z-index: 0;
+    overflow: hidden;
+    border-radius: 0;
+    background: var(--kl-bg-page);
+    pointer-events: none;
+}
+
+html[data-module="screen"] .screen-detail-backdrop,
+html[data-module="screen"][data-theme="dark"] .screen-detail-backdrop {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center 20%;
+    filter: none;
+    transform: none;
+    opacity: 0.84;
+}
+
+html[data-module="screen"][data-theme="dark"] .screen-detail-backdrop {
+    opacity: 0.90;
+}
+
+html[data-module="screen"] .screen-detail-backdrop-overlay {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+        180deg,
+        rgba(245, 246, 248, 0.02) 0%,
+        rgba(245, 246, 248, 0.12) 42%,
+        rgba(245, 246, 248, 0.68) 60%,
+        rgba(245, 246, 248, 0.96) 76%,
+        var(--kl-bg-page) 88%,
+        var(--kl-bg-page) 100%
+    );
+}
+
+html[data-module="screen"][data-theme="dark"] .screen-detail-backdrop-overlay {
+    background: linear-gradient(
+        180deg,
+        rgba(13, 15, 19, 0.02) 0%,
+        rgba(13, 15, 19, 0.14) 44%,
+        rgba(13, 15, 19, 0.64) 64%,
+        rgba(13, 15, 19, 0.94) 80%,
+        var(--kl-bg-page) 92%,
+        var(--kl-bg-page) 100%
+    );
+}
+
+html[data-module="screen"] .screen-detail-poster-wrap,
+html[data-module="screen"] .screen-detail-hero.has-backdrop .screen-detail-poster-wrap,
+html[data-module="screen"][data-theme="dark"] .screen-detail-hero.has-backdrop .screen-detail-poster-wrap {
+    position: relative;
+    z-index: 2;
+    width: 220px;
+    aspect-ratio: 2 / 3;
+    border-radius: 12px;
+    overflow: hidden;
+    border: 1px solid var(--kl-border);
+    background: var(--kl-bg-surface-alt);
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.42);
+}
+
+html[data-module="screen"][data-theme="dark"] .screen-detail-hero.has-backdrop .screen-detail-poster-wrap {
+    border-color: rgba(255, 255, 255, 0.14);
+}
+
+html[data-module="screen"] .screen-detail-info {
+    position: relative;
+    z-index: 2;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+html[data-module="screen"] .screen-detail-title-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px 12px;
+}
+
+html[data-module="screen"] .screen-detail-title,
+html[data-module="screen"] .screen-detail-hero.has-backdrop .screen-detail-title,
+html[data-module="screen"][data-theme="dark"] .screen-detail-hero.has-backdrop .screen-detail-title {
+    font-family: var(--kl-font-ui);
+    font-size: clamp(1.5rem, 2.4vw, 2rem);
+    font-weight: 700;
+    letter-spacing: -0.025em;
+    line-height: 1.2;
+    margin: 0;
+    color: var(--kl-fg-primary);
+    text-shadow: none;
+    overflow-wrap: anywhere;
+    text-wrap: balance;
+}
+
+html[data-module="screen"] .screen-detail-original-title,
+html[data-module="screen"] .screen-detail-hero.has-backdrop .screen-detail-original-title,
+html[data-module="screen"][data-theme="dark"] .screen-detail-hero.has-backdrop .screen-detail-original-title {
+    margin: 4px 0 0;
+    font-size: 0.90625rem;
+    color: var(--kl-fg-secondary);
+}
+
+/* Figma 190:6348 / 190:6069 clean inline dot-separated metadata hierarchy (replaces noisy gray pill boxes) */
+html[data-module="screen"] .screen-detail-badges {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 0;
+    margin: -2px 0 2px;
+}
+
+html[data-module="screen"] .screen-detail-badges .screen-badge,
+html[data-module="screen"] .screen-detail-hero.has-backdrop .screen-detail-badges .screen-badge,
+html[data-module="screen"][data-theme="dark"] .screen-detail-hero.has-backdrop .screen-detail-badges .screen-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0;
+    border-radius: 0;
+    background: transparent;
+    border: 0;
+    font-size: 0.875rem;
+    font-weight: 500;
+    line-height: 1.4;
+    color: var(--kl-fg-secondary);
+}
+
+html[data-module="screen"] .screen-detail-badges .screen-badge + .screen-badge::before {
+    content: "\00b7";
+    margin: 0 9px;
+    color: var(--kl-fg-muted);
+    font-weight: 700;
+}
+
+html[data-module="screen"] .screen-detail-badges .screen-badge--highlight,
+html[data-module="screen"] .screen-detail-hero.has-backdrop .screen-detail-badges .screen-badge--highlight,
+html[data-module="screen"][data-theme="dark"] .screen-detail-hero.has-backdrop .screen-detail-badges .screen-badge--highlight {
+    color: var(--kl-accent);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+html[data-module="screen"] .screen-badge--airing,
+html[data-module="screen"] .screen-detail-hero.has-backdrop .screen-badge--airing {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    line-height: 1.3;
+    background: rgba(22, 163, 74, 0.14);
+    border: 1px solid rgba(22, 163, 74, 0.36);
+    color: #15803D;
+}
+
+html[data-module="screen"][data-theme="dark"] .screen-badge--airing,
+html[data-module="screen"][data-theme="dark"] .screen-detail-hero.has-backdrop .screen-badge--airing {
+    background: rgba(34, 197, 94, 0.14);
+    border-color: rgba(34, 197, 94, 0.35);
+    color: #4ADE80;
+}
+
+/* Primary CTA Row (KL / Screen Primary CTA 106:1150) */
+html[data-module="screen"] .screen-detail-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin: 4px 0 2px;
+}
+
+html[data-module="screen"] .screen-action-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 11px 22px;
+    border-radius: 8px;
+    font-family: var(--kl-font-ui);
+    font-size: 0.875rem;
+    font-weight: 600;
+    line-height: 1.25;
+    text-decoration: none;
+    cursor: pointer;
+    width: auto;
+    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, transform 140ms ease;
+}
+
+html[data-module="screen"] .screen-action-btn--primary,
+html[data-module="screen"] .screen-detail-hero.has-backdrop .screen-action-btn--primary,
+html[data-module="screen"][data-theme="dark"] .screen-detail-hero.has-backdrop .screen-action-btn--primary {
+    background: var(--kl-accent);
+    color: var(--kl-accent-fg);
+    border: 1px solid transparent;
+}
+
+html[data-module="screen"] .screen-action-btn--primary:hover:not(.screen-action-btn--disabled) {
+    background: var(--kl-accent-hover);
+    color: var(--kl-accent-fg);
+}
+
+html[data-module="screen"] .screen-action-btn--secondary,
+html[data-module="screen"] .screen-detail-hero.has-backdrop .screen-action-btn--secondary,
+html[data-module="screen"][data-theme="dark"] .screen-detail-hero.has-backdrop .screen-action-btn--secondary {
+    background: var(--kl-bg-surface);
+    color: var(--kl-fg-primary);
+    border: 1px solid var(--kl-border);
+}
+
+html[data-module="screen"] .screen-action-btn--disabled,
+html[data-module="screen"] .screen-detail-hero.has-backdrop .screen-action-btn--disabled,
+html[data-module="screen"][data-theme="dark"] .screen-detail-hero.has-backdrop .screen-action-btn--disabled,
+html[data-module="screen"] .screen-detail-hero.has-backdrop .screen-action-btn[disabled],
+html[data-module="screen"][data-theme="dark"] .screen-detail-hero.has-backdrop .screen-action-btn[disabled] {
+    background: var(--kl-bg-surface);
+    color: var(--kl-fg-secondary);
+    border: 1px solid var(--kl-border);
+    opacity: 0.56;
+    cursor: not-allowed;
+}
+
+html[data-module="screen"] .screen-action-btn:focus-visible {
+    outline: 2px solid var(--kl-focus);
+    outline-offset: 2px;
+}
+
+/* Mobile-only 'Thông tin phim' disclosure button (hidden on Desktop) */
+html[data-module="screen"] .screen-mobile-info-toggle {
+    display: none;
+}
+
+html[data-module="screen"] .screen-detail-info-body {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+html[data-module="screen"] .screen-detail-synopsis,
+html[data-module="screen"] .screen-detail-hero.has-backdrop .screen-detail-synopsis,
+html[data-module="screen"][data-theme="dark"] .screen-detail-hero.has-backdrop .screen-detail-synopsis {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    max-width: 760px;
+}
+
+/* Visually quiet semantic heading on Desktop (Figma 190:6348 editorial synopsis flow; accessible & SSR-intact) */
+html[data-module="screen"] .screen-detail-synopsis-label,
+html[data-module="screen"] .screen-detail-hero.has-backdrop .screen-detail-synopsis-label,
+html[data-module="screen"][data-theme="dark"] .screen-detail-hero.has-backdrop .screen-detail-synopsis-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}
+
+html[data-module="screen"] .screen-detail-synopsis-text,
+html[data-module="screen"] .screen-detail-hero.has-backdrop .screen-detail-synopsis-text,
+html[data-module="screen"][data-theme="dark"] .screen-detail-hero.has-backdrop .screen-detail-synopsis-text {
+    margin: 0;
+    font-size: 0.90625rem;
+    line-height: 1.65;
+    color: var(--kl-fg-secondary);
+    text-align: left;
+}
+
+html[data-module="screen"] .screen-detail-synopsis-empty,
+html[data-module="screen"] .screen-detail-hero.has-backdrop .screen-detail-synopsis-empty,
+html[data-module="screen"][data-theme="dark"] .screen-detail-hero.has-backdrop .screen-detail-synopsis-empty {
+    margin: 0;
+    font-size: 0.875rem;
+    color: var(--kl-fg-muted);
+    font-style: italic;
+}
+
+html[data-module="screen"] .screen-detail-metadata-list,
+html[data-module="screen"] .screen-detail-hero.has-backdrop .screen-detail-metadata-list,
+html[data-module="screen"][data-theme="dark"] .screen-detail-hero.has-backdrop .screen-detail-metadata-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 28px;
+    margin: 0;
+    padding-top: 14px;
+    border-top: 1px solid var(--kl-border);
+    max-width: 760px;
+}
+
+html[data-module="screen"] .screen-meta-row {
+    display: grid;
+    grid-template-columns: 112px minmax(0, 1fr);
+    gap: 8px;
+    align-items: baseline;
+    font-size: 0.84375rem;
+}
+
+html[data-module="screen"] .screen-meta-label,
+html[data-module="screen"] .screen-detail-hero.has-backdrop .screen-meta-label,
+html[data-module="screen"][data-theme="dark"] .screen-detail-hero.has-backdrop .screen-meta-label {
+    color: var(--kl-fg-muted);
+    font-weight: 500;
+    margin: 0;
+}
+
+html[data-module="screen"] .screen-meta-value,
+html[data-module="screen"] .screen-detail-hero.has-backdrop .screen-meta-value,
+html[data-module="screen"][data-theme="dark"] .screen-detail-hero.has-backdrop .screen-meta-value {
+    color: var(--kl-fg-primary);
+    font-weight: 600;
+    margin: 0;
+}
+
+/* Franchise Pills (KL / Screen Franchise Pill 98:447) */
+html[data-module="screen"] .screen-franchise-section {
+    background: transparent;
+    border: 0;
+    padding: 0;
+    margin-bottom: 20px;
+    box-shadow: none;
+}
+
+html[data-module="screen"] .screen-franchise-section .screen-section-header {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    margin-bottom: 10px;
+    padding-bottom: 0;
+    border-bottom: 0;
+}
+
+html[data-module="screen"] .screen-franchise-section .screen-section-title {
+    font-size: 0.9375rem;
+    font-weight: 600;
+    color: var(--kl-fg-primary);
+    margin: 0;
+}
+
+html[data-module="screen"] .screen-franchise-label {
+    font-size: 0.8125rem;
+    color: var(--kl-fg-secondary);
+}
+
+html[data-module="screen"] .screen-franchise-nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+html[data-module="screen"] .screen-franchise-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 36px;
+    padding: 6px 14px;
+    border-radius: 8px;
+    border: 1px solid var(--kl-border);
+    background: var(--kl-bg-surface);
+    color: var(--kl-fg-primary);
+    font-size: 0.84375rem;
+    font-weight: 500;
+    text-decoration: none;
+    transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+html[data-module="screen"] .screen-franchise-item:hover:not(.is-current) {
+    border-color: var(--kl-accent);
+    color: var(--kl-accent);
+}
+
+html[data-module="screen"] .screen-franchise-item.is-current {
+    border-color: var(--kl-accent);
+    background: var(--kl-accent-subtle);
+    color: var(--kl-accent);
+    font-weight: 600;
+}
+
+html[data-module="screen"] .screen-franchise-item-badge {
+    font-size: 0.71875rem;
+    padding: 2px 6px;
+    border-radius: 999px;
+    background: var(--kl-bg-surface-alt);
+    color: var(--kl-fg-secondary);
+}
+
+html[data-module="screen"] .screen-franchise-item.is-current .screen-franchise-item-badge {
+    background: var(--kl-accent);
+    color: var(--kl-accent-fg);
+}
+
+/* Content Tabs & Episode Chips (KL / Screen Episode Chip 98:437) */
+html[data-module="screen"] .screen-content-tabs-section {
+    background: var(--kl-bg-surface);
+    border: 1px solid var(--kl-border);
+    border-radius: 14px;
+    padding: 18px 24px 24px;
+    margin-bottom: 24px;
+    box-shadow: none;
+}
+
+html[data-module="screen"] .screen-tabs-nav {
+    display: flex;
+    align-items: center;
+    gap: 24px;
+    border-bottom: 1px solid var(--kl-border);
+    margin-bottom: 20px;
+    padding: 0;
+}
+
+html[data-module="screen"] .screen-tab-btn {
+    position: relative;
+    min-height: 44px;
+    padding: 10px 2px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    color: var(--kl-fg-secondary);
+    font-family: var(--kl-font-ui);
+    font-size: 0.9375rem;
+    font-weight: 600;
+    cursor: pointer;
+    margin-bottom: -1px;
+    transition: color 140ms ease, border-color 140ms ease;
+}
+
+html[data-module="screen"] .screen-tab-btn:hover {
+    color: var(--kl-fg-primary);
+}
+
+html[data-module="screen"] .screen-tab-btn.is-active {
+    color: var(--kl-fg-primary);
+    border-bottom-color: var(--kl-accent);
+}
+
+html[data-module="screen"] .screen-tab-btn:focus-visible {
+    outline: 2px solid var(--kl-focus);
+    outline-offset: 2px;
+    border-radius: 4px;
+}
+
+html[data-module="screen"] .screen-entry-subgroup {
+    border-top: 1px solid var(--kl-border);
+}
+
+html[data-module="screen"] .screen-episode-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+    gap: 10px;
+}
+
+html[data-module="screen"] .screen-episode-chip,
+html[data-module="screen"] .screen-feature-chip,
+html[data-module="screen"] .screen-watch-grid .screen-episode-chip {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 8px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--kl-border);
+    background: var(--kl-bg-surface-alt);
+    color: var(--kl-fg-primary);
+    font-family: var(--kl-font-ui);
+    font-size: 0.84375rem;
+    font-weight: 600;
+    text-decoration: none;
+    font-variant-numeric: tabular-nums;
+    box-shadow: none;
+    transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+html[data-module="screen"] .screen-episode-chip:hover,
+html[data-module="screen"] .screen-feature-chip:hover,
+html[data-module="screen"] .screen-watch-grid .screen-episode-chip:hover:not(.is-current) {
+    border-color: var(--kl-accent);
+    background: var(--kl-accent-subtle);
+    color: var(--kl-accent);
+}
+
+html[data-module="screen"] .screen-episode-chip.is-current,
+html[data-module="screen"] .screen-watch-grid .screen-episode-chip.is-current {
+    background: var(--kl-accent);
+    border-color: var(--kl-accent);
+    color: var(--kl-accent-fg);
+    font-weight: 700;
+    box-shadow: none;
+}
+
+html[data-module="screen"] .screen-episode-chip:focus-visible,
+html[data-module="screen"] .screen-feature-chip:focus-visible {
+    outline: 2px solid var(--kl-focus);
+    outline-offset: 2px;
+}
+
+/* Title Detail Mobile Responsive (Direction B Mobile 190:6627 / 190:6885) */
+@media (max-width: 767.98px) {
+    html[data-module="screen"] .screen-detail-container {
+        padding: 0 0 56px;
+    }
+
+    html[data-module="screen"] .screen-detail-container > .screen-franchise-container,
+    html[data-module="screen"] .screen-detail-container > .screen-content-tabs-section,
+    html[data-module="screen"] .screen-detail-container > #screenDiscussion,
+    html[data-module="screen"] .screen-detail-breadcrumb {
+        width: calc(100% - 32px);
+    }
+
+    html[data-module="screen"] .screen-detail-breadcrumb {
+        margin: 12px auto;
+    }
+
+    html[data-module="screen"] .screen-detail-container:has(.screen-detail-hero.has-backdrop) > .screen-detail-breadcrumb {
+        top: 14px;
+        margin: 0 auto;
+    }
+
+    html[data-module="screen"] .screen-detail-back-link {
+        min-height: 40px;
+    }
+
+    html[data-module="screen"] .screen-detail-hero {
+        width: calc(100% - 32px);
+        grid-template-columns: minmax(0, 1fr);
+        justify-items: center;
+        text-align: center;
+        gap: 16px;
+        padding: 16px;
+        border-radius: 14px;
+    }
+
+    html[data-module="screen"] .screen-detail-hero.has-backdrop,
+    html[data-module="screen"][data-theme="dark"] .screen-detail-hero.has-backdrop {
+        width: 100%;
+        grid-template-columns: minmax(0, 1fr);
+        justify-items: center;
+        text-align: center;
+        gap: 16px;
+        padding: 96px 16px 20px;
+        margin: 0 0 20px;
+        border-radius: 0;
+    }
+
+    html[data-module="screen"] .screen-detail-hero.has-backdrop .screen-detail-poster-wrap,
+    html[data-module="screen"] .screen-detail-hero.has-backdrop .screen-detail-info {
+        grid-column: auto;
+    }
+
+    html[data-module="screen"] .screen-detail-backdrop-wrap,
+    html[data-module="screen"][data-theme="dark"] .screen-detail-backdrop-wrap {
+        height: 248px;
+        border-radius: 0;
+    }
+
+    html[data-module="screen"] .screen-detail-poster-wrap,
+    html[data-module="screen"] .screen-detail-hero.has-backdrop .screen-detail-poster-wrap,
+    html[data-module="screen"][data-theme="dark"] .screen-detail-hero.has-backdrop .screen-detail-poster-wrap {
+        width: 132px;
+    }
+
+    html[data-module="screen"] .screen-detail-info {
+        width: 100%;
+        align-items: center;
+    }
+
+    html[data-module="screen"] .screen-detail-title-row,
+    html[data-module="screen"] .screen-detail-badges,
+    html[data-module="screen"] .screen-detail-actions {
+        justify-content: center;
+    }
+
+    html[data-module="screen"] .screen-detail-disclosure {
+        width: 100%;
+        text-align: left;
+        border: 1px solid var(--kl-border);
+        border-radius: 10px;
+        background: var(--kl-bg-surface);
+        overflow: hidden;
+    }
+
+    html[data-module="screen"] .screen-mobile-info-toggle {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        width: 100%;
+        min-height: 44px;
+        padding: 10px 14px;
+        border: 0;
+        background: transparent;
+        color: var(--kl-fg-primary);
+        font-family: var(--kl-font-ui);
+        font-size: 0.875rem;
+        font-weight: 600;
+        cursor: pointer;
+    }
+
+    html[data-module="screen"] .screen-disclosure-chevron {
+        transition: transform 160ms ease;
+    }
+
+    html[data-module="screen"] .screen-detail-disclosure[data-mobile-disclosure="open"] .screen-disclosure-chevron {
+        transform: rotate(180deg);
+    }
+
+    html[data-module="screen"] .screen-detail-disclosure[data-mobile-disclosure="closed"] .screen-detail-info-body {
+        display: none;
+    }
+
+    html[data-module="screen"] .screen-detail-info-body {
+        padding: 12px 14px 14px;
+        border-top: 1px solid var(--kl-border);
+    }
+
+    html[data-module="screen"] .screen-detail-metadata-list,
+    html[data-module="screen"] .screen-detail-hero.has-backdrop .screen-detail-metadata-list,
+    html[data-module="screen"][data-theme="dark"] .screen-detail-hero.has-backdrop .screen-detail-metadata-list {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 6px;
+    }
+
+    html[data-module="screen"] .screen-franchise-item {
+        min-height: 44px;
+    }
+
+    html[data-module="screen"] .screen-content-tabs-section {
+        padding: 14px 14px 18px;
+    }
+
+    html[data-module="screen"] .screen-episode-grid {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 8px;
+    }
+
+    html[data-module="screen"] .screen-episode-chip {
+        padding: 6px 4px;
+        font-size: 0.8125rem;
+    }
+}
+
+@media (max-width: 359.98px) {
+    html[data-module="screen"] .screen-episode-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}
+
+/* ----------------------------------------------------------------------------
+   04.4C — WATCH EXPERIENCE & VIDEO PLAYER (Figma W1 190:7143 / 7429 / 7715 / 7957)
+   UD-12 / ODC-01: In-page Mini-player removed; single PiP + separate Fullscreen.
+   ---------------------------------------------------------------------------- */
+
+html[data-module="screen"] .screen-watch-container {
+    max-width: 1440px;
+    margin: 0 auto;
+    padding: 12px clamp(16px, 2vw, 32px) 64px;
+}
+
+/* Compact borderless inline breadcrumb header (Figma 190:7429 / 190:7957) */
+html[data-module="screen"] .screen-watch-header-bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 10px;
+    min-height: 36px;
+    margin-bottom: 10px;
+}
+
+html[data-module="screen"] .screen-watch-top-nav {
+    margin: 0;
+    flex-shrink: 0;
+}
+
+html[data-module="screen"] .screen-watch-top-nav .screen-detail-back-link {
+    min-height: 32px;
+    padding: 4px 10px 4px 0;
+    border: 0;
+    border-right: 1px solid var(--kl-border);
+    border-radius: 0;
+    background: transparent;
+    color: var(--kl-fg-secondary);
+    font-size: 0.84375rem;
+    font-weight: 500;
+    white-space: nowrap;
+}
+
+html[data-module="screen"] .screen-watch-top-nav .screen-detail-back-link:hover {
+    color: var(--kl-accent);
+    background: transparent;
+}
+
+html[data-module="screen"] .screen-watch-now-playing-title {
+    margin: 0;
+    min-width: 0;
+    font-family: var(--kl-font-ui);
+    font-size: 0.9375rem;
+    font-weight: 600;
+    color: var(--kl-fg-primary);
+    line-height: 1.35;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* Fluid Adaptive Wide Cinema Stage (Locked Obsidian #050608 in BOTH Light & Dark) */
+html[data-module="screen"] .screen-watch-stage {
+    margin-bottom: 20px;
+}
+
+html[data-module="screen"] .screen-watch-player-wrap:not(.is-fullscreen):not(:fullscreen):not(.is-doc-pip),
+html[data-module="screen"] .screen-watch-stage-unavailable {
+    background: var(--kl-screen-cinema-stage, #050608);
+    border: 1px solid var(--kl-border);
+    border-radius: 12px;
+    max-height: min(78vh, 1080px);
+    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.38);
+}
+
+html[data-module="screen"] .screen-watch-video {
+    background: var(--kl-screen-cinema-stage, #050608);
+}
+
+html[data-module="screen"] .screen-player-poster {
+    z-index: 2;
+    background: var(--kl-screen-cinema-stage, #050608);
+}
+
+html[data-module="screen"] .screen-player-poster-img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center 22%;
+}
+
+/* Keep controls visible for keyboard focus or open settings without shifting video geometry (0px WebVTT stability) */
+html[data-module="screen"] .screen-watch-player-wrap:focus-within .screen-player-controls,
+html[data-module="screen"] .screen-watch-player-wrap.is-settings-open .screen-player-controls {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+html[data-module="screen"] .screen-player-controls {
+    padding: 28px 16px 12px;
+    background: linear-gradient(180deg, rgba(5, 6, 8, 0) 0%, rgba(5, 6, 8, 0.72) 55%, rgba(5, 6, 8, 0.94) 100%);
+    transition: opacity 160ms ease;
+}
+
+/* Figma 172:4510 Timeline Track with Screen Gold Circular Thumb Knob */
+html[data-module="screen"] .screen-player-timeline-row {
+    height: 22px;
+    margin-bottom: 6px;
+}
+
+html[data-module="screen"] .screen-player-timeline-track {
+    height: 4px;
+    background: rgba(255, 255, 255, 0.24);
+    overflow: visible;
+}
+
+html[data-module="screen"] .screen-player-timeline-row:hover .screen-player-timeline-track,
+html[data-module="screen"] .screen-player-timeline-row:focus-within .screen-player-timeline-track {
+    height: 6px;
+}
+
+html[data-module="screen"] .screen-player-buffered-bar {
+    background: rgba(244, 245, 247, 0.30);
+}
+
+html[data-module="screen"] .screen-player-played-bar {
+    background: var(--kl-color-screen-gold-400, #D4A14B);
+}
+
+html[data-module="screen"] .screen-player-played-bar::after {
+    content: "";
+    position: absolute;
+    right: -6px;
+    top: 50%;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: var(--kl-color-screen-gold-400, #D4A14B);
+    border: 2px solid #FFFFFF;
+    box-shadow: 0 1px 6px rgba(0, 0, 0, 0.55);
+    transform: translateY(-50%) scale(0.92);
+    transition: transform 140ms ease;
+    pointer-events: none;
+}
+
+html[data-module="screen"] .screen-player-timeline-row:hover .screen-player-played-bar::after,
+html[data-module="screen"] .screen-player-timeline-row:focus-within .screen-player-played-bar::after {
+    transform: translateY(-50%) scale(1.12);
+}
+
+html[data-module="screen"] .screen-player-volume-slider {
+    accent-color: var(--kl-color-screen-gold-400, #D4A14B);
+}
+
+/* Figma 172:4510 Right Controls: Speed lives cleanly inside Settings Hub (DOM preserved for contracts) */
+html[data-module="screen"] .screen-player-speed-wrap {
+    display: none;
+}
+
+html[data-module="screen"] .screen-player-next-ep-btn {
+    background: rgba(255, 255, 255, 0.08);
+    border-color: rgba(255, 255, 255, 0.18);
+    color: #F4F5F7;
+}
+
+html[data-module="screen"] .screen-player-next-ep-btn:hover {
+    background: rgba(212, 161, 75, 0.22);
+    border-color: rgba(212, 161, 75, 0.65);
+    color: #F4F5F7;
+}
+
+html[data-module="screen"] .screen-player-settings-speed-badge {
+    color: #A7B0BE;
+    background: transparent;
+    padding: 0;
+    border-radius: 0;
+    font-size: 12px;
+    font-weight: 400;
+}
+
+html[data-module="screen"] .screen-player-next-up {
+    border-color: rgba(212, 161, 75, 0.42);
+}
+
+html[data-module="screen"] .screen-player-next-up-eyebrow,
+html[data-module="screen"] .screen-player-next-up-link:hover {
+    color: var(--kl-color-screen-gold-400, #D4A14B);
+}
+
+html[data-module="screen"] .screen-player-time {
+    font-family: var(--kl-font-ui);
+    font-variant-numeric: tabular-nums;
+    font-size: 0.8125rem;
+    color: #F4F5F7;
+}
+
+html[data-module="screen"] .screen-player-btn:focus-visible,
+html[data-module="screen"] .screen-player-seek-slider:focus-visible,
+html[data-module="screen"] .screen-player-volume-slider:focus-visible,
+html[data-module="screen"] .screen-player-speed-option:focus-visible,
+html[data-module="screen"] .screen-player-substyle-chip:focus-visible,
+html[data-module="screen"] .screen-player-substyle-swatch:focus-visible,
+html[data-module="screen"] .screen-player-substyle-reset-btn:focus-visible,
+html[data-module="screen"] .screen-player-resume-btn:focus-visible,
+html[data-module="screen"] .screen-player-skip-outro-btn:focus-visible {
+    outline: 2px solid var(--kl-color-screen-gold-400, #D4A14B);
+    outline-offset: 2px;
+}
+
+html[data-module="screen"] .screen-player-big-play {
+    background: rgba(13, 15, 19, 0.78);
+    border: 1px solid rgba(212, 161, 75, 0.55);
+    color: var(--kl-color-screen-gold-400, #D4A14B);
+}
+
+html[data-module="screen"] .screen-player-big-play:hover,
+html[data-module="screen"] .screen-player-big-play:focus-visible {
+    background: var(--kl-color-screen-gold-400, #D4A14B);
+    color: #101215;
+    border-color: var(--kl-color-screen-gold-400, #D4A14B);
+}
+
+/* Figma Section 27 & 28 — Hierarchical Two-Level Settings Popover (174:4998 / 174:5204 / 175:5282) */
+html[data-module="screen"] .screen-player-settings-menu,
+html[data-module="screen"] .screen-player-speed-menu,
+html[data-module="screen"] .screen-player-resume-card,
+html[data-module="screen"] .screen-player-next-up {
+    background: rgba(14, 17, 23, 0.96);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 12px;
+    color: #F1F4F9;
+}
+
+html[data-module="screen"] .screen-player-settings-menu {
+    width: 288px;
+    min-width: 288px;
+    max-width: min(328px, calc(100vw - 24px));
+    padding: 8px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    max-height: min(440px, calc(100vh - 140px));
+    max-height: min(440px, calc(100dvh - 140px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+html[data-module="screen"] .screen-player-settings-menu[data-active-view="subtitle-style"] {
+    width: 328px;
+    min-width: 304px;
+    padding: 10px 12px 12px;
+}
+
+html[data-module="screen"] .screen-player-settings-sheet-handle,
+html[data-module="screen"] .screen-player-settings-sheet-topbar {
+    display: none;
+}
+
+html[data-module="screen"] .screen-player-settings-sheet-title {
+    font-size: 15px;
+    font-weight: 600;
+    color: #F1F4F9;
+}
+
+html[data-module="screen"] .screen-player-settings-close-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    margin-right: -8px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: #CBD2DF;
+    cursor: pointer;
+    transition: background-color 120ms ease, color 120ms ease;
+}
+
+html[data-module="screen"] .screen-player-settings-close-btn:hover {
+    background: rgba(255, 255, 255, 0.08);
+    color: #F1F4F9;
+}
+
+html[data-module="screen"] .screen-player-settings-hub {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    width: 100%;
+}
+
+html[data-module="screen"] .screen-player-settings-menu[data-active-view]:not([data-active-view="hub"]) .screen-player-settings-hub {
+    display: none;
+}
+
+html[data-module="screen"] .screen-player-settings-hub-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    width: 100%;
+    min-height: 38px;
+    padding: 0 8px 0 10px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: #F1F4F9;
+    font-family: var(--kl-font-ui);
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.25;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 120ms ease, color 120ms ease;
+}
+
+html[data-module="screen"] .screen-player-settings-hub-row[hidden] {
+    display: none;
+}
+
+html[data-module="screen"] .screen-player-settings-hub-row:hover {
+    background: rgba(255, 255, 255, 0.08);
+}
+
+html[data-module="screen"] .screen-player-settings-hub-row:focus-visible,
+html[data-module="screen"] .screen-player-settings-back-btn:focus-visible,
+html[data-module="screen"] .screen-player-settings-close-btn:focus-visible {
+    outline: 2px solid var(--kl-color-screen-gold-400, #D4A14B);
+    outline-offset: -2px;
+}
+
+html[data-module="screen"] .screen-player-settings-row-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+}
+
+html[data-module="screen"] .screen-player-settings-row-icon {
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+    color: #CBD2DF;
+}
+
+html[data-module="screen"] .screen-player-settings-row-label {
+    white-space: nowrap;
+}
+
+html[data-module="screen"] .screen-player-settings-row-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    max-width: 54%;
+}
+
+html[data-module="screen"] .screen-player-settings-row-value {
+    font-size: 12px;
+    font-weight: 400;
+    color: #A7B0BE;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+html[data-module="screen"] .screen-player-settings-row-chevron {
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
+    color: #8B95A6;
+}
+
+/* Submenu visibility strictly driven by data-active-view */
+html[data-module="screen"] .screen-player-settings-menu[data-active-view] .screen-player-settings-subview {
+    display: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+html[data-module="screen"] .screen-player-settings-menu[data-active-view]:not([data-active-view="quality"]):not([data-active-view="audio"]) #screenPlayerHybridSettings {
+    display: none;
+}
+
+html[data-module="screen"] .screen-player-settings-menu[data-active-view="speed"] [data-settings-panel="speed"],
+html[data-module="screen"] .screen-player-settings-menu[data-active-view="subtitles"] [data-settings-panel="subtitles"]:not([hidden]),
+html[data-module="screen"] .screen-player-settings-menu[data-active-view="subtitle-style"] [data-settings-panel="subtitle-style"],
+html[data-module="screen"] .screen-player-settings-menu[data-active-view="quality"] [data-settings-panel="quality"]:not([hidden]),
+html[data-module="screen"] .screen-player-settings-menu[data-active-view="audio"] [data-settings-panel="audio"]:not([hidden]) {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    width: 100%;
+}
+
+html[data-module="screen"] .screen-player-settings-menu[data-active-view="subtitle-style"] [data-settings-panel="subtitle-style"] {
+    gap: 10px;
+}
+
+html[data-module="screen"] .screen-player-settings-back-btn {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 36px;
+    padding: 0 10px 0 8px;
+    border: 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.10);
+    border-radius: 8px 8px 0 0;
+    background: transparent;
+    color: #F1F4F9;
+    font-family: var(--kl-font-ui);
+    font-size: 13px;
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 120ms ease;
+}
+
+html[data-module="screen"] .screen-player-settings-back-btn:hover {
+    background: rgba(255, 255, 255, 0.06);
+}
+
+html[data-module="screen"] .screen-player-settings-back-icon {
+    width: 15px;
+    height: 15px;
+    flex-shrink: 0;
+    color: #CBD2DF;
+}
+
+/* Submenu vertical list rows (Figma 174:5051 / 174:5082 / 174:5099 / 174:5115) */
+html[data-module="screen"] .screen-player-settings-option-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    width: 100%;
+    grid-template-columns: none;
+}
+
+html[data-module="screen"] .screen-player-settings-option-list .screen-player-speed-option {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    min-height: 36px;
+    padding: 0 34px 0 10px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: #F1F4F9;
+    font-size: 13px;
+    font-weight: 400;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 120ms ease, color 120ms ease;
+}
+
+html[data-module="screen"] .screen-player-settings-option-list .screen-player-speed-option:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.08);
+}
+
+html[data-module="screen"] .screen-player-settings-option-list .screen-player-speed-option.is-active {
+    background: rgba(43, 35, 21, 0.95);
+    border-color: transparent;
+    color: var(--kl-color-screen-gold-400, #D4A14B);
+    font-weight: 600;
+}
+
+html[data-module="screen"] .screen-player-settings-option-list .screen-player-speed-option.is-active::after {
+    content: "";
+    position: absolute;
+    right: 12px;
+    top: 50%;
+    width: 10px;
+    height: 6px;
+    margin-top: -4px;
+    border-left: 2px solid var(--kl-color-screen-gold-400, #D4A14B);
+    border-bottom: 2px solid var(--kl-color-screen-gold-400, #D4A14B);
+    transform: rotate(-45deg);
+}
+
+html[data-module="screen"] .screen-player-settings-option-list .screen-player-speed-option.is-locked {
+    opacity: 0.56;
+    cursor: not-allowed;
+    padding-right: 10px;
+}
+
+html[data-module="screen"] .screen-player-settings-option-list .screen-player-speed-option.is-locked::after {
+    content: "Không khả dụng";
+    position: static;
+    width: auto;
+    height: auto;
+    margin: 0 0 0 8px;
+    border: 0;
+    transform: none;
+    font-size: 11px;
+    font-weight: 400;
+    color: #8B95A6;
+}
+
+html[data-module="screen"] .screen-player-settings-subview-note {
+    margin: 4px 0 2px;
+    padding: 4px 10px;
+    font-size: 11.5px;
+    line-height: 1.45;
+    color: #8B95A6;
+}
+
+/* Section 28 Subtitle Appearance Submenu controls (175:5282 / 175:5319 / 175:5356) */
+html[data-module="screen"] .screen-player-substyle-section .screen-player-substyle-group {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+html[data-module="screen"] .screen-player-substyle-section .screen-player-substyle-label {
+    font-size: 11px;
+    font-weight: 500;
+    color: #A7B0BE;
+    margin: 0;
+}
+
+html[data-module="screen"] .screen-player-substyle-section .screen-player-substyle-grid {
+    gap: 6px;
+}
+
+html[data-module="screen"] .screen-player-substyle-section .screen-player-substyle-chip,
+html[data-module="screen"] .screen-player-substyle-section .screen-player-substyle-swatch {
+    min-height: 32px;
+    padding: 5px 8px;
+    border-radius: 7px;
+    background: rgba(28, 32, 41, 0.65);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    color: #F1F4F9;
+    font-size: 11.5px;
+}
+
+html[data-module="screen"] .screen-player-substyle-section .screen-player-substyle-reset-btn {
+    min-height: 34px;
+    border-radius: 8px;
+    background: rgba(28, 32, 41, 0.55);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    color: #F1F4F9;
+    font-size: 12px;
+    font-weight: 500;
+}
+
+html[data-module="screen"] .screen-player-substyle-section .screen-player-substyle-reset-btn:disabled {
+    background: rgba(28, 32, 41, 0.30);
+    border-color: rgba(255, 255, 255, 0.06);
+    color: #6B7585;
+}
+
+html[data-module="screen"] .screen-player-speed-option.is-active,
+html[data-module="screen"] .screen-player-substyle-chip.is-active,
+html[data-module="screen"] .screen-player-substyle-swatch.is-active {
+    background: #2B2315;
+    border-color: rgba(212, 161, 75, 0.85);
+    color: var(--kl-color-screen-gold-400, #D4A14B);
+    font-weight: 600;
+}
+
+html[data-module="screen"] .screen-player-resume-btn--primary {
+    background: var(--kl-color-screen-gold-400, #D4A14B);
+    color: #101215;
+    border-color: transparent;
+    font-weight: 700;
+}
+
+html[data-module="screen"] .screen-player-resume-btn--primary:hover {
+    background: var(--kl-color-screen-gold-300, #E3B35E);
+    color: #101215;
+}
+
+html[data-module="screen"] .screen-player-skip-outro-btn {
+    background: rgba(13, 15, 19, 0.88);
+    border: 1px solid rgba(212, 161, 75, 0.52);
+    color: #F4F5F7;
+}
+
+html[data-module="screen"] .screen-player-skip-outro-btn:hover {
+    background: var(--kl-color-screen-gold-400, #D4A14B);
+    color: #101215;
+    border-color: var(--kl-color-screen-gold-400, #D4A14B);
+}
+
+/* Lower Watch Editorial Layout: CSS Grid Named Areas
+   Desktop (>=1024px) with Characters: [Overview / Primary / Discussion (1fr)] | [303px Character Rail]
+   Mobile (<=767.98px): Peer Underline Disclosures -> Expanded Info/Cast -> Primary -> Discussion */
+html[data-module="screen"] .screen-watch-mobile-disclosures {
+    display: none;
+}
+
+html[data-module="screen"] .screen-watch-lower-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+        "overview"
+        "primary"
+        "rail"
+        "discussion";
+    gap: 0;
+    align-items: start;
+}
+
+html[data-module="screen"] .screen-watch-lower-layout.has-watch-characters {
+    grid-template-columns: minmax(0, 1fr) 303px;
+    grid-template-rows: auto auto 1fr;
+    grid-template-areas:
+        "overview rail"
+        "primary rail"
+        "discussion rail";
+    gap: 0 28px;
+}
+
+html[data-module="screen"] .screen-watch-lower-primary {
+    grid-area: primary;
+    min-width: 0;
+}
+
+html[data-module="screen"] .screen-watch-lower-rail {
+    grid-area: rail;
+    min-width: 0;
+}
+
+html[data-module="screen"] .screen-watch-lower-layout.has-watch-characters .screen-watch-lower-rail {
+    padding-left: 24px;
+    border-left: 1px solid var(--kl-border);
+}
+
+html[data-module="screen"] .screen-watch-lower-layout > #screenDiscussion {
+    grid-area: discussion;
+    min-width: 0;
+    margin-top: 8px;
+}
+
+/* Complete Compact Movie Information below Player (Figma 190:7143 / 190:7429 / 152:57) */
+html[data-module="screen"] .screen-watch-title-overview {
+    grid-area: overview;
+    display: flex;
+    align-items: flex-start;
+    gap: 18px;
+    padding: 0 0 20px;
+    margin-bottom: 20px;
+    border-bottom: 1px solid var(--kl-border);
+    min-width: 0;
+}
+
+html[data-module="screen"] .screen-watch-overview-poster-link {
+    display: block;
+    flex-shrink: 0;
+    width: 64px;
+    aspect-ratio: 2 / 3;
+    border-radius: 8px;
+    overflow: hidden;
+    border: 1px solid var(--kl-border);
+    background: var(--kl-bg-surface-alt);
+}
+
+html[data-module="screen"] .screen-watch-overview-poster {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+html[data-module="screen"] .screen-watch-overview-body {
+    min-width: 0;
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+html[data-module="screen"] .screen-watch-overview-heading-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+html[data-module="screen"] .screen-watch-overview-title-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--kl-fg-primary);
+    font-size: 0.9375rem;
+    font-weight: 600;
+    line-height: 1.45;
+    text-decoration: none;
+    transition: color 140ms ease;
+}
+
+html[data-module="screen"] .screen-watch-overview-title-link:hover,
+html[data-module="screen"] .screen-watch-overview-title-link:focus-visible {
+    color: var(--kl-accent);
+}
+
+html[data-module="screen"] .screen-watch-overview-chevron {
+    color: var(--kl-fg-muted);
+    flex-shrink: 0;
+}
+
+html[data-module="screen"] .screen-watch-overview-status {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 9px;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    font-weight: 600;
+    line-height: 1.4;
+    background: rgba(45, 106, 79, 0.12);
+    color: #2D6A4F;
+}
+
+html[data-module="screen"][data-theme="dark"] .screen-watch-overview-status {
+    background: rgba(16, 185, 129, 0.14);
+    color: #6EE7B7;
+}
+
+html[data-module="screen"] .screen-watch-overview-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.75rem;
+    line-height: 1.5;
+    color: var(--kl-fg-secondary);
+    font-variant-numeric: tabular-nums;
+}
+
+html[data-module="screen"] .screen-watch-overview-synopsis {
+    max-width: 780px;
+    margin: 2px 0 0;
+    font-size: 0.8125rem;
+    line-height: 1.58;
+    color: var(--kl-fg-secondary);
+    text-align: justify;
+    overflow-wrap: break-word;
+}
+
+html[data-module="screen"] .screen-watch-episode-nav {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 18px;
+}
+
+html[data-module="screen"] .screen-watch-nav-btn {
+    min-height: 40px;
+    padding: 8px 14px;
+    border-radius: 8px;
+    border: 1px solid var(--kl-border);
+    background: var(--kl-bg-surface);
+    color: var(--kl-fg-primary);
+    font-size: 0.84375rem;
+    font-weight: 600;
+    text-decoration: none;
+}
+
+html[data-module="screen"] .screen-watch-nav-btn:hover:not(.screen-watch-nav-btn--disabled) {
+    border-color: var(--kl-accent);
+    color: var(--kl-accent);
+    background: var(--kl-accent-subtle);
+}
+
+html[data-module="screen"] .screen-watch-nav-btn.screen-watch-nav-btn--disabled {
+    opacity: 0.48;
+    cursor: not-allowed;
+    background: var(--kl-bg-surface-alt);
+    color: var(--kl-fg-secondary);
+    border-color: var(--kl-border);
+}
+
+/* 6-column Watch Episode Grid (Figma W1 190:7143 / 190:7429) */
+html[data-module="screen"] .screen-watch-playlist-section {
+    margin-bottom: 20px;
+}
+
+html[data-module="screen"] .screen-watch-playlist-header {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 10px;
+    margin-bottom: 12px;
+    padding-bottom: 0;
+    border-bottom: 0;
+}
+
+html[data-module="screen"] .screen-watch-playlist-title {
+    font-size: 0.9375rem;
+    font-weight: 600;
+    color: var(--kl-fg-primary);
+    margin: 0;
+}
+
+html[data-module="screen"] .screen-watch-playlist-count {
+    font-size: 0.75rem;
+    font-weight: 600;
+    padding: 2px 9px;
+    border-radius: 999px;
+    background: var(--kl-accent-subtle);
+    color: var(--kl-accent);
+    font-variant-numeric: tabular-nums;
+}
+
+html[data-module="screen"] .screen-watch-grid--episodes {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 10px;
+}
+
+html[data-module="screen"] .screen-watch-synopsis-section {
+    margin-bottom: 20px;
+    padding: 16px 0;
+    border: 0;
+    border-top: 1px solid var(--kl-border);
+    background: transparent;
+    border-radius: 0;
+    box-shadow: none;
+}
+
+html[data-module="screen"] .screen-watch-synopsis-label {
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--kl-fg-primary);
+    margin: 0 0 6px;
+}
+
+html[data-module="screen"] .screen-watch-synopsis-text {
+    max-width: 760px;
+    margin: 0;
+    font-size: 0.875rem;
+    line-height: 1.65;
+    color: var(--kl-fg-secondary);
+    text-align: left;
+}
+
+/* Editorial Character Grid (Title Detail) & Watch Character Rail (MS08-K3 + Figma 152:57 / 152:219 / 162:4106) */
+html[data-module="screen"] .screen-watch-characters-section {
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    padding: 0;
+    margin-bottom: 20px;
+    box-shadow: none;
+}
+
+html[data-module="screen"] .screen-watch-characters-header {
+    padding-bottom: 10px;
+    margin-bottom: 12px;
+    border-bottom: 1px solid var(--kl-border);
+}
+
+html[data-module="screen"] .screen-watch-characters-title {
+    font-size: 0.9375rem;
+    font-weight: 600;
+    color: var(--kl-fg-primary);
+    margin: 0;
+}
+
+/* Title Detail Editorial Circular Character Grid (1152px open tab canvas -> 64px circular avatars + centered names) */
+html[data-module="screen"] .screen-character-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(108px, 1fr));
+    gap: 18px 14px;
+}
+
+html[data-module="screen"] .screen-character-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    text-align: center;
+    gap: 8px;
+    padding: 10px 6px;
+    border: 1px solid transparent;
+    border-radius: 12px;
+    background: transparent;
+    color: var(--kl-fg-primary);
+    text-decoration: none;
+    transition: background-color 140ms ease, color 140ms ease;
+}
+
+html[data-module="screen"] .screen-character-card:hover,
+html[data-module="screen"] .screen-character-card:focus-visible {
+    border-color: transparent;
+    background: var(--kl-bg-surface-alt);
+    color: var(--kl-accent);
+}
+
+html[data-module="screen"] .screen-character-card:focus-visible {
+    outline: 2px solid var(--kl-focus);
+    outline-offset: 2px;
+}
+
+html[data-module="screen"] .screen-character-avatar {
+    width: 64px;
+    height: 64px;
+    border-radius: 999px;
+    border: 1px solid var(--kl-border);
+    background: var(--kl-bg-surface-alt);
+    transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+html[data-module="screen"] .screen-character-card:hover .screen-character-avatar,
+html[data-module="screen"] .screen-character-card:focus-visible .screen-character-avatar {
+    border-color: var(--kl-accent);
+    box-shadow: 0 0 0 2px var(--kl-accent-subtle);
+}
+
+html[data-module="screen"] .screen-character-avatar-fallback {
+    font-size: 0.9375rem;
+    font-weight: 600;
+    color: var(--kl-fg-primary);
+    background: linear-gradient(135deg, #ECEFF4 0%, #DCE2EC 100%);
+}
+
+html[data-module="screen"][data-theme="dark"] .screen-character-avatar-fallback {
+    color: #F5F0E3;
+    background: linear-gradient(135deg, #323D50 0%, #1B212E 100%);
+}
+
+html[data-module="screen"] .screen-character-card-body {
+    width: 100%;
+    flex: 0 0 auto;
+    align-items: center;
+}
+
+html[data-module="screen"] .screen-character-card-name {
+    font-size: 0.8125rem;
+    font-weight: 500;
+    line-height: 1.38;
+    text-align: center;
+    overflow-wrap: break-word;
+}
+
+/* Watch Desktop 303px Right Rail (Figma 152:57 / 152:219 -> 48px circular avatars, 3 columns) */
+html[data-module="screen"] .screen-watch-lower-rail .screen-character-grid--compact {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px 10px;
+}
+
+html[data-module="screen"] .screen-watch-lower-rail .screen-character-card {
+    padding: 6px 2px;
+    gap: 6px;
+}
+
+html[data-module="screen"] .screen-watch-lower-rail .screen-character-avatar {
+    width: 48px;
+    height: 48px;
+}
+
+html[data-module="screen"] .screen-watch-lower-rail .screen-character-avatar-fallback {
+    font-size: 0.875rem;
+}
+
+html[data-module="screen"] .screen-watch-lower-rail .screen-character-card-name {
+    font-size: 0.75rem;
+    line-height: 1.33;
+}
+
+/* ----------------------------------------------------------------------------
+   04.4D — WATCH MOBILE, PLAYER BOTTOM SHEETS & SHARED DISCUSSION (Convention 12)
+   ---------------------------------------------------------------------------- */
+
+@media (max-width: 1023.98px) {
+    html[data-module="screen"] .screen-watch-lower-layout.has-watch-characters {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: auto auto auto auto;
+        grid-template-areas:
+            "overview"
+            "primary"
+            "rail"
+            "discussion";
+        gap: 0;
+    }
+
+    html[data-module="screen"] .screen-watch-lower-layout.has-watch-characters .screen-watch-lower-rail {
+        padding-left: 0;
+        padding-top: 16px;
+        border-left: 0;
+        border-top: 1px solid var(--kl-border);
+    }
+
+    html[data-module="screen"] .screen-watch-lower-rail .screen-character-grid--compact {
+        grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+    }
+}
+
+@media (max-width: 767.98px) {
+    /* Title Detail circular characters mobile geometry (52px circular avatars, 3+ cols) */
+    html[data-module="screen"] .screen-character-grid {
+        grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
+        gap: 14px 10px;
+    }
+
+    html[data-module="screen"] .screen-character-avatar {
+        width: 52px;
+        height: 52px;
+    }
+
+    html[data-module="screen"] .screen-character-avatar-fallback {
+        font-size: 0.8125rem;
+    }
+
+    html[data-module="screen"] .screen-character-card-name {
+        font-size: 0.75rem;
+    }
+
+    html[data-module="screen"] .screen-watch-container {
+        padding: 4px 0 48px;
+    }
+
+    /* Compact single-row mobile Watch header matching Figma 190:7715 / 7957 while keeping 44px touch target & full accessible title */
+    html[data-module="screen"] .screen-watch-header-bar {
+        flex-wrap: nowrap;
+        align-items: center;
+        gap: 8px;
+        min-height: 44px;
+        padding: 2px 12px;
+        margin-bottom: 4px;
+    }
+
+    html[data-module="screen"] .screen-watch-top-nav {
+        flex-shrink: 0;
+    }
+
+    html[data-module="screen"] .screen-watch-top-nav .screen-detail-back-link {
+        min-height: 44px;
+        padding: 0 10px 0 2px;
+        border: 0;
+        border-right: 1px solid var(--kl-border);
+        border-radius: 0;
+        background: transparent;
+        color: var(--kl-fg-secondary);
+        font-size: 0.8125rem;
+        white-space: nowrap;
+    }
+
+    html[data-module="screen"] .screen-watch-now-playing-title {
+        flex: 1 1 auto;
+        min-width: 0;
+        font-size: 0.875rem;
+        line-height: 1.3;
+        white-space: normal;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    html[data-module="screen"] .screen-watch-lower-layout,
+    html[data-module="screen"] .screen-watch-lower-layout.has-watch-characters {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: auto auto auto auto auto;
+        grid-template-areas:
+            "mobile-tabs"
+            "overview"
+            "rail"
+            "primary"
+            "discussion";
+        padding-left: 16px;
+        padding-right: 16px;
+        gap: 0;
+    }
+
+    /* Mobile Lightweight Peer Underline Disclosures (Figma 152:375 / 163:4155 / 163:4266) */
+    html[data-module="screen"] .screen-watch-mobile-disclosures {
+        grid-area: mobile-tabs;
+        display: flex;
+        align-items: flex-end;
+        gap: 24px;
+        min-height: 44px;
+        border-bottom: 1px solid var(--kl-border);
+        margin-top: 4px;
+        margin-bottom: 14px;
+    }
+
+    html[data-module="screen"] .screen-watch-mobile-tab {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        min-height: 44px;
+        padding: 10px 2px 8px;
+        margin-bottom: -1px;
+        border: 0;
+        border-bottom: 2px solid transparent;
+        background: transparent;
+        color: var(--kl-fg-secondary);
+        font-family: var(--kl-font-ui);
+        font-size: 0.8125rem;
+        font-weight: 500;
+        cursor: pointer;
+        transition: color 140ms ease, border-color 140ms ease;
+    }
+
+    html[data-module="screen"] .screen-watch-mobile-tab.is-active {
+        color: var(--kl-fg-primary);
+        font-weight: 600;
+        border-bottom-color: var(--kl-accent);
+    }
+
+    html[data-module="screen"] .screen-watch-mobile-tab:focus-visible {
+        outline: 2px solid var(--kl-focus);
+        outline-offset: -2px;
+    }
+
+    html[data-module="screen"] .screen-watch-mobile-tab-chevron {
+        width: 13px;
+        height: 13px;
+        flex-shrink: 0;
+        transition: transform 150ms ease;
+    }
+
+    html[data-module="screen"] .screen-watch-mobile-tab.is-active .screen-watch-mobile-tab-chevron {
+        transform: rotate(180deg);
+    }
+
+    html[data-module="screen"] .screen-watch-lower-layout[data-mobile-watch-panel="none"] .screen-watch-title-overview,
+    html[data-module="screen"] .screen-watch-lower-layout[data-mobile-watch-panel="characters"] .screen-watch-title-overview,
+    html[data-module="screen"] .screen-watch-lower-layout[data-mobile-watch-panel="none"] .screen-watch-lower-rail,
+    html[data-module="screen"] .screen-watch-lower-layout[data-mobile-watch-panel="info"] .screen-watch-lower-rail {
+        display: none;
+    }
+
+    html[data-module="screen"] .screen-watch-lower-layout[data-mobile-watch-panel="info"] .screen-watch-title-overview {
+        display: flex;
+        padding: 0 0 14px;
+        margin-bottom: 16px;
+        gap: 12px;
+    }
+
+    html[data-module="screen"] .screen-watch-overview-poster-link {
+        width: 48px;
+        border-radius: 6px;
+    }
+
+    html[data-module="screen"] .screen-watch-lower-layout[data-mobile-watch-panel="characters"] .screen-watch-lower-rail {
+        display: block;
+        padding: 0 0 14px;
+        margin-bottom: 16px;
+        border-top: 0;
+        border-left: 0;
+        border-bottom: 1px solid var(--kl-border);
+    }
+
+    html[data-module="screen"] .screen-watch-lower-rail .screen-watch-characters-section {
+        margin-bottom: 0;
+    }
+
+    html[data-module="screen"] .screen-watch-lower-rail .screen-watch-characters-header {
+        display: none;
+    }
+
+    /* Mobile Watch Characters horizontal 44px circular avatar strip (Figma 163:4266 / 163:4592) */
+    html[data-module="screen"] .screen-watch-lower-rail .screen-character-grid--compact {
+        display: flex;
+        flex-wrap: nowrap;
+        gap: 8px;
+        overflow-x: auto;
+        padding-bottom: 4px;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    html[data-module="screen"] .screen-watch-lower-rail .screen-character-grid--compact .screen-character-grid-item {
+        flex: 0 0 83px;
+    }
+
+    html[data-module="screen"] .screen-watch-lower-rail .screen-character-avatar {
+        width: 44px;
+        height: 44px;
+    }
+
+    html[data-module="screen"] .screen-watch-lower-rail .screen-character-avatar-fallback {
+        font-size: 0.8125rem;
+    }
+
+    html[data-module="screen"] .screen-watch-player-wrap:not(.is-fullscreen):not(:fullscreen):not(.is-doc-pip),
+    html[data-module="screen"] .screen-watch-stage-unavailable {
+        border-radius: 0;
+        border-left: 0;
+        border-right: 0;
+    }
+
+    /* Relax forced mobile 16:9 lock when video aspect is fitted (prevents artificial vertical shrinking) */
+    html[data-module="screen"] .screen-watch-player-wrap.has-fitted-video-stage:not(.is-fullscreen):not(:fullscreen):not(.is-doc-pip) {
+        aspect-ratio: auto;
+    }
+
+    html[data-module="screen"] .screen-player-next-ep-label {
+        display: none;
+    }
+
+    html[data-module="screen"] .screen-watch-grid--episodes {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 8px;
+    }
+
+    html[data-module="screen"] .screen-watch-grid--episodes .screen-episode-chip {
+        min-height: 44px;
+        padding: 6px 4px;
+        font-size: 0.8125rem;
+    }
+}
+
+@media (max-width: 480px) {
+    html[data-module="screen"] .screen-character-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 12px 8px;
+    }
+}
+
+@media (max-width: 440px) {
+    /* Mobile Portrait Settings Bottom Sheet (Figma Sec 30 177:5531) — inline portrait only; never hijacks doc-pip/fullscreen */
+    html[data-module="screen"] .screen-watch-player-wrap:not(.is-doc-pip):not(.is-fullscreen):not(:fullscreen) .screen-player-settings-menu:not([hidden]) {
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        top: auto;
+        width: 100%;
+        min-width: 0;
+        max-width: 100%;
+        max-height: min(74dvh, 520px);
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        -webkit-overflow-scrolling: touch;
+        background: #12151B;
+        border-radius: 16px 16px 0 0;
+        padding: 10px 16px max(20px, env(safe-area-inset-bottom));
+        box-shadow: 0 -12px 40px rgba(0, 0, 0, 0.72);
+        z-index: 1080;
+    }
+
+    html[data-module="screen"] .screen-watch-player-wrap:not(.is-doc-pip):not(.is-fullscreen):not(:fullscreen) .screen-player-settings-sheet-handle {
+        display: block;
+        width: 36px;
+        height: 4px;
+        margin: 0 auto 10px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.25);
+    }
+
+    html[data-module="screen"] .screen-watch-player-wrap:not(.is-doc-pip):not(.is-fullscreen):not(:fullscreen) .screen-player-settings-menu[data-active-view="hub"] .screen-player-settings-sheet-topbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 6px;
+    }
+
+    html[data-module="screen"] .screen-watch-player-wrap:not(.is-doc-pip):not(.is-fullscreen):not(:fullscreen) .screen-player-settings-hub-row {
+        min-height: 48px;
+        padding: 0 4px;
+        border-radius: 0;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+        font-size: 14px;
+    }
+
+    html[data-module="screen"] .screen-watch-player-wrap:not(.is-doc-pip):not(.is-fullscreen):not(:fullscreen) .screen-player-settings-hub-row:last-child {
+        border-bottom: 0;
+    }
+
+    html[data-module="screen"] .screen-watch-player-wrap:not(.is-doc-pip) .screen-player-settings-menu .screen-player-settings-back-btn,
+    html[data-module="screen"] .screen-watch-player-wrap:not(.is-doc-pip) .screen-player-settings-menu .screen-player-speed-option,
+    html[data-module="screen"] .screen-watch-player-wrap:not(.is-doc-pip) .screen-player-settings-menu .screen-player-substyle-chip,
+    html[data-module="screen"] .screen-watch-player-wrap:not(.is-doc-pip) .screen-player-settings-menu .screen-player-substyle-swatch,
+    html[data-module="screen"] .screen-watch-player-wrap:not(.is-doc-pip) .screen-player-settings-menu .screen-player-substyle-reset-btn {
+        min-height: 44px;
+    }
+}
+
+@media (max-height: 500px) and (orientation: landscape) {
+    /* Mobile Landscape Fullscreen Side Drawer Settings (Figma Sec 32 183:5913) — never alters desktop 1280x400 inline */
+    html[data-module="screen"] .screen-watch-player-wrap.is-fullscreen:not(.is-doc-pip) .screen-player-settings-menu:not([hidden]),
+    html[data-module="screen"] .screen-watch-player-wrap:fullscreen:not(.is-doc-pip) .screen-player-settings-menu:not([hidden]) {
+        position: fixed;
+        top: 56px;
+        right: 0;
+        bottom: 0;
+        left: auto;
+        width: min(316px, 86vw);
+        min-width: 0;
+        max-height: calc(100dvh - 56px);
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        -webkit-overflow-scrolling: touch;
+        background: rgba(16, 19, 25, 0.96);
+        border: 0;
+        border-left: 1px solid rgba(255, 255, 255, 0.12);
+        border-radius: 14px 0 0 14px;
+        padding: 14px max(20px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) 16px;
+        z-index: 1080;
+    }
+
+    html[data-module="screen"] .screen-watch-player-wrap.is-fullscreen:not(.is-doc-pip) .screen-player-settings-menu[data-active-view="hub"] .screen-player-settings-sheet-topbar,
+    html[data-module="screen"] .screen-watch-player-wrap:fullscreen:not(.is-doc-pip) .screen-player-settings-menu[data-active-view="hub"] .screen-player-settings-sheet-topbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 4px;
+    }
+
+    html[data-module="screen"] .screen-watch-player-wrap.is-fullscreen:not(.is-doc-pip) .screen-player-settings-hub-row,
+    html[data-module="screen"] .screen-watch-player-wrap:fullscreen:not(.is-doc-pip) .screen-player-settings-hub-row {
+        min-height: 46px;
+        padding: 0 4px;
+        border-radius: 0;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    }
+
+    html[data-module="screen"] .screen-watch-player-wrap:fullscreen:not(.is-doc-pip) .screen-player-settings-menu:not([hidden]) {
+        top: 0;
+        max-height: 100dvh;
+        border-radius: 0;
+    }
+}
+
+@media (max-height: 500px) and (orientation: landscape) and (hover: none) and (pointer: coarse) {
+    /* Mobile Landscape Touch Inline Side Drawer Settings (clears sticky navbar cleanly) */
+    html[data-module="screen"] .screen-watch-player-wrap:not(.is-doc-pip):not(:fullscreen) .screen-player-settings-menu:not([hidden]) {
+        position: fixed;
+        top: 56px;
+        right: 0;
+        bottom: 0;
+        left: auto;
+        width: min(316px, 86vw);
+        min-width: 0;
+        max-height: calc(100dvh - 56px);
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        -webkit-overflow-scrolling: touch;
+        background: rgba(16, 19, 25, 0.96);
+        border: 0;
+        border-left: 1px solid rgba(255, 255, 255, 0.12);
+        border-radius: 14px 0 0 14px;
+        padding: 14px max(20px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) 16px;
+        z-index: 1080;
+    }
+
+    html[data-module="screen"] .screen-watch-player-wrap:not(.is-doc-pip):not(:fullscreen) .screen-player-settings-menu[data-active-view="hub"] .screen-player-settings-sheet-topbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 4px;
+    }
+
+    html[data-module="screen"] .screen-watch-player-wrap:not(.is-doc-pip):not(:fullscreen) .screen-player-settings-hub-row {
+        min-height: 46px;
+        padding: 0 4px;
+        border-radius: 0;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    }
+}
+
+@media (max-width: 359.98px) {
+    html[data-module="screen"] .screen-watch-grid--episodes {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}
+
+/* ============================================================================
+   SHARED DISCUSSION SURFACE — Figma 72:2629 / 72:2771 / 72:2799 / 202:9049
+   Borderless Editorial Thread Feed, Unified Composer, Header Sort, Gold Reactions
+   ============================================================================ */
+
+html[data-module="screen"] #screenDiscussion.screen-discussion-section {
+    background: transparent;
+    border: 0;
+    border-top: 1px solid var(--kl-border);
+    border-radius: 0;
+    padding: 24px 0 0;
+    margin-top: 24px;
+    box-shadow: none;
+}
+
+/* Header Row: Bình luận + Compact Pill (Left) | Sort Dropdown (Right) */
+html[data-module="screen"] #screenDiscussion .screen-discussion-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px 16px;
+    margin-bottom: 16px;
+}
+
+html[data-module="screen"] #screenDiscussion .screen-discussion-heading-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+html[data-module="screen"] #screenDiscussion .screen-discussion-title {
+    font-size: 1.0625rem;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    color: var(--kl-fg-primary);
+    margin: 0;
+}
+
+html[data-module="screen"] #screenDiscussion .screen-discussion-count-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 10px;
+    border-radius: 999px;
+    background: var(--kl-bg-surface-alt);
+    border: 1px solid var(--kl-border);
+    color: var(--kl-fg-secondary);
+    font-size: 0.78125rem;
+    font-weight: 600;
+    line-height: 1.4;
+    font-variant-numeric: tabular-nums;
+}
+
+/* Header-Aligned Sort Dropdown (CSS Chevron + Checkmark — Zero FontAwesome Dependency) */
+html[data-module="screen"] #screenDiscussion .kl-sort-dropdown {
+    margin: 0;
+    position: relative;
+}
+
+html[data-module="screen"] #screenDiscussion .kl-sort-dropdown__trigger {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 34px;
+    padding: 5px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--kl-border);
+    background: var(--kl-bg-surface);
+    color: var(--kl-fg-primary);
+    font-family: var(--kl-font-ui);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+html[data-module="screen"] #screenDiscussion .kl-sort-dropdown__trigger:hover,
+html[data-module="screen"] #screenDiscussion .kl-sort-dropdown__trigger[aria-expanded="true"] {
+    border-color: var(--kl-accent);
+    color: var(--kl-accent);
+    background: var(--kl-bg-surface-alt);
+}
+
+html[data-module="screen"] #screenDiscussion .kl-sort-dropdown__trigger:focus-visible {
+    outline: 2px solid var(--kl-focus);
+    outline-offset: 2px;
+}
+
+html[data-module="screen"] #screenDiscussion .kl-sort-dropdown__chevron {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    border-right: 1.75px solid currentColor;
+    border-bottom: 1.75px solid currentColor;
+    transform: translateY(-2px) rotate(45deg);
+    transition: transform 150ms ease;
+    font-style: normal;
+}
+
+html[data-module="screen"] #screenDiscussion .kl-sort-dropdown__trigger[aria-expanded="true"] .kl-sort-dropdown__chevron {
+    transform: translateY(1px) rotate(-135deg);
+}
+
+html[data-module="screen"] #screenDiscussion .kl-sort-dropdown__menu {
+    background: var(--kl-bg-surface);
+    border: 1px solid var(--kl-border);
+    border-radius: 10px;
+    box-shadow: 0 10px 28px var(--shadow-color);
+    padding: 4px;
+    min-width: 148px;
+}
+
+html[data-module="screen"] #screenDiscussion .kl-sort-dropdown__item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 8px 10px;
+    border-radius: 6px;
+    color: var(--kl-fg-primary);
+    font-size: 0.8125rem;
+    font-weight: 500;
+}
+
+html[data-module="screen"] #screenDiscussion .kl-sort-dropdown__item:hover,
+html[data-module="screen"] #screenDiscussion .kl-sort-dropdown__item:focus-visible {
+    background: var(--kl-bg-surface-alt);
+    color: var(--kl-accent);
+}
+
+html[data-module="screen"] #screenDiscussion .kl-sort-dropdown__item.is-selected {
+    color: var(--kl-accent);
+    font-weight: 600;
+    background: var(--kl-accent-subtle);
+}
+
+html[data-module="screen"] #screenDiscussion .kl-sort-dropdown__check {
+    display: inline-block;
+    width: 10px;
+    height: 6px;
+    border-left: 1.8px solid currentColor;
+    border-bottom: 1.8px solid currentColor;
+    transform: translateY(-1px) rotate(-45deg);
+    opacity: 0;
+    font-style: normal;
+}
+
+html[data-module="screen"] #screenDiscussion .kl-sort-dropdown__item.is-selected .kl-sort-dropdown__check {
+    opacity: 1;
+}
+
+/* Unified Single-Box Comment Composer (Figma 72:2799 — resets --input-bg locally so theme.css never double-boxes) */
+html[data-module="screen"] #screenDiscussion .kl-comment-composer {
+    --input-bg: transparent;
+    background: var(--kl-bg-surface);
+    border: 1px solid var(--kl-border);
+    border-radius: 12px;
+    padding: 12px 14px 10px;
+    margin: 0 0 20px;
+    transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+html[data-module="screen"] #screenDiscussion .kl-comment-composer:focus-within {
+    border-color: var(--kl-accent);
+    box-shadow: var(--kl-focus-ring);
+}
+
+html[data-module="screen"] #screenDiscussion .kl-comment-composer__input,
+html[data-module="screen"] #screenDiscussion .screen-comment-textarea {
+    width: 100%;
+    min-height: 68px;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: var(--kl-fg-primary);
+    font-family: var(--kl-font-ui);
+    font-size: 0.875rem;
+    line-height: 1.55;
+    resize: none;
+    box-shadow: none;
+}
+
+html[data-module="screen"] #screenDiscussion .kl-comment-composer__input::placeholder,
+html[data-module="screen"] #screenDiscussion .screen-comment-textarea::placeholder {
+    color: var(--kl-fg-muted);
+}
+
+html[data-module="screen"] #screenDiscussion .kl-comment-composer__input:focus,
+html[data-module="screen"] #screenDiscussion .screen-comment-textarea:focus {
+    outline: none;
+    box-shadow: none;
+}
+
+html[data-module="screen"] #screenDiscussion .kl-comment-composer__footer,
+html[data-module="screen"] #screenDiscussion .screen-comment-composer-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px solid var(--kl-border);
+}
+
+html[data-module="screen"] #screenDiscussion .kl-comment-composer__submit,
+html[data-module="screen"] #screenDiscussion .screen-comment-btn--primary {
+    min-height: 34px;
+    padding: 6px 18px;
+    border-radius: 8px;
+    background: var(--kl-accent);
+    color: var(--kl-accent-fg);
+    border: 1px solid transparent;
+    font-size: 0.84375rem;
+    font-weight: 600;
+}
+
+html[data-module="screen"] #screenDiscussion .kl-comment-composer__submit:hover:not(:disabled),
+html[data-module="screen"] #screenDiscussion .screen-comment-btn--primary:hover:not(:disabled) {
+    background: var(--kl-accent-hover);
+    color: var(--kl-accent-fg);
+}
+
+html[data-module="screen"] #screenDiscussion .kl-comment-composer__cancel,
+html[data-module="screen"] #screenDiscussion .screen-comment-btn--secondary {
+    background: var(--kl-bg-surface-alt);
+    color: var(--kl-fg-primary);
+    border: 1px solid var(--kl-border);
+    border-radius: 8px;
+}
+
+html[data-module="screen"] #screenDiscussion .screen-comment-composer-error,
+html[data-module="screen"] #screenDiscussion .screen-discussion-status--error {
+    color: var(--color-danger);
+}
+
+/* Borderless Editorial Thread Feed (Figma 72:2771) */
+html[data-module="screen"] #screenDiscussion .screen-discussion-thread-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+}
+
+html[data-module="screen"] #screenDiscussion .screen-thread {
+    padding: 18px 0;
+    background: transparent;
+    border: 0;
+    border-bottom: 1px solid var(--kl-border);
+    border-radius: 0;
+}
+
+html[data-module="screen"] #screenDiscussion .screen-thread + .screen-thread {
+    border-top: 0;
+}
+
+html[data-module="screen"] #screenDiscussion .screen-thread:last-child {
+    border-bottom: 0;
+}
+
+/* Comment Header: 28px avatar, safe flex-wrap so mobile author name NEVER collapses to 0px */
+html[data-module="screen"] #screenDiscussion .kl-comment__header {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 8px;
+}
+
+html[data-module="screen"] #screenDiscussion .kl-comment__avatar,
+html[data-module="screen"] #screenDiscussion .kl-comment__avatar--fallback {
+    width: 28px;
+    height: 28px;
+    border: 1px solid var(--kl-border);
+    background-color: var(--kl-bg-surface-alt);
+    color: var(--kl-fg-secondary);
+}
+
+html[data-module="screen"] #screenDiscussion .kl-comment__author {
+    font-size: 0.84375rem;
+    font-weight: 600;
+    color: var(--kl-fg-primary);
+    flex-shrink: 0;
+    max-width: 100%;
+}
+
+html[data-module="screen"] #screenDiscussion .kl-comment__time {
+    font-size: 0.75rem;
+    color: var(--kl-fg-muted);
+    opacity: 1;
+}
+
+html[data-module="screen"] #screenDiscussion .kl-comment__edited {
+    font-size: 0.75rem;
+    color: var(--kl-fg-muted);
+    opacity: 1;
+}
+
+html[data-module="screen"] #screenDiscussion .kl-comment__body {
+    font-size: 0.875rem;
+    line-height: 1.58;
+    color: var(--kl-fg-primary);
+    padding-left: 36px;
+}
+
+html[data-module="screen"] #screenDiscussion .kl-comment__actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding-left: 36px;
+    margin-top: 4px;
+}
+
+html[data-module="screen"] #screenDiscussion .kl-comment__primary-action {
+    font-size: 0.78125rem;
+    font-weight: 600;
+    color: var(--kl-fg-secondary);
+    padding: 4px 8px;
+    border-radius: 6px;
+}
+
+html[data-module="screen"] #screenDiscussion .kl-comment__primary-action:hover {
+    color: var(--kl-accent);
+    background: var(--kl-accent-subtle);
+}
+
+html[data-module="screen"] #screenDiscussion .kl-comment__menu {
+    background: var(--kl-bg-surface);
+    border: 1px solid var(--kl-border);
+    border-radius: 10px;
+    box-shadow: 0 10px 28px var(--shadow-color);
+}
+
+html[data-module="screen"] #screenDiscussion .kl-comment__menu-item:hover,
+html[data-module="screen"] #screenDiscussion .kl-comment__menu-item:focus-visible {
+    background: var(--kl-bg-surface-alt);
+    color: var(--kl-accent);
+}
+
+html[data-module="screen"] #screenDiscussion .screen-comment-origin-badge {
+    margin-left: 0;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 0.71875rem;
+    font-weight: 600;
+    background: var(--kl-accent-subtle);
+    border: 1px solid var(--kl-accent);
+    color: var(--kl-accent);
+    text-decoration: none;
+}
+
+html[data-module="screen"] #screenDiscussion a.screen-comment-origin-badge:hover {
+    background: var(--kl-accent);
+    border-color: var(--kl-accent);
+    color: var(--kl-accent-fg);
+}
+
+html[data-module="screen"] #screenDiscussion .screen-comment-reply-mention {
+    color: var(--kl-accent);
+}
+
+/* Reaction Bar (Figma 72:2629 — targets actual .has-reaction state set by interaction-reactions.js) */
+html[data-module="screen"] #screenDiscussion .kl-reaction-trigger {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 30px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--kl-border);
+    background: var(--kl-bg-surface);
+    color: var(--kl-fg-secondary);
+    font-size: 0.78125rem;
+    font-weight: 600;
+    transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+html[data-module="screen"] #screenDiscussion .kl-reaction-trigger:hover {
+    border-color: var(--kl-accent);
+    color: var(--kl-accent);
+    background: var(--kl-accent-subtle);
+}
+
+html[data-module="screen"] #screenDiscussion .kl-reaction-trigger.has-reaction,
+html[data-module="screen"] #screenDiscussion .kl-reaction-trigger.is-active,
+html[data-module="screen"] #screenDiscussion .kl-reaction-trigger[aria-pressed="true"] {
+    background: var(--kl-accent-subtle);
+    border-color: var(--kl-accent);
+    color: var(--kl-accent);
+}
+
+html[data-module="screen"] #screenDiscussion .kl-reaction-trigger:focus-visible,
+html[data-module="screen"] #screenDiscussion .kl-reaction-option:focus-visible {
+    outline: 2px solid var(--kl-focus);
+    outline-offset: 2px;
+}
+
+html[data-module="screen"] #screenDiscussion .kl-reaction-palette {
+    background: var(--kl-bg-surface);
+    border: 1px solid var(--kl-border);
+    box-shadow: 0 10px 28px var(--shadow-color);
+}
+
+html[data-module="screen"] #screenDiscussion .kl-reaction-option.is-active {
+    background: var(--kl-accent-subtle);
+    border-color: var(--kl-accent);
+}
+
+/* Lightweight Borderless Reply Rail (Figma 202:9049) */
+html[data-module="screen"] #screenDiscussion .screen-thread-replies {
+    margin-top: 12px;
+    margin-left: 14px;
+    padding-left: 16px;
+    border-left: 2px solid var(--kl-border);
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+html[data-module="screen"] #screenDiscussion .screen-thread-replies:empty {
+    display: none;
+}
+
+html[data-module="screen"] #screenDiscussion .screen-inline-composer {
+    margin-top: 10px;
+    margin-left: 36px;
+    margin-bottom: 4px;
+}
+
+@media (max-width: 639.98px) {
+    html[data-module="screen"] #screenDiscussion .kl-comment__body,
+    html[data-module="screen"] #screenDiscussion .kl-comment__actions {
+        padding-left: 0;
+    }
+
+    html[data-module="screen"] #screenDiscussion .screen-inline-composer {
+        margin-left: 0;
+    }
+
+    html[data-module="screen"] #screenDiscussion .screen-thread-replies {
+        margin-left: 6px;
+        padding-left: 12px;
+    }
+
+    html[data-module="screen"] #screenDiscussion .kl-reaction-trigger {
+        min-height: 36px;
+        padding: 4px 12px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    html[data-module="screen"] .screen-card-poster-wrap,
+    html[data-module="screen"] .screen-pagination-btn,
+    html[data-module="screen"] .screen-action-btn,
+    html[data-module="screen"] .screen-episode-chip,
+    html[data-module="screen"] .screen-franchise-item,
+    html[data-module="screen"] .screen-player-controls,
+    html[data-module="screen"] .screen-player-played-bar::after,
+    html[data-module="screen"] .screen-disclosure-chevron {
+        transition-duration: 0.01ms;
+        transform: none;
     }
 }

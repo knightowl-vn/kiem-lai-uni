@@ -524,4 +524,59 @@ public interface MediaContract extends MediaStreamingContract {
     default Map<UUID, String> resolvePublicImageDeliveryUrls(Collection<UUID> assetIds, String variantKey, boolean fallbackToSource) {
         return Collections.emptyMap();
     }
+
+    /**
+     * Retrieves an exact immutable version snapshot owned by the specified {@code assetId}.
+     * Never substitutes the current version if {@code versionId} does not exist or belongs to another asset.
+     */
+    default Optional<com.universe.media.contracts.dto.MediaVersionDTO> getAssetVersion(UUID assetId, UUID versionId) {
+        return Optional.empty();
+    }
+
+    /**
+     * Retrieves immutable content-hash provenance for an exact pinned version of an active media asset,
+     * enabling {@link #openVersionContent(MediaAssetVersionReferenceDTO)} on historical versions without
+     * silently substituting a newer current version (UIUX-HOME06C.2C-CLOSE06).
+     */
+    default Optional<MediaAssetVersionSnapshotDTO> getVersionSnapshot(UUID assetId, UUID versionId) {
+        return Optional.empty();
+    }
+
+    /**
+     * Resolves an approved direct Cloudinary public delivery URL for an exact pinned immutable version
+     * of an {@code ACTIVE} and {@code PUBLIC} image asset.
+     */
+    default Optional<String> resolvePublicImageVersionDeliveryUrl(
+            UUID assetId,
+            UUID versionId,
+            String variantKey,
+            boolean fallbackToSource
+    ) {
+        return Optional.empty();
+    }
+
+    /**
+     * Uploads a decorative Homepage MP4 video via the trusted server-controlled {@code homepage-decorative}
+     * purpose into the isolated {@code r2-homepage} storage provider (UIUX-HOME06C.2B).
+     * Never triggers MS08 HLS auto-enqueue and fails closed when {@code r2-homepage} is disabled.
+     */
+    default UploadMediaAssetResponseDTO uploadHomepageDecorativeVideo(
+            java.io.InputStream content,
+            long sizeBytes,
+            String mimeType,
+            String originalFilename
+    ) {
+        throw new UnsupportedOperationException("uploadHomepageDecorativeVideo is not supported by this MediaContract implementation.");
+    }
+
+    /**
+     * Resolves an approved public Cloudflare R2 Custom Domain delivery URL for an exact pinned immutable version
+     * of an {@code ACTIVE}, {@code PUBLIC}, {@code homepage.video} decorative video asset (UIUX-HOME06C.2B V5).
+     */
+    default Optional<String> resolvePublicDecorativeVideoVersionDeliveryUrl(
+            UUID assetId,
+            UUID versionId
+    ) {
+        return Optional.empty();
+    }
 }

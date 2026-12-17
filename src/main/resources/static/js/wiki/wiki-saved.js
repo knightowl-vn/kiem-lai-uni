@@ -1,25 +1,20 @@
 /**
- * Kiem Lai Wiki — Saved Articles & Saved List Script
+ * Kiem Lai Wiki — Saved Articles & Saved List Script (STAGE04.6)
  *
- * Handles toggle save on Wiki article detail page (POST / DELETE)
- * and removal of saved articles on the saved list page.
+ * Handles toggle save on Wiki article detail page (POST / DELETE),
+ * 0px-shift Edit Mode toggle, and removal of saved articles on /wiki/saved.
  */
 (function () {
     'use strict';
 
     document.addEventListener('DOMContentLoaded', function () {
         initWikiDetailSaveToggle();
+        initWikiSavedEditMode();
         initWikiSavedListRemoval();
     });
 
     /**
      * Validates whether a redirect URL is an allowed same-origin security destination.
-     * Navigation is permitted only when:
-     * 1. URL parses safely relative to the current page.
-     * 2. Origin strictly matches the current application origin.
-     * 3. Pathname is exactly '/login' or '/access-denied' (query strings/fragments allowed).
-     *
-     * Returns the validated URL string if allowed, or null if rejected.
      */
     function getValidSecurityRedirectUrl(targetUrl) {
         if (!targetUrl || typeof targetUrl !== 'string') {
@@ -106,9 +101,12 @@
                 if (response.status === 204) {
                     const newSavedState = !isSaved;
                     saveBtn.setAttribute('data-saved', String(newSavedState));
+                    saveBtn.setAttribute('aria-pressed', String(newSavedState));
 
-                    const desktopSpan = saveBtn.querySelector('.wiki-save-label-desktop, .wiki-save-btn-text');
-                    const mobileSpan = saveBtn.querySelector('.wiki-save-label-mobile, .wiki-save-btn-text-mobile');
+                    const desktopSpan = saveBtn.querySelector('.wiki-save-label-desktop')
+                        || saveBtn.querySelector('.wiki-save-btn-text');
+                    const mobileSpan = saveBtn.querySelector('.wiki-save-label-mobile')
+                        || saveBtn.querySelector('.wiki-save-btn-text-mobile');
 
                     if (newSavedState) {
                         saveBtn.classList.add('is-saved');
@@ -148,7 +146,42 @@
     }
 
     /**
+     * Saved List Page: Transparent Pencil ↔ Check Edit Mode Toggle (0px shift)
+     */
+    function initWikiSavedEditMode() {
+        const editToggle = document.getElementById('wikiSavedEditToggle');
+        const listContainer = document.getElementById('wikiSavedList');
+        if (!editToggle || !listContainer) {
+            return;
+        }
+
+        editToggle.addEventListener('click', function () {
+            const isEditing = listContainer.classList.toggle('is-editing');
+            editToggle.classList.toggle('is-active', isEditing);
+            editToggle.setAttribute('aria-pressed', String(isEditing));
+            editToggle.setAttribute(
+                'aria-label',
+                isEditing ? 'Hoàn tất chỉnh sửa danh sách đã lưu' : 'Chỉnh sửa danh sách bài viết đã lưu'
+            );
+        });
+    }
+
+    function decrementSavedCountLabel() {
+        const countEl = document.getElementById('wikiSavedCountLabel');
+        if (!countEl) {
+            return;
+        }
+        const raw = parseInt(countEl.getAttribute('data-total-count') || '', 10);
+        if (!Number.isNaN(raw) && raw > 0) {
+            const next = raw - 1;
+            countEl.setAttribute('data-total-count', String(next));
+            countEl.textContent = next + ' bài viết';
+        }
+    }
+
+    /**
      * Saved List Page: Remove / Unsave Article
+     * Supports both production .wiki-saved-card and legacy .wiki-saved-item selectors.
      */
     function initWikiSavedListRemoval() {
         const removeButtons = document.querySelectorAll('.js-wiki-unsave-btn');
@@ -163,13 +196,18 @@
                 const unsaveUrl = btn.getAttribute('data-unsave-url');
                 const csrfToken = btn.getAttribute('data-csrf-token');
                 const csrfHeader = btn.getAttribute('data-csrf-header');
-                const itemCard = btn.closest('.wiki-saved-item');
+                const itemCard = (typeof btn.closest === 'function')
+                    ? (btn.closest('.wiki-saved-card') || btn.closest('.wiki-saved-item'))
+                    : null;
 
                 if (!unsaveUrl) {
                     return;
                 }
 
                 btn.disabled = true;
+                if (itemCard && itemCard.classList) {
+                    itemCard.classList.add('is-removing');
+                }
 
                 try {
                     const headers = {};
@@ -188,6 +226,9 @@
                             window.location.href = validRedirectUrl;
                         } else {
                             showWikiToast('Không thể bỏ lưu bài viết. Vui lòng thử lại sau.');
+                            if (itemCard && itemCard.classList) {
+                                itemCard.classList.remove('is-removing');
+                            }
                             btn.disabled = false;
                         }
                         return;
@@ -197,7 +238,11 @@
                         if (itemCard) {
                             itemCard.remove();
                         }
-                        const remaining = document.querySelectorAll('.wiki-saved-item');
+                        decrementSavedCountLabel();
+                        const remainingCards = document.querySelectorAll('.wiki-saved-card');
+                        const remaining = remainingCards.length > 0
+                            ? remainingCards
+                            : document.querySelectorAll('.wiki-saved-item');
                         if (remaining.length === 0) {
                             const listContainer = document.getElementById('wikiSavedList');
                             const currentPage = listContainer
@@ -213,11 +258,17 @@
                         window.location.href = '/login';
                     } else {
                         showWikiToast('Không thể bỏ lưu bài viết. Vui lòng thử lại sau.');
+                        if (itemCard && itemCard.classList) {
+                            itemCard.classList.remove('is-removing');
+                        }
                         btn.disabled = false;
                     }
                 } catch (err) {
                     console.error('Lỗi khi bỏ lưu bài viết Wiki:', err);
                     showWikiToast('Không thể kết nối đến máy chủ. Vui lòng kiểm tra lại kết nối mạng.');
+                    if (itemCard && itemCard.classList) {
+                        itemCard.classList.remove('is-removing');
+                    }
                     btn.disabled = false;
                 }
             });
@@ -225,7 +276,7 @@
     }
 
     /**
-     * Generic Toast Notification
+     * Generic Toast Notification (Wiki Semantic Tokens)
      */
     function showWikiToast(message) {
         const existingToast = document.getElementById('wikiSavedToast');
@@ -243,19 +294,19 @@
             'right: 24px',
             'max-width: 360px',
             'padding: 12px 16px',
-            'background-color: var(--surface-bg, #1e293b)',
-            'color: var(--text-primary, #f8fafc)',
-            'border: 1px solid var(--border-color, #334155)',
-            'font-size: 14px',
+            'background-color: var(--kl-bg-elevated, var(--surface-bg, #181a1f))',
+            'color: var(--kl-fg-primary, var(--text-primary, #efece6))',
+            'border: 1px solid var(--kl-border-strong, var(--border-color, #3d414d))',
+            'font-size: 13.5px',
             'line-height: 1.5',
-            'border-radius: 8px',
-            'box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.3), 0 4px 6px -4px rgba(0, 0, 0, 0.2)',
+            'border-radius: 10px',
+            'box-shadow: var(--kl-shadow-popover, 0 16px 40px rgba(0, 0, 0, 0.28))',
             'z-index: 9999',
             'display: flex',
             'align-items: center',
             'justify-content: space-between',
             'gap: 12px',
-            'transition: opacity 0.3s ease, transform 0.3s ease',
+            'transition: opacity 0.25s ease, transform 0.25s ease',
             'opacity: 0',
             'transform: translateY(10px)'
         ].join(';');
@@ -271,7 +322,7 @@
         closeBtn.style.cssText = [
             'background: transparent',
             'border: none',
-            'color: var(--text-secondary, #94a3b8)',
+            'color: var(--kl-fg-secondary, var(--text-secondary, #b0b3bb))',
             'font-size: 18px',
             'line-height: 1',
             'cursor: pointer',
@@ -284,7 +335,7 @@
                 if (toast.parentNode) {
                     toast.remove();
                 }
-            }, 300);
+            }, 250);
         });
         toast.appendChild(closeBtn);
 
@@ -303,7 +354,7 @@
                     if (toast.parentNode) {
                         toast.remove();
                     }
-                }, 300);
+                }, 250);
             }
         }, 5000);
     }

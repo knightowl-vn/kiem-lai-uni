@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="vi" xmlns:th="http://www.thymeleaf.org"
+<html lang="vi" data-module="wiki" xmlns:th="http://www.thymeleaf.org"
 	xmlns:sec="http://www.thymeleaf.org/extras/spring-security">
 
 <head>
@@ -10,6 +10,7 @@
 
 <link rel="icon" type="image/png" th:href="@{/images/favicon.png}">
 
+<th:block th:replace="~{fragments/head-theme :: themeBootstrap}"></th:block>
 <link
 	href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css"
 	rel="stylesheet">
@@ -25,350 +26,412 @@
 
 	<div th:replace="~{fragments/navbar :: navbar(activeNav='wiki')}"></div>
 
-	<main class="container py-5">
+	<main class="wiki-discovery-main">
 
-		<section class="wiki-public-index-hero">
+		<div class="wiki-discovery-container">
 
-			<span class="wiki-public-index-eyebrow"> KIẾM LAI WIKI </span>
+			<!-- ================================================= -->
+			<!-- HEADER & LOCAL SEARCH ROW (Figma 214:54 / 214:385) -->
+			<!-- ================================================= -->
+			<header class="wiki-discovery-header">
+				<div class="wiki-discovery-heading-group">
+					<h1 class="wiki-discovery-title">
+						<span class="wiki-discovery-title-desktop">Bách khoa Kiếm Lai</span>
+						<span class="wiki-discovery-title-mobile" aria-hidden="true">Bách khoa</span>
+					</h1>
+					<span class="wiki-discovery-count-pill"
+						th:text="${articlePage.totalElements + ' bài viết'}">0 bài viết</span>
+				</div>
 
-			<h1>Bách khoa Kiếm Lai</h1>
+				<div class="wiki-discovery-actions">
+					<div class="wiki-discovery-shortcuts" sec:authorize="isAuthenticated()">
+						<a th:href="@{/wiki/saved}" class="wiki-discovery-shortcut-btn">
+							<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+								<path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"></path>
+							</svg>
+							<span>Đã lưu</span>
+						</a>
+						<a th:href="@{/wiki/contributions}" class="wiki-discovery-shortcut-btn">
+							<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+								<path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
+								<path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
+							</svg>
+							<span>Đóng góp</span>
+						</a>
+					</div>
 
-			<p>Khám phá nhân vật, cảnh giới, thế lực, công pháp, địa danh và
-				những tòa thiên hạ trong Kiếm Lai.</p>
+					<form method="get" th:action="@{/wiki}" class="wiki-discovery-search-form" role="search">
+						<input th:if="${selectedType != null}"
+							type="hidden"
+							name="type"
+							th:value="${#strings.toLowerCase(#strings.replace(selectedType.name(), '_', '-'))}">
+						<span class="wiki-discovery-search-icon" aria-hidden="true">
+							<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+								<circle cx="11" cy="11" r="8"></circle>
+								<line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+							</svg>
+						</span>
+						<label for="wikiDiscoverySearchInput" class="kl-sr-only">Tìm kiếm Wiki</label>
+						<input id="wikiDiscoverySearchInput"
+							type="search"
+							name="keyword"
+							class="wiki-discovery-search-input"
+							th:value="${keyword}"
+							placeholder="Tìm kiếm Wiki…"
+							autocomplete="off">
+						<a th:if="${keyword != null and !keyword.isBlank()}"
+							th:href="@{/wiki(type=${selectedType == null ? '' : #strings.toLowerCase(#strings.replace(selectedType.name(), '_', '-'))})}"
+							class="wiki-discovery-search-clear wiki-public-clear-search"
+							aria-label="Xóa từ khóa tìm kiếm"
+							title="Xóa tìm kiếm">
+							<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+								<line x1="18" y1="6" x2="6" y2="18"></line>
+								<line x1="6" y1="6" x2="18" y2="18"></line>
+							</svg>
+						</a>
+					</form>
+				</div>
+			</header>
 
-		</section>
+			<!-- ================================================= -->
+			<!-- CATEGORY CHIP STRIP & MOBILE SHEET (Figma 212:261) -->
+			<!-- Zero native button elements preserved per contract test -->
+			<!-- ================================================= -->
+			<nav class="wiki-category-strip" aria-label="Lọc theo danh mục Wiki">
+				<!-- Desktop: All 10 localized chips -->
+				<div class="wiki-category-chips-desktop">
+					<a th:href="@{/wiki(keyword=${keyword})}"
+						class="wiki-category-chip"
+						th:classappend="${selectedType == null} ? ' is-active' : ''"
+						th:attr="aria-current=${selectedType == null ? 'true' : null}">
+						Tất cả
+					</a>
+					<a th:each="type : ${articleTypes}"
+						th:href="@{/wiki(keyword=${keyword}, type=${#strings.toLowerCase(#strings.replace(type.name(), '_', '-'))})}"
+						class="wiki-category-chip"
+						th:classappend="${selectedType == type} ? ' is-active' : ''"
+						th:attr="aria-current=${selectedType == type ? 'true' : null}">
+						<th:block th:switch="${type.name()}">
+							<span th:case="'CHARACTER'">Nhân vật</span>
+							<span th:case="'REALM'">Cảnh giới</span>
+							<span th:case="'CULTIVATION_PATH'">Con đường tu hành</span>
+							<span th:case="'FACTION'">Thế lực</span>
+							<span th:case="'ITEM'">Vật phẩm</span>
+							<span th:case="'TECHNIQUE'">Công pháp</span>
+							<span th:case="'LOCATION'">Địa danh</span>
+							<span th:case="'WORLD'">Thế giới</span>
+							<span th:case="'TIMELINE_EVENT'">Sự kiện</span>
+							<span th:case="*" th:text="${#strings.replace(type.name(), '_', ' ')}">Khác</span>
+						</th:block>
+					</a>
+				</div>
 
-		<!-- Trạng thái tìm kiếm -->
-		<section class="wiki-public-index-toolbar">
+				<!-- Mobile: Top 3 chips + Khác bottom-sheet disclosure -->
+				<div class="wiki-category-chips-mobile">
+					<a th:href="@{/wiki(keyword=${keyword})}"
+						class="wiki-category-chip"
+						th:classappend="${selectedType == null} ? ' is-active' : ''"
+						th:attr="aria-current=${selectedType == null ? 'true' : null}">
+						Tất cả
+					</a>
+					<a th:each="type, iterStat : ${articleTypes}"
+						th:if="${iterStat.index < 2}"
+						th:href="@{/wiki(keyword=${keyword}, type=${#strings.toLowerCase(#strings.replace(type.name(), '_', '-'))})}"
+						class="wiki-category-chip"
+						th:classappend="${selectedType == type} ? ' is-active' : ''"
+						th:attr="aria-current=${selectedType == type ? 'true' : null}">
+						<th:block th:switch="${type.name()}">
+							<span th:case="'CHARACTER'">Nhân vật</span>
+							<span th:case="'REALM'">Cảnh giới</span>
+							<span th:case="*" th:text="${#strings.replace(type.name(), '_', ' ')}">Danh mục</span>
+						</th:block>
+					</a>
+					<details class="wiki-category-more-sheet"
+						th:classappend="${selectedType != null and selectedType.name() != 'CHARACTER' and selectedType.name() != 'REALM'} ? ' has-active-selection' : ''">
+						<summary class="wiki-category-chip wiki-category-chip--more">
+							<th:block th:if="${selectedType != null and selectedType.name() != 'CHARACTER' and selectedType.name() != 'REALM'}"
+								th:switch="${selectedType.name()}">
+								<span th:case="'CULTIVATION_PATH'">Con đường tu hành</span>
+								<span th:case="'FACTION'">Thế lực</span>
+								<span th:case="'ITEM'">Vật phẩm</span>
+								<span th:case="'TECHNIQUE'">Công pháp</span>
+								<span th:case="'LOCATION'">Địa danh</span>
+								<span th:case="'WORLD'">Thế giới</span>
+								<span th:case="'TIMELINE_EVENT'">Sự kiện</span>
+								<span th:case="*">Khác</span>
+							</th:block>
+							<span th:unless="${selectedType != null and selectedType.name() != 'CHARACTER' and selectedType.name() != 'REALM'}">Khác</span>
+							<svg class="wiki-category-more-chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+								<polyline points="6 9 12 15 18 9"></polyline>
+							</svg>
+						</summary>
+						<div class="wiki-category-sheet-panel" role="region" aria-label="Danh mục Wiki khác">
+							<div class="wiki-category-sheet-header">
+								<span class="wiki-category-sheet-title">Chọn danh mục</span>
+							</div>
+							<div class="wiki-category-sheet-grid">
+								<a th:each="type, iterStat : ${articleTypes}"
+									th:if="${iterStat.index >= 2}"
+									th:href="@{/wiki(keyword=${keyword}, type=${#strings.toLowerCase(#strings.replace(type.name(), '_', '-'))})}"
+									class="wiki-category-sheet-item"
+									th:classappend="${selectedType == type} ? ' is-active' : ''"
+									th:attr="aria-current=${selectedType == type ? 'true' : null}">
+									<th:block th:switch="${type.name()}">
+										<span th:case="'CULTIVATION_PATH'">Con đường tu hành</span>
+										<span th:case="'FACTION'">Thế lực</span>
+										<span th:case="'ITEM'">Vật phẩm</span>
+										<span th:case="'TECHNIQUE'">Công pháp</span>
+										<span th:case="'LOCATION'">Địa danh</span>
+										<span th:case="'WORLD'">Thế giới</span>
+										<span th:case="'TIMELINE_EVENT'">Sự kiện</span>
+										<span th:case="*" th:text="${#strings.replace(type.name(), '_', ' ')}">Khác</span>
+									</th:block>
+								</a>
+							</div>
+						</div>
+					</details>
+				</div>
+			</nav>
 
-			<div class="wiki-public-index-result">
+			<!-- Active Search Result Context Banner (when keyword is non-blank) -->
+			<div th:if="${keyword != null and !keyword.isBlank()}" class="wiki-discovery-search-banner">
+				<span>Kết quả cho “<strong th:text="${keyword}">Trần Bình An</strong>” · <span th:text="${articlePage.totalElements + ' bài viết'}">0 bài viết</span></span>
+				<a th:href="@{/wiki(type=${selectedType == null ? '' : #strings.toLowerCase(#strings.replace(selectedType.name(), '_', '-'))})}"
+					class="wiki-discovery-search-banner-clear">
+					Xóa tìm kiếm
+				</a>
+			</div>
 
-				<span class="wiki-public-index-section-label"> KHÁM PHÁ WIKI
-				</span>
+			<!-- ================================================= -->
+			<!-- EMPTY STATE                                       -->
+			<!-- ================================================= -->
+			<section th:if="${articlePage.items.isEmpty()}"
+				class="wiki-public-empty-state">
 
-				<h2 th:if="${keyword != null and !keyword.isBlank()}">
+				<div class="wiki-public-empty-icon" aria-hidden="true">
+					<svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+						<circle cx="11" cy="11" r="8"></circle>
+						<line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+					</svg>
+				</div>
 
-					Kết quả cho “<span th:text="${keyword}"> Trần Bình An </span>”
+				<h2 class="wiki-public-empty-title">Chưa tìm thấy bài Wiki phù hợp</h2>
 
-				</h2>
-
-
-				<h2 th:unless="${keyword != null and !keyword.isBlank()}">Danh
-					sách bài viết</h2>
-
-
-				<p>
-
-					Tìm thấy <strong th:text="${articlePage.totalElements}"> 0
-					</strong> bài viết phù hợp
-
+				<p th:if="${keyword != null and !keyword.isBlank()}" class="wiki-public-empty-desc">
+					Không tìm thấy bài viết phù hợp với từ khóa <strong th:text="${keyword}">Viên Hoàng</strong> và bộ lọc hiện tại.
 				</p>
 
-			</div>
+				<p th:unless="${keyword != null and !keyword.isBlank()}" class="wiki-public-empty-desc">
+					Hiện chưa có bài viết đã xuất bản phù hợp với danh mục bạn đang chọn.
+				</p>
 
+				<a th:href="@{/wiki}" class="wiki-public-empty-reset">Xem toàn bộ Wiki</a>
 
-			<div class="wiki-public-index-tools">
+			</section>
 
-				<!-- ============================================= -->
-				<!-- ARTICLE TYPE FILTER                           -->
-				<!-- ============================================= -->
+			<!-- ================================================= -->
+			<!-- SINGLE-COLUMN EDITORIAL CARDS (Figma 212:240)     -->
+			<!-- ================================================= -->
+			<section th:unless="${articlePage.items.isEmpty()}"
+				class="wiki-public-card-grid"
+				aria-label="Danh sách bài viết Wiki">
 
-				<form method="get" th:action="@{/wiki}"
-					class="wiki-type-filter-form">
+				<article th:each="article : ${articlePage.items}"
+					class="wiki-public-index-card">
 
-					<input type="hidden" name="keyword" th:value="${keyword}">
+					<a class="wiki-public-index-card-link"
+						th:href="@{/wiki/{type}/{slug}(
+							type=${#strings.toLowerCase(#strings.replace(article.articleType, '_', '-'))},
+							slug=${article.slug}
+						)}">
 
-
-					<label for="wikiArticleType" class="wiki-public-filter-label">
-
-						Loại nội dung </label> <select id="wikiArticleType" name="type"
-						class="form-select" onchange="this.form.submit()">
-
-						<option value="">Tất cả loại bài</option>
-
-
-						<option th:each="type : ${articleTypes}"
-							th:value="${#strings.toLowerCase(
-                        #strings.replace(
-                            type.name(),
-                            '_',
-                            '-'
-                        )
-                    )}"
-							th:selected="${selectedType == type}"
-							th:text="${#strings.replace(
-                        type.name(),
-                        '_',
-                        ' '
-                    )}">
-
-							CHARACTER</option>
-
-					</select>
-
-				</form>
-
-
-				<!-- ============================================= -->
-				<!-- CLEAR CURRENT SEARCH                          -->
-				<!-- ============================================= -->
-
-				<a th:if="${keyword != null and !keyword.isBlank()}"
-					th:href="@{/wiki(
-                type=${selectedType == null
-                    ? ''
-                    : #strings.toLowerCase(
-                        #strings.replace(
-                            selectedType.name(),
-                            '_',
-                            '-'
-                        )
-                    )}
-            )}"
-					class="wiki-public-clear-search"> × Xóa tìm kiếm </a>
-
-			</div>
-
-		</section>
-
-		<!-- ================================================= -->
-		<!-- EMPTY STATE                                       -->
-		<!-- ================================================= -->
-
-		<section th:if="${articlePage.items.isEmpty()}"
-			class="wiki-public-empty-state">
-
-			<div class="wiki-public-empty-icon" aria-hidden="true">⌕</div>
-
-
-			<span class="wiki-public-empty-eyebrow"> KHÔNG CÓ KẾT QUẢ </span>
-
-
-			<h2>Chưa tìm thấy bài Wiki phù hợp</h2>
-
-
-			<p th:if="${keyword != null and !keyword.isBlank()}">
-
-				Không tìm thấy bài viết phù hợp với từ khóa <strong
-					th:text="${keyword}"> Viên Hoàng </strong> và bộ lọc hiện tại.
-
-			</p>
-
-
-			<p th:unless="${keyword != null and !keyword.isBlank()}">Hiện
-				chưa có bài viết đã xuất bản phù hợp với loại nội dung bạn đang
-				chọn.</p>
-
-
-			<a th:href="@{/wiki}" class="wiki-public-empty-reset"> Xem toàn
-				bộ Wiki </a>
-
-		</section>
-
-		<!-- Danh sách bài viết -->
-		<section th:unless="${articlePage.items.isEmpty()}"
-			class="wiki-public-card-grid">
-
-			<article th:each="article : ${articlePage.items}"
-				class="wiki-public-index-card">
-
-				<a class="wiki-public-index-card-link"
-					th:href="@{/wiki/{type}/{slug}(
-                type=${#strings.toLowerCase(
-                    #strings.replace(
-                        article.articleType,
-                        '_',
-                        '-'
-                    )
-                )},
-                slug=${article.slug}
-            )}">
-
-					<!-- 1. LEFT: 4:5 PORTRAIT THUMBNAIL OR COVER IMAGE -->
-					<div class="wiki-public-index-card-media" aria-hidden="true">
-						<img th:if="${article.coverMediaAssetId != null}"
-							class="wiki-public-index-card-image"
-							th:src="${article.displayCoverImageUrl()}"
-							th:data-fallback-src="${article.fallbackCoverImageUrl()}"
-							th:alt="${article.title}"
-							loading="lazy"
-							th:style="'object-position: ' + ${article.coverObjectPosition()}"
-							onerror="if (!this.getAttribute('data-tried-fallback') &amp;&amp; this.getAttribute('data-fallback-src') &amp;&amp; this.getAttribute('src') !== this.getAttribute('data-fallback-src')) { this.setAttribute('data-tried-fallback', 'true'); this.src = this.getAttribute('data-fallback-src'); } else { this.style.display='none'; if (this.nextElementSibling) this.nextElementSibling.style.display='flex'; }">
-						<div class="wiki-public-index-card-placeholder"
-							th:style="${article.coverMediaAssetId != null ? 'display: none;' : ''}">
-							<svg class="wiki-public-index-card-placeholder-icon"
-								xmlns="http://www.w3.org/2000/svg"
-								viewBox="0 0 24 24"
-								fill="none"
-								stroke="currentColor"
-								stroke-width="1.8"
-								stroke-linecap="round"
-								stroke-linejoin="round">
-								<path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1-2.5-2.5Z"/>
-								<path d="M6 6h10"/>
-								<path d="M6 10h10"/>
-								<path d="M6 14h6"/>
-							</svg>
-						</div>
-					</div>
-
-					<!-- 2. MIDDLE: CONTENT -->
-					<div class="wiki-public-index-card-content">
-						<!-- TOP META ROW: TYPE BADGE -->
-						<div class="wiki-public-index-card-top">
-							<span class="wiki-public-index-card-type"
-								th:text="${#strings.replace(
-                            article.articleType,
-                            '_',
-                            ' '
-                        )}">
-								CHARACTER </span>
+						<!-- 1. LEFT: PERMANENT 4:5 ARTWORK SLOT -->
+						<div class="wiki-public-index-card-media" aria-hidden="true">
+							<img th:if="${article.coverMediaAssetId != null}"
+								class="wiki-public-index-card-image"
+								th:src="${article.displayCoverImageUrl()}"
+								th:data-fallback-src="${article.fallbackCoverImageUrl()}"
+								th:alt="${article.title}"
+								loading="lazy"
+								th:style="'object-position: ' + ${article.coverObjectPosition()}"
+								onerror="if (!this.getAttribute('data-tried-fallback') &amp;&amp; this.getAttribute('data-fallback-src') &amp;&amp; this.getAttribute('src') !== this.getAttribute('data-fallback-src')) { this.setAttribute('data-tried-fallback', 'true'); this.src = this.getAttribute('data-fallback-src'); } else { this.style.display='none'; if (this.nextElementSibling) this.nextElementSibling.style.display='flex'; }">
+							<div class="wiki-public-index-card-placeholder"
+								th:style="${article.coverMediaAssetId != null ? 'display: none;' : ''}">
+								<svg class="wiki-public-index-card-placeholder-icon"
+									xmlns="http://www.w3.org/2000/svg"
+									viewBox="0 0 24 24"
+									fill="none"
+									stroke="currentColor"
+									stroke-width="1.6"
+									stroke-linecap="round"
+									stroke-linejoin="round">
+									<path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1-2.5-2.5Z"/>
+									<path d="M8 7h8"/>
+									<path d="M8 11h8"/>
+									<path d="M8 15h5"/>
+								</svg>
+							</div>
 						</div>
 
-						<!-- TITLE -->
-						<h2 class="wiki-public-index-card-title" th:text="${article.title}">
-							Trần Bình An
-						</h2>
+						<!-- 2. MIDDLE: TITLE-FIRST CONTENT COLUMN -->
+						<div class="wiki-public-index-card-content">
+							<!-- TITLE (Desktop: order 1; Mobile: order 2) -->
+							<h2 class="wiki-public-index-card-title"
+								th:title="${article.title}"
+								th:text="${article.title}">
+								Trần Bình An
+							</h2>
 
-						<!-- SUMMARY -->
-						<p class="wiki-public-index-card-summary"
-							th:if="${article.summary != null
-                        and !#strings.isEmpty(
-                            #strings.trim(article.summary)
-                        )}"
-							th:text="${article.summary}">Tóm tắt bài viết.</p>
+							<!-- CATEGORY + MOBILE COMPACT RATING ROW (Desktop: order 2; Mobile: order 1) -->
+							<div class="wiki-public-index-card-top">
+								<span class="wiki-public-index-card-type" th:switch="${article.articleType}">
+									<th:block th:case="'CHARACTER'">Nhân vật</th:block>
+									<th:block th:case="'REALM'">Cảnh giới</th:block>
+									<th:block th:case="'CULTIVATION_PATH'">Con đường tu hành</th:block>
+									<th:block th:case="'FACTION'">Thế lực</th:block>
+									<th:block th:case="'ITEM'">Vật phẩm</th:block>
+									<th:block th:case="'TECHNIQUE'">Công pháp</th:block>
+									<th:block th:case="'LOCATION'">Địa danh</th:block>
+									<th:block th:case="'WORLD'">Thế giới</th:block>
+									<th:block th:case="'TIMELINE_EVENT'">Sự kiện</th:block>
+									<th:block th:case="*" th:text="${#strings.replace(article.articleType, '_', ' ')}">Wiki</th:block>
+								</span>
 
-						<p class="wiki-public-index-card-summary is-empty"
-							th:unless="${article.summary != null
-                        and !#strings.isEmpty(
-                            #strings.trim(article.summary)
-                        )}">
-							Chưa có phần tóm tắt.</p>
-
-						<!-- BOTTOM META: TIMESTAMP (MS-05G7) -->
-						<div class="wiki-public-index-card-meta">
-							<span class="wiki-public-index-card-time-label">Cập nhật</span>
-							<strong th:if="${article.updatedAt != null}"><time
-								data-relative-time
-								th:datetime="${article.updatedAt}"
-								th:text="${#temporals.format(
-                            article.updatedAt,
-                            'dd/MM/yyyy HH:mm'
-                        )}">15/08/2026 15:24</time></strong>
-							<strong th:unless="${article.updatedAt != null}"> Chưa có thông tin </strong>
-						</div>
-					</div>
-
-					<!-- 3. RIGHT: APPRECIATION SUMMARY (ELIGIBLE ARTICLES ONLY VIA MAP LOOKUP) -->
-					<th:block th:with="summary=${appreciationSummaries[article.id]}">
-						<div th:if="${summary != null}"
-							class="wiki-public-index-card-appreciation">
-							<div th:if="${summary.count > 0 and summary.average != null}"
-								class="wiki-public-index-card-appreciation-stats">
-								<div class="wiki-public-index-card-rating-row">
-									<svg class="wiki-public-index-card-star-icon"
-										xmlns="http://www.w3.org/2000/svg"
-										viewBox="0 0 24 24"
-										fill="currentColor"
+								<!-- Compact Mobile Inline Rating (Eligible with count > 0) -->
+								<th:block th:with="mSummary=${appreciationSummaries[article.id]}">
+									<span th:if="${mSummary != null and mSummary.count > 0 and mSummary.average != null}"
+										class="wiki-card-mobile-rating"
 										aria-hidden="true">
-										<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
-									</svg>
-									<strong class="wiki-public-index-card-rating-avg"
-										th:text="${summary.displayAverage()}">4.8</strong>
-									<span class="wiki-public-index-card-rating-scale">/ 5</span>
-								</div>
-								<span class="wiki-public-index-card-rating-count"
-									th:text="${summary.count + ' lượt đánh giá'}">128 lượt đánh giá</span>
+										<svg class="wiki-card-mobile-star" viewBox="0 0 24 24" width="13" height="13" fill="currentColor">
+											<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
+										</svg>
+										<strong th:text="${mSummary.displayAverage()}">4.9</strong>
+										<span class="wiki-card-mobile-rating-count" th:text="${'(' + mSummary.count + ')'}">(128)</span>
+									</span>
+								</th:block>
 							</div>
-							<div th:if="${summary.count == 0 or summary.average == null}"
-								class="wiki-public-index-card-appreciation-empty">
-								<span>Chưa có đánh giá</span>
+
+							<!-- JUSTIFIED SUMMARY -->
+							<p class="wiki-public-index-card-summary"
+								th:if="${article.summary != null and !#strings.isEmpty(#strings.trim(article.summary))}"
+								th:text="${article.summary}">Tóm tắt bài viết.</p>
+
+							<p class="wiki-public-index-card-summary is-empty"
+								th:unless="${article.summary != null and !#strings.isEmpty(#strings.trim(article.summary))}">
+								Chưa có phần tóm tắt.</p>
+
+							<!-- BOTTOM-ALIGNED TIMESTAMP -->
+							<div class="wiki-public-index-card-meta">
+								<span class="wiki-public-index-card-time-label">Cập nhật</span>
+								<strong th:if="${article.updatedAt != null}"><time
+									data-relative-time
+									th:datetime="${article.updatedAt}"
+									th:text="${#temporals.format(article.updatedAt, 'dd/MM/yyyy')}">15/08/2026</time></strong>
+								<strong th:unless="${article.updatedAt != null}">Chưa có thông tin</strong>
 							</div>
 						</div>
-					</th:block>
 
+						<!-- 3. RIGHT: DESKTOP APPRECIATION SUMMARY (ELIGIBLE ARTICLES ONLY VIA MAP LOOKUP) -->
+						<th:block th:with="summary=${appreciationSummaries[article.id]}">
+							<div th:if="${summary != null}"
+								class="wiki-public-index-card-appreciation"
+								th:classappend="${summary.count == 0 or summary.average == null} ? ' is-unrated' : ''">
+								<div th:if="${summary.count > 0 and summary.average != null}"
+									class="wiki-public-index-card-appreciation-stats">
+									<div class="wiki-public-index-card-rating-row">
+										<svg class="wiki-public-index-card-star-icon"
+											xmlns="http://www.w3.org/2000/svg"
+											viewBox="0 0 24 24"
+											fill="currentColor"
+											aria-hidden="true">
+											<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
+										</svg>
+										<strong class="wiki-public-index-card-rating-avg"
+											th:text="${summary.displayAverage()}">4.9</strong>
+										<span class="wiki-public-index-card-rating-scale">/ 5</span>
+									</div>
+									<span class="wiki-public-index-card-rating-count"
+										th:text="${summary.count + ' lượt đánh giá'}">128 lượt đánh giá</span>
+								</div>
+								<div th:if="${summary.count == 0 or summary.average == null}"
+									class="wiki-public-index-card-appreciation-empty">
+									<span>Chưa có đánh giá</span>
+								</div>
+							</div>
+						</th:block>
+
+					</a>
+
+				</article>
+
+			</section>
+
+			<!-- ================================================= -->
+			<!-- PAGINATION (Figma KL / Pagination 96:367)         -->
+			<!-- ================================================= -->
+			<nav th:if="${articlePage.totalPages > 1}"
+				class="wiki-public-pagination" aria-label="Phân trang Wiki">
+
+				<a th:if="${!articlePage.first}"
+					class="wiki-public-pagination-button"
+					aria-label="Trang trước"
+					th:href="@{/wiki(
+						keyword=${keyword},
+						type=${selectedType == null ? '' : #strings.toLowerCase(#strings.replace(selectedType.name(), '_', '-'))},
+						page=${articlePage.page - 1},
+						size=${articlePage.size}
+					)}">
+					<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+						<polyline points="15 18 9 12 15 6"></polyline>
+					</svg>
+					<span class="kl-sr-only">Trang trước</span>
 				</a>
+				<span th:if="${articlePage.first}"
+					class="wiki-public-pagination-button is-disabled"
+					aria-disabled="true"
+					aria-label="Trang trước">
+					<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+						<polyline points="15 18 9 12 15 6"></polyline>
+					</svg>
+				</span>
 
-			</article>
+				<div class="wiki-public-pagination-status">
+					<strong th:text="${articlePage.page + 1}">1</strong>
+					<span>/</span>
+					<span th:text="${articlePage.totalPages}">4</span>
+				</div>
 
-		</section>
+				<a th:if="${!articlePage.last}"
+					class="wiki-public-pagination-button"
+					aria-label="Trang sau"
+					th:href="@{/wiki(
+						keyword=${keyword},
+						type=${selectedType == null ? '' : #strings.toLowerCase(#strings.replace(selectedType.name(), '_', '-'))},
+						page=${articlePage.page + 1},
+						size=${articlePage.size}
+					)}">
+					<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+						<polyline points="9 18 15 12 9 6"></polyline>
+					</svg>
+					<span class="kl-sr-only">Trang sau</span>
+				</a>
+				<span th:if="${articlePage.last}"
+					class="wiki-public-pagination-button is-disabled"
+					aria-disabled="true"
+					aria-label="Trang sau">
+					<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+						<polyline points="9 18 15 12 9 6"></polyline>
+					</svg>
+				</span>
 
-		<!-- ================================================= -->
-		<!-- PAGINATION                                        -->
-		<!-- ================================================= -->
+			</nav>
 
-		<nav th:if="${articlePage.totalPages > 1}"
-			class="wiki-public-pagination" aria-label="Phân trang Wiki">
-
-
-			<!-- PREVIOUS -->
-
-			<a th:if="${!articlePage.first}"
-				class="wiki-public-pagination-button"
-				th:href="@{/wiki(
-            keyword=${keyword},
-            type=${selectedType == null
-                ? ''
-                : #strings.toLowerCase(
-                    #strings.replace(
-                        selectedType.name(),
-                        '_',
-                        '-'
-                    )
-                )},
-            page=${articlePage.page - 1},
-            size=${articlePage.size}
-        )}">
-
-				← Trang trước </a> <span th:if="${articlePage.first}"
-				class="
-            wiki-public-pagination-button
-            is-disabled
-        "
-				aria-disabled="true"> ← Trang trước </span>
-
-
-			<!-- CURRENT PAGE -->
-
-			<div class="wiki-public-pagination-status">
-
-				<span>Trang</span> <strong th:text="${articlePage.page + 1}">
-					1 </strong> <span>/</span> <strong th:text="${articlePage.totalPages}">
-					2 </strong>
-
-			</div>
-
-
-			<!-- NEXT -->
-
-			<a th:if="${!articlePage.last}" class="wiki-public-pagination-button"
-				th:href="@{/wiki(
-            keyword=${keyword},
-            type=${selectedType == null
-                ? ''
-                : #strings.toLowerCase(
-                    #strings.replace(
-                        selectedType.name(),
-                        '_',
-                        '-'
-                    )
-                )},
-            page=${articlePage.page + 1},
-            size=${articlePage.size}
-        )}">
-
-				Trang sau → </a> <span th:if="${articlePage.last}"
-				class="
-            wiki-public-pagination-button
-            is-disabled
-        "
-				aria-disabled="true"> Trang sau → </span>
-
-		</nav>
+		</div>
 
 	</main>
 
 	<script th:src="@{/js/theme.js}"></script>
+	<script th:src="@{/js/wiki/wiki-discovery.js}" defer></script>
 
 </body>
 </html>

@@ -1,0 +1,94 @@
+/**
+ * KiemLai Universe — Self-Hosted Typography @font-face Declarations
+ * ============================================================================
+ * Stage:    UIUX-STAGE04.1C-CORRECTIVE01 (Unified NFC + NFD Vietnamese WOFF2)
+ * Families: Be Vietnam Pro (400, 500, 600, 700 — normal)
+ *           Source Serif 4 (400 normal, 400 italic, 600 normal, 700 normal)
+ * Assets:   Unmodified official upstream WOFF2 distributions with full unified
+ *           Latin + Vietnamese + combining diacritics (U+0300..U+0323) & GPOS.
+ *
+ * Notice:
+ *   - Relative URLs resolve from /css/kl-ds-fonts.css to /fonts/...
+ *   - Zero external runtime font requests (no Google Fonts CDN).
+ *   - Fonts are distributed with their respective OFL.txt licenses.
+ */
+
+/* ============================================================================
+ * BE VIETNAM PRO (UI / Operational Sans-Serif — bettergui/BeVietnamPro v1.002)
+ * ============================================================================ */
+
+/* be-vietnam-pro-400-normal */
+@font-face {
+  font-family: 'Be Vietnam Pro';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('../fonts/be-vietnam-pro/BeVietnamPro-Regular.woff2') format('woff2');
+}
+
+/* be-vietnam-pro-500-normal */
+@font-face {
+  font-family: 'Be Vietnam Pro';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url('../fonts/be-vietnam-pro/BeVietnamPro-Medium.woff2') format('woff2');
+}
+
+/* be-vietnam-pro-600-normal */
+@font-face {
+  font-family: 'Be Vietnam Pro';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url('../fonts/be-vietnam-pro/BeVietnamPro-SemiBold.woff2') format('woff2');
+}
+
+/* be-vietnam-pro-700-normal */
+@font-face {
+  font-family: 'Be Vietnam Pro';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('../fonts/be-vietnam-pro/BeVietnamPro-Bold.woff2') format('woff2');
+}
+
+/* ============================================================================
+ * SOURCE SERIF 4 (Editorial / Literary Serif — adobe-fonts/source-serif 4.005R)
+ * ============================================================================ */
+
+/* source-serif-4-400-normal */
+@font-face {
+  font-family: 'Source Serif 4';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('../fonts/source-serif-4/SourceSerif4-Regular.ttf.woff2') format('woff2');
+}
+
+/* source-serif-4-400-italic */
+@font-face {
+  font-family: 'Source Serif 4';
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+  src: url('../fonts/source-serif-4/SourceSerif4-It.ttf.woff2') format('woff2');
+}
+
+/* source-serif-4-600-normal */
+@font-face {
+  font-family: 'Source Serif 4';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url('../fonts/source-serif-4/SourceSerif4-Semibold.ttf.woff2') format('woff2');
+}
+
+/* source-serif-4-700-normal */
+@font-face {
+  font-family: 'Source Serif 4';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('../fonts/source-serif-4/SourceSerif4-Bold.ttf.woff2') format('woff2');
+}

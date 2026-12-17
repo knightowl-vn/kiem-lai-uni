@@ -11,8 +11,13 @@ import org.springframework.security.oauth2.client.web.AuthorizationRequestReposi
 import org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequest;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.intercept.AuthorizationFilter;
+import org.springframework.security.web.header.writers.DelegatingRequestMatcherHeaderWriter;
+import org.springframework.security.web.header.writers.StaticHeadersWriter;
+import org.springframework.security.web.header.writers.frameoptions.XFrameOptionsHeaderWriter;
 import org.springframework.security.web.savedrequest.HttpSessionRequestCache;
 import org.springframework.security.web.savedrequest.RequestCache;
+import org.springframework.security.web.util.matcher.AntPathRequestMatcher;
+import org.springframework.security.web.util.matcher.NegatedRequestMatcher;
 import org.springframework.security.web.util.matcher.RequestMatcher;
 
 import com.universe.identity.infrastructure.security.AccountStatusFilter;
@@ -131,7 +136,25 @@ public class SecurityBeanConfig {
             );
         }
 
+        AntPathRequestMatcher adminHomepagePreviewMatcher =
+                new AntPathRequestMatcher("/admin/homepage/preview");
+
         http
+                .headers(headers -> headers
+                        .frameOptions(frame -> frame.disable())
+                        .addHeaderWriter(new DelegatingRequestMatcherHeaderWriter(
+                                adminHomepagePreviewMatcher,
+                                new XFrameOptionsHeaderWriter(XFrameOptionsHeaderWriter.XFrameOptionsMode.SAMEORIGIN)
+                        ))
+                        .addHeaderWriter(new DelegatingRequestMatcherHeaderWriter(
+                                adminHomepagePreviewMatcher,
+                                new StaticHeadersWriter("Content-Security-Policy", "frame-ancestors 'self'")
+                        ))
+                        .addHeaderWriter(new DelegatingRequestMatcherHeaderWriter(
+                                new NegatedRequestMatcher(adminHomepagePreviewMatcher),
+                                new XFrameOptionsHeaderWriter(XFrameOptionsHeaderWriter.XFrameOptionsMode.DENY)
+                        ))
+                )
                 .requestCache(cache -> cache
                         .requestCache(requestCache)
                 )
@@ -154,6 +177,20 @@ public class SecurityBeanConfig {
                                 "/js/**",
                                 "/images/**",
                                 "/error"
+                        )
+                        .permitAll()
+
+                        .requestMatchers(
+                                org.springframework.http.HttpMethod.GET,
+                                "/fonts/be-vietnam-pro/**",
+                                "/fonts/source-serif-4/**"
+                        )
+                        .permitAll()
+
+                        .requestMatchers(
+                                org.springframework.http.HttpMethod.HEAD,
+                                "/fonts/be-vietnam-pro/**",
+                                "/fonts/source-serif-4/**"
                         )
                         .permitAll()
 

@@ -703,7 +703,8 @@
     }
 
     /**
-     * Ensures canonical sort controls exist above the thread list.
+     * Ensures canonical sort controls exist in the discussion header (Figma 72:2771 / 190:6348 / 190:7429)
+     * with fallback insertion above the thread list for minimal test fixtures.
      */
     function ensureSortControls(doc) {
         const d = doc || currentDoc || (typeof document !== 'undefined' ? document : null);
@@ -711,7 +712,8 @@
         const els = getElements(d);
         if (!els.threadListEl || !els.threadListEl.parentNode) return null;
 
-        let controls = els.threadListEl.parentNode.querySelector('.kl-sort-dropdown[data-target-id="' + titleId + '"], .kl-comment-sort-controls[data-target-id="' + titleId + '"]');
+        const searchRoot = els.sectionEl || els.threadListEl.parentNode;
+        let controls = searchRoot.querySelector('.kl-sort-dropdown[data-target-id="' + titleId + '"], .kl-comment-sort-controls[data-target-id="' + titleId + '"]');
         if (!controls) {
             const pres = resolveCommentPresentation();
             if (pres && (typeof pres.renderSortDropdown === 'function' || typeof pres.renderSortControls === 'function')) {
@@ -722,7 +724,14 @@
                     actionName: 'change-comment-sort'
                 }, d);
                 if (controls) {
-                    els.threadListEl.parentNode.insertBefore(controls, els.threadListEl);
+                    const headerEl = els.sectionEl && typeof els.sectionEl.querySelector === 'function'
+                        ? els.sectionEl.querySelector('.screen-discussion-header')
+                        : null;
+                    if (headerEl && typeof headerEl.appendChild === 'function') {
+                        headerEl.appendChild(controls);
+                    } else {
+                        els.threadListEl.parentNode.insertBefore(controls, els.threadListEl);
+                    }
                 }
             }
         }
@@ -2803,6 +2812,17 @@
                 showDiscussionError('Bạn không còn quyền xóa bình luận này.', d);
             } else if (res && res.status === 404) {
                 await loadDiscussionFeed(0, false, d);
+            } else if (res && res.status === 409) {
+                let conflictMsg = 'Không thể xóa bình luận đã có phản hồi.';
+                try {
+                    const data = typeof res.json === 'function' ? await res.json() : null;
+                    if (data && data.message && typeof data.message === 'string' && data.message.trim()) {
+                        conflictMsg = data.message.trim();
+                    }
+                } catch (ignored) {
+                    // Use canonical Vietnamese 409 fallback message
+                }
+                showDiscussionError(conflictMsg, d);
             } else {
                 showDiscussionError('Không thể xóa bình luận. Vui lòng thử lại sau.', d);
             }
@@ -2897,7 +2917,7 @@
         return modal.open({
             commentId: cleanCommentId,
             submitUrl: submitUrl,
-            contextLabel: 'screen',
+            contextLabel: 'bình luận',
             triggerEl: triggerEl || null,
             onSuccess: function (result) {
                 showDiscussionSuccess('Báo cáo của bạn đã được gửi thành công.', d);

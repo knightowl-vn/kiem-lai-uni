@@ -286,9 +286,127 @@
     let injectedIsMobile = null;
     let savedScrollY = 0;
     let currentDrawerPostId = null;
+    let drawerReturnFocusEl = null;
+    let drawerSessionId = 0;
+    let drawerInertRecords = [];
 
     const DRAWER_ID = 'communityCommentsDrawer';
     const BACKDROP_ID = 'communityCommentsBackdrop';
+    const OVERLAY_EVENT = 'kl:overlay-open';
+    const DRAWER_OVERLAY_SOURCE = 'community-comments-drawer';
+    const FOCUSABLE_SELECTOR = [
+        'a[href]',
+        'button:not([disabled])',
+        'input:not([disabled]):not([type="hidden"])',
+        'select:not([disabled])',
+        'textarea:not([disabled])',
+        '[tabindex]:not([tabindex="-1"])'
+    ].join(', ');
+
+    function dispatchOverlayOpen(doc, source) {
+        if (!doc || typeof doc.dispatchEvent !== 'function') return;
+        try {
+            const EventCtor = (typeof window !== 'undefined' && typeof window.CustomEvent === 'function')
+                ? window.CustomEvent
+                : (typeof CustomEvent === 'function' ? CustomEvent : null);
+            if (EventCtor) {
+                doc.dispatchEvent(new EventCtor(OVERLAY_EVENT, { detail: { source: source } }));
+            } else {
+                doc.dispatchEvent({ type: OVERLAY_EVENT, detail: { source: source } });
+            }
+        } catch (_) {
+            try { doc.dispatchEvent({ type: OVERLAY_EVENT, detail: { source: source } }); } catch (_e) {}
+        }
+    }
+
+    function isNonInteractiveTag(el) {
+        const tag = el && el.tagName ? String(el.tagName).toUpperCase() : '';
+        return tag === 'SCRIPT' || tag === 'STYLE' || tag === 'LINK' || tag === 'META';
+    }
+
+    function isDisabledFieldsetDescendant(el) {
+        if (!el) return false;
+        let cur = el.parentElement || el.parentNode;
+        while (cur && cur.nodeType !== 9) {
+            const tag = cur.tagName ? String(cur.tagName).toUpperCase() : '';
+            if (tag === 'FIELDSET' && (cur.disabled || (typeof cur.hasAttribute === 'function' && cur.hasAttribute('disabled')))) {
+                const firstLegend = typeof cur.querySelector === 'function' ? cur.querySelector('legend') : null;
+                if (firstLegend && typeof firstLegend.contains === 'function' && firstLegend.contains(el)) {
+                    cur = cur.parentElement || cur.parentNode;
+                    continue;
+                }
+                return true;
+            }
+            cur = cur.parentElement || cur.parentNode;
+        }
+        return false;
+    }
+
+    function isElementVisible(el, win) {
+        if (!el) return false;
+        const w = win || (typeof window !== 'undefined' ? window : null);
+        let cur = el;
+        while (cur && cur.nodeType !== 9) {
+            if (cur.hidden || (typeof cur.hasAttribute === 'function' && cur.hasAttribute('hidden'))) return false;
+            if (cur.inert || (typeof cur.hasAttribute === 'function' && cur.hasAttribute('inert'))) return false;
+            if (typeof cur.getAttribute === 'function' && cur.getAttribute('aria-hidden') === 'true') return false;
+            if (w && typeof w.getComputedStyle === 'function') {
+                try {
+                    const style = w.getComputedStyle(cur);
+                    if (style && (style.display === 'none' || style.visibility === 'hidden')) return false;
+                } catch (_) {}
+            }
+            cur = cur.parentElement || cur.parentNode;
+        }
+        return true;
+    }
+
+    function getFocusableElements(container, win) {
+        if (!container || typeof container.querySelectorAll !== 'function') return [];
+        const w = win || (typeof window !== 'undefined' ? window : null);
+        return Array.from(container.querySelectorAll(FOCUSABLE_SELECTOR)).filter(function (el) {
+            if (!el) return false;
+            if (el.disabled || (typeof el.hasAttribute === 'function' && el.hasAttribute('disabled'))) return false;
+            const tag = el.tagName ? String(el.tagName).toUpperCase() : '';
+            if (tag === 'INPUT' && String(el.type || (typeof el.getAttribute === 'function' ? el.getAttribute('type') : '') || '').toLowerCase() === 'hidden') {
+                return false;
+            }
+            const rawTabIdx = typeof el.getAttribute === 'function' ? el.getAttribute('tabindex') : null;
+            if (rawTabIdx !== null && rawTabIdx !== '') {
+                const parsed = parseInt(rawTabIdx, 10);
+                if (!isNaN(parsed) && parsed < 0) return false;
+            }
+            if (isDisabledFieldsetDescendant(el)) return false;
+            return isElementVisible(el, w);
+        });
+    }
+
+    function applyDrawerBackgroundInert(drawer, backdrop, doc) {
+        releaseDrawerBackgroundInert();
+        if (!drawer || !doc || !doc.body || !doc.body.children) return;
+        Array.from(doc.body.children).forEach(function (child) {
+            if (!child || child === drawer || child === backdrop || isNonInteractiveTag(child)) return;
+            if (typeof child.contains === 'function' && child.contains(drawer)) return;
+            const hadAttr = typeof child.hasAttribute === 'function' && child.hasAttribute('inert');
+            const prevProp = Boolean(child.inert);
+            drawerInertRecords.push({ el: child, hadAttr: hadAttr, prevProp: prevProp });
+            child.inert = true;
+            if (typeof child.setAttribute === 'function') {
+                child.setAttribute('inert', '');
+            }
+        });
+    }
+
+    function releaseDrawerBackgroundInert() {
+        if (drawerInertRecords.length === 0) return;
+        drawerInertRecords.forEach(function (rec) {
+            rec.el.inert = rec.prevProp;
+            if (!rec.hadAttr && typeof rec.el.removeAttribute === 'function') {
+                rec.el.removeAttribute('inert');
+            }
+        });
+        drawerInertRecords = [];
+    }
 
     function isMobileViewport() {
         if (injectedIsMobile !== null) {
@@ -353,6 +471,11 @@
             drawer.hidden = true;
             drawer.setAttribute('hidden', '');
 
+            const handle = d.createElement('div');
+            handle.className = 'community-comments-drawer__handle';
+            handle.setAttribute('aria-hidden', 'true');
+            drawer.appendChild(handle);
+
             const header = d.createElement('div');
             header.className = 'community-comments-drawer__header';
 
@@ -363,9 +486,14 @@
             title.textContent = 'Bình luận';
             titleDiv.appendChild(title);
 
+            const subtitle = d.createElement('span');
+            subtitle.className = 'community-comments-drawer__subtitle';
+            subtitle.setAttribute('data-drawer-subtitle', '');
+            titleDiv.appendChild(subtitle);
+
             const closeBtn = d.createElement('button');
             closeBtn.type = 'button';
-            closeBtn.className = 'btn-close community-comments-drawer__close';
+            closeBtn.className = 'community-comments-drawer__close';
             closeBtn.setAttribute('data-action', 'close-comments-drawer');
             closeBtn.setAttribute('aria-label', 'Đóng');
             closeBtn.textContent = '×';
@@ -448,6 +576,10 @@
         }
         const profileContainer = doc.querySelector('.community-profile-container');
         if (profileContainer && profileContainer.getAttribute('data-authenticated') === 'true') {
+            return true;
+        }
+        const permalinkContainer = doc.querySelector('.community-permalink-container');
+        if (permalinkContainer && permalinkContainer.getAttribute('data-authenticated') === 'true') {
             return true;
         }
         return false;
@@ -753,6 +885,19 @@
         const { listEl, moreContainer } = buildThreadListAndMore(postId, d);
         if (listEl) container.appendChild(listEl);
         if (moreContainer) container.appendChild(moreContainer);
+
+        // On Feed / Profile inline discussion, offer a direct permalink link (319:3471)
+        const isPermalinkPage = Boolean(container.closest && container.closest('.community-permalink-container'));
+        if (!isPermalinkPage) {
+            const footerRow = d.createElement('div');
+            footerRow.className = 'community-inline-discussion-footer';
+            const openDetailLink = d.createElement('a');
+            openDetailLink.className = 'community-open-detail-link';
+            openDetailLink.href = '/community/posts/' + encodeURIComponent(postId);
+            openDetailLink.textContent = 'Mở trang bài viết';
+            footerRow.appendChild(openDetailLink);
+            container.appendChild(footerRow);
+        }
     }
 
     function initDrawerShell(drawer, postId) {
@@ -859,7 +1004,9 @@
         });
 
         const { drawer } = getDrawerElements(doc);
-        if (drawer && isDrawerOpen() && currentDrawerPostId === postId) {
+        if (drawer && isDrawerOpen() &&
+            String(currentDrawerPostId) === String(postId) &&
+            drawer.getAttribute('data-active-post-id') === String(postId)) {
             targets.push({ el: drawer, mode: 'drawer' });
         }
 
@@ -884,16 +1031,31 @@
         const cacheKey = String(postId) + ':' + sort;
         let state = postStates.get(cacheKey);
         if (!state) {
-            state = { page: 0, hasNext: false, isLoading: false, isLoaded: false, roots: [] };
+            state = { page: 0, hasNext: false, isLoading: false, isLoaded: false, roots: [], subscribedDrawerSessionId: null };
             postStates.set(cacheKey, state);
         }
 
-        if (state.isLoading) return;
+        const isCurrentPostDrawerActive = Boolean(
+            isDrawerOpen() &&
+            String(currentDrawerPostId) === String(postId)
+        );
+        const wantsDrawerDelivery = (targetMode === 'drawer') || (targetMode == null && isCurrentPostDrawerActive);
+
+        if (state.isLoading) {
+            // Re-subscribe the currently active same-post, same-sort drawer to the existing in-flight request
+            // without issuing a duplicate network request.
+            if (wantsDrawerDelivery && isCurrentPostDrawerActive && sort === getCurrentSort(postId)) {
+                state.subscribedDrawerSessionId = drawerSessionId;
+            }
+            return;
+        }
         state.isLoading = true;
+        state.subscribedDrawerSessionId = (wantsDrawerDelivery && isCurrentPostDrawerActive) ? drawerSessionId : null;
 
         const fetchFn = getFetch();
         if (!fetchFn) {
             state.isLoading = false;
+            state.subscribedDrawerSessionId = null;
             return;
         }
 
@@ -941,18 +1103,19 @@
             updateCommentCount(postId, data.commentCount);
             updateSortControlsActiveState(postId, sort);
 
-            const targets = getActiveTargets(postId);
+            const targets = getActiveTargets(postId).filter(function (t) {
+                if (t.mode === 'drawer' && state.subscribedDrawerSessionId !== drawerSessionId) {
+                    return false;
+                }
+                return true;
+            });
             if (targetMode === 'inline') {
                 const inlineContainer = doc.querySelector('.post-comments-container[data-post-comments="' + postId + '"]');
-                if (inlineContainer && !targets.some(t => t.el === inlineContainer)) {
+                if (inlineContainer && !inlineContainer.hidden && !inlineContainer.hasAttribute('hidden') && !targets.some(t => t.el === inlineContainer)) {
                     targets.push({ el: inlineContainer, mode: 'inline' });
                 }
-            } else if (targetMode === 'drawer') {
-                const { drawer } = getDrawerElements(doc);
-                if (drawer && !targets.some(t => t.el === drawer)) {
-                    targets.push({ el: drawer, mode: 'drawer' });
-                }
             }
+            // Note: Never push a closed or different-post drawer via fallback targetMode === 'drawer'.
 
             if (page === 0) {
                 targets.forEach(t => {
@@ -971,18 +1134,19 @@
             }
             console.error('Failed to load comments for post ' + postId, err);
             if (page === 0) {
-                const targets = getActiveTargets(postId);
+                const targets = getActiveTargets(postId).filter(function (t) {
+                    if (t.mode === 'drawer' && state.subscribedDrawerSessionId !== drawerSessionId) {
+                        return false;
+                    }
+                    return true;
+                });
                 if (targetMode === 'inline') {
                     const inlineContainer = doc.querySelector('.post-comments-container[data-post-comments="' + postId + '"]');
-                    if (inlineContainer && !targets.some(t => t.el === inlineContainer)) {
+                    if (inlineContainer && !inlineContainer.hidden && !inlineContainer.hasAttribute('hidden') && !targets.some(t => t.el === inlineContainer)) {
                         targets.push({ el: inlineContainer, mode: 'inline' });
                     }
-                } else if (targetMode === 'drawer') {
-                    const { drawer } = getDrawerElements(doc);
-                    if (drawer && !targets.some(t => t.el === drawer)) {
-                        targets.push({ el: drawer, mode: 'drawer' });
-                    }
                 }
+                // Note: Never render stale error state into a closed or different-post drawer.
 
                 targets.forEach(t => {
                     const listEl = t.el.querySelector('[data-thread-list="' + postId + '"]');
@@ -1005,6 +1169,7 @@
         } finally {
             if (requestGen === getRootFeedRequestGeneration(postId, sort)) {
                 state.isLoading = false;
+                state.subscribedDrawerSessionId = null;
             }
         }
     }
@@ -1377,21 +1542,54 @@
         const { drawer, backdrop } = ensureDrawerElements(doc);
         if (!drawer || !backdrop) return;
 
-        if (isDrawerOpen() && currentDrawerPostId === postId) {
+        if (isDrawerOpen() && String(currentDrawerPostId) === String(postId)) {
             closeCommentsDrawer();
             return;
         }
 
-        if (typeof window !== 'undefined') {
+        if (isDrawerOpen() && currentDrawerPostId && String(currentDrawerPostId) !== String(postId)) {
+            const prevBtns = doc.querySelectorAll('[data-action="toggle-comments"][data-post-id="' + currentDrawerPostId + '"]');
+            prevBtns.forEach(btn => {
+                btn.setAttribute('aria-expanded', 'false');
+                btn.classList.remove('is-active');
+            });
+        }
+
+        if (typeof window !== 'undefined' && !isDrawerOpen()) {
             savedScrollY = window.scrollY || window.pageYOffset || (doc.documentElement && doc.documentElement.scrollTop) || 0;
         }
 
+        if (typeof window !== 'undefined' && window.CommunityPostCard && typeof window.CommunityPostCard.closeAllPostMenus === 'function') {
+            window.CommunityPostCard.closeAllPostMenus(doc);
+        }
+
+        drawerSessionId++;
         currentDrawerPostId = postId;
+        drawerReturnFocusEl = doc.querySelector('[data-action="toggle-comments"][data-post-id="' + postId + '"]') || doc.activeElement || null;
         drawer.setAttribute('data-active-post-id', String(postId));
+
+        // Update contextual subtitle (author · N bình luận)
+        const subtitleEl = drawer.querySelector('[data-drawer-subtitle]');
+        if (subtitleEl) {
+            const sourceCard = doc.querySelector('.community-post-card[data-post-id="' + postId + '"]');
+            const authorEl = sourceCard ? sourceCard.querySelector('.post-author-name') : null;
+            const countEl = sourceCard ? sourceCard.querySelector('.post-comment-count') : null;
+            const authorTxt = authorEl && authorEl.textContent ? authorEl.textContent.trim() : '';
+            const countTxt = countEl && countEl.textContent ? countEl.textContent.trim() : '';
+            if (authorTxt && countTxt !== '') {
+                subtitleEl.textContent = authorTxt + ' · ' + countTxt + ' bình luận';
+            } else if (countTxt !== '') {
+                subtitleEl.textContent = countTxt + ' bình luận';
+            } else {
+                subtitleEl.textContent = authorTxt;
+            }
+        }
 
         if (doc.body) {
             doc.body.classList.add('has-community-comments-open');
         }
+
+        dispatchOverlayOpen(doc, DRAWER_OVERLAY_SOURCE);
 
         drawer.hidden = false;
         drawer.removeAttribute('hidden');
@@ -1400,6 +1598,8 @@
         backdrop.removeAttribute('hidden');
         backdrop.classList.add('is-open');
 
+        applyDrawerBackgroundInert(drawer, backdrop, doc);
+
         const btns = doc.querySelectorAll('[data-action="toggle-comments"][data-post-id="' + postId + '"]');
         btns.forEach(btn => {
             btn.setAttribute('aria-expanded', 'true');
@@ -1407,6 +1607,11 @@
         });
 
         initDrawerShell(drawer, postId);
+
+        const closeBtn = drawer.querySelector('.community-comments-drawer__close');
+        if (closeBtn && typeof closeBtn.focus === 'function') {
+            try { closeBtn.focus(); } catch (_) {}
+        }
 
         let state = getPostState(postId);
         if (!state || !state.isLoaded) {
@@ -1420,6 +1625,7 @@
         const doc = getDoc();
         if (!doc) return;
 
+        drawerSessionId++;
         const { drawer, backdrop } = getDrawerElements(doc);
         if (drawer) {
             drawer.classList.remove('is-open');
@@ -1433,6 +1639,8 @@
             backdrop.setAttribute('hidden', '');
         }
 
+        releaseDrawerBackgroundInert();
+
         if (doc.body) {
             doc.body.classList.remove('has-community-comments-open');
         }
@@ -1444,7 +1652,9 @@
                 btn.classList.remove('is-active');
             });
         }
+        const focusTarget = drawerReturnFocusEl;
         currentDrawerPostId = null;
+        drawerReturnFocusEl = null;
 
         if (typeof window !== 'undefined') {
             if (typeof window.scrollTo === 'function') {
@@ -1452,6 +1662,9 @@
             } else if (doc.documentElement) {
                 doc.documentElement.scrollTop = savedScrollY;
             }
+        }
+        if (focusTarget && typeof focusTarget.focus === 'function' && isElementVisible(focusTarget)) {
+            try { focusTarget.focus(); } catch (_) {}
         }
     }
 
@@ -1509,8 +1722,16 @@
         }
     }
 
+    function isPermalinkContext(targetCard) {
+        const doc = getDoc();
+        if (targetCard && targetCard.closest && targetCard.closest('.community-permalink-container')) {
+            return true;
+        }
+        return Boolean(doc && doc.querySelector && doc.querySelector('.community-permalink-container') && !doc.getElementById('communityFeedList'));
+    }
+
     function toggleComments(postId, targetCard) {
-        if (isMobileViewport()) {
+        if (isMobileViewport() && !isPermalinkContext(targetCard)) {
             openCommentsDrawer(postId);
         } else {
             toggleInlineComments(postId, targetCard);
@@ -1637,10 +1858,55 @@
 
     function handleKeydown(event) {
         if (!event) return;
+        if (event.key === 'Tab' && isDrawerOpen()) {
+            const doc = getDoc();
+            const { drawer } = getDrawerElements(doc);
+            if (drawer) {
+                const focusables = getFocusableElements(drawer);
+                if (focusables.length > 0) {
+                    const first = focusables[0];
+                    const last = focusables[focusables.length - 1];
+                    const active = doc ? doc.activeElement : null;
+                    if (event.shiftKey) {
+                        if (active === first || !drawer.contains || !drawer.contains(active)) {
+                            if (typeof event.preventDefault === 'function') event.preventDefault();
+                            if (typeof last.focus === 'function') last.focus();
+                        }
+                    } else {
+                        if (active === last || !drawer.contains || !drawer.contains(active)) {
+                            if (typeof event.preventDefault === 'function') event.preventDefault();
+                            if (typeof first.focus === 'function') first.focus();
+                        }
+                    }
+                }
+            }
+            return;
+        }
         if (event.key === 'Escape' || event.key === 'Esc' || event.keyCode === 27) {
             if (isDrawerOpen()) {
                 closeCommentsDrawer();
             }
+        }
+    }
+
+    function handleOverlayOpen(event) {
+        const src = event && event.detail ? event.detail.source : null;
+        if (src !== DRAWER_OVERLAY_SOURCE && isDrawerOpen()) {
+            closeCommentsDrawer();
+        }
+    }
+
+    function handleDrawerFocusIn(event) {
+        if (!isDrawerOpen()) return;
+        const doc = getDoc();
+        const { drawer } = getDrawerElements(doc);
+        const target = event && event.target;
+        if (!drawer || !target || (typeof drawer.contains === 'function' && drawer.contains(target))) {
+            return;
+        }
+        const focusables = getFocusableElements(drawer);
+        if (focusables.length > 0 && typeof focusables[0].focus === 'function') {
+            focusables[0].focus();
         }
     }
 
@@ -1664,6 +1930,8 @@
         if (doc) {
             doc.addEventListener('click', handleDelegatedClick);
             doc.addEventListener('keydown', handleKeydown);
+            doc.addEventListener('focusin', handleDrawerFocusIn);
+            doc.addEventListener(OVERLAY_EVENT, handleOverlayOpen);
             doc.addEventListener('kiemlai:reaction-updated', handleReactionUpdated);
         }
 
@@ -1682,6 +1950,18 @@
         }
 
         isInitialized = true;
+
+        // Auto-expand standalone Post Detail discussion inline (318:2253 / 318:2514 / 318:2998)
+        if (doc && doc.querySelector && !doc.getElementById('communityFeedList')) {
+            const permalinkCard = doc.querySelector('.community-permalink-container .community-post-card[data-post-id]');
+            if (permalinkCard) {
+                const permalinkPostId = permalinkCard.getAttribute('data-post-id');
+                const permalinkComments = permalinkCard.querySelector('.post-comments-container[data-post-comments]');
+                if (permalinkPostId && permalinkComments && (permalinkComments.hidden || permalinkComments.hasAttribute('hidden'))) {
+                    toggleInlineComments(permalinkPostId, permalinkCard);
+                }
+            }
+        }
     }
 
     function reset() {
@@ -1696,6 +1976,8 @@
         if (doc) {
             doc.removeEventListener('click', handleDelegatedClick);
             doc.removeEventListener('keydown', handleKeydown);
+            doc.removeEventListener('focusin', handleDrawerFocusIn);
+            doc.removeEventListener(OVERLAY_EVENT, handleOverlayOpen);
             doc.removeEventListener('kiemlai:reaction-updated', handleReactionUpdated);
             const { drawer, backdrop } = getDrawerElements(doc);
             if (drawer && drawer.parentNode) drawer.parentNode.removeChild(drawer);
@@ -1722,6 +2004,9 @@
         injectedIsMobile = null;
         savedScrollY = 0;
         currentDrawerPostId = null;
+        drawerReturnFocusEl = null;
+        drawerSessionId = 0;
+        releaseDrawerBackgroundInert();
     }
 
     // Auto-init in browser DOM environment

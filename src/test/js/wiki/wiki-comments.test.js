@@ -5897,7 +5897,7 @@ describe('UX-DRAFT-01C Wiki Reply + Edit Draft Persistence Integration Tests', (
             capturedOpenParams.submitUrl,
             '/api/wiki/articles/' + encodeURIComponent(ARTICLE_ID) + '/comments/' + encodeURIComponent(ROOT_ID) + '/reports'
         );
-        assert.strictEqual(capturedOpenParams.contextLabel, 'wiki');
+        assert.strictEqual(capturedOpenParams.contextLabel, 'bình luận');
         assert.strictEqual(capturedOpenParams.triggerEl, reportBtn);
         assert.strictEqual(typeof capturedOpenParams.onSuccess, 'function');
     });
@@ -6571,7 +6571,7 @@ describe('MS-05E / E8C4-UX3: Wiki Article Comments Shared CommentPresentation Mi
         const capturedParams = openCalls[0];
         assert.strictEqual(capturedParams.commentId, 'comment-rep-del-1');
         assert.strictEqual(capturedParams.submitUrl, '/api/wiki/articles/art-report-delegate/comments/comment-rep-del-1/reports');
-        assert.strictEqual(capturedParams.contextLabel, 'wiki');
+        assert.strictEqual(capturedParams.contextLabel, 'bình luận');
         assert.strictEqual(capturedParams.triggerEl, reportBtn);
     });
 

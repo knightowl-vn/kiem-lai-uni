@@ -143,8 +143,8 @@
             /* Error state: do NOT mark as loaded so subsequent clicks can retry */
             panel.innerHTML =
                 '<div class="novel-reader-volume-loading novel-reader-volume-error" role="alert">' +
-                '<p style="margin: 0 0 10px 0;">Không thể tải danh sách chương. Vui lòng thử lại.</p>' +
-                '<button type="button" class="novel-reader-retry-btn" style="cursor: pointer; padding: 6px 14px; border-radius: 8px; border: 1px solid var(--reader-border, #e7e3dd); background: var(--reader-surface, #ffffff); color: var(--reader-text, #24221f); font-size: 12px; font-weight: 600;">' +
+                '<p class="novel-reader-volume-error-text">Không thể tải danh sách chương. Vui lòng thử lại.</p>' +
+                '<button type="button" class="novel-reader-retry-btn">' +
                 "Thử lại" +
                 "</button>" +
                 "</div>";

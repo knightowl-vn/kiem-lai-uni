@@ -5,158 +5,117 @@
 <body>
 
 	<nav th:fragment="navbar"
-		class="navbar navbar-dark bg-dark px-4 py-2 main-navbar">
+		class="navbar main-navbar kl-navbar"
+		aria-label="Điều hướng chính">
 
-		<!-- Liên kết Home -->
-		<a class="navbar-home-link"
-			th:classappend="${activeNav == 'home'} ? ' active' : ''"
-			th:attr="aria-current=${activeNav == 'home' ? 'page' : null}"
-			th:href="@{/home}"
-			aria-label="Trang chủ">
-			<svg class="navbar-home-icon"
-				xmlns="http://www.w3.org/2000/svg"
-				viewBox="0 0 24 24"
-				width="18"
-				height="18"
-				fill="none"
-				stroke="currentColor"
-				stroke-width="2"
-				stroke-linecap="round"
-				stroke-linejoin="round"
-				aria-hidden="true">
-				<path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
-				<polyline points="9 22 9 12 15 12 15 22"></polyline>
-			</svg>
-			<span class="navbar-home-text">Home</span>
-		</a>
+		<div class="kl-navbar-inner">
 
-		<!-- Liên kết Novel -->
-		<a class="navbar-novel-link"
-			th:classappend="${activeNav == 'novel'} ? ' active' : ''"
-			th:attr="aria-current=${activeNav == 'novel' ? 'page' : null}"
-			th:href="@{/novel}"> Novel </a>
+			<!-- Thương hiệu (Isolated Global Shell — Figma 11:350) -->
+			<a class="kl-brand"
+				th:href="@{/home}"
+				aria-label="Kiếm Lai — Trang chủ"
+				translate="no">
+				<span class="kl-brand-mark" aria-hidden="true">K</span>
+				<span class="kl-brand-name">Kiếm Lai</span>
+			</a>
 
-		<!-- Liên kết Wiki -->
-		<a class="navbar-wiki-link"
-			th:classappend="${activeNav == 'wiki'} ? ' active' : ''"
-			th:attr="aria-current=${activeNav == 'wiki' ? 'page' : null}"
-			th:href="@{/wiki}"> Wiki </a>
+			<!-- Liên kết điều hướng chính (Desktop >= 768px — Figma 11:305) -->
+			<ul class="kl-nav-links">
+				<li>
+					<a class="navbar-home-link"
+						th:classappend="${activeNav == 'home'} ? ' active' : ''"
+						th:attr="aria-current=${activeNav == 'home' ? 'page' : null}"
+						th:href="@{/home}"
+						aria-label="Trang chủ">Trang chủ</a>
+				</li>
+				<li>
+					<a class="navbar-novel-link"
+						th:classappend="${activeNav == 'novel'} ? ' active' : ''"
+						th:attr="aria-current=${activeNav == 'novel' ? 'page' : null}"
+						th:href="@{/novel}">Tiểu thuyết</a>
+				</li>
+				<li>
+					<a class="navbar-screen-link"
+						th:classappend="${activeNav == 'screen'} ? ' active' : ''"
+						th:attr="aria-current=${activeNav == 'screen' ? 'page' : null}"
+						th:href="@{/screen}">Phim</a>
+				</li>
+				<li>
+					<a class="navbar-wiki-link"
+						th:classappend="${activeNav == 'wiki'} ? ' active' : ''"
+						th:attr="aria-current=${activeNav == 'wiki' ? 'page' : null}"
+						th:href="@{/wiki}">Wiki</a>
+				</li>
+				<li>
+					<a class="navbar-community-link"
+						th:classappend="${activeNav == 'community'} ? ' active' : ''"
+						th:attr="aria-current=${activeNav == 'community' ? 'page' : null}"
+						th:href="@{/community}">Cộng đồng</a>
+				</li>
+			</ul>
 
-		<!-- Liên kết Phim -->
-		<a class="navbar-screen-link"
-			th:classappend="${activeNav == 'screen'} ? ' active' : ''"
-			th:attr="aria-current=${activeNav == 'screen' ? 'page' : null}"
-			th:href="@{/screen}"> Phim </a>
+			<!-- Cụm thao tác Shell phải (Search, Notifications, Theme, Mobile Menu, Account) -->
+			<div class="kl-nav-actions">
 
-		<!-- Liên kết Cộng đồng -->
-		<a class="navbar-community-link"
-			th:classappend="${activeNav == 'community'} ? ' active' : ''"
-			th:attr="aria-current=${activeNav == 'community' ? 'page' : null}"
-			th:href="@{/community}"> Cộng đồng </a>
+				<!-- Tìm kiếm nhanh điều hướng -->
+				<div class="navbar-wiki-search" id="navbarWikiSearch">
 
-		<!-- Tìm kiếm nhanh điều hướng -->
-		<div class="navbar-wiki-search" id="navbarWikiSearch">
+					<form class="navbar-wiki-search-form" id="navbarWikiSearchForm"
+						method="get" th:action="@{${activeNav == 'novel' ? '/novel/locate' : '/search'}}"
+						role="search" aria-hidden="true" inert>
 
-			<form class="navbar-wiki-search-form" id="navbarWikiSearchForm"
-				method="get" th:action="@{${activeNav == 'novel' ? '/novel/locate' : '/search'}}" role="search">
+						<label class="visually-hidden" for="navbarWikiKeyword">Tìm kiếm</label>
 
-				<label class="visually-hidden" for="navbarWikiKeyword">Tìm kiếm</label>
+						<input th:if="${activeNav != 'novel'}"
+							type="hidden" name="scope"
+							th:value="${navbarSearchScope != null and !navbarSearchScope.isBlank() ? navbarSearchScope : (activeNav == 'wiki' ? 'wiki' : (activeNav == 'screen' ? 'screen' : (activeNav == 'community' ? 'community' : 'all')))}">
 
-				<input th:if="${activeNav != 'novel'}"
-					type="hidden" name="scope"
-					th:value="${navbarSearchScope != null and !navbarSearchScope.isBlank() ? navbarSearchScope : (activeNav == 'wiki' ? 'wiki' : (activeNav == 'screen' ? 'screen' : (activeNav == 'community' ? 'community' : 'all')))}">
+						<input id="navbarWikiKeyword"
+							class="navbar-wiki-search-input" type="search" name="q"
+							autocomplete="off" placeholder="Tìm truyện, phim, nhân vật…"
+							th:value="${navbarSearchQuery != null ? navbarSearchQuery : ''}">
 
-				<input id="navbarWikiKeyword"
-					class="navbar-wiki-search-input" type="search" name="q"
-					autocomplete="off" placeholder="Tìm kiếm Wiki, Novel, Phim..."
-					th:value="${navbarSearchQuery != null ? navbarSearchQuery : ''}">
+						<button class="navbar-wiki-search-submit" type="submit"
+							aria-label="Gửi tìm kiếm">
+							<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+								<circle cx="11" cy="11" r="8"></circle>
+								<path d="m21 21-4.3-4.3"></path>
+							</svg>
+						</button>
 
-				<button class="navbar-wiki-search-submit" type="submit"
-					aria-label="Gửi tìm kiếm">
+					</form>
 
-					<svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path
-							d="M10.5 4a6.5 6.5 0 1 0 0 13
-                             6.5 6.5 0 0 0 0-13Zm-8.5 6.5
-                             a8.5 8.5 0 1 1 15.15 5.3
-                             l4.52 4.53-1.42 1.41-4.52-4.52
-                             A8.5 8.5 0 0 1 2 10.5Z" />
-                </svg>
-
-				</button>
-
-			</form>
-
-			<button class="navbar-wiki-search-toggle" id="navbarWikiSearchToggle"
-				type="button" aria-label="Mở tìm kiếm"
-				aria-controls="navbarWikiSearchForm" aria-expanded="false">
-
-				<svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true">
-                <path
-						d="M10.5 4a6.5 6.5 0 1 0 0 13
-                         6.5 6.5 0 0 0 0-13Zm-8.5 6.5
-                         a8.5 8.5 0 1 1 15.15 5.3
-                         l4.52 4.53-1.42 1.41-4.52-4.52
-                         A8.5 8.5 0 0 1 2 10.5Z" />
-            </svg>
-
-				<svg class="close-icon" viewBox="0 0 24 24" aria-hidden="true">
-                <path
-						d="m6.7 5.3 5.3 5.29
-                         5.3-5.3 1.4 1.42-5.29 5.3
-                         5.3 5.29-1.42 1.42-5.3-5.3
-                         -5.29 5.3-1.41-1.42
-                         5.29-5.3-5.3-5.29Z" />
-            </svg>
-
-			</button>
-
-		</div>
-
-		<!-- Menu tài khoản -->
-		<div class="navbar-account-area">
-
-			<!-- Chưa đăng nhập -->
-			<div sec:authorize="isAnonymous()" class="profile-menu">
-
-				<button class="profile-avatar-button" type="button"
-					aria-label="Mở menu tài khoản khách">
-					<img th:src="@{/images/default_avatar.jpg}"
-						src="/images/default_avatar.jpg" alt="Ảnh đại diện khách"
-						class="profile-avatar"
-						onerror="this.onerror=null;this.src='/images/default_avatar.jpg';">
-				</button>
-
-				<div class="profile-dropdown">
-
-					<div class="profile-dropdown-header">
-						<strong>Khách</strong> <span>Chưa đăng nhập</span>
-					</div>
-
-					<div class="profile-dropdown-divider"></div>
-
-					<a th:href="@{/login}" class="profile-dropdown-item js-navbar-auth-link" data-auth-type="login"> Đăng nhập
-					</a> <a th:href="@{/register}" class="profile-dropdown-item js-navbar-auth-link" data-auth-type="register"> Đăng
-						ký </a>
+					<button class="navbar-wiki-search-toggle kl-shell-btn" id="navbarWikiSearchToggle"
+						type="button" aria-label="Mở tìm kiếm"
+						aria-controls="navbarWikiSearchForm" aria-expanded="false">
+						<span class="kl-shell-btn-visual">
+							<svg class="search-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+								<circle cx="11" cy="11" r="8"></circle>
+								<path d="m21 21-4.3-4.3"></path>
+							</svg>
+							<svg class="close-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+								<line x1="18" y1="6" x2="6" y2="18"></line>
+								<line x1="6" y1="6" x2="18" y2="18"></line>
+							</svg>
+						</span>
+					</button>
 
 				</div>
-			</div>
 
-			<!-- Đã đăng nhập -->
-			<div sec:authorize="isAuthenticated()" class="navbar-authenticated-group">
-
-				<!-- Nút chuông thông báo & Popover/Panel -->
-				<div class="navbar-notifications" id="navbarNotifications"
+				<!-- Chuông thông báo (Chỉ dành cho người dùng đã đăng nhập — giữ truy cập trực tiếp trên mobile) -->
+				<div sec:authorize="isAuthenticated()" class="navbar-notifications" id="navbarNotifications"
 					th:attr="data-csrf-token=${_csrf != null ? _csrf.token : ''},data-csrf-header=${_csrf != null ? _csrf.headerName : ''}">
 
-					<button class="navbar-bell-button" id="navbarBellButton" type="button"
+					<button class="navbar-bell-button kl-shell-btn" id="navbarBellButton" type="button"
 						aria-label="Thông báo"
 						aria-expanded="false"
 						aria-controls="navbarNotificationsPanel">
-						<svg class="navbar-bell-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-							<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
-							<path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
-						</svg>
+						<span class="kl-shell-btn-visual">
+							<svg class="navbar-bell-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+								<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
+								<path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+							</svg>
+						</span>
 						<span class="navbar-bell-badge" id="navbarBellBadge" hidden aria-hidden="true">0</span>
 						<span class="visually-hidden" id="navbarBellBadgeSr">0 thông báo chưa đọc</span>
 					</button>
@@ -165,8 +124,8 @@
 					<div class="navbar-notifications-panel" id="navbarNotificationsPanel" role="region" aria-label="Bảng thông báo" hidden>
 						<div class="notif-panel-header">
 							<div class="notif-header-title-row">
-								<button type="button" class="notif-mobile-back-button" id="notifMobileBackButton" aria-label="Đóng bảng thông báo">
-									<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+								<button type="button" class="notif-mobile-back-button kl-icon-btn" id="notifMobileBackButton" aria-label="Đóng bảng thông báo">
+									<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 										<line x1="19" y1="12" x2="5" y2="12"></line>
 										<polyline points="12 19 5 12 12 5"></polyline>
 									</svg>
@@ -177,11 +136,11 @@
 								</button>
 							</div>
 
-							<div class="notif-filter-tabs" role="tablist" aria-label="Bộ lọc thông báo">
-								<button type="button" class="notif-filter-btn is-active" id="notifFilterAll" data-filter="all" role="tab" aria-selected="true" aria-controls="notifFeedList">
+							<div class="notif-filter-tabs kl-segmented" role="tablist" aria-label="Bộ lọc thông báo">
+								<button type="button" class="notif-filter-btn kl-segmented-item is-active" id="notifFilterAll" data-filter="all" role="tab" aria-selected="true" aria-controls="notifFeedList">
 									Tất cả
 								</button>
-								<button type="button" class="notif-filter-btn" id="notifFilterUnread" data-filter="unread" role="tab" aria-selected="false" aria-controls="notifFeedList">
+								<button type="button" class="notif-filter-btn kl-segmented-item" id="notifFilterUnread" data-filter="unread" role="tab" aria-selected="false" aria-controls="notifFeedList">
 									Chưa đọc
 								</button>
 							</div>
@@ -192,7 +151,7 @@
 								<!-- Dynamically populated by navbar-notifications.js -->
 							</div>
 							<div class="notif-feed-footer" id="notifFeedFooter" hidden>
-								<button type="button" class="notif-load-more-btn" id="notifLoadMoreBtn">
+								<button type="button" class="notif-load-more-btn kl-btn kl-btn--secondary kl-btn--sm" id="notifLoadMoreBtn">
 									Xem thêm
 								</button>
 							</div>
@@ -200,101 +159,366 @@
 					</div>
 				</div>
 
-				<div class="profile-menu">
+				<!-- Nút chuyển giao diện Sáng / Tối trực tiếp (Hỗ trợ cả Khách và Thành viên — Figma 11:350) -->
+				<button type="button"
+					class="kl-shell-btn kl-shell-theme-btn"
+					id="navbarThemeToggle"
+					data-theme-toggle
+					aria-label="Chuyển sang chế độ tối"
+					aria-pressed="false">
+					<span class="kl-shell-btn-visual">
+						<svg class="kl-theme-icon-moon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+							<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
+						</svg>
+						<svg class="kl-theme-icon-sun" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+							<circle cx="12" cy="12" r="4"></circle>
+							<path d="M12 2v2"></path>
+							<path d="M12 20v2"></path>
+							<path d="m4.93 4.93 1.41 1.41"></path>
+							<path d="m17.66 17.66 1.41 1.41"></path>
+							<path d="M2 12h2"></path>
+							<path d="M20 12h2"></path>
+							<path d="m6.34 17.66-1.41 1.41"></path>
+							<path d="m19.07 4.93-1.41 1.41"></path>
+						</svg>
+					</span>
+				</button>
 
-					<button class="profile-avatar-button" type="button"
-						aria-label="Mở menu tài khoản">
-						<img
-							th:src="${currentUser != null
-	                        and currentUser.avatarUrl != null
-	                        and !currentUser.avatarUrl.isBlank()
-	                        ? currentUser.avatarUrl
-	                        : '/images/default_avatar.jpg'}"
-							src="/images/default_avatar.jpg" alt="Ảnh đại diện"
-							th:attr="referrerpolicy='no-referrer'" class="profile-avatar"
-							onerror="this.onerror=null;this.src='/images/default_avatar.jpg';">
-					</button>
+				<!-- Nút mở ngăn kéo điều hướng Mobile (< 768px — Figma 11:330) -->
+				<button type="button"
+					class="kl-shell-btn kl-mobile-nav-toggle"
+					id="klMobileNavToggle"
+					aria-label="Mở menu điều hướng"
+					aria-controls="klMobileNavDrawer"
+					aria-expanded="false">
+					<span class="kl-shell-btn-visual">
+						<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+							<line x1="4" y1="7" x2="20" y2="7"></line>
+							<line x1="4" y1="12" x2="20" y2="12"></line>
+							<line x1="4" y1="17" x2="20" y2="17"></line>
+						</svg>
+					</span>
+				</button>
 
-					<div class="profile-dropdown">
+				<!-- Khu vực tài khoản -->
+				<div class="navbar-account-area">
 
-						<div class="profile-dropdown-header">
+					<!-- Chưa đăng nhập (Khách) -->
+					<div sec:authorize="isAnonymous()" class="profile-menu">
 
-							<strong
-								th:text="${currentUser != null
-	                            and currentUser.displayName != null
-	                            and !currentUser.displayName.isBlank()
-	                            ? currentUser.displayName
-	                            : 'Người dùng'}">
-								Người dùng </strong> <span
-								th:if="${currentUser != null and currentUser.publicHandle != null and !currentUser.publicHandle.isBlank()}"
-								class="profile-dropdown-handle"
-								th:text="'@' + ${currentUser.publicHandle}">
-								@handle </span> <span
-								th:text="${currentUser != null
-	                            and currentUser.email != null
-	                            ? currentUser.email
-	                            : #authentication.name}">
-								email@example.com </span>
+						<button class="profile-avatar-button kl-shell-avatar-btn" type="button"
+							aria-label="Mở menu tài khoản khách"
+							aria-controls="klGuestProfileDropdown"
+							aria-expanded="false">
+							<span class="kl-shell-avatar-visual">
+								<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+									<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"></path>
+									<circle cx="12" cy="7" r="4"></circle>
+								</svg>
+							</span>
+						</button>
+
+						<div class="profile-dropdown kl-menu kl-menu--right" id="klGuestProfileDropdown" hidden>
+
+							<div class="profile-dropdown-header kl-menu-header">
+								<strong>Khách</strong>
+								<span>Chưa đăng nhập</span>
+							</div>
+
+							<div class="profile-dropdown-divider kl-menu-divider"></div>
+
+							<a th:href="@{/login}" class="profile-dropdown-item kl-menu-item js-navbar-auth-link" data-auth-type="login">
+								<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+									<path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"></path>
+									<polyline points="10 17 15 12 10 7"></polyline>
+									<line x1="15" y1="12" x2="3" y2="12"></line>
+								</svg>
+								<span>Đăng nhập</span>
+							</a>
+
+							<a th:href="@{/register}" class="profile-dropdown-item kl-menu-item js-navbar-auth-link" data-auth-type="register">
+								<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+									<path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
+									<circle cx="8.5" cy="7" r="4"></circle>
+									<line x1="20" y1="8" x2="20" y2="14"></line>
+									<line x1="23" y1="11" x2="17" y2="11"></line>
+								</svg>
+								<span>Đăng ký</span>
+							</a>
 
 						</div>
+					</div>
 
-						<div class="profile-dropdown-divider"></div>
+					<!-- Đã đăng nhập -->
+					<div sec:authorize="isAuthenticated()" class="navbar-authenticated-group">
 
-						<a th:href="@{/profile}" class="profile-dropdown-item"> Xem hồ sơ </a>
-						<a th:if="${currentUser != null and currentUser.publicHandle != null and !currentUser.publicHandle.isBlank()}"
-							th:href="@{'/community/@' + ${currentUser.publicHandle}}"
-							class="profile-dropdown-item"> Trang cá nhân công khai </a>
-						<a th:href="@{/novel/history}" class="profile-dropdown-item"> Novel của tôi </a>
-						<a th:href="@{/wiki/saved}" class="profile-dropdown-item"> Wiki của tôi </a>
-						<a th:href="@{/comments/my}" class="profile-dropdown-item"> Bình luận của tôi </a>
+						<div class="profile-menu">
 
-						<div class="profile-dropdown-divider"></div>
+							<button class="profile-avatar-button kl-shell-avatar-btn" type="button"
+								aria-label="Mở menu tài khoản"
+								aria-controls="klAuthProfileDropdown"
+								aria-expanded="false">
+								<span class="kl-shell-avatar-visual">
+									<img
+										th:src="${currentUser != null
+											and currentUser.avatarUrl != null
+											and !currentUser.avatarUrl.isBlank()
+											? currentUser.avatarUrl
+											: '/images/default_avatar.jpg'}"
+										src="/images/default_avatar.jpg"
+										alt="Ảnh đại diện"
+										width="34"
+										height="34"
+										th:attr="referrerpolicy='no-referrer'"
+										class="profile-avatar"
+										onerror="this.onerror=null;this.src='/images/default_avatar.jpg';">
+								</span>
+							</button>
 
-						<div class="theme-section">
-							<div class="theme-section-title">GIAO DIỆN</div>
+							<div class="profile-dropdown kl-menu kl-menu--right" id="klAuthProfileDropdown" hidden>
 
-							<div class="theme-toggle-row">
-								<div class="theme-toggle-label">
-									<i class="fa-solid fa-moon"></i> <span>Chế độ tối</span>
+								<div class="profile-dropdown-header kl-menu-header">
+									<strong
+										th:text="${currentUser != null
+											and currentUser.displayName != null
+											and !currentUser.displayName.isBlank()
+											? currentUser.displayName
+											: 'Người dùng'}">Người dùng</strong>
+									<span
+										th:if="${currentUser != null and currentUser.publicHandle != null and !currentUser.publicHandle.isBlank()}"
+										class="profile-dropdown-handle"
+										th:text="'@' + ${currentUser.publicHandle}">@handle</span>
+									<span
+										th:text="${currentUser != null
+											and currentUser.email != null
+											? currentUser.email
+											: #authentication.name}">email@example.com</span>
 								</div>
 
-								<label class="theme-switch"> <input type="checkbox"
-									id="themeToggleCheckbox" aria-label="Bật hoặc tắt chế độ tối">
+								<div class="profile-dropdown-divider kl-menu-divider"></div>
 
-									<span class="theme-slider"></span>
-								</label>
+								<a th:href="@{/profile}" class="profile-dropdown-item kl-menu-item">
+									<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+										<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"></path>
+										<circle cx="12" cy="7" r="4"></circle>
+									</svg>
+									<span>Xem hồ sơ</span>
+								</a>
+
+								<a th:if="${currentUser != null and currentUser.publicHandle != null and !currentUser.publicHandle.isBlank()}"
+									th:href="@{'/community/@' + ${currentUser.publicHandle}}"
+									class="profile-dropdown-item kl-menu-item">
+									<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+										<circle cx="12" cy="12" r="9"></circle>
+										<path d="M3.6 9h16.8"></path>
+										<path d="M3.6 15h16.8"></path>
+										<path d="M11.5 3a17 17 0 0 0 0 18"></path>
+										<path d="M12.5 3a17 17 0 0 1 0 18"></path>
+									</svg>
+									<span>Trang cá nhân công khai</span>
+								</a>
+
+								<a th:href="@{/novel/history}" class="profile-dropdown-item kl-menu-item">
+									<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+										<path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"></path>
+									</svg>
+									<span>Novel của tôi</span>
+								</a>
+
+								<a th:href="@{/wiki/saved}" class="profile-dropdown-item kl-menu-item">
+									<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+										<circle cx="12" cy="12" r="9"></circle>
+										<polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"></polygon>
+									</svg>
+									<span>Wiki của tôi</span>
+								</a>
+
+								<a th:href="@{/comments/my}" class="profile-dropdown-item kl-menu-item">
+									<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+										<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+									</svg>
+									<span>Bình luận của tôi</span>
+								</a>
+
+								<!-- Liên kết Quản trị theo quyền máy chủ (Chỉ hiển thị với ADMIN / SUPER_ADMIN) -->
+								<th:block sec:authorize="hasAnyRole('ADMIN','SUPER_ADMIN')">
+									<div class="profile-dropdown-divider kl-menu-divider"></div>
+									<a th:href="@{/admin/dashboard}" class="profile-dropdown-item kl-menu-item kl-menu-item--admin">
+										<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+											<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+										</svg>
+										<span>Quản trị hệ thống</span>
+										<span class="kl-badge kl-badge--accent kl-admin-pill">Admin</span>
+									</a>
+								</th:block>
+
+								<div class="profile-dropdown-divider kl-menu-divider"></div>
+
+								<div class="theme-section">
+									<div class="theme-section-title">Giao diện</div>
+
+									<div class="theme-toggle-row">
+										<div class="theme-toggle-label">
+											<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+												<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
+											</svg>
+											<span>Chế độ tối</span>
+										</div>
+
+										<label class="theme-switch">
+											<input type="checkbox"
+												id="themeToggleCheckbox"
+												aria-label="Bật hoặc tắt chế độ tối">
+											<span class="theme-slider"></span>
+										</label>
+									</div>
+								</div>
+
+								<div class="profile-dropdown-divider kl-menu-divider"></div>
+
+								<form th:action="@{/logout}" method="post" class="m-0">
+									<button type="submit" class="profile-dropdown-item kl-menu-item kl-menu-item--danger logout-button">
+										<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+											<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+											<polyline points="16 17 21 12 16 7"></polyline>
+											<line x1="21" y1="12" x2="9" y2="12"></line>
+										</svg>
+										<span>Đăng xuất</span>
+									</button>
+								</form>
+
 							</div>
 						</div>
-
-						<div class="profile-dropdown-divider"></div>
-
-						<form th:action="@{/logout}" method="post" class="m-0">
-							<button type="submit" class="profile-dropdown-item logout-button">
-								<i class="fa-solid fa-arrow-right-from-bracket me-2"></i> Đăng xuất
-							</button>
-						</form>
-
 					</div>
+
 				</div>
+
 			</div>
 
 		</div>
-		<script
-        th:src="@{/js/shared/relative-time.js}"
-        defer>
-</script>
-		<script
-        th:src="@{/js/navbar-search.js}"
-        defer>
-</script>
-		<script
-        th:src="@{/js/navbar-notifications.js}"
-        defer>
-</script>
-		<script
-        th:src="@{/js/navbar-auth.js}"
-        defer>
-</script>
+
+		<!-- Ngăn kéo điều hướng Mobile (< 768px) -->
+		<div class="kl-backdrop kl-mobile-nav-backdrop" id="klMobileNavBackdrop" hidden></div>
+		<div class="kl-drawer kl-mobile-nav-drawer" id="klMobileNavDrawer" role="dialog" aria-modal="true" aria-label="Menu điều hướng di động" hidden>
+			<div class="kl-mobile-nav-header">
+				<span class="kl-brand" translate="no">
+					<span class="kl-brand-mark" aria-hidden="true">K</span>
+					<span class="kl-brand-name">Kiếm Lai</span>
+				</span>
+				<button type="button" class="kl-icon-btn" id="klMobileNavClose" aria-label="Đóng menu điều hướng">
+					<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+						<line x1="18" y1="6" x2="6" y2="18"></line>
+						<line x1="6" y1="6" x2="18" y2="18"></line>
+					</svg>
+				</button>
+			</div>
+
+			<ul class="kl-mobile-nav-list">
+				<li>
+					<a class="kl-mobile-nav-link"
+						th:classappend="${activeNav == 'home'} ? ' active' : ''"
+						th:attr="aria-current=${activeNav == 'home' ? 'page' : null}"
+						th:href="@{/home}">
+						<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+							<path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+							<polyline points="9 22 9 12 15 12 15 22"></polyline>
+						</svg>
+						<span>Trang chủ</span>
+					</a>
+				</li>
+				<li>
+					<a class="kl-mobile-nav-link"
+						th:classappend="${activeNav == 'novel'} ? ' active' : ''"
+						th:attr="aria-current=${activeNav == 'novel' ? 'page' : null}"
+						th:href="@{/novel}">
+						<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+							<path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"></path>
+						</svg>
+						<span>Tiểu thuyết</span>
+					</a>
+				</li>
+				<li>
+					<a class="kl-mobile-nav-link"
+						th:classappend="${activeNav == 'screen'} ? ' active' : ''"
+						th:attr="aria-current=${activeNav == 'screen' ? 'page' : null}"
+						th:href="@{/screen}">
+						<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+							<rect x="2" y="4" width="20" height="16" rx="2"></rect>
+							<polygon points="10 9 16 12 10 15 10 9"></polygon>
+						</svg>
+						<span>Phim</span>
+					</a>
+				</li>
+				<li>
+					<a class="kl-mobile-nav-link"
+						th:classappend="${activeNav == 'wiki'} ? ' active' : ''"
+						th:attr="aria-current=${activeNav == 'wiki' ? 'page' : null}"
+						th:href="@{/wiki}">
+						<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+							<circle cx="12" cy="12" r="9"></circle>
+							<polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"></polygon>
+						</svg>
+						<span>Wiki</span>
+					</a>
+				</li>
+				<li>
+					<a class="kl-mobile-nav-link"
+						th:classappend="${activeNav == 'community'} ? ' active' : ''"
+						th:attr="aria-current=${activeNav == 'community' ? 'page' : null}"
+						th:href="@{/community}">
+						<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+							<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+						</svg>
+						<span>Cộng đồng</span>
+					</a>
+				</li>
+				<li sec:authorize="hasAnyRole('ADMIN','SUPER_ADMIN')">
+					<a class="kl-mobile-nav-link" th:href="@{/admin/dashboard}">
+						<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+							<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+						</svg>
+						<span>Quản trị hệ thống</span>
+					</a>
+				</li>
+			</ul>
+
+			<div class="kl-menu-divider"></div>
+
+			<button type="button"
+				class="kl-mobile-nav-link kl-mobile-theme-btn"
+				id="klMobileThemeToggle"
+				data-theme-toggle
+				aria-label="Chuyển sang chế độ tối"
+				aria-pressed="false">
+				<svg class="kl-theme-icon-moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+					<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
+				</svg>
+				<svg class="kl-theme-icon-sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+					<circle cx="12" cy="12" r="4"></circle>
+					<path d="M12 2v2"></path>
+					<path d="M12 20v2"></path>
+					<path d="m4.93 4.93 1.41 1.41"></path>
+					<path d="m17.66 17.66 1.41 1.41"></path>
+					<path d="M2 12h2"></path>
+					<path d="M20 12h2"></path>
+					<path d="m6.34 17.66-1.41 1.41"></path>
+					<path d="m19.07 4.93-1.41 1.41"></path>
+				</svg>
+				<span class="kl-theme-label-dark">Chế độ tối</span>
+				<span class="kl-theme-label-light">Chế độ sáng</span>
+			</button>
+
+			<div sec:authorize="isAnonymous()" class="kl-mobile-nav-auth">
+				<a th:href="@{/login}" class="kl-btn kl-btn--primary js-navbar-auth-link" data-auth-type="login">Đăng nhập</a>
+				<a th:href="@{/register}" class="kl-btn kl-btn--secondary js-navbar-auth-link" data-auth-type="register">Đăng ký</a>
+			</div>
+		</div>
+
+		<script th:src="@{/js/shared/relative-time.js}" defer></script>
+		<script th:src="@{/js/navbar-search.js}" defer></script>
+		<script th:src="@{/js/navbar-notifications.js}" defer></script>
+		<script th:src="@{/js/navbar-auth.js}" defer></script>
+		<script th:src="@{/js/navbar-shell.js}" defer></script>
 	</nav>
 
 </body>

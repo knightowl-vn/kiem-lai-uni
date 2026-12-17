@@ -28,10 +28,160 @@
     const MAX_CAPTION_LENGTH = 2000;
     const MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
     const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+    const OVERLAY_EVENT = 'kl:overlay-open';
+    const OVERLAY_SOURCE = 'community-composer-sheet';
+    const FOCUSABLE_SELECTOR = [
+        'a[href]',
+        'button:not([disabled])',
+        'input:not([disabled]):not([type="hidden"])',
+        'select:not([disabled])',
+        'textarea:not([disabled])',
+        '[tabindex]:not([tabindex="-1"])'
+    ].join(', ');
 
     let injectedFetch = null;
     let previewGeneration = 0;
     let activeDoc = null;
+    let injectedIsMobile = null;
+
+    function isMobileComposerViewport() {
+        if (injectedIsMobile !== null) {
+            return injectedIsMobile;
+        }
+        if (typeof window !== 'undefined') {
+            if (typeof window.matchMedia === 'function') {
+                const mq = window.matchMedia('(max-width: 767.98px)');
+                if (mq && typeof mq.matches === 'boolean') {
+                    return mq.matches;
+                }
+            }
+            if (typeof window.innerWidth === 'number') {
+                return window.innerWidth <= 767.98;
+            }
+        }
+        return false;
+    }
+
+    function dispatchOverlayOpen(doc, source) {
+        if (!doc || typeof doc.dispatchEvent !== 'function') return;
+        try {
+            const EventCtor = (typeof window !== 'undefined' && typeof window.CustomEvent === 'function')
+                ? window.CustomEvent
+                : (typeof CustomEvent === 'function' ? CustomEvent : null);
+            if (EventCtor) {
+                doc.dispatchEvent(new EventCtor(OVERLAY_EVENT, { detail: { source: source } }));
+            } else {
+                doc.dispatchEvent({ type: OVERLAY_EVENT, detail: { source: source } });
+            }
+        } catch (_) {
+            try { doc.dispatchEvent({ type: OVERLAY_EVENT, detail: { source: source } }); } catch (_e) {}
+        }
+    }
+
+    function isDisabledFieldsetDescendant(el) {
+        if (!el || !el.parentElement) return false;
+        let cur = el.parentElement;
+        while (cur) {
+            const tag = cur.tagName ? String(cur.tagName).toUpperCase() : '';
+            if (tag === 'FIELDSET' && (cur.disabled || (typeof cur.hasAttribute === 'function' && cur.hasAttribute('disabled')))) {
+                const firstLegend = typeof cur.querySelector === 'function' ? cur.querySelector('legend') : null;
+                if (firstLegend && typeof firstLegend.contains === 'function' && firstLegend.contains(el)) {
+                    cur = cur.parentElement;
+                    continue;
+                }
+                return true;
+            }
+            cur = cur.parentElement;
+        }
+        return false;
+    }
+
+    function isElementFocusableAndVisible(el, win) {
+        if (!el) return false;
+        if (el.disabled || (typeof el.hasAttribute === 'function' && el.hasAttribute('disabled'))) return false;
+        const tag = el.tagName ? String(el.tagName).toUpperCase() : '';
+        if (tag === 'INPUT' && String(el.type || (typeof el.getAttribute === 'function' ? el.getAttribute('type') : '') || '').toLowerCase() === 'hidden') {
+            return false;
+        }
+        const rawTabIdx = typeof el.getAttribute === 'function' ? el.getAttribute('tabindex') : null;
+        if (rawTabIdx !== null && rawTabIdx !== '') {
+            const parsed = parseInt(rawTabIdx, 10);
+            if (!isNaN(parsed) && parsed < 0) return false;
+        }
+        if (isDisabledFieldsetDescendant(el)) return false;
+        let cur = el;
+        while (cur) {
+            if (cur.hidden || (typeof cur.hasAttribute === 'function' && cur.hasAttribute('hidden'))) return false;
+            if (cur.inert || (typeof cur.hasAttribute === 'function' && cur.hasAttribute('inert'))) return false;
+            if (typeof cur.getAttribute === 'function' && cur.getAttribute('aria-hidden') === 'true') return false;
+            if (win && typeof win.getComputedStyle === 'function') {
+                try {
+                    const style = win.getComputedStyle(cur);
+                    if (style && (style.display === 'none' || style.visibility === 'hidden')) return false;
+                } catch (_) {}
+            }
+            cur = cur.parentElement || cur.parentNode;
+            if (cur && cur.nodeType === 9) break;
+        }
+        return true;
+    }
+
+    function getFocusableElements(container, win) {
+        if (!container || typeof container.querySelectorAll !== 'function') return [];
+        const w = win || (typeof window !== 'undefined' ? window : null);
+        return Array.from(container.querySelectorAll(FOCUSABLE_SELECTOR)).filter(function (el) {
+            return isElementFocusableAndVisible(el, w);
+        });
+    }
+
+    function isNonInteractiveTag(el) {
+        const tag = el && el.tagName ? String(el.tagName).toUpperCase() : '';
+        return tag === 'SCRIPT' || tag === 'STYLE' || tag === 'LINK' || tag === 'META';
+    }
+
+    function createComposerSvgIcon(d, iconName, className) {
+        const svgNS = 'http://www.w3.org/2000/svg';
+        if (d && typeof d.createElementNS === 'function') {
+            const svg = d.createElementNS(svgNS, 'svg');
+            svg.setAttribute('class', className ? ('kl-icon ' + className) : 'kl-icon');
+            svg.setAttribute('width', '16');
+            svg.setAttribute('height', '16');
+            svg.setAttribute('viewBox', '0 0 24 24');
+            svg.setAttribute('fill', 'none');
+            svg.setAttribute('stroke', 'currentColor');
+            svg.setAttribute('stroke-width', '1.75');
+            svg.setAttribute('stroke-linecap', 'round');
+            svg.setAttribute('stroke-linejoin', 'round');
+            svg.setAttribute('aria-hidden', 'true');
+            if (iconName === 'clock') {
+                const circle = d.createElementNS(svgNS, 'circle');
+                circle.setAttribute('cx', '12');
+                circle.setAttribute('cy', '12');
+                circle.setAttribute('r', '9');
+                svg.appendChild(circle);
+                const poly = d.createElementNS(svgNS, 'polyline');
+                poly.setAttribute('points', '12 7 12 12 15 14');
+                svg.appendChild(poly);
+            } else if (iconName === 'chevron-right') {
+                const path = d.createElementNS(svgNS, 'path');
+                path.setAttribute('d', 'm9 18 6-6-6-6');
+                svg.appendChild(path);
+            }
+            return svg;
+        }
+        const fallback = d.createElement('span');
+        fallback.className = className ? ('kl-icon ' + className) : 'kl-icon';
+        fallback.setAttribute('aria-hidden', 'true');
+        return fallback;
+    }
+
+    function formatFileSize(bytes) {
+        if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) return '';
+        if (bytes >= 1024 * 1024) {
+            return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+        }
+        return Math.max(1, Math.round(bytes / 1024)) + ' KB';
+    }
 
     function getHeaderValue(headers, name) {
         if (!headers) return '';
@@ -212,13 +362,16 @@
 
         const composerTrigger = doc.getElementById('communityComposerTrigger');
         const composerPanel = doc.getElementById('communityComposerPanel');
+        const composerBackdrop = doc.getElementById('communityComposerBackdrop');
         const collapseBtn = doc.getElementById('composerCollapseBtn');
         const captionInput = doc.getElementById('composerCaption');
         const charCountEl = doc.getElementById('composerCharCount');
         const imageInput = doc.getElementById('composerImageInput');
         const addImageBtn = doc.getElementById('composerAddImageBtn');
+        const addImageLabel = doc.getElementById('composerAddImageLabel');
         const imagePreviewContainer = doc.getElementById('composerImagePreview');
         const imagePreviewImg = doc.getElementById('composerImagePreviewImg');
+        const imageFileMeta = doc.getElementById('composerImageFileMeta');
         const removeImageBtn = doc.getElementById('composerRemoveImageBtn');
         const submitBtn = doc.getElementById('composerSubmitBtn');
         const submitSpinner = doc.getElementById('composerSubmitSpinner');
@@ -226,6 +379,119 @@
         const successAlert = doc.getElementById('composerSuccess');
 
         let isSubmitting = false;
+        let isMobileSheetActive = false;
+        let sheetInertRecords = [];
+        let visualViewportHandler = null;
+        let mediaQueryList = null;
+        let mediaQueryHandler = null;
+
+        function applySheetBackgroundInert() {
+            releaseSheetBackgroundInert();
+            if (!composerPanel || !doc.body) return;
+            const targets = [];
+            let cur = composerPanel;
+            while (cur && cur !== doc.body) {
+                const parent = cur.parentElement || cur.parentNode;
+                if (!parent || !parent.children) break;
+                Array.from(parent.children).forEach(function (sibling) {
+                    if (!sibling || sibling === cur || sibling === composerPanel || sibling === composerBackdrop) return;
+                    if (isNonInteractiveTag(sibling)) return;
+                    targets.push(sibling);
+                });
+                cur = parent;
+            }
+            targets.forEach(function (el) {
+                const hadAttr = typeof el.hasAttribute === 'function' && el.hasAttribute('inert');
+                const prevProp = Boolean(el.inert);
+                sheetInertRecords.push({ el: el, hadAttr: hadAttr, prevProp: prevProp });
+                el.inert = true;
+                if (typeof el.setAttribute === 'function') {
+                    el.setAttribute('inert', '');
+                }
+            });
+        }
+
+        function releaseSheetBackgroundInert() {
+            if (sheetInertRecords.length === 0) return;
+            sheetInertRecords.forEach(function (rec) {
+                rec.el.inert = rec.prevProp;
+                if (!rec.hadAttr && typeof rec.el.removeAttribute === 'function') {
+                    rec.el.removeAttribute('inert');
+                }
+            });
+            sheetInertRecords = [];
+        }
+
+        function updateVisualViewportHeight() {
+            if (!composerPanel || !composerPanel.style || !isMobileSheetActive) return;
+            if (typeof window !== 'undefined' && window.visualViewport && typeof window.visualViewport.height === 'number') {
+                const h = Math.max(320, Math.round(window.visualViewport.height * 0.94));
+                composerPanel.style.setProperty('--kl-composer-vvh', h + 'px');
+            }
+        }
+
+        function activateMobileSheet() {
+            if (!composerPanel || isMobileSheetActive) return;
+            isMobileSheetActive = true;
+            if (composerPanel.classList) composerPanel.classList.add('is-mobile-sheet');
+            composerPanel.setAttribute('role', 'dialog');
+            composerPanel.setAttribute('aria-modal', 'true');
+            composerPanel.setAttribute('aria-label', 'Tạo bài viết mới');
+            if (composerBackdrop) {
+                composerBackdrop.hidden = false;
+                composerBackdrop.removeAttribute('hidden');
+                if (composerBackdrop.classList) composerBackdrop.classList.add('is-open');
+            }
+            if (doc.body && doc.body.classList) {
+                doc.body.classList.add('has-community-composer-open');
+            }
+            dispatchOverlayOpen(doc, OVERLAY_SOURCE);
+            applySheetBackgroundInert();
+            updateVisualViewportHeight();
+            if (typeof window !== 'undefined' && window.visualViewport && typeof window.visualViewport.addEventListener === 'function') {
+                if (!visualViewportHandler) {
+                    visualViewportHandler = updateVisualViewportHeight;
+                    window.visualViewport.addEventListener('resize', visualViewportHandler);
+                }
+            }
+        }
+
+        function deactivateMobileSheet() {
+            if (!isMobileSheetActive) {
+                releaseSheetBackgroundInert();
+                return;
+            }
+            isMobileSheetActive = false;
+            if (composerPanel) {
+                if (composerPanel.classList) composerPanel.classList.remove('is-mobile-sheet');
+                composerPanel.removeAttribute('role');
+                composerPanel.removeAttribute('aria-modal');
+                composerPanel.removeAttribute('aria-label');
+                if (composerPanel.style && typeof composerPanel.style.removeProperty === 'function') {
+                    composerPanel.style.removeProperty('--kl-composer-vvh');
+                }
+            }
+            if (composerBackdrop) {
+                composerBackdrop.hidden = true;
+                composerBackdrop.setAttribute('hidden', '');
+                if (composerBackdrop.classList) composerBackdrop.classList.remove('is-open');
+            }
+            if (doc.body && doc.body.classList) {
+                doc.body.classList.remove('has-community-composer-open');
+            }
+            if (visualViewportHandler && typeof window !== 'undefined' && window.visualViewport && typeof window.visualViewport.removeEventListener === 'function') {
+                window.visualViewport.removeEventListener('resize', visualViewportHandler);
+                visualViewportHandler = null;
+            }
+            releaseSheetBackgroundInert();
+        }
+
+        function isComposerCurrentlyExpanded() {
+            if (composerTrigger) {
+                return composerTrigger.getAttribute('aria-expanded') === 'true';
+            }
+            return composerPanel ? !composerPanel.hasAttribute('hidden') : false;
+        }
 
         function expandComposer(options) {
             const o = options || {};
@@ -238,6 +504,11 @@
             }
             hideSuccess();
             hideError();
+            if (isMobileComposerViewport()) {
+                activateMobileSheet();
+            } else {
+                deactivateMobileSheet();
+            }
             if (o.focusInput !== false && captionInput && typeof captionInput.focus === 'function') {
                 captionInput.focus();
             }
@@ -245,6 +516,7 @@
 
         function collapseComposer(options) {
             const o = options || {};
+            deactivateMobileSheet();
             if (composerPanel) {
                 composerPanel.setAttribute('hidden', '');
             }
@@ -255,6 +527,57 @@
                     composerTrigger.focus();
                 }
             }
+        }
+
+        function handleViewportSync() {
+            if (!isComposerCurrentlyExpanded()) {
+                deactivateMobileSheet();
+                return;
+            }
+            if (isMobileComposerViewport()) {
+                activateMobileSheet();
+            } else {
+                deactivateMobileSheet();
+            }
+        }
+
+        if (composerBackdrop && !composerBackdrop._composerBound) {
+            composerBackdrop._composerBound = true;
+            composerBackdrop.addEventListener('click', function () {
+                if (isSubmitting) return;
+                collapseComposer({ focusTrigger: true });
+            });
+        }
+
+        if (!doc._composerOverlayListenersBound && typeof doc.addEventListener === 'function') {
+            doc._composerOverlayListenersBound = true;
+            doc.addEventListener(OVERLAY_EVENT, function (e) {
+                const src = e && e.detail ? e.detail.source : null;
+                if (src !== OVERLAY_SOURCE && isMobileSheetActive && !isSubmitting) {
+                    collapseComposer({ focusTrigger: false });
+                }
+            });
+            doc.addEventListener('focusin', function (e) {
+                if (!isMobileSheetActive || !composerPanel) return;
+                const target = e && e.target;
+                if (!target || (typeof composerPanel.contains === 'function' && composerPanel.contains(target))) return;
+                const focusables = getFocusableElements(composerPanel);
+                if (focusables.length > 0 && typeof focusables[0].focus === 'function') {
+                    focusables[0].focus();
+                }
+            });
+        }
+
+        if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+            try {
+                mediaQueryList = window.matchMedia('(max-width: 767.98px)');
+                mediaQueryHandler = handleViewportSync;
+                if (typeof mediaQueryList.addEventListener === 'function') {
+                    mediaQueryList.addEventListener('change', mediaQueryHandler);
+                } else if (typeof mediaQueryList.addListener === 'function') {
+                    mediaQueryList.addListener(mediaQueryHandler);
+                }
+            } catch (_) {}
         }
 
         if (composerTrigger) {
@@ -280,13 +603,35 @@
 
         if (collapseBtn) {
             collapseBtn.addEventListener('click', function () {
+                if (isSubmitting) return;
                 collapseComposer({ focusTrigger: true });
             });
         }
 
         if (composerPanel) {
             composerPanel.addEventListener('keydown', function (e) {
+                if (e.key === 'Tab' && isMobileSheetActive) {
+                    const focusables = getFocusableElements(composerPanel);
+                    if (focusables.length > 0) {
+                        const first = focusables[0];
+                        const last = focusables[focusables.length - 1];
+                        const active = doc ? doc.activeElement : null;
+                        if (e.shiftKey) {
+                            if (active === first || (typeof composerPanel.contains === 'function' && !composerPanel.contains(active))) {
+                                if (typeof e.preventDefault === 'function') e.preventDefault();
+                                if (typeof last.focus === 'function') last.focus();
+                            }
+                        } else {
+                            if (active === last || (typeof composerPanel.contains === 'function' && !composerPanel.contains(active))) {
+                                if (typeof e.preventDefault === 'function') e.preventDefault();
+                                if (typeof first.focus === 'function') first.focus();
+                            }
+                        }
+                    }
+                    return;
+                }
                 if (e.key === 'Escape' || e.keyCode === 27) {
+                    if (isSubmitting) return;
                     collapseComposer({ focusTrigger: true });
                 }
             });
@@ -345,6 +690,13 @@
                     if (imagePreviewImg && imagePreviewContainer) {
                         imagePreviewImg.src = e.target.result;
                         imagePreviewContainer.removeAttribute('hidden');
+                    }
+                    if (imageFileMeta) {
+                        const sizeStr = formatFileSize(file.size);
+                        imageFileMeta.textContent = (file.name || 'image') + (sizeStr ? (' · ' + sizeStr) : '');
+                    }
+                    if (addImageLabel) {
+                        addImageLabel.textContent = 'Đổi ảnh';
                     }
                 };
                 reader.readAsDataURL(file);
@@ -554,6 +906,12 @@
             if (imagePreviewImg) {
                 imagePreviewImg.src = '';
             }
+            if (imageFileMeta) {
+                imageFileMeta.textContent = '';
+            }
+            if (addImageLabel) {
+                addImageLabel.textContent = 'Đính kèm ảnh';
+            }
         }
 
         function renderOwnPendingPost(createdPost, targetDoc) {
@@ -583,9 +941,7 @@
 
                 const leftDiv = d.createElement('div');
                 leftDiv.className = 'pending-tray-left';
-                const icon = d.createElement('i');
-                icon.className = 'fa-solid fa-clock-rotate-left pending-tray-icon';
-                icon.setAttribute('aria-hidden', 'true');
+                const icon = createComposerSvgIcon(d, 'clock', 'pending-tray-icon');
                 const title = d.createElement('span');
                 title.className = 'pending-tray-title';
                 title.textContent = 'Bài viết đang chờ duyệt';
@@ -599,9 +955,7 @@
                 countBadge.className = 'pending-tray-count-badge';
                 countBadge.textContent = '1';
                 countBadge.setAttribute('aria-label', '1 bài viết đang chờ duyệt');
-                const chevron = d.createElement('i');
-                chevron.className = 'fa-solid fa-chevron-right pending-tray-chevron';
-                chevron.setAttribute('aria-hidden', 'true');
+                const chevron = createComposerSvgIcon(d, 'chevron-right', 'pending-tray-chevron');
                 rightDiv.appendChild(countBadge);
                 rightDiv.appendChild(chevron);
 
@@ -761,6 +1115,13 @@
             setSubmitting: setSubmitting,
             expandComposer: expandComposer,
             collapseComposer: collapseComposer,
+            setMobileViewport: function (val) {
+                injectedIsMobile = typeof val === 'boolean' ? val : null;
+                handleViewportSync();
+            },
+            isMobileSheetActive: function () {
+                return isMobileSheetActive;
+            },
             isExpanded: function () {
                 if (composerTrigger) {
                     return composerTrigger.getAttribute('aria-expanded') === 'true';

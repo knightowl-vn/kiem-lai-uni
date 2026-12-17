@@ -1,124 +1,591 @@
 <!DOCTYPE html>
-<html lang="vi" xmlns:th="http://www.thymeleaf.org"
-	xmlns:sec="http://www.thymeleaf.org/extras/spring-security">
+<html lang="vi" class="kl-home-page" xmlns:th="http://www.thymeleaf.org"
+	xmlns:sec="http://www.thymeleaf.org/extras/spring-security"
+	th:attr="data-admin-preview=${isAdminPreview == true ? 'true' : null},data-preview-source=${isAdminPreview == true ? previewSourceKind : null},data-preview-theme=${isAdminPreview == true ? previewTheme : null},data-preview-poster-first=${isAdminPreview == true ? 'true' : null}">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 
-<title>Kiếm Lai Universe - Trang chủ</title>
+<title>Kiếm Lai Universe — Nhất kiếm, khai thiên.</title>
+<meta name="description" content="Kiếm Lai Universe — Cổng kết nối tiểu thuyết, phim hoạt hình 3D, bách khoa Wiki và cộng đồng Kiếm Lai.">
 <link rel="icon" type="image/png" th:href="@{/images/favicon.png}">
 
-<link
-	href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css"
-	rel="stylesheet">
-
-<link rel="stylesheet" th:href="@{/css/theme.css}">
-
+<th:block th:replace="~{fragments/head-theme :: themeBootstrap}"></th:block>
 <link rel="stylesheet" th:href="@{/css/navbar.css}">
+<link rel="stylesheet" th:href="@{/css/home-cinema.css}">
+<script th:if="${isAdminPreview == true}">
+(function () {
+	var r = document.documentElement;
+	var t = r.getAttribute('data-preview-theme') === 'dark' ? 'dark' : 'light';
+	function applyPreviewTheme(next) {
+		var safe = next === 'dark' ? 'dark' : 'light';
+		r.dataset.theme = safe;
+		r.dataset.bsTheme = safe;
+		r.setAttribute('data-preview-theme', safe);
+		var cb = document.getElementById('themeToggleCheckbox');
+		if (cb) cb.checked = safe === 'dark';
+		document.querySelectorAll('[data-theme-toggle]').forEach(function (btn) {
+			btn.setAttribute('aria-pressed', String(safe === 'dark'));
+			btn.setAttribute('data-theme-current', safe);
+		});
+		return safe;
+	}
+	applyPreviewTheme(t);
+	window.__klThemeController = {
+		getTheme: function () { return r.getAttribute('data-theme') === 'dark' ? 'dark' : 'light'; },
+		setTheme: function (next) { return applyPreviewTheme(next); }
+	};
+	document.addEventListener('click', function (e) {
+		var target = e.target && e.target.closest ? e.target.closest('[data-theme-toggle],[data-theme-set],a[href]') : null;
+		if (!target) return;
+		if (target.hasAttribute('data-theme-set')) {
+			e.preventDefault();
+			e.stopPropagation();
+			applyPreviewTheme(target.getAttribute('data-theme-set'));
+			return;
+		}
+		if (target.hasAttribute('data-theme-toggle')) {
+			e.preventDefault();
+			e.stopPropagation();
+			applyPreviewTheme(window.__klThemeController.getTheme() === 'dark' ? 'light' : 'dark');
+			return;
+		}
+		if (target.tagName === 'A') {
+			var href = target.getAttribute('href') || '';
+			if (!href.startsWith('#')) {
+				e.preventDefault();
+			}
+		}
+	}, true);
+	document.addEventListener('change', function (e) {
+		if (e.target && e.target.id === 'themeToggleCheckbox') {
+			e.stopPropagation();
+			applyPreviewTheme(e.target.checked ? 'dark' : 'light');
+		}
+	}, true);
+})();
+</script>
 </head>
 
-<body>
+<body class="kl-home-body">
+
+	<a class="kl-skip-link" href="#mainContent">Chuyển đến nội dung chính</a>
+
+	<div class="kl-admin-preview-banner" th:if="${isAdminPreview == true}" role="status" aria-live="polite">
+		<span class="kl-admin-preview-banner__label" th:text="${adminPreviewBannerLabel != null ? adminPreviewBannerLabel : 'Xem trước quản trị'}">Xem trước quản trị</span>
+		<span class="kl-admin-preview-banner__error" th:if="${previewErrorMessage != null}" th:text="${previewErrorMessage}"></span>
+	</div>
 
 	<div th:replace="~{fragments/navbar :: navbar(activeNav='home')}"></div>
 
-	<main class="home-main">
-		<!-- HERO SECTION -->
-		<section class="home-hero">
-			<span class="home-eyebrow">VŨ TRỤ KIẾM LAI</span>
-			<h1 class="home-hero-title">Kiếm Lai Universe</h1>
-			<p class="home-hero-subtitle">
-				Cổng thông tin và không gian đọc nguyên tác tiểu thuyết, tra cứu bách khoa toàn thư thế giới tu tiên Kiếm Lai.
-			</p>
+	<!-- UNIFIED RESPONSIVE CINEMATIC HOMEPAGE (6 CORE SCENES + UP TO 4 CONTROLLED CUSTOM SCENES — CONTRACT V1.3) -->
+	<main class="kl-flow" id="mainContent" tabindex="-1"
+		th:attr="data-script-desktop=@{/js/home/home-desktop-fullpage.js},data-script-mobile=@{/js/home/home-mobile-cinema.js},data-script-webgl=@{/js/home/home-webgl-ink-seam.js}">
 
-			<div class="home-hero-actions">
-				<a th:href="@{/novel}" class="home-btn home-btn-primary">
-					<svg class="home-btn-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-						<path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"></path>
-						<path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"></path>
-					</svg>
-					<span>Đọc Novel</span>
-				</a>
-				<a th:href="@{/wiki}" class="home-btn home-btn-secondary">
-					<svg class="home-btn-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-						<circle cx="12" cy="12" r="10"></circle>
-						<polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"></polygon>
-					</svg>
-					<span>Khám phá Wiki</span>
-				</a>
+		<!-- 00. HERO (Always First — Desktop Upper-Central Brand + Detached Cue / Mobile Bottom-Anchored) -->
+		<section
+			class="kl-scene kl-scene--hero kl-scene--snap"
+			id="sceneHero"
+			data-scene-id="sceneHero"
+			data-tone="dark"
+			data-reveal-desktop="mist"
+			data-reveal-mobile="hero-mist"
+			aria-label="Kiếm Lai Universe"
+			th:with="s=${homepage != null ? homepage.hero() : null},td=${s != null ? s.typographyDesktop() : null},tm=${s != null ? s.typographyMobile() : null},md=${s != null ? s.motionDesktop() : null},mm=${s != null ? s.motionMobile() : null},sd=${s != null ? s.scrimDesktop() : null},sm=${s != null ? s.scrimMobile() : null},tbd=${s != null ? s.textBackdropDesktop() : null},tbm=${s != null ? s.textBackdropMobile() : null},nextId=${homepage != null ? homepage.secondSceneId() : 'sceneNovel'}"
+			th:style="${(s != null ? '--kl-focal-desktop:' + s.focalDesktopX() + '% ' + s.focalDesktopY() + '%;--kl-focal-mobile:' + s.focalMobileX() + '% ' + s.focalMobileY() + '%;' : '') + (sd != null ? '--kl-scrim-desktop:' + sd.toCssBackground() + ';' : '') + (sm != null ? '--kl-scrim-mobile:' + sm.toCssBackground() + ';' : '') + (tbd != null ? '--kl-tb-bg-desktop:' + tbd.toCssBackground() + ';--kl-tb-mask-desktop:' + tbd.toCssMaskImage() + ';--kl-tb-inset-desktop:' + tbd.toCssInsetDesktop() + ';--kl-tb-radius-desktop:' + tbd.toCssBorderRadius() + ';' : '') + (tbm != null ? '--kl-tb-bg-mobile:' + tbm.toCssBackground() + ';--kl-tb-mask-mobile:' + tbm.toCssMaskImage() + ';--kl-tb-inset-mobile:' + tbm.toCssInsetMobile() + ';--kl-tb-radius-mobile:' + tbm.toCssBorderRadius() + ';' : '')}"
+			th:attr="data-scrim-desktop=${sd != null ? (sd.enabled() ? 'custom' : 'off') : null},data-scrim-mobile=${sm != null ? (sm.enabled() ? 'custom' : 'off') : null},data-text-backdrop-desktop=${tbd != null ? (tbd.enabled() ? 'custom' : 'off') : null},data-text-backdrop-mobile=${tbm != null ? (tbm.enabled() ? 'custom' : 'off') : null},data-video-desktop=${(s != null and s.desktopVideoEnabled() and s.desktopVideoUrl() != null) ? s.desktopVideoUrl() : null},data-content-pos-desktop=${(s != null and !s.desktopContentDefault() and s.contentDesktopX() != null and s.contentDesktopY() != null) ? (s.contentDesktopX() + ',' + s.contentDesktopY()) : null},data-content-pos-mobile=${(s != null and !s.mobileContentDefault() and s.contentMobileX() != null and s.contentMobileY() != null) ? (s.contentMobileX() + ',' + s.contentMobileY()) : null},data-typo-desktop-font=${(td != null and !td.isAllDefault() and td.fontFamily() != null) ? td.fontFamily().name() : null},data-typo-desktop-heading-scale=${(td != null and !td.isAllDefault() and td.headingScale() != null and td.headingScale() != 100) ? td.headingScale() : null},data-typo-desktop-subtitle-scale=${(td != null and !td.isAllDefault() and td.subtitleScale() != null and td.subtitleScale() != 100) ? td.subtitleScale() : null},data-typo-desktop-weight=${(td != null and !td.isAllDefault() and td.fontWeight() != null) ? td.fontWeight().name() : null},data-typo-desktop-color=${(td != null and !td.isAllDefault()) ? td.textColor() : null},data-typo-desktop-align=${(td != null and !td.isAllDefault() and td.textAlign() != null) ? td.textAlign().name() : null},data-typo-mobile-font=${(tm != null and !tm.isAllDefault() and tm.fontFamily() != null) ? tm.fontFamily().name() : null},data-typo-mobile-heading-scale=${(tm != null and !tm.isAllDefault() and tm.headingScale() != null and tm.headingScale() != 100) ? tm.headingScale() : null},data-typo-mobile-subtitle-scale=${(tm != null and !tm.isAllDefault() and tm.subtitleScale() != null and tm.subtitleScale() != 100) ? tm.subtitleScale() : null},data-typo-mobile-weight=${(tm != null and !tm.isAllDefault() and tm.fontWeight() != null) ? tm.fontWeight().name() : null},data-typo-mobile-color=${(tm != null and !tm.isAllDefault()) ? tm.textColor() : null},data-typo-mobile-align=${(tm != null and !tm.isAllDefault() and tm.textAlign() != null) ? tm.textAlign().name() : null},data-motion-desktop-preset=${md != null ? md.preset().name() : null},data-motion-desktop-duration=${md != null ? md.durationMs() : null},data-motion-desktop-delay=${md != null ? md.delayMs() : null},data-motion-desktop-distance=${md != null ? md.distancePx() : null},data-motion-desktop-easing=${md != null ? md.easing().name() : null},data-motion-desktop-replay=${md != null ? md.replayMode().name() : null},data-motion-mobile-preset=${mm != null ? mm.preset().name() : null},data-motion-mobile-duration=${mm != null ? mm.durationMs() : null},data-motion-mobile-delay=${mm != null ? mm.delayMs() : null},data-motion-mobile-distance=${mm != null ? mm.distancePx() : null},data-motion-mobile-easing=${mm != null ? mm.easing().name() : null},data-motion-mobile-replay=${mm != null ? mm.replayMode().name() : null}">
+			<div class="kl-scene__media">
+				<picture th:attr="data-fixture=${(s == null or (s.desktopImageUrl() == null and s.mobileImageUrl() == null)) ? 'placeholder' : null}">
+					<source
+						media="(min-width: 900px)"
+						th:srcset="${(s != null and s.desktopImageUrl() != null) ? s.desktopImageUrl() : 'data:image/svg+xml,&lt;svg%20xmlns=''http://www.w3.org/2000/svg''%20viewBox=''0%200%201920%201080''%20preserveAspectRatio=''xMidYMid%20slice''&gt;&lt;defs&gt;&lt;linearGradient%20id=''g''%20x1=''0''%20y1=''0''%20x2=''0''%20y2=''1''&gt;&lt;stop%20offset=''0%25''%20stop-color=''%23E3ECEB''/&gt;&lt;stop%20offset=''38%25''%20stop-color=''%23C6D7D8''/&gt;&lt;stop%20offset=''62%25''%20stop-color=''%235B7B82''/&gt;&lt;stop%20offset=''84%25''%20stop-color=''%23182B30''/&gt;&lt;stop%20offset=''100%25''%20stop-color=''%23081214''/&gt;&lt;/linearGradient&gt;&lt;/defs&gt;&lt;rect%20width=''1920''%20height=''1080''%20fill=''url(%23g)''/&gt;&lt;path%20d=''M0%20640%20Q360%20510%20760%20600%20T1520%20560%20T1920%20610%20L1920%201080%20L0%201080Z''%20fill=''%2323393F''%20fill-opacity=''0.58''/&gt;&lt;path%20d=''M0%20740%20Q480%20630%20980%20710%20T1920%20680%20L1920%201080%20L0%201080Z''%20fill=''%23102025''%20fill-opacity=''0.78''/&gt;&lt;/svg&gt;'}"
+						th:width="${(s != null and s.desktopImageWidth() != null) ? s.desktopImageWidth() : 1920}"
+						th:height="${(s != null and s.desktopImageHeight() != null) ? s.desktopImageHeight() : 1080}">
+					<img
+						class="kl-scene__poster"
+						th:src="${(s != null and s.mobileImageUrl() != null) ? s.mobileImageUrl() : 'data:image/svg+xml,&lt;svg%20xmlns=''http://www.w3.org/2000/svg''%20viewBox=''0%200%20860%201530''%20preserveAspectRatio=''xMidYMid%20slice''&gt;&lt;defs&gt;&lt;linearGradient%20id=''g''%20x1=''0''%20y1=''0''%20x2=''0''%20y2=''1''&gt;&lt;stop%20offset=''0%25''%20stop-color=''%238FA9AA''/&gt;&lt;stop%20offset=''34%25''%20stop-color=''%233A565C''/&gt;&lt;stop%20offset=''68%25''%20stop-color=''%23122328''/&gt;&lt;stop%20offset=''100%25''%20stop-color=''%23071013''/&gt;&lt;/linearGradient&gt;&lt;/defs&gt;&lt;rect%20width=''860''%20height=''1530''%20fill=''url(%23g)''/&gt;&lt;path%20d=''M0%20690%20Q240%20570%20500%20660%20T860%20620%20L860%201530%20L0%201530Z''%20fill=''%2315272C''%20fill-opacity=''0.64''/&gt;&lt;path%20d=''M0%20920%20Q310%20810%20610%20890%20T860%20860%20L860%201530%20L0%201530Z''%20fill=''%23091519''%20fill-opacity=''0.86''/&gt;&lt;/svg&gt;'}"
+						th:width="${(s != null and s.mobileImageWidth() != null) ? s.mobileImageWidth() : 860}"
+						th:height="${(s != null and s.mobileImageHeight() != null) ? s.mobileImageHeight() : 1530}"
+						fetchpriority="high"
+						decoding="async"
+						th:alt="${(s != null and s.altText() != null) ? s.altText() : 'Phong cảnh sơn thủy sương mù và con thuyền độc mộc trong thế giới Kiếm Lai'}">
+				</picture>
+				<video class="kl-scene__video" muted loop playsinline preload="none" aria-hidden="true"></video>
+			</div>
+			<div class="kl-scene__atmo" aria-hidden="true"></div>
+			<div class="kl-scene__scrim" aria-hidden="true"></div>
+
+			<div class="kl-hero-brand" data-content-group="hero">
+				<div class="kl-motion-wrap" data-motion-wrap="true">
+					<h1 class="kl-hero-brand__title" data-anim="heading-up" data-motion-role="heading" th:text="${(s != null and s.heading() != null) ? s.heading() : 'Kiếm Lai'}">Kiếm Lai</h1>
+					<div class="kl-hero-brand__sub" data-anim="body-up" data-motion-role="eyebrow" th:text="${(s != null and s.subtitle() != null) ? s.subtitle() : 'Universe'}">Universe</div>
+					<p class="kl-hero-brand__tagline" data-anim="meta-up" data-motion-role="tagline" th:text="${(s != null and s.tagline() != null) ? s.tagline() : 'Nhất kiếm, khai thiên.'}">Nhất kiếm, khai thiên.</p>
+				</div>
 			</div>
 
-			<div sec:authorize="isAuthenticated()" class="home-hero-user-shortcut">
-				<a th:href="@{/profile}" class="home-quiet-link">
-					<small>Đã đăng nhập &bull; Xem hồ sơ của bạn &rarr;</small>
+			<div class="kl-hero-cue-wrap" data-scroll-cue="hero">
+				<a class="kl-hero-cue" href="#sceneNovel" th:href="'#' + ${nextId}" th:attr="data-scroll-to=${nextId}" data-anim="cta-up">
+					<span th:text="${(s != null and s.ctaLabel() != null) ? s.ctaLabel() : 'Khám phá'}">Khám phá</span>
+					<svg class="kl-hero-cue__arrow" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+						<path d="M12 5v14"></path>
+						<path d="m19 12-7 7-7-7"></path>
+					</svg>
 				</a>
 			</div>
 		</section>
 
-		<!-- EXPLORE SECTION -->
-		<section class="home-explore-section">
-			<div class="home-section-header">
-				<span class="home-eyebrow">KHÁM PHÁ</span>
-				<h2 class="home-section-title">Hai trụ cột của Kiếm Lai Universe</h2>
-				<p class="home-section-subtitle">
-					Trải nghiệm đọc nguyên tác tiểu thuyết và tra cứu chi tiết hệ thống nhân vật, cảnh giới, địa danh.
-				</p>
-			</div>
+		<!-- ORGANIC INK-WASH SEAM 1: Hero -> Next Scene (Feathered Mist SVG Fallback + Deferred Desktop WebGL2 Hook) -->
+		<div class="kl-ink-seam-wrap" id="heroSeamWrap" aria-hidden="true"
+			th:with="h=${homepage != null ? homepage.hero() : null},firstMid=${(homepage != null and homepage.middleScenes() != null and !homepage.middleScenes().isEmpty()) ? homepage.middleScenes().get(0) : null}"
+			th:classappend="${((h != null and h.scrimDesktop() != null) or (firstMid != null and firstMid.scrimDesktop() != null) ? ' kl-seam--suppressed-desktop' : '') + ((h != null and h.scrimMobile() != null) or (firstMid != null and firstMid.scrimMobile() != null) ? ' kl-seam--suppressed-mobile' : '')}">
+			<svg class="kl-ink-seam-fallback" id="heroSeamSvg" viewBox="0 0 1440 148" preserveAspectRatio="none">
+				<defs>
+					<linearGradient id="klHeroMistGrad" x1="0" y1="0" x2="0" y2="1">
+						<stop offset="0%" stop-color="var(--kl-home-novel-bg)" stop-opacity="0"></stop>
+						<stop offset="46%" stop-color="var(--kl-home-novel-bg)" stop-opacity="0.48"></stop>
+						<stop offset="86%" stop-color="var(--kl-home-novel-bg)" stop-opacity="0.96"></stop>
+						<stop offset="100%" stop-color="var(--kl-home-novel-bg)" stop-opacity="1"></stop>
+					</linearGradient>
+				</defs>
+				<rect x="0" y="16" width="1440" height="132" fill="url(#klHeroMistGrad)"></rect>
+			</svg>
+			<canvas class="kl-ink-seam-canvas" id="heroSeamCanvas" hidden></canvas>
+		</div>
 
-			<div class="home-explore-grid">
-				<!-- CARD 1: NOVEL -->
-				<article class="home-feature-card home-feature-card--novel">
-					<div class="home-card-badge">
-						<span class="home-badge-pill">TIỂU THUYẾT</span>
-					</div>
-					<div class="home-card-icon-wrapper">
-						<svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-							<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
-							<path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
-						</svg>
-					</div>
-					<h3 class="home-card-title">Đọc Nguyên Tác Kiếm Lai</h3>
-					<p class="home-card-description">
-						Theo chân thiếu niên Trần Bình An từ trấn Ly Châu bước vào con đường tu đạo đầy gian nan, nơi quy củ và nhân tâm giao hòa.
-					</p>
-					<ul class="home-card-features">
-						<li>Đọc trọn vẹn theo từng quyển và từng chương</li>
-						<li>Giao diện đọc tối ưu, tập trung và tùy biến</li>
-						<li>Mục lục chương nhanh và điều hướng mượt mà</li>
-					</ul>
-					<a th:href="@{/novel}" class="home-card-cta">
-						<span>Bắt đầu đọc</span>
-						<span class="home-card-arrow">&rarr;</span>
-					</a>
-				</article>
+		<!-- ORDERED DISCOVERY SCENES (Core Novel/Screen/Wiki/Community + Enabled Custom Scenes in Configured Order) -->
+		<th:block th:if="${homepage != null}" th:each="item : ${homepage.middleScenes()}">
 
-				<!-- CARD 2: WIKI -->
-				<article class="home-feature-card home-feature-card--wiki">
-					<div class="home-card-badge">
-						<span class="home-badge-pill">BÁCH KHOA WIKI</span>
+			<!-- CORE: TIỂU THUYẾT -->
+			<th:block th:if="${item.sceneId() == 'sceneNovel'}">
+				<section
+					class="kl-scene kl-scene--novel kl-scene--snap"
+					id="sceneNovel"
+					data-scene-id="sceneNovel"
+					data-tone="novel-adaptive"
+					data-reveal-desktop="wipe-right"
+					data-reveal-mobile="ink-brush"
+					aria-labelledby="sceneNovelTitle"
+					th:with="s=${homepage.novel()},td=${s != null ? s.typographyDesktop() : null},tm=${s != null ? s.typographyMobile() : null},md=${s != null ? s.motionDesktop() : null},mm=${s != null ? s.motionMobile() : null},sd=${s != null ? s.scrimDesktop() : null},sm=${s != null ? s.scrimMobile() : null},tbd=${s != null ? s.textBackdropDesktop() : null},tbm=${s != null ? s.textBackdropMobile() : null}"
+					th:style="${(s != null ? '--kl-focal-desktop:' + s.focalDesktopX() + '% ' + s.focalDesktopY() + '%;--kl-focal-mobile:' + s.focalMobileX() + '% ' + s.focalMobileY() + '%;' : '') + (sd != null ? '--kl-scrim-desktop:' + sd.toCssBackground() + ';' : '') + (sm != null ? '--kl-scrim-mobile:' + sm.toCssBackground() + ';' : '') + (tbd != null ? '--kl-tb-bg-desktop:' + tbd.toCssBackground() + ';--kl-tb-mask-desktop:' + tbd.toCssMaskImage() + ';--kl-tb-inset-desktop:' + tbd.toCssInsetDesktop() + ';--kl-tb-radius-desktop:' + tbd.toCssBorderRadius() + ';' : '') + (tbm != null ? '--kl-tb-bg-mobile:' + tbm.toCssBackground() + ';--kl-tb-mask-mobile:' + tbm.toCssMaskImage() + ';--kl-tb-inset-mobile:' + tbm.toCssInsetMobile() + ';--kl-tb-radius-mobile:' + tbm.toCssBorderRadius() + ';' : '')}"
+					th:attr="data-scrim-desktop=${sd != null ? (sd.enabled() ? 'custom' : 'off') : null},data-scrim-mobile=${sm != null ? (sm.enabled() ? 'custom' : 'off') : null},data-text-backdrop-desktop=${tbd != null ? (tbd.enabled() ? 'custom' : 'off') : null},data-text-backdrop-mobile=${tbm != null ? (tbm.enabled() ? 'custom' : 'off') : null},data-video-desktop=${(s != null and s.desktopVideoEnabled() and s.desktopVideoUrl() != null) ? s.desktopVideoUrl() : null},data-video-mobile=${(s != null and s.mobileVideoEnabled() and s.mobileVideoUrl() != null) ? s.mobileVideoUrl() : null},data-content-pos-desktop=${(s != null and !s.desktopContentDefault() and s.contentDesktopX() != null and s.contentDesktopY() != null) ? (s.contentDesktopX() + ',' + s.contentDesktopY()) : null},data-content-pos-mobile=${(s != null and !s.mobileContentDefault() and s.contentMobileX() != null and s.contentMobileY() != null) ? (s.contentMobileX() + ',' + s.contentMobileY()) : null},data-typo-desktop-font=${(td != null and !td.isAllDefault() and td.fontFamily() != null) ? td.fontFamily().name() : null},data-typo-desktop-heading-scale=${(td != null and !td.isAllDefault() and td.headingScale() != null and td.headingScale() != 100) ? td.headingScale() : null},data-typo-desktop-description-scale=${(td != null and !td.isAllDefault() and td.descriptionScale() != null and td.descriptionScale() != 100) ? td.descriptionScale() : null},data-typo-desktop-weight=${(td != null and !td.isAllDefault() and td.fontWeight() != null) ? td.fontWeight().name() : null},data-typo-desktop-color=${(td != null and !td.isAllDefault()) ? td.textColor() : null},data-typo-desktop-align=${(td != null and !td.isAllDefault() and td.textAlign() != null) ? td.textAlign().name() : null},data-typo-mobile-font=${(tm != null and !tm.isAllDefault() and tm.fontFamily() != null) ? tm.fontFamily().name() : null},data-typo-mobile-heading-scale=${(tm != null and !tm.isAllDefault() and tm.headingScale() != null and tm.headingScale() != 100) ? tm.headingScale() : null},data-typo-mobile-description-scale=${(tm != null and !tm.isAllDefault() and tm.descriptionScale() != null and tm.descriptionScale() != 100) ? tm.descriptionScale() : null},data-typo-mobile-weight=${(tm != null and !tm.isAllDefault() and tm.fontWeight() != null) ? tm.fontWeight().name() : null},data-typo-mobile-color=${(tm != null and !tm.isAllDefault()) ? tm.textColor() : null},data-typo-mobile-align=${(tm != null and !tm.isAllDefault() and tm.textAlign() != null) ? tm.textAlign().name() : null},data-motion-desktop-preset=${md != null ? md.preset().name() : null},data-motion-desktop-duration=${md != null ? md.durationMs() : null},data-motion-desktop-delay=${md != null ? md.delayMs() : null},data-motion-desktop-distance=${md != null ? md.distancePx() : null},data-motion-desktop-easing=${md != null ? md.easing().name() : null},data-motion-desktop-replay=${md != null ? md.replayMode().name() : null},data-motion-mobile-preset=${mm != null ? mm.preset().name() : null},data-motion-mobile-duration=${mm != null ? mm.durationMs() : null},data-motion-mobile-delay=${mm != null ? mm.delayMs() : null},data-motion-mobile-distance=${mm != null ? mm.distancePx() : null},data-motion-mobile-easing=${mm != null ? mm.easing().name() : null},data-motion-mobile-replay=${mm != null ? mm.replayMode().name() : null}">
+					<div class="kl-scene__media">
+						<picture th:attr="data-fixture=${(s == null or (s.desktopImageUrl() == null and s.mobileImageUrl() == null)) ? 'placeholder' : null}">
+							<source
+								media="(min-width: 900px)"
+								th:srcset="${(s != null and s.desktopImageUrl() != null) ? s.desktopImageUrl() : 'data:image/svg+xml,&lt;svg%20xmlns=''http://www.w3.org/2000/svg''%20viewBox=''0%200%201280%20720''%20preserveAspectRatio=''xMidYMid%20slice''&gt;&lt;defs&gt;&lt;linearGradient%20id=''g''%20x1=''0''%20y1=''0''%20x2=''1''%20y2=''1''&gt;&lt;stop%20offset=''0%25''%20stop-color=''%23F4F1EC''/&gt;&lt;stop%20offset=''56%25''%20stop-color=''%23EAE4DA''/&gt;&lt;stop%20offset=''100%25''%20stop-color=''%23D8CEC0''/&gt;&lt;/linearGradient&gt;&lt;/defs&gt;&lt;rect%20width=''1280''%20height=''720''%20fill=''url(%23g)''/&gt;&lt;path%20d=''M460%20720%20Q740%20360%20980%20430%20T1280%20260%20L1280%20720Z''%20fill=''%236C584C''%20fill-opacity=''0.14''/&gt;&lt;path%20d=''M620%20720%20Q880%20470%201120%20520%20T1280%20420%20L1280%20720Z''%20fill=''%232D2824''%20fill-opacity=''0.18''/&gt;&lt;/svg&gt;'}"
+								th:width="${(s != null and s.desktopImageWidth() != null) ? s.desktopImageWidth() : 1280}"
+								th:height="${(s != null and s.desktopImageHeight() != null) ? s.desktopImageHeight() : 720}">
+							<img
+								class="kl-scene__poster"
+								th:src="${(s != null and s.mobileImageUrl() != null) ? s.mobileImageUrl() : 'data:image/svg+xml,&lt;svg%20xmlns=''http://www.w3.org/2000/svg''%20viewBox=''0%200%20540%20864''%20preserveAspectRatio=''xMidYMid%20slice''&gt;&lt;defs&gt;&lt;linearGradient%20id=''g''%20x1=''0''%20y1=''0''%20x2=''0''%20y2=''1''&gt;&lt;stop%20offset=''0%25''%20stop-color=''%23E7E0D5''/&gt;&lt;stop%20offset=''54%25''%20stop-color=''%23F1ECE4''/&gt;&lt;stop%20offset=''100%25''%20stop-color=''%23F4F1EC''/&gt;&lt;/linearGradient&gt;&lt;/defs&gt;&lt;rect%20width=''540''%20height=''864''%20fill=''url(%23g)''/&gt;&lt;path%20d=''M0%20420%20Q190%20270%20370%20350%20T540%20290%20L540%20560%20L0%20560Z''%20fill=''%235B4C42''%20fill-opacity=''0.16''/&gt;&lt;/svg&gt;'}"
+								th:width="${(s != null and s.mobileImageWidth() != null) ? s.mobileImageWidth() : 540}"
+								th:height="${(s != null and s.mobileImageHeight() != null) ? s.mobileImageHeight() : 864}"
+								loading="lazy"
+								fetchpriority="low"
+								decoding="async"
+								th:alt="${(s != null and s.altText() != null) ? s.altText() : 'Tranh thủy mặc kiếm khách và nét thư pháp nguyên tác Kiếm Lai'}">
+						</picture>
+						<video class="kl-scene__video" muted loop playsinline preload="none" aria-hidden="true"></video>
 					</div>
-					<div class="home-card-icon-wrapper">
-						<svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-							<path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"></path>
-						</svg>
+					<div class="kl-scene__scrim" aria-hidden="true"></div>
+					<div class="kl-scene__content">
+						<div class="kl-scene__copy" data-content-group="novel">
+							<div class="kl-motion-wrap" data-motion-wrap="true">
+								<span class="kl-scene__rule" data-anim="rule" aria-hidden="true"></span>
+								<h2 class="kl-scene__title" id="sceneNovelTitle" data-anim="heading-left" data-motion-role="heading" th:text="${(s != null and s.heading() != null) ? s.heading() : 'Tiểu thuyết'}">Tiểu thuyết</h2>
+								<p class="kl-scene__desc" data-anim="body-left" data-motion-role="description" th:text="${(s != null and s.description() != null) ? s.description() : 'Đọc trọn bộ nguyên tác theo từng quyển, từng chương với giao diện chữ rõ nét và lưu tiến độ khi đăng nhập.'}">Đọc trọn bộ nguyên tác theo từng quyển, từng chương với giao diện chữ rõ nét và lưu tiến độ khi đăng nhập.</p>
+								<a class="kl-scene__cta" th:href="@{/novel}" data-anim="cta-left" data-motion-role="cta">
+									<span th:text="${(s != null and s.ctaLabel() != null) ? s.ctaLabel() : 'Đọc tiểu thuyết'}">Đọc tiểu thuyết</span>
+									<svg class="kl-cta-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+										<path d="M5 12h14"></path>
+										<path d="m12 5 7 7-7 7"></path>
+									</svg>
+								</a>
+							</div>
+						</div>
 					</div>
-					<h3 class="home-card-title">Tra Cứu Bách Khoa Wiki</h3>
-					<p class="home-card-description">
-						Hệ thống hóa toàn diện thông tin nhân vật, cảnh giới tu luyện, tông môn thế lực, thần binh bảo vật và địa danh cửu châu thiên hạ.
-					</p>
-					<ul class="home-card-features">
-						<li>Phân loại chi tiết theo từng chủ đề tu tiên</li>
-						<li>Tìm kiếm nhanh nhân vật, công pháp, địa danh</li>
-						<li>Lược sử, mục lục và quan hệ thế lực trực quan</li>
-					</ul>
-					<a th:href="@{/wiki}" class="home-card-cta">
-						<span>Tra cứu Wiki</span>
-						<span class="home-card-arrow">&rarr;</span>
-					</a>
-				</article>
+				</section>
+				<div class="kl-mist-bridge kl-mist-bridge--novel-screen" aria-hidden="true"></div>
+			</th:block>
+
+			<!-- CORE: PHIM -->
+			<th:block th:if="${item.sceneId() == 'sceneScreen'}">
+				<section
+					class="kl-scene kl-scene--screen kl-scene--snap"
+					id="sceneScreen"
+					data-scene-id="sceneScreen"
+					data-tone="dark"
+					data-reveal-desktop="wipe-left"
+					data-reveal-mobile="cinema-curtain"
+					aria-labelledby="sceneScreenTitle"
+					th:with="s=${homepage.screen()},td=${s != null ? s.typographyDesktop() : null},tm=${s != null ? s.typographyMobile() : null},md=${s != null ? s.motionDesktop() : null},mm=${s != null ? s.motionMobile() : null},sd=${s != null ? s.scrimDesktop() : null},sm=${s != null ? s.scrimMobile() : null},tbd=${s != null ? s.textBackdropDesktop() : null},tbm=${s != null ? s.textBackdropMobile() : null}"
+					th:style="${(s != null ? '--kl-focal-desktop:' + s.focalDesktopX() + '% ' + s.focalDesktopY() + '%;--kl-focal-mobile:' + s.focalMobileX() + '% ' + s.focalMobileY() + '%;' : '') + (sd != null ? '--kl-scrim-desktop:' + sd.toCssBackground() + ';' : '') + (sm != null ? '--kl-scrim-mobile:' + sm.toCssBackground() + ';' : '') + (tbd != null ? '--kl-tb-bg-desktop:' + tbd.toCssBackground() + ';--kl-tb-mask-desktop:' + tbd.toCssMaskImage() + ';--kl-tb-inset-desktop:' + tbd.toCssInsetDesktop() + ';--kl-tb-radius-desktop:' + tbd.toCssBorderRadius() + ';' : '') + (tbm != null ? '--kl-tb-bg-mobile:' + tbm.toCssBackground() + ';--kl-tb-mask-mobile:' + tbm.toCssMaskImage() + ';--kl-tb-inset-mobile:' + tbm.toCssInsetMobile() + ';--kl-tb-radius-mobile:' + tbm.toCssBorderRadius() + ';' : '')}"
+					th:attr="data-scrim-desktop=${sd != null ? (sd.enabled() ? 'custom' : 'off') : null},data-scrim-mobile=${sm != null ? (sm.enabled() ? 'custom' : 'off') : null},data-text-backdrop-desktop=${tbd != null ? (tbd.enabled() ? 'custom' : 'off') : null},data-text-backdrop-mobile=${tbm != null ? (tbm.enabled() ? 'custom' : 'off') : null},data-video-desktop=${(s != null and s.desktopVideoEnabled() and s.desktopVideoUrl() != null) ? s.desktopVideoUrl() : null},data-video-mobile=${(s != null and s.mobileVideoEnabled() and s.mobileVideoUrl() != null) ? s.mobileVideoUrl() : null},data-content-pos-desktop=${(s != null and !s.desktopContentDefault() and s.contentDesktopX() != null and s.contentDesktopY() != null) ? (s.contentDesktopX() + ',' + s.contentDesktopY()) : null},data-content-pos-mobile=${(s != null and !s.mobileContentDefault() and s.contentMobileX() != null and s.contentMobileY() != null) ? (s.contentMobileX() + ',' + s.contentMobileY()) : null},data-typo-desktop-font=${(td != null and !td.isAllDefault() and td.fontFamily() != null) ? td.fontFamily().name() : null},data-typo-desktop-heading-scale=${(td != null and !td.isAllDefault() and td.headingScale() != null and td.headingScale() != 100) ? td.headingScale() : null},data-typo-desktop-description-scale=${(td != null and !td.isAllDefault() and td.descriptionScale() != null and td.descriptionScale() != 100) ? td.descriptionScale() : null},data-typo-desktop-weight=${(td != null and !td.isAllDefault() and td.fontWeight() != null) ? td.fontWeight().name() : null},data-typo-desktop-color=${(td != null and !td.isAllDefault()) ? td.textColor() : null},data-typo-desktop-align=${(td != null and !td.isAllDefault() and td.textAlign() != null) ? td.textAlign().name() : null},data-typo-mobile-font=${(tm != null and !tm.isAllDefault() and tm.fontFamily() != null) ? tm.fontFamily().name() : null},data-typo-mobile-heading-scale=${(tm != null and !tm.isAllDefault() and tm.headingScale() != null and tm.headingScale() != 100) ? tm.headingScale() : null},data-typo-mobile-description-scale=${(tm != null and !tm.isAllDefault() and tm.descriptionScale() != null and tm.descriptionScale() != 100) ? tm.descriptionScale() : null},data-typo-mobile-weight=${(tm != null and !tm.isAllDefault() and tm.fontWeight() != null) ? tm.fontWeight().name() : null},data-typo-mobile-color=${(tm != null and !tm.isAllDefault()) ? tm.textColor() : null},data-typo-mobile-align=${(tm != null and !tm.isAllDefault() and tm.textAlign() != null) ? tm.textAlign().name() : null},data-motion-desktop-preset=${md != null ? md.preset().name() : null},data-motion-desktop-duration=${md != null ? md.durationMs() : null},data-motion-desktop-delay=${md != null ? md.delayMs() : null},data-motion-desktop-distance=${md != null ? md.distancePx() : null},data-motion-desktop-easing=${md != null ? md.easing().name() : null},data-motion-desktop-replay=${md != null ? md.replayMode().name() : null},data-motion-mobile-preset=${mm != null ? mm.preset().name() : null},data-motion-mobile-duration=${mm != null ? mm.durationMs() : null},data-motion-mobile-delay=${mm != null ? mm.delayMs() : null},data-motion-mobile-distance=${mm != null ? mm.distancePx() : null},data-motion-mobile-easing=${mm != null ? mm.easing().name() : null},data-motion-mobile-replay=${mm != null ? mm.replayMode().name() : null}">
+					<div class="kl-scene__media">
+						<picture th:attr="data-fixture=${(s == null or (s.desktopImageUrl() == null and s.mobileImageUrl() == null)) ? 'placeholder' : null}">
+							<source
+								media="(min-width: 900px)"
+								th:srcset="${(s != null and s.desktopImageUrl() != null) ? s.desktopImageUrl() : 'data:image/svg+xml,&lt;svg%20xmlns=''http://www.w3.org/2000/svg''%20viewBox=''0%200%201280%20720''%20preserveAspectRatio=''xMidYMid%20slice''&gt;&lt;defs&gt;&lt;linearGradient%20id=''g''%20x1=''0''%20y1=''0''%20x2=''1''%20y2=''1''&gt;&lt;stop%20offset=''0%25''%20stop-color=''%23101724''/&gt;&lt;stop%20offset=''52%25''%20stop-color=''%230B0F18''/&gt;&lt;stop%20offset=''100%25''%20stop-color=''%2306080C''/&gt;&lt;/linearGradient&gt;&lt;radialGradient%20id=''a''%20cx=''34%25''%20cy=''42%25''%20r=''44%25''&gt;&lt;stop%20offset=''0%25''%20stop-color=''%23D4A14B''%20stop-opacity=''0.34''/&gt;&lt;stop%20offset=''100%25''%20stop-color=''%23D4A14B''%20stop-opacity=''0''/&gt;&lt;/radialGradient&gt;&lt;/defs&gt;&lt;rect%20width=''1280''%20height=''720''%20fill=''url(%23g)''/&gt;&lt;rect%20width=''1280''%20height=''720''%20fill=''url(%23a)''/&gt;&lt;/svg&gt;'}"
+								th:width="${(s != null and s.desktopImageWidth() != null) ? s.desktopImageWidth() : 1280}"
+								th:height="${(s != null and s.desktopImageHeight() != null) ? s.desktopImageHeight() : 720}">
+							<img
+								class="kl-scene__poster"
+								th:src="${(s != null and s.mobileImageUrl() != null) ? s.mobileImageUrl() : 'data:image/svg+xml,&lt;svg%20xmlns=''http://www.w3.org/2000/svg''%20viewBox=''0%200%20540%20864''%20preserveAspectRatio=''xMidYMid%20slice''&gt;&lt;defs&gt;&lt;linearGradient%20id=''g''%20x1=''0''%20y1=''0''%20x2=''0''%20y2=''1''&gt;&lt;stop%20offset=''0%25''%20stop-color=''%23131B2A''/&gt;&lt;stop%20offset=''55%25''%20stop-color=''%23090D14''/&gt;&lt;stop%20offset=''100%25''%20stop-color=''%2306080C''/&gt;&lt;/linearGradient&gt;&lt;radialGradient%20id=''a''%20cx=''54%25''%20cy=''30%25''%20r=''46%25''&gt;&lt;stop%20offset=''0%25''%20stop-color=''%23D4A14B''%20stop-opacity=''0.32''/&gt;&lt;stop%20offset=''100%25''%20stop-color=''%23D4A14B''%20stop-opacity=''0''/&gt;&lt;/radialGradient&gt;&lt;/defs&gt;&lt;rect%20width=''540''%20height=''864''%20fill=''url(%23g)''/&gt;&lt;rect%20width=''540''%20height=''864''%20fill=''url(%23a)''/&gt;&lt;/svg&gt;'}"
+								th:width="${(s != null and s.mobileImageWidth() != null) ? s.mobileImageWidth() : 540}"
+								th:height="${(s != null and s.mobileImageHeight() != null) ? s.mobileImageHeight() : 864}"
+								loading="lazy"
+								fetchpriority="low"
+								decoding="async"
+								th:alt="${(s != null and s.altText() != null) ? s.altText() : 'Cảnh phim hoạt hình 3D kiếm khách Kiếm Lai trong ánh vàng kim'}">
+						</picture>
+						<video class="kl-scene__video" muted loop playsinline preload="none" aria-hidden="true"></video>
+					</div>
+					<div class="kl-scene__atmo" aria-hidden="true"></div>
+					<div class="kl-scene__scrim" aria-hidden="true"></div>
+					<div class="kl-scene__content">
+						<div class="kl-scene__copy" data-content-group="screen">
+							<div class="kl-motion-wrap" data-motion-wrap="true">
+								<span class="kl-scene__rule" data-anim="rule" aria-hidden="true"></span>
+								<h2 class="kl-scene__title" id="sceneScreenTitle" data-anim="heading-right" data-motion-role="heading" th:text="${(s != null and s.heading() != null) ? s.heading() : 'Phim'}">Phim</h2>
+								<p class="kl-scene__desc" data-anim="body-right" data-motion-role="description" th:text="${(s != null and s.description() != null) ? s.description() : 'Theo dõi phim bộ, phim lẻ hoạt hình 3D và tác phẩm chuyển thể với trình xem tập trung, sắc nét theo từng tập.'}">Theo dõi phim bộ, phim lẻ hoạt hình 3D và tác phẩm chuyển thể với trình xem tập trung, sắc nét theo từng tập.</p>
+								<div class="kl-scene__meta kl-scene__meta--tags" data-anim="meta-right" data-motion-role="tagline">
+									<span>Phim bộ &amp; Phim lẻ</span>
+									<span>Hoạt hình 3D</span>
+									<span>Phim người đóng</span>
+								</div>
+								<a class="kl-scene__cta" th:href="@{/screen}" data-anim="cta-right" data-motion-role="cta">
+									<span th:text="${(s != null and s.ctaLabel() != null) ? s.ctaLabel() : 'Xem phim'}">Xem phim</span>
+									<svg class="kl-cta-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+										<path d="M5 12h14"></path>
+										<path d="m12 5 7 7-7 7"></path>
+									</svg>
+								</a>
+							</div>
+						</div>
+					</div>
+				</section>
+				<div class="kl-mist-bridge kl-mist-bridge--screen-wiki" aria-hidden="true"></div>
+			</th:block>
+
+			<!-- CORE: WIKI -->
+			<th:block th:if="${item.sceneId() == 'sceneWiki'}">
+				<section
+					class="kl-scene kl-scene--wiki kl-scene--snap"
+					id="sceneWiki"
+					data-scene-id="sceneWiki"
+					data-tone="dark"
+					data-reveal-desktop="unroll"
+					data-reveal-mobile="scroll-unroll"
+					aria-labelledby="sceneWikiTitle"
+					th:with="s=${homepage.wiki()},td=${s != null ? s.typographyDesktop() : null},tm=${s != null ? s.typographyMobile() : null},md=${s != null ? s.motionDesktop() : null},mm=${s != null ? s.motionMobile() : null},sd=${s != null ? s.scrimDesktop() : null},sm=${s != null ? s.scrimMobile() : null},tbd=${s != null ? s.textBackdropDesktop() : null},tbm=${s != null ? s.textBackdropMobile() : null}"
+					th:style="${(s != null ? '--kl-focal-desktop:' + s.focalDesktopX() + '% ' + s.focalDesktopY() + '%;--kl-focal-mobile:' + s.focalMobileX() + '% ' + s.focalMobileY() + '%;' : '') + (sd != null ? '--kl-scrim-desktop:' + sd.toCssBackground() + ';' : '') + (sm != null ? '--kl-scrim-mobile:' + sm.toCssBackground() + ';' : '') + (tbd != null ? '--kl-tb-bg-desktop:' + tbd.toCssBackground() + ';--kl-tb-mask-desktop:' + tbd.toCssMaskImage() + ';--kl-tb-inset-desktop:' + tbd.toCssInsetDesktop() + ';--kl-tb-radius-desktop:' + tbd.toCssBorderRadius() + ';' : '') + (tbm != null ? '--kl-tb-bg-mobile:' + tbm.toCssBackground() + ';--kl-tb-mask-mobile:' + tbm.toCssMaskImage() + ';--kl-tb-inset-mobile:' + tbm.toCssInsetMobile() + ';--kl-tb-radius-mobile:' + tbm.toCssBorderRadius() + ';' : '')}"
+					th:attr="data-scrim-desktop=${sd != null ? (sd.enabled() ? 'custom' : 'off') : null},data-scrim-mobile=${sm != null ? (sm.enabled() ? 'custom' : 'off') : null},data-text-backdrop-desktop=${tbd != null ? (tbd.enabled() ? 'custom' : 'off') : null},data-text-backdrop-mobile=${tbm != null ? (tbm.enabled() ? 'custom' : 'off') : null},data-video-desktop=${(s != null and s.desktopVideoEnabled() and s.desktopVideoUrl() != null) ? s.desktopVideoUrl() : null},data-content-pos-desktop=${(s != null and !s.desktopContentDefault() and s.contentDesktopX() != null and s.contentDesktopY() != null) ? (s.contentDesktopX() + ',' + s.contentDesktopY()) : null},data-content-pos-mobile=${(s != null and !s.mobileContentDefault() and s.contentMobileX() != null and s.contentMobileY() != null) ? (s.contentMobileX() + ',' + s.contentMobileY()) : null},data-typo-desktop-font=${(td != null and !td.isAllDefault() and td.fontFamily() != null) ? td.fontFamily().name() : null},data-typo-desktop-heading-scale=${(td != null and !td.isAllDefault() and td.headingScale() != null and td.headingScale() != 100) ? td.headingScale() : null},data-typo-desktop-description-scale=${(td != null and !td.isAllDefault() and td.descriptionScale() != null and td.descriptionScale() != 100) ? td.descriptionScale() : null},data-typo-desktop-weight=${(td != null and !td.isAllDefault() and td.fontWeight() != null) ? td.fontWeight().name() : null},data-typo-desktop-color=${(td != null and !td.isAllDefault()) ? td.textColor() : null},data-typo-desktop-align=${(td != null and !td.isAllDefault() and td.textAlign() != null) ? td.textAlign().name() : null},data-typo-mobile-font=${(tm != null and !tm.isAllDefault() and tm.fontFamily() != null) ? tm.fontFamily().name() : null},data-typo-mobile-heading-scale=${(tm != null and !tm.isAllDefault() and tm.headingScale() != null and tm.headingScale() != 100) ? tm.headingScale() : null},data-typo-mobile-description-scale=${(tm != null and !tm.isAllDefault() and tm.descriptionScale() != null and tm.descriptionScale() != 100) ? tm.descriptionScale() : null},data-typo-mobile-weight=${(tm != null and !tm.isAllDefault() and tm.fontWeight() != null) ? tm.fontWeight().name() : null},data-typo-mobile-color=${(tm != null and !tm.isAllDefault()) ? tm.textColor() : null},data-typo-mobile-align=${(tm != null and !tm.isAllDefault() and tm.textAlign() != null) ? tm.textAlign().name() : null},data-motion-desktop-preset=${md != null ? md.preset().name() : null},data-motion-desktop-duration=${md != null ? md.durationMs() : null},data-motion-desktop-delay=${md != null ? md.delayMs() : null},data-motion-desktop-distance=${md != null ? md.distancePx() : null},data-motion-desktop-easing=${md != null ? md.easing().name() : null},data-motion-desktop-replay=${md != null ? md.replayMode().name() : null},data-motion-mobile-preset=${mm != null ? mm.preset().name() : null},data-motion-mobile-duration=${mm != null ? mm.durationMs() : null},data-motion-mobile-delay=${mm != null ? mm.delayMs() : null},data-motion-mobile-distance=${mm != null ? mm.distancePx() : null},data-motion-mobile-easing=${mm != null ? mm.easing().name() : null},data-motion-mobile-replay=${mm != null ? mm.replayMode().name() : null}">
+					<div class="kl-scene__media">
+						<picture th:attr="data-fixture=${(s == null or (s.desktopImageUrl() == null and s.mobileImageUrl() == null)) ? 'placeholder' : null}">
+							<source
+								media="(min-width: 900px)"
+								th:srcset="${(s != null and s.desktopImageUrl() != null) ? s.desktopImageUrl() : 'data:image/svg+xml,&lt;svg%20xmlns=''http://www.w3.org/2000/svg''%20viewBox=''0%200%201280%20720''%20preserveAspectRatio=''xMidYMid%20slice''&gt;&lt;defs&gt;&lt;linearGradient%20id=''g''%20x1=''0''%20y1=''0''%20x2=''1''%20y2=''1''&gt;&lt;stop%20offset=''0%25''%20stop-color=''%23142022''/&gt;&lt;stop%20offset=''56%25''%20stop-color=''%230F1618''/&gt;&lt;stop%20offset=''100%25''%20stop-color=''%230A0F11''/&gt;&lt;/linearGradient&gt;&lt;radialGradient%20id=''a''%20cx=''68%25''%20cy=''36%25''%20r=''46%25''&gt;&lt;stop%20offset=''0%25''%20stop-color=''%2383AB9B''%20stop-opacity=''0.28''/&gt;&lt;stop%20offset=''100%25''%20stop-color=''%2383AB9B''%20stop-opacity=''0''/&gt;&lt;/radialGradient&gt;&lt;/defs&gt;&lt;rect%20width=''1280''%20height=''720''%20fill=''url(%23g)''/&gt;&lt;rect%20width=''1280''%20height=''720''%20fill=''url(%23a)''/&gt;&lt;/svg&gt;'}"
+								th:width="${(s != null and s.desktopImageWidth() != null) ? s.desktopImageWidth() : 1280}"
+								th:height="${(s != null and s.desktopImageHeight() != null) ? s.desktopImageHeight() : 720}">
+							<img
+								class="kl-scene__poster"
+								th:src="${(s != null and s.mobileImageUrl() != null) ? s.mobileImageUrl() : 'data:image/svg+xml,&lt;svg%20xmlns=''http://www.w3.org/2000/svg''%20viewBox=''0%200%20860%201290''%20preserveAspectRatio=''xMidYMid%20slice''&gt;&lt;defs&gt;&lt;linearGradient%20id=''g''%20x1=''0''%20y1=''0''%20x2=''0''%20y2=''1''&gt;&lt;stop%20offset=''0%25''%20stop-color=''%2319282A''/&gt;&lt;stop%20offset=''54%25''%20stop-color=''%2310181A''/&gt;&lt;stop%20offset=''100%25''%20stop-color=''%230B1012''/&gt;&lt;/linearGradient&gt;&lt;radialGradient%20id=''a''%20cx=''58%25''%20cy=''32%25''%20r=''48%25''&gt;&lt;stop%20offset=''0%25''%20stop-color=''%2383AB9B''%20stop-opacity=''0.28''/&gt;&lt;stop%20offset=''100%25''%20stop-color=''%2383AB9B''%20stop-opacity=''0''/&gt;&lt;/radialGradient&gt;&lt;/defs&gt;&lt;rect%20width=''860''%20height=''1290''%20fill=''url(%23g)''/&gt;&lt;rect%20width=''860''%20height=''1290''%20fill=''url(%23a)''/&gt;&lt;/svg&gt;'}"
+								th:width="${(s != null and s.mobileImageWidth() != null) ? s.mobileImageWidth() : 860}"
+								th:height="${(s != null and s.mobileImageHeight() != null) ? s.mobileImageHeight() : 1290}"
+								loading="lazy"
+								fetchpriority="low"
+								decoding="async"
+								th:alt="${(s != null and s.altText() != null) ? s.altText() : 'Học giả và thư quyển dưới tùng cổ trong Bách khoa Kiếm Lai'}">
+						</picture>
+						<video class="kl-scene__video" muted loop playsinline preload="none" aria-hidden="true"></video>
+					</div>
+					<div class="kl-scene__atmo" aria-hidden="true"></div>
+					<div class="kl-scene__scrim" aria-hidden="true"></div>
+					<div class="kl-scene__content">
+						<div class="kl-scene__copy" data-content-group="wiki">
+							<div class="kl-motion-wrap" data-motion-wrap="true">
+								<span class="kl-scene__rule" data-anim="rule" aria-hidden="true"></span>
+								<h2 class="kl-scene__title" id="sceneWikiTitle" data-anim="heading-up" data-motion-role="heading" th:text="${(s != null and s.heading() != null) ? s.heading() : 'Wiki'}">Wiki</h2>
+								<p class="kl-scene__desc" data-anim="body-up" data-motion-role="description" th:text="${(s != null and s.description() != null) ? s.description() : 'Tra cứu nhanh nhân vật, cảnh giới, thế lực và địa danh xuyên suốt tác phẩm mà không làm đứt mạch đọc hay xem phim.'}">Tra cứu nhanh nhân vật, cảnh giới, thế lực và địa danh xuyên suốt tác phẩm mà không làm đứt mạch đọc hay xem phim.</p>
+								<div class="kl-scene__meta kl-scene__meta--links" data-anim="meta-up" data-motion-role="tagline">
+									<a th:href="@{/wiki(type='character')}">Nhân vật</a>
+									<a th:href="@{/wiki(type='realm')}">Cảnh giới</a>
+									<a th:href="@{/wiki(type='faction')}">Thế lực</a>
+									<a th:href="@{/wiki(type='location')}">Địa danh</a>
+									<a th:href="@{/wiki(type='timeline-event')}">Sự kiện</a>
+								</div>
+								<a class="kl-scene__cta" th:href="@{/wiki}" data-anim="cta-up" data-motion-role="cta">
+									<span th:text="${(s != null and s.ctaLabel() != null) ? s.ctaLabel() : 'Khám phá Wiki'}">Khám phá Wiki</span>
+									<svg class="kl-cta-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+										<path d="M5 12h14"></path>
+										<path d="m12 5 7 7-7 7"></path>
+									</svg>
+								</a>
+							</div>
+						</div>
+					</div>
+				</section>
+				<div class="kl-mist-bridge kl-mist-bridge--wiki-comm" aria-hidden="true"></div>
+			</th:block>
+
+			<!-- CORE: CỘNG ĐỒNG -->
+			<th:block th:if="${item.sceneId() == 'sceneCommunity'}">
+				<section
+					class="kl-scene kl-scene--community kl-scene--snap"
+					id="sceneCommunity"
+					data-scene-id="sceneCommunity"
+					data-tone="dark"
+					data-reveal-desktop="wipe-up"
+					data-reveal-mobile="lantern-bloom"
+					aria-labelledby="sceneCommTitle"
+					th:with="s=${homepage.community()},td=${s != null ? s.typographyDesktop() : null},tm=${s != null ? s.typographyMobile() : null},md=${s != null ? s.motionDesktop() : null},mm=${s != null ? s.motionMobile() : null},sd=${s != null ? s.scrimDesktop() : null},sm=${s != null ? s.scrimMobile() : null},tbd=${s != null ? s.textBackdropDesktop() : null},tbm=${s != null ? s.textBackdropMobile() : null}"
+					th:style="${(s != null ? '--kl-focal-desktop:' + s.focalDesktopX() + '% ' + s.focalDesktopY() + '%;--kl-focal-mobile:' + s.focalMobileX() + '% ' + s.focalMobileY() + '%;' : '') + (sd != null ? '--kl-scrim-desktop:' + sd.toCssBackground() + ';' : '') + (sm != null ? '--kl-scrim-mobile:' + sm.toCssBackground() + ';' : '') + (tbd != null ? '--kl-tb-bg-desktop:' + tbd.toCssBackground() + ';--kl-tb-mask-desktop:' + tbd.toCssMaskImage() + ';--kl-tb-inset-desktop:' + tbd.toCssInsetDesktop() + ';--kl-tb-radius-desktop:' + tbd.toCssBorderRadius() + ';' : '') + (tbm != null ? '--kl-tb-bg-mobile:' + tbm.toCssBackground() + ';--kl-tb-mask-mobile:' + tbm.toCssMaskImage() + ';--kl-tb-inset-mobile:' + tbm.toCssInsetMobile() + ';--kl-tb-radius-mobile:' + tbm.toCssBorderRadius() + ';' : '')}"
+					th:attr="data-scrim-desktop=${sd != null ? (sd.enabled() ? 'custom' : 'off') : null},data-scrim-mobile=${sm != null ? (sm.enabled() ? 'custom' : 'off') : null},data-text-backdrop-desktop=${tbd != null ? (tbd.enabled() ? 'custom' : 'off') : null},data-text-backdrop-mobile=${tbm != null ? (tbm.enabled() ? 'custom' : 'off') : null},data-video-desktop=${(s != null and s.desktopVideoEnabled() and s.desktopVideoUrl() != null) ? s.desktopVideoUrl() : null},data-content-pos-desktop=${(s != null and !s.desktopContentDefault() and s.contentDesktopX() != null and s.contentDesktopY() != null) ? (s.contentDesktopX() + ',' + s.contentDesktopY()) : null},data-content-pos-mobile=${(s != null and !s.mobileContentDefault() and s.contentMobileX() != null and s.contentMobileY() != null) ? (s.contentMobileX() + ',' + s.contentMobileY()) : null},data-typo-desktop-font=${(td != null and !td.isAllDefault() and td.fontFamily() != null) ? td.fontFamily().name() : null},data-typo-desktop-heading-scale=${(td != null and !td.isAllDefault() and td.headingScale() != null and td.headingScale() != 100) ? td.headingScale() : null},data-typo-desktop-description-scale=${(td != null and !td.isAllDefault() and td.descriptionScale() != null and td.descriptionScale() != 100) ? td.descriptionScale() : null},data-typo-desktop-weight=${(td != null and !td.isAllDefault() and td.fontWeight() != null) ? td.fontWeight().name() : null},data-typo-desktop-color=${(td != null and !td.isAllDefault()) ? td.textColor() : null},data-typo-desktop-align=${(td != null and !td.isAllDefault() and td.textAlign() != null) ? td.textAlign().name() : null},data-typo-mobile-font=${(tm != null and !tm.isAllDefault() and tm.fontFamily() != null) ? tm.fontFamily().name() : null},data-typo-mobile-heading-scale=${(tm != null and !tm.isAllDefault() and tm.headingScale() != null and tm.headingScale() != 100) ? tm.headingScale() : null},data-typo-mobile-description-scale=${(tm != null and !tm.isAllDefault() and tm.descriptionScale() != null and tm.descriptionScale() != 100) ? tm.descriptionScale() : null},data-typo-mobile-weight=${(tm != null and !tm.isAllDefault() and tm.fontWeight() != null) ? tm.fontWeight().name() : null},data-typo-mobile-color=${(tm != null and !tm.isAllDefault()) ? tm.textColor() : null},data-typo-mobile-align=${(tm != null and !tm.isAllDefault() and tm.textAlign() != null) ? tm.textAlign().name() : null},data-motion-desktop-preset=${md != null ? md.preset().name() : null},data-motion-desktop-duration=${md != null ? md.durationMs() : null},data-motion-desktop-delay=${md != null ? md.delayMs() : null},data-motion-desktop-distance=${md != null ? md.distancePx() : null},data-motion-desktop-easing=${md != null ? md.easing().name() : null},data-motion-desktop-replay=${md != null ? md.replayMode().name() : null},data-motion-mobile-preset=${mm != null ? mm.preset().name() : null},data-motion-mobile-duration=${mm != null ? mm.durationMs() : null},data-motion-mobile-delay=${mm != null ? mm.delayMs() : null},data-motion-mobile-distance=${mm != null ? mm.distancePx() : null},data-motion-mobile-easing=${mm != null ? mm.easing().name() : null},data-motion-mobile-replay=${mm != null ? mm.replayMode().name() : null}">
+					<div class="kl-scene__media">
+						<picture th:attr="data-fixture=${(s == null or (s.desktopImageUrl() == null and s.mobileImageUrl() == null)) ? 'placeholder' : null}">
+							<source
+								media="(min-width: 900px)"
+								th:srcset="${(s != null and s.desktopImageUrl() != null) ? s.desktopImageUrl() : 'data:image/svg+xml,&lt;svg%20xmlns=''http://www.w3.org/2000/svg''%20viewBox=''0%200%201280%20534''%20preserveAspectRatio=''xMidYMid%20slice''&gt;&lt;defs&gt;&lt;linearGradient%20id=''g''%20x1=''0''%20y1=''0''%20x2=''1''%20y2=''1''&gt;&lt;stop%20offset=''0%25''%20stop-color=''%23231A14''/&gt;&lt;stop%20offset=''56%25''%20stop-color=''%23181411''/&gt;&lt;stop%20offset=''100%25''%20stop-color=''%23120F0D''/&gt;&lt;/linearGradient&gt;&lt;radialGradient%20id=''a''%20cx=''64%25''%20cy=''40%25''%20r=''46%25''&gt;&lt;stop%20offset=''0%25''%20stop-color=''%23E4A658''%20stop-opacity=''0.30''/&gt;&lt;stop%20offset=''100%25''%20stop-color=''%23E4A658''%20stop-opacity=''0''/&gt;&lt;/radialGradient&gt;&lt;/defs&gt;&lt;rect%20width=''1280''%20height=''534''%20fill=''url(%23g)''/&gt;&lt;rect%20width=''1280''%20height=''534''%20fill=''url(%23a)''/&gt;&lt;/svg&gt;'}"
+								th:width="${(s != null and s.desktopImageWidth() != null) ? s.desktopImageWidth() : 1280}"
+								th:height="${(s != null and s.desktopImageHeight() != null) ? s.desktopImageHeight() : 534}">
+							<img
+								class="kl-scene__poster"
+								th:src="${(s != null and s.mobileImageUrl() != null) ? s.mobileImageUrl() : 'data:image/svg+xml,&lt;svg%20xmlns=''http://www.w3.org/2000/svg''%20viewBox=''0%200%20860%201514''%20preserveAspectRatio=''xMidYMid%20slice''&gt;&lt;defs&gt;&lt;linearGradient%20id=''g''%20x1=''0''%20y1=''0''%20x2=''0''%20y2=''1''&gt;&lt;stop%20offset=''0%25''%20stop-color=''%23291E16''/&gt;&lt;stop%20offset=''54%25''%20stop-color=''%23191411''/&gt;&lt;stop%20offset=''100%25''%20stop-color=''%23110E0C''/&gt;&lt;/linearGradient&gt;&lt;radialGradient%20id=''a''%20cx=''52%25''%20cy=''36%25''%20r=''46%25''&gt;&lt;stop%20offset=''0%25''%20stop-color=''%23E4A658''%20stop-opacity=''0.32''/&gt;&lt;stop%20offset=''100%25''%20stop-color=''%23E4A658''%20stop-opacity=''0''/&gt;&lt;/radialGradient&gt;&lt;/defs&gt;&lt;rect%20width=''860''%20height=''1514''%20fill=''url(%23g)''/&gt;&lt;rect%20width=''860''%20height=''1514''%20fill=''url(%23a)''/&gt;&lt;/svg&gt;'}"
+								th:width="${(s != null and s.mobileImageWidth() != null) ? s.mobileImageWidth() : 860}"
+								th:height="${(s != null and s.mobileImageHeight() != null) ? s.mobileImageHeight() : 1514}"
+								loading="lazy"
+								fetchpriority="low"
+								decoding="async"
+								th:alt="${(s != null and s.altText() != null) ? s.altText() : 'Không gian gặp gỡ ấm áp trong Cộng đồng Kiếm Lai'}">
+						</picture>
+						<video class="kl-scene__video" muted loop playsinline preload="none" aria-hidden="true"></video>
+					</div>
+					<div class="kl-scene__atmo" aria-hidden="true"></div>
+					<div class="kl-scene__scrim" aria-hidden="true"></div>
+					<div class="kl-scene__content">
+						<div class="kl-scene__copy" data-content-group="community">
+							<div class="kl-motion-wrap" data-motion-wrap="true">
+								<span class="kl-scene__rule" data-anim="rule" aria-hidden="true"></span>
+								<h2 class="kl-scene__title" id="sceneCommTitle" data-anim="heading-up" data-motion-role="heading" th:text="${(s != null and s.heading() != null) ? s.heading() : 'Cộng đồng'}">Cộng đồng</h2>
+								<p class="kl-scene__desc" data-anim="body-up" data-motion-role="description" th:text="${(s != null and s.description() != null) ? s.description() : 'Nơi độc giả và người xem cùng chia sẻ cảm nhận về từng chương truyện, nhân vật và thước phim.'}">Nơi độc giả và người xem cùng chia sẻ cảm nhận về từng chương truyện, nhân vật và thước phim.</p>
+								<a class="kl-scene__cta" th:href="@{/community}" data-anim="cta-up" data-motion-role="cta">
+									<span th:text="${(s != null and s.ctaLabel() != null) ? s.ctaLabel() : 'Tham gia cộng đồng'}">Tham gia cộng đồng</span>
+									<svg class="kl-cta-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+										<path d="M5 12h14"></path>
+										<path d="m12 5 7 7-7 7"></path>
+									</svg>
+								</a>
+							</div>
+						</div>
+					</div>
+				</section>
+				<div class="kl-mist-bridge kl-mist-bridge--comm-footer" aria-hidden="true"></div>
+			</th:block>
+
+			<!-- ADMINISTRATOR-CREATED CUSTOM CINEMATIC SCENE (Contract v1.3) -->
+			<th:block th:if="${item.custom()}">
+				<section
+					class="kl-scene kl-scene--custom kl-scene--snap"
+					th:id="${item.sceneId()}"
+					data-tone="dark"
+					data-reveal-desktop="wipe-up"
+					data-reveal-mobile="lantern-bloom"
+					th:with="s=${item},td=${s.typographyDesktop()},tm=${s.typographyMobile()},md=${s.motionDesktop()},mm=${s.motionMobile()},sd=${s.scrimDesktop()},sm=${s.scrimMobile()},tbd=${s.textBackdropDesktop()},tbm=${s.textBackdropMobile()}"
+					th:style="'--kl-focal-desktop:' + ${s.focalDesktopX()} + '% ' + ${s.focalDesktopY()} + '%;--kl-focal-mobile:' + ${s.focalMobileX()} + '% ' + ${s.focalMobileY()} + '%;' + (${sd != null ? '--kl-scrim-desktop:' + sd.toCssBackground() + ';' : ''}) + (${sm != null ? '--kl-scrim-mobile:' + sm.toCssBackground() + ';' : ''}) + (${tbd != null ? '--kl-tb-bg-desktop:' + tbd.toCssBackground() + ';--kl-tb-mask-desktop:' + tbd.toCssMaskImage() + ';--kl-tb-inset-desktop:' + tbd.toCssInsetDesktop() + ';--kl-tb-radius-desktop:' + tbd.toCssBorderRadius() + ';' : ''}) + (${tbm != null ? '--kl-tb-bg-mobile:' + tbm.toCssBackground() + ';--kl-tb-mask-mobile:' + tbm.toCssMaskImage() + ';--kl-tb-inset-mobile:' + tbm.toCssInsetMobile() + ';--kl-tb-radius-mobile:' + tbm.toCssBorderRadius() + ';' : ''})"
+					th:attr="data-scrim-desktop=${sd != null ? (sd.enabled() ? 'custom' : 'off') : null},data-scrim-mobile=${sm != null ? (sm.enabled() ? 'custom' : 'off') : null},data-text-backdrop-desktop=${tbd != null ? (tbd.enabled() ? 'custom' : 'off') : null},data-text-backdrop-mobile=${tbm != null ? (tbm.enabled() ? 'custom' : 'off') : null},data-scene-id=${s.sceneId()},data-scene-custom='true',aria-labelledby=${s.sceneId() + 'Title'},data-video-desktop=${(s.desktopVideoEnabled() and s.desktopVideoUrl() != null) ? s.desktopVideoUrl() : null},data-video-mobile=${(s.mobileVideoEnabled() and s.mobileVideoUrl() != null) ? s.mobileVideoUrl() : null},data-content-pos-desktop=${(!s.desktopContentDefault() and s.contentDesktopX() != null and s.contentDesktopY() != null) ? (s.contentDesktopX() + ',' + s.contentDesktopY()) : null},data-content-pos-mobile=${(!s.mobileContentDefault() and s.contentMobileX() != null and s.contentMobileY() != null) ? (s.contentMobileX() + ',' + s.contentMobileY()) : null},data-typo-desktop-font=${(td != null and !td.isAllDefault() and td.fontFamily() != null) ? td.fontFamily().name() : null},data-typo-desktop-heading-scale=${(td != null and !td.isAllDefault() and td.headingScale() != null and td.headingScale() != 100) ? td.headingScale() : null},data-typo-desktop-subtitle-scale=${(td != null and !td.isAllDefault() and td.subtitleScale() != null and td.subtitleScale() != 100) ? td.subtitleScale() : null},data-typo-desktop-description-scale=${(td != null and !td.isAllDefault() and td.descriptionScale() != null and td.descriptionScale() != 100) ? td.descriptionScale() : null},data-typo-desktop-weight=${(td != null and !td.isAllDefault() and td.fontWeight() != null) ? td.fontWeight().name() : null},data-typo-desktop-color=${(td != null and !td.isAllDefault()) ? td.textColor() : null},data-typo-desktop-align=${(td != null and !td.isAllDefault() and td.textAlign() != null) ? td.textAlign().name() : null},data-typo-mobile-font=${(tm != null and !tm.isAllDefault() and tm.fontFamily() != null) ? tm.fontFamily().name() : null},data-typo-mobile-heading-scale=${(tm != null and !tm.isAllDefault() and tm.headingScale() != null and tm.headingScale() != 100) ? tm.headingScale() : null},data-typo-mobile-subtitle-scale=${(tm != null and !tm.isAllDefault() and tm.subtitleScale() != null and tm.subtitleScale() != 100) ? tm.subtitleScale() : null},data-typo-mobile-description-scale=${(tm != null and !tm.isAllDefault() and tm.descriptionScale() != null and tm.descriptionScale() != 100) ? tm.descriptionScale() : null},data-typo-mobile-weight=${(tm != null and !tm.isAllDefault() and tm.fontWeight() != null) ? tm.fontWeight().name() : null},data-typo-mobile-color=${(tm != null and !tm.isAllDefault()) ? tm.textColor() : null},data-typo-mobile-align=${(tm != null and !tm.isAllDefault() and tm.textAlign() != null) ? tm.textAlign().name() : null},data-motion-desktop-preset=${md != null ? md.preset().name() : null},data-motion-desktop-duration=${md != null ? md.durationMs() : null},data-motion-desktop-delay=${md != null ? md.delayMs() : null},data-motion-desktop-distance=${md != null ? md.distancePx() : null},data-motion-desktop-easing=${md != null ? md.easing().name() : null},data-motion-desktop-replay=${md != null ? md.replayMode().name() : null},data-motion-mobile-preset=${mm != null ? mm.preset().name() : null},data-motion-mobile-duration=${mm != null ? mm.durationMs() : null},data-motion-mobile-delay=${mm != null ? mm.delayMs() : null},data-motion-mobile-distance=${mm != null ? mm.distancePx() : null},data-motion-mobile-easing=${mm != null ? mm.easing().name() : null},data-motion-mobile-replay=${mm != null ? mm.replayMode().name() : null}">
+					<div class="kl-scene__media">
+						<picture th:attr="data-fixture=${(s.desktopImageUrl() == null and s.mobileImageUrl() == null) ? 'placeholder' : null}">
+							<source
+								media="(min-width: 900px)"
+								th:srcset="${s.desktopImageUrl() != null ? s.desktopImageUrl() : 'data:image/svg+xml,&lt;svg%20xmlns=''http://www.w3.org/2000/svg''%20viewBox=''0%200%201280%20720''%20preserveAspectRatio=''xMidYMid%20slice''&gt;&lt;defs&gt;&lt;linearGradient%20id=''g''%20x1=''0''%20y1=''0''%20x2=''1''%20y2=''1''&gt;&lt;stop%20offset=''0%25''%20stop-color=''%23141B26''/&gt;&lt;stop%20offset=''56%25''%20stop-color=''%230E141D''/&gt;&lt;stop%20offset=''100%25''%20stop-color=''%23090C12''/&gt;&lt;/linearGradient&gt;&lt;/defs&gt;&lt;rect%20width=''1280''%20height=''720''%20fill=''url(%23g)''/&gt;&lt;/svg&gt;'}"
+								th:width="${s.desktopImageWidth() != null ? s.desktopImageWidth() : 1280}"
+								th:height="${s.desktopImageHeight() != null ? s.desktopImageHeight() : 720}">
+							<img
+								class="kl-scene__poster"
+								th:src="${s.mobileImageUrl() != null ? s.mobileImageUrl() : 'data:image/svg+xml,&lt;svg%20xmlns=''http://www.w3.org/2000/svg''%20viewBox=''0%200%20860%201514''%20preserveAspectRatio=''xMidYMid%20slice''&gt;&lt;defs&gt;&lt;linearGradient%20id=''g''%20x1=''0''%20y1=''0''%20x2=''0''%20y2=''1''&gt;&lt;stop%20offset=''0%25''%20stop-color=''%23141B26''/&gt;&lt;stop%20offset=''56%25''%20stop-color=''%230E141D''/&gt;&lt;stop%20offset=''100%25''%20stop-color=''%23090C12''/&gt;&lt;/linearGradient&gt;&lt;/defs&gt;&lt;rect%20width=''860''%20height=''1514''%20fill=''url(%23g)''/&gt;&lt;/svg&gt;'}"
+								th:width="${s.mobileImageWidth() != null ? s.mobileImageWidth() : 860}"
+								th:height="${s.mobileImageHeight() != null ? s.mobileImageHeight() : 1514}"
+								loading="lazy"
+								fetchpriority="low"
+								decoding="async"
+								th:alt="${s.altText() != null ? s.altText() : ''}">
+						</picture>
+						<video class="kl-scene__video" muted loop playsinline preload="none" aria-hidden="true"></video>
+					</div>
+					<div class="kl-scene__atmo" aria-hidden="true"></div>
+					<div class="kl-scene__scrim" aria-hidden="true"></div>
+					<div class="kl-scene__content">
+						<div class="kl-scene__copy" th:attr="data-content-group=${s.sceneId()}">
+							<div class="kl-motion-wrap" data-motion-wrap="true">
+								<span class="kl-scene__rule" data-anim="rule" aria-hidden="true"></span>
+								<p class="kl-scene__eyebrow" th:if="${s.subtitle() != null and !s.subtitle().isBlank()}" data-motion-role="eyebrow" th:text="${s.subtitle()}"></p>
+								<h2 class="kl-scene__title" th:id="${s.sceneId() + 'Title'}" data-anim="heading-up" data-motion-role="heading" th:text="${s.heading()}"></h2>
+								<p class="kl-scene__tagline" th:if="${s.tagline() != null and !s.tagline().isBlank()}" data-motion-role="tagline" th:text="${s.tagline()}"></p>
+								<p class="kl-scene__desc" data-anim="body-up" data-motion-role="description" th:text="${s.description()}"></p>
+								<a class="kl-scene__cta"
+									th:if="${s.ctaHref() != null and !s.ctaHref().isBlank() and s.ctaLabel() != null and !s.ctaLabel().isBlank()}"
+									th:href="@{${s.ctaHref()}}"
+									data-anim="cta-up"
+									data-motion-role="cta">
+									<span th:text="${s.ctaLabel()}"></span>
+									<svg class="kl-cta-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+										<path d="M5 12h14"></path>
+										<path d="m12 5 7 7-7 7"></path>
+									</svg>
+								</a>
+							</div>
+						</div>
+					</div>
+				</section>
+				<div class="kl-mist-bridge kl-mist-bridge--comm-footer" aria-hidden="true"></div>
+			</th:block>
+
+		</th:block>
+
+		<!-- 05. QUIET EDITORIAL FOOTER (Always Last — Fixed Editorial Layout & Auth-Aware Canonical Links) -->
+		<footer
+			class="kl-scene kl-scene--footer"
+			id="sceneFooter"
+			data-scene-id="sceneFooter"
+			data-tone="theme"
+			data-reveal-desktop="footer"
+			data-reveal-mobile="horizon-settle"
+			aria-label="Chân trang Kiếm Lai Universe"
+			th:with="s=${homepage != null ? homepage.footer() : null}"
+			th:style="${s != null ? '--kl-focal-desktop:' + s.focalDesktopX() + '% ' + s.focalDesktopY() + '%;--kl-focal-mobile:' + s.focalMobileX() + '% ' + s.focalMobileY() + '%;' : null}">
+			<div class="kl-footer-horizon" aria-hidden="true">
+				<picture th:attr="data-fixture=${(s == null or (s.desktopImageUrl() == null and s.mobileImageUrl() == null)) ? 'placeholder' : null}">
+					<source
+						media="(min-width: 900px)"
+						th:srcset="${(s != null and s.desktopImageUrl() != null) ? s.desktopImageUrl() : 'data:image/svg+xml,&lt;svg%20xmlns=''http://www.w3.org/2000/svg''%20viewBox=''0%200%201920%20805''%20preserveAspectRatio=''xMidYMid%20slice''&gt;&lt;defs&gt;&lt;linearGradient%20id=''g''%20x1=''0''%20y1=''0''%20x2=''0''%20y2=''1''&gt;&lt;stop%20offset=''0%25''%20stop-color=''%23233035''/&gt;&lt;stop%20offset=''52%25''%20stop-color=''%236B7E82''/&gt;&lt;stop%20offset=''100%25''%20stop-color=''%23C8D0CF''/&gt;&lt;/linearGradient&gt;&lt;/defs&gt;&lt;rect%20width=''1920''%20height=''805''%20fill=''url(%23g)''/&gt;&lt;path%20d=''M0%20430%20Q420%20240%20860%20370%20T1620%20310%20T1920%20380%20L1920%20805%20L0%20805Z''%20fill=''%231C282D''%20fill-opacity=''0.52''/&gt;&lt;/svg&gt;'}"
+						th:width="${(s != null and s.desktopImageWidth() != null) ? s.desktopImageWidth() : 1920}"
+						th:height="${(s != null and s.desktopImageHeight() != null) ? s.desktopImageHeight() : 805}">
+					<img
+						th:src="${(s != null and s.mobileImageUrl() != null) ? s.mobileImageUrl() : 'data:image/svg+xml,&lt;svg%20xmlns=''http://www.w3.org/2000/svg''%20viewBox=''0%200%20860%20361''%20preserveAspectRatio=''xMidYMid%20slice''&gt;&lt;defs&gt;&lt;linearGradient%20id=''g''%20x1=''0''%20y1=''0''%20x2=''0''%20y2=''1''&gt;&lt;stop%20offset=''0%25''%20stop-color=''%23233035''/&gt;&lt;stop%20offset=''54%25''%20stop-color=''%236B7E82''/&gt;&lt;stop%20offset=''100%25''%20stop-color=''%23C8D0CF''/&gt;&lt;/linearGradient&gt;&lt;/defs&gt;&lt;rect%20width=''860''%20height=''361''%20fill=''url(%23g)''/&gt;&lt;path%20d=''M0%20200%20Q240%20110%20480%20175%20T860%20160%20L860%20361%20L0%20361Z''%20fill=''%231C282D''%20fill-opacity=''0.52''/&gt;&lt;/svg&gt;'}"
+						th:width="${(s != null and s.mobileImageWidth() != null) ? s.mobileImageWidth() : 860}"
+						th:height="${(s != null and s.mobileImageHeight() != null) ? s.mobileImageHeight() : 361}"
+						loading="lazy"
+						fetchpriority="low"
+						decoding="async"
+						alt="">
+				</picture>
 			</div>
-		</section>
+			<div class="kl-footer-body">
+				<div class="kl-footer-grid" data-anim="heading-up">
+					<div class="kl-footer-identity">
+						<div class="kl-footer-brand" th:text="${(s != null and s.heading() != null) ? s.heading() : 'Kiếm Lai Universe'}">Kiếm Lai Universe</div>
+						<p class="kl-footer-tagline" th:text="${(s != null and s.tagline() != null) ? s.tagline() : 'Nhất kiếm, khai thiên.'}">Nhất kiếm, khai thiên.</p>
+						<p class="kl-footer-desc" th:text="${(s != null and s.description() != null) ? s.description() : 'Không gian kết nối tiểu thuyết, phim ảnh, bách khoa tra cứu và cộng đồng người yêu thích Kiếm Lai.'}">Không gian kết nối tiểu thuyết, phim ảnh, bách khoa tra cứu và cộng đồng người yêu thích Kiếm Lai.</p>
+					</div>
+					<div class="kl-footer-col">
+						<h3>Chuyên mục</h3>
+						<ul>
+							<li><a th:href="@{/novel}">Tiểu thuyết</a></li>
+							<li><a th:href="@{/screen}">Phim</a></li>
+							<li><a th:href="@{/wiki}">Wiki</a></li>
+							<li><a th:href="@{/community}">Cộng đồng</a></li>
+						</ul>
+					</div>
+					<div class="kl-footer-col">
+						<h3>Tài khoản</h3>
+						<ul>
+							<li><a th:href="@{/search}">Tìm kiếm</a></li>
+							<li sec:authorize="isAnonymous()"><a th:href="@{/login}">Đăng nhập</a></li>
+							<li sec:authorize="isAnonymous()"><a th:href="@{/register}">Đăng ký</a></li>
+							<li sec:authorize="isAuthenticated()"><a th:href="@{/profile}">Hồ sơ cá nhân</a></li>
+						</ul>
+					</div>
+					<div class="kl-footer-col kl-footer-col--info">
+						<h3>Thông tin</h3>
+						<ul>
+							<li><a href="#sceneHero" data-scroll-to="sceneHero">Về Kiếm Lai Universe</a></li>
+							<li class="kl-footer-note">Nguyên tác Kiếm Lai · Phong Hỏa Hí Chư Hầu</li>
+						</ul>
+					</div>
+				</div>
+				<div class="kl-footer-bottom" data-anim="body-up">
+					<span th:text="${(s != null and s.copyrightLine() != null) ? s.copyrightLine() : '© Kiếm Lai Universe · Nhất kiếm, khai thiên.'}">© Kiếm Lai Universe · Nhất kiếm, khai thiên.</span>
+					<a class="kl-top-btn" href="#sceneHero" data-scroll-to="sceneHero">
+						<span>Về đầu trang</span>
+						<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+							<path d="M12 19V5"></path>
+							<path d="m5 12 7-7 7 7"></path>
+						</svg>
+					</a>
+				</div>
+			</div>
+		</footer>
 	</main>
 
+	<!-- Fixed Peripheral Controls (Dynamically Derived From Ordered Enabled Scenes) -->
+	<nav class="kl-doc-rail" id="klDocRail" data-tone="dark" aria-label="Điều hướng nhanh theo phân cảnh">
+		<a class="kl-rail-link" href="#sceneHero" data-scroll-to="sceneHero" data-rail-target="sceneHero" aria-current="location">
+			<span th:text="${(homepage != null and homepage.hero() != null and homepage.hero().navLabel() != null) ? homepage.hero().navLabel() : 'Mở đầu'}">Mở đầu</span><span class="kl-rail-tick" aria-hidden="true"></span>
+		</a>
+		<span class="kl-rail-divider" aria-hidden="true">Khám phá</span>
+		<th:block th:if="${homepage != null}">
+			<a class="kl-rail-link"
+				th:each="ms : ${homepage.middleScenes()}"
+				th:href="'#' + ${ms.sceneId()}"
+				th:attr="data-scroll-to=${ms.sceneId()},data-rail-target=${ms.sceneId()}"
+				th:style="${ms.sceneId() == 'sceneNovel' ? '--scene-accent:#C4A482;' : (ms.sceneId() == 'sceneScreen' ? '--scene-accent:#D4A14B;' : (ms.sceneId() == 'sceneWiki' ? '--scene-accent:#83AB9B;' : '--scene-accent:#D6B98C;'))}">
+				<span th:text="${ms.navLabel() != null ? ms.navLabel() : ms.heading()}"></span><span class="kl-rail-tick" aria-hidden="true"></span>
+			</a>
+		</th:block>
+		<th:block th:if="${homepage == null}">
+			<a class="kl-rail-link" href="#sceneNovel" data-scroll-to="sceneNovel" data-rail-target="sceneNovel" style="--scene-accent:#C4A482;">
+				<span>Tiểu thuyết</span><span class="kl-rail-tick" aria-hidden="true"></span>
+			</a>
+			<a class="kl-rail-link" href="#sceneScreen" data-scroll-to="sceneScreen" data-rail-target="sceneScreen" style="--scene-accent:#D4A14B;">
+				<span>Phim</span><span class="kl-rail-tick" aria-hidden="true"></span>
+			</a>
+			<a class="kl-rail-link" href="#sceneWiki" data-scroll-to="sceneWiki" data-rail-target="sceneWiki" style="--scene-accent:#83AB9B;">
+				<span>Wiki</span><span class="kl-rail-tick" aria-hidden="true"></span>
+			</a>
+			<a class="kl-rail-link" href="#sceneCommunity" data-scroll-to="sceneCommunity" data-rail-target="sceneCommunity" style="--scene-accent:#D6B98C;">
+				<span>Cộng đồng</span><span class="kl-rail-tick" aria-hidden="true"></span>
+			</a>
+		</th:block>
+		<span class="kl-rail-sep" aria-hidden="true"></span>
+		<a class="kl-rail-link" href="#sceneFooter" data-scroll-to="sceneFooter" data-rail-target="sceneFooter">
+			<span th:text="${(homepage != null and homepage.footer() != null and homepage.footer().navLabel() != null) ? homepage.footer().navLabel() : 'Thông tin'}">Thông tin</span><span class="kl-rail-tick" aria-hidden="true"></span>
+		</a>
+	</nav>
+
+	<div class="kl-ambient-dock" id="klDesktopAmbientDock">
+		<button class="kl-ambient-btn" id="klAmbientToggle" type="button" hidden>
+			<span class="kl-dot kl-dot--live" aria-hidden="true"></span>
+			<span data-ambient-label>Tạm dừng nền</span>
+		</button>
+	</div>
+
+	<div class="kl-media-dock" id="klMobileMediaDock">
+		<div class="kl-media-menu" id="klMediaModeMenu" role="menu" aria-label="Chế độ hiển thị phương tiện" hidden>
+			<div class="kl-media-menu__head">Chế độ phương tiện</div>
+			<button type="button" class="kl-media-opt" role="menuitemradio" aria-checked="false" data-media-opt="enhanced">
+				<strong>Sống động</strong>
+				<span>Ảnh nền &amp; video ngắn chọn lọc (tối đa 1 cảnh)</span>
+			</button>
+			<button type="button" class="kl-media-opt" role="menuitemradio" aria-checked="false" data-media-opt="standard">
+				<strong>Chuẩn</strong>
+				<span>Hiệu ứng mỹ thuật nhẹ, không tải video</span>
+			</button>
+			<button type="button" class="kl-media-opt" role="menuitemradio" aria-checked="false" data-media-opt="static">
+				<strong>Tĩnh (Tiết kiệm)</strong>
+				<span>Ảnh tĩnh tối ưu, giảm chuyển động</span>
+			</button>
+		</div>
+
+		<button type="button" class="kl-media-trigger" id="klMediaModeTrigger" aria-haspopup="menu" aria-expanded="false" aria-controls="klMediaModeMenu" aria-label="Đổi chế độ hiển thị phương tiện">
+			<span class="kl-media-dot" aria-hidden="true"></span>
+			<span id="klMediaModeLabel">Sống động</span>
+		</button>
+	</div>
+
 	<script th:src="@{/js/theme.js}"></script>
+	<script th:src="@{/js/home/home-media-policy.js}" defer></script>
+	<script th:src="@{/js/home/home-content-position.js}" defer></script>
+	<script th:src="@{/js/home/home-text-motion.js}" defer></script>
+	<script th:src="@{/js/home/home-responsive-coordinator.js}" defer></script>
 </body>
 </html>

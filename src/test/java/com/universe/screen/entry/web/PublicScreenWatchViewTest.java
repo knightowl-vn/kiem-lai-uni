@@ -2,6 +2,7 @@ package com.universe.screen.entry.web;
 
 import com.universe.screen.application.dto.PublicScreenEntryDTO;
 import com.universe.screen.application.dto.PublicScreenWatchDTO;
+import com.universe.screen.domain.ScreenAiringStatus;
 import com.universe.screen.domain.ScreenEntryType;
 import com.universe.screen.domain.ScreenPresentation;
 import com.universe.screen.domain.ScreenStructure;
@@ -362,5 +363,59 @@ class PublicScreenWatchViewTest {
         assertThat(view.effectiveOutroEndSeconds()).isNull();
         assertThat(view.formattedEffectiveOutroStart()).isEqualTo("24:12");
         assertThat(view.formattedEffectiveOutroEnd()).isNull();
+    }
+
+    @Test
+    @DisplayName("UIUX-STAGE04.4-OWNER-UAT-CORRECTIVE01: Maps title-level movie metadata and Vietnamese display labels cleanly")
+    void mapsTitleLevelMovieMetadataAndDisplayLabels() {
+        PublicScreenWatchDTO populated = new PublicScreenWatchDTO(
+                UUID.randomUUID(), "kiem-lai-1", "Kiếm Lai Phần 1",
+                ScreenStructure.SERIES, ScreenPresentation.ANIMATION_3D,
+                null, null, UUID.randomUUID(), "tap-1", ScreenEntryType.EPISODE, 1,
+                "Tập 1", "Tóm tắt tập 1", 1500L, null,
+                true, "/media/assets/vid/content", "video/mp4",
+                null, null, List.of(),
+                null, null, false,
+                null, null, false,
+                null, List.of(), null, null,
+                "Hành trình Trần Bình An bước ra từ Ly Châu Động Thiên.",
+                2024,
+                ScreenAiringStatus.ONGOING
+        );
+
+        PublicScreenWatchView view = PublicScreenWatchView.fromDTO(populated);
+
+        assertThat(view.hasTitleSynopsis()).isTrue();
+        assertThat(view.titleSynopsis()).isEqualTo("Hành trình Trần Bình An bước ra từ Ly Châu Động Thiên.");
+        assertThat(view.entrySynopsis()).isEqualTo("Tóm tắt tập 1");
+        assertThat(view.hasTitleReleaseYear()).isTrue();
+        assertThat(view.titleReleaseYear()).isEqualTo(2024);
+        assertThat(view.hasTitleAiringStatus()).isTrue();
+        assertThat(view.titleAiringStatusDisplayName()).isEqualTo("Đang chiếu");
+        assertThat(view.structureDisplayName()).isEqualTo("Phim bộ");
+        assertThat(view.presentationDisplayName()).isEqualTo("Hoạt hình 3D");
+
+        PublicScreenWatchDTO minimal = new PublicScreenWatchDTO(
+                UUID.randomUUID(), "kiem-lai-movie", "Kiếm Lai Điện Ảnh",
+                ScreenStructure.FEATURE, ScreenPresentation.LIVE_ACTION,
+                null, null, UUID.randomUUID(), "main", ScreenEntryType.FEATURE, null,
+                "Bản Chiếu Chính", null, 7200L, null,
+                true, "/media/assets/vid/content", "video/mp4",
+                null, null, List.of(),
+                null, null, false,
+                null, null, false,
+                null, List.of(), null, null,
+                "   ",
+                null,
+                null
+        );
+
+        PublicScreenWatchView minimalView = PublicScreenWatchView.fromDTO(minimal);
+        assertThat(minimalView.hasTitleSynopsis()).isFalse();
+        assertThat(minimalView.hasTitleReleaseYear()).isFalse();
+        assertThat(minimalView.hasTitleAiringStatus()).isFalse();
+        assertThat(minimalView.titleAiringStatusDisplayName()).isNull();
+        assertThat(minimalView.structureDisplayName()).isEqualTo("Phim lẻ");
+        assertThat(minimalView.presentationDisplayName()).isEqualTo("Người đóng");
     }
 }

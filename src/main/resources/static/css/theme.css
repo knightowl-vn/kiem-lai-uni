@@ -51,7 +51,7 @@ body {
         color 0.2s ease;
 }
 
-.navbar {
+.navbar:not(.kl-navbar) {
     background-color: var(--navbar-bg) !important;
 }
 
@@ -59,7 +59,7 @@ body {
 .profile-card,
 .profile-content,
 .modal-content,
-.profile-dropdown {
+.navbar:not(.kl-navbar) .profile-dropdown {
     color: var(--text-primary);
     background-color: var(--surface-bg) !important;
 }
@@ -78,40 +78,40 @@ body {
 
 .profile-name,
 .profile-value,
-.profile-dropdown-header strong,
-.theme-toggle-label {
+.navbar:not(.kl-navbar) .profile-dropdown-header strong,
+.navbar:not(.kl-navbar) .theme-toggle-label {
     color: var(--text-primary) !important;
 }
 
 .profile-email,
 .profile-label,
-.profile-dropdown-header span,
-.theme-section-title,
+.navbar:not(.kl-navbar) .profile-dropdown-header span,
+.navbar:not(.kl-navbar) .theme-section-title,
 .text-muted {
     color: var(--text-secondary) !important;
 }
 
 .profile-info-row,
-.profile-dropdown-divider,
+.navbar:not(.kl-navbar) .profile-dropdown-divider,
 .dropdown-divider {
     border-color: var(--border-color) !important;
 }
 
-.profile-dropdown-item {
+.navbar:not(.kl-navbar) .profile-dropdown-item {
     color: var(--text-primary) !important;
 }
 
-.profile-dropdown-item:hover,
-.profile-dropdown-item:focus {
+.navbar:not(.kl-navbar) .profile-dropdown-item:hover,
+.navbar:not(.kl-navbar) .profile-dropdown-item:focus {
     color: var(--text-primary) !important;
     background-color: var(--surface-secondary) !important;
 }
 
-.profile-dropdown::before {
+.navbar:not(.kl-navbar) .profile-dropdown::before {
     background-color: var(--surface-bg) !important;
 }
 
-.theme-toggle-row {
+.navbar:not(.kl-navbar) .theme-toggle-row {
     background-color: var(--surface-secondary) !important;
 }
 

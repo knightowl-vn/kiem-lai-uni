@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="vi" xmlns:th="http://www.thymeleaf.org"
+<html lang="vi" data-module="screen" xmlns:th="http://www.thymeleaf.org"
       xmlns:sec="http://www.thymeleaf.org/extras/spring-security">
 
 <head>
@@ -13,6 +13,7 @@
 
     <link rel="icon" type="image/png" th:href="@{/images/favicon.png}">
 
+    <th:block th:replace="~{fragments/head-theme :: themeBootstrap}"></th:block>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" th:href="@{/css/theme.css}">
     <link rel="stylesheet" th:href="@{/css/navbar.css}">
@@ -35,7 +36,7 @@
             </a>
         </nav>
 
-        <!-- A. Main Information Card (Hero) -->
+        <!-- A. Main Information Card (Direction B — Streaming Editorial, Figma 190:6069 / 190:6348) -->
         <article class="screen-detail-hero" th:classappend="${titleDetail.hasBackdrop()} ? ' has-backdrop' : ''" aria-label="Thông tin tác phẩm">
             <!-- Ambient Backdrop if present -->
             <div th:if="${titleDetail.hasBackdrop()}" class="screen-detail-backdrop-wrap" aria-hidden="true">
@@ -43,7 +44,7 @@
                      th:src="${titleDetail.displayBackdropUrl()}"
                      th:data-fallback-src="${titleDetail.fallbackBackdropUrl()}"
                      alt=""
-                     loading="lazy"
+                     loading="eager"
                      onerror="if (!this.getAttribute('data-tried-fallback') &amp;&amp; this.getAttribute('data-fallback-src') &amp;&amp; this.getAttribute('src') !== this.getAttribute('data-fallback-src')) { this.setAttribute('data-tried-fallback', 'true'); this.src = this.getAttribute('data-fallback-src'); } else { this.style.display='none'; }">
                 <div class="screen-detail-backdrop-overlay"></div>
             </div>
@@ -55,7 +56,7 @@
                      th:src="${titleDetail.displayPosterUrl()}"
                      th:data-fallback-src="${titleDetail.fallbackPosterUrl()}"
                      th:alt="${titleDetail.title}"
-                     loading="lazy"
+                     loading="eager"
                      onerror="if (!this.getAttribute('data-tried-fallback') &amp;&amp; this.getAttribute('data-fallback-src') &amp;&amp; this.getAttribute('src') !== this.getAttribute('data-fallback-src')) { this.setAttribute('data-tried-fallback', 'true'); this.src = this.getAttribute('data-fallback-src'); } else { this.style.display='none'; if (this.nextElementSibling) this.nextElementSibling.style.display='flex'; }">
                 <div class="screen-detail-poster-placeholder"
                      th:style="${titleDetail.posterMediaAssetId != null ? 'display: none;' : ''}"
@@ -68,66 +69,26 @@
                 </div>
             </div>
 
-            <!-- Right: Info, Badges, Metadata, Synopsis & Action Row -->
+            <!-- Right: Info, Badges, Primary CTA, Synopsis & Credits -->
             <div class="screen-detail-info">
-                <!-- 1. Display Title & 2. Original Title -->
+                <!-- 1. Display Title + Airing Status & Original Title -->
                 <header class="screen-detail-header">
-                    <h1 class="screen-detail-title" th:text="${titleDetail.title}">Tên tác phẩm</h1>
+                    <div class="screen-detail-title-row">
+                        <h1 class="screen-detail-title" th:text="${titleDetail.title}">Tên tác phẩm</h1>
+                        <span th:if="${titleDetail.hasAiringStatus()}" class="screen-badge screen-badge--airing" th:text="${titleDetail.airingStatusDisplayName()}">Đang chiếu</span>
+                    </div>
                     <p th:if="${titleDetail.hasOriginalTitle()}" class="screen-detail-original-title" th:text="${titleDetail.originalTitle}">Tên gốc</p>
                 </header>
 
-                <!-- 2.1 Compact Badges: Structure, Presentation, Airing Status, Year, Episode Progress -->
+                <!-- 2.1 Compact Metadata Row: Structure, Presentation, Year, Episode Progress -->
                 <div class="screen-detail-badges" aria-label="Thông tin nhanh">
                     <span class="screen-badge" th:text="${titleDetail.structureDisplayName()}">Phim bộ</span>
                     <span class="screen-badge" th:text="${titleDetail.presentationDisplayName()}">Hoạt hình 3D</span>
-                    <span th:if="${titleDetail.hasAiringStatus()}" class="screen-badge screen-badge--airing" th:text="${titleDetail.airingStatusDisplayName()}">Đang chiếu</span>
                     <span th:if="${titleDetail.hasReleaseYear()}" class="screen-badge" th:text="${titleDetail.releaseYear}">2024</span>
                     <span th:if="${titleDetail.hasEpisodeProgressBadge()}" class="screen-badge screen-badge--highlight" th:text="${titleDetail.episodeBadgeText()}">Tập 1/24</span>
                 </div>
 
-                <!-- 2.2 Detailed Metadata: 2-Column Grid -->
-                <dl th:if="${titleDetail.hasDetailedMetadata()}" class="screen-detail-metadata-list" aria-label="Thông tin chi tiết">
-                    <div th:if="${titleDetail.hasDuration()}" class="screen-meta-row">
-                        <dt class="screen-meta-label">Thời lượng:</dt>
-                        <dd class="screen-meta-value" th:text="${titleDetail.formattedDuration()}">~26 phút/tập</dd>
-                    </div>
-                    <div th:if="${titleDetail.hasCountry()}" class="screen-meta-row">
-                        <dt class="screen-meta-label">Quốc gia:</dt>
-                        <dd class="screen-meta-value" th:text="${titleDetail.country}">Trung Quốc</dd>
-                    </div>
-                    <div th:if="${titleDetail.hasOriginalAuthor()}" class="screen-meta-row">
-                        <dt class="screen-meta-label">Nguyên tác:</dt>
-                        <dd class="screen-meta-value" th:text="${titleDetail.originalAuthor}">Phong Hỏa Hí Chư Hầu</dd>
-                    </div>
-                    <div th:if="${titleDetail.hasReleaseYear()}" class="screen-meta-row">
-                        <dt class="screen-meta-label">Năm phát hành:</dt>
-                        <dd class="screen-meta-value" th:text="${titleDetail.releaseYear}">2024</dd>
-                    </div>
-                    <div th:if="${titleDetail.hasDirector()}" class="screen-meta-row">
-                        <dt class="screen-meta-label">Đạo diễn:</dt>
-                        <dd class="screen-meta-value" th:text="${titleDetail.director}">Tên đạo diễn</dd>
-                    </div>
-                    <div th:if="${titleDetail.hasProductionStudio()}" class="screen-meta-row">
-                        <dt class="screen-meta-label">Đơn vị sản xuất:</dt>
-                        <dd class="screen-meta-value" th:text="${titleDetail.productionStudio}">Sparkly Key Animation</dd>
-                    </div>
-                </dl>
-
-                <!-- 2.3 Tóm tắt (Synopsis) -->
-                <div class="screen-detail-synopsis">
-                    <h2 class="screen-detail-synopsis-label">Tóm tắt</h2>
-                    <p th:if="${titleDetail.synopsis != null and !titleDetail.synopsis.isBlank()}"
-                       class="screen-detail-synopsis-text"
-                       th:text="${titleDetail.synopsis}">
-                        Mô tả tóm tắt nội dung phim.
-                    </p>
-                    <p th:unless="${titleDetail.synopsis != null and !titleDetail.synopsis.isBlank()}"
-                       class="screen-detail-synopsis-empty">
-                        Chưa có phần tóm tắt nội dung cho tác phẩm này.
-                    </p>
-                </div>
-
-                <!-- 2.4 Primary Action Row: [▶ Xem ngay] and [☆ Theo dõi] in same row -->
+                <!-- 2.2 Primary Action Row: [▶ Xem ngay] and [☆ Theo dõi] -->
                 <div class="screen-detail-actions" aria-label="Thao tác tác phẩm">
                     <!-- Watch Now Action -->
                     <a th:if="${titleDetail.hasEligibleWatchEntry()}"
@@ -161,6 +122,64 @@
                         </svg>
                         <span>Theo dõi</span>
                     </button>
+                </div>
+
+                <!-- 2.3 Synopsis & Credits (Direct on Desktop; Collapsible 'Thông tin phim' expanded by default on Mobile) -->
+                <div class="screen-detail-disclosure" id="screenDetailDisclosure" data-mobile-disclosure="open">
+                    <button type="button"
+                            class="screen-mobile-info-toggle"
+                            id="screenDetailInfoToggle"
+                            aria-expanded="true"
+                            aria-controls="screenDetailInfoBody">
+                        <span>Thông tin phim</span>
+                        <svg class="screen-disclosure-chevron" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <polyline points="6 9 12 15 18 9"></polyline>
+                        </svg>
+                    </button>
+
+                    <div class="screen-detail-info-body" id="screenDetailInfoBody">
+                        <!-- Tóm tắt (Synopsis) -->
+                        <div class="screen-detail-synopsis">
+                            <h2 class="screen-detail-synopsis-label">Tóm tắt</h2>
+                            <p th:if="${titleDetail.synopsis != null and !titleDetail.synopsis.isBlank()}"
+                               class="screen-detail-synopsis-text"
+                               th:text="${titleDetail.synopsis}">
+                                Mô tả tóm tắt nội dung phim.
+                            </p>
+                            <p th:unless="${titleDetail.synopsis != null and !titleDetail.synopsis.isBlank()}"
+                               class="screen-detail-synopsis-empty">
+                                Chưa có phần tóm tắt nội dung cho tác phẩm này.
+                            </p>
+                        </div>
+
+                        <!-- Detailed Metadata: 2-Column Credits Grid -->
+                        <dl th:if="${titleDetail.hasDetailedMetadata()}" class="screen-detail-metadata-list" aria-label="Thông tin chi tiết">
+                            <div th:if="${titleDetail.hasDuration()}" class="screen-meta-row">
+                                <dt class="screen-meta-label">Thời lượng:</dt>
+                                <dd class="screen-meta-value" th:text="${titleDetail.formattedDuration()}">~26 phút/tập</dd>
+                            </div>
+                            <div th:if="${titleDetail.hasCountry()}" class="screen-meta-row">
+                                <dt class="screen-meta-label">Quốc gia:</dt>
+                                <dd class="screen-meta-value" th:text="${titleDetail.country}">Trung Quốc</dd>
+                            </div>
+                            <div th:if="${titleDetail.hasOriginalAuthor()}" class="screen-meta-row">
+                                <dt class="screen-meta-label">Nguyên tác:</dt>
+                                <dd class="screen-meta-value" th:text="${titleDetail.originalAuthor}">Phong Hỏa Hí Chư Hầu</dd>
+                            </div>
+                            <div th:if="${titleDetail.hasReleaseYear()}" class="screen-meta-row">
+                                <dt class="screen-meta-label">Năm phát hành:</dt>
+                                <dd class="screen-meta-value" th:text="${titleDetail.releaseYear}">2024</dd>
+                            </div>
+                            <div th:if="${titleDetail.hasDirector()}" class="screen-meta-row">
+                                <dt class="screen-meta-label">Đạo diễn:</dt>
+                                <dd class="screen-meta-value" th:text="${titleDetail.director}">Tên đạo diễn</dd>
+                            </div>
+                            <div th:if="${titleDetail.hasProductionStudio()}" class="screen-meta-row">
+                                <dt class="screen-meta-label">Đơn vị sản xuất:</dt>
+                                <dd class="screen-meta-value" th:text="${titleDetail.productionStudio}">Sparkly Key Animation</dd>
+                            </div>
+                        </dl>
+                    </div>
                 </div>
             </div>
         </article>
@@ -375,7 +394,7 @@
                     <textarea id="screenRootComposerInput"
                               class="kl-comment-composer__input screen-comment-textarea"
                               rows="3"
-                              placeholder="Chia sẻ ý kiến của bạn về tác phẩm này..."
+                              placeholder="Viết bình luận…"
                               maxlength="2000"></textarea>
                     <div class="kl-comment-composer__footer screen-comment-composer-footer">
                         <span class="kl-comment-composer__status kl-comment-composer__error screen-comment-composer-error" id="screenRootComposerError" role="alert" aria-live="polite" hidden></span>
@@ -406,6 +425,7 @@
 
     <!-- Theme and Shared Scripts -->
     <script th:src="@{/js/theme.js}"></script>
+    <script th:src="@{/js/shared/ephemeral-draft-store.js}"></script>
     <script th:src="@{/js/shared/relative-time.js}"></script>
     <script th:src="@{/js/shared/comment-presentation.js}"></script>
     <script th:src="@{/js/shared/interaction-reactions.js}" defer></script>
@@ -413,11 +433,21 @@
     <script th:src="@{/js/screen/screen-comments.js}"></script>
     <script th:src="@{/js/screen/screen-public-characters.js}"></script>
 
-    <!-- Tabs Switching & Lazy Characters Initialization -->
+    <!-- Tabs Switching, Mobile Disclosure & Lazy Characters Initialization -->
     <script>
         (function() {
             if (typeof ScreenPublicCharacters !== 'undefined' && ScreenPublicCharacters.init) {
                 ScreenPublicCharacters.init(document);
+            }
+
+            var disclosureToggle = document.getElementById('screenDetailInfoToggle');
+            var disclosureRoot = document.getElementById('screenDetailDisclosure');
+            if (disclosureToggle && disclosureRoot) {
+                disclosureToggle.addEventListener('click', function () {
+                    var isOpen = disclosureRoot.getAttribute('data-mobile-disclosure') !== 'closed';
+                    disclosureRoot.setAttribute('data-mobile-disclosure', isOpen ? 'closed' : 'open');
+                    disclosureToggle.setAttribute('aria-expanded', String(!isOpen));
+                });
             }
 
             // Initialize Comments module on DOM load

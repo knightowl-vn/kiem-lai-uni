@@ -1,108 +1,179 @@
 /* ==========================================================================
-   KIEM LAI WIKI — ARTICLE DISCUSSION / COMMENTS STYLES
-   MS-05E6C — Article-level discussion styling for public Wiki article detail
+   KIEM LAI WIKI — ARTICLE DISCUSSION / COMMENTS STYLES (STAGE04.6)
+   Figma 28A/28B (332:9579 / 332:11332) & KL / Interaction Context = Wiki (328:6)
+   Open Hairline Thread Feed · Borderless 2px Reply Rail · Sage-Jade Accent
    ========================================================================== */
 
 .wiki-discussion-section {
-    margin-top: 32px;
-    padding: 28px 32px;
-    border: 1px solid var(--border-color);
-    border-radius: 12px;
-    background: var(--surface-bg);
-    box-shadow: 0 1px 3px var(--shadow-color, rgba(0, 0, 0, 0.03));
+    margin-top: 40px;
+    padding: 32px 0 0;
+    border: none;
+    border-top: 1px solid var(--kl-border, var(--border-color, #e3e0d8));
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    max-width: 780px;
+    font-family: var(--kl-font-ui, "Be Vietnam Pro", system-ui, sans-serif);
+}
+
+.wiki-public-reading-layout.has-no-sidebar ~ .wiki-discussion-section {
+    margin-inline: auto;
 }
 
 /* =========================================================
-   HEADER & TITLE
+   HEADER, TITLE & SEGMENTED SORT (Mới nhất | Nổi bật)
    ========================================================= */
 
 .wiki-discussion-header {
     display: flex;
-    align-items: baseline;
-    justify-content: flex-start;
-    gap: 0.75rem;
-    margin-bottom: 1.5rem;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-bottom: 18px;
 }
 
 .wiki-discussion-heading-row {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     justify-content: flex-start;
-    gap: 0.75rem;
+    gap: 10px;
 }
 
 .wiki-discussion-title {
     margin: 0;
-    font-size: 1.35rem;
+    font-family: var(--kl-font-ui, "Be Vietnam Pro", system-ui, sans-serif);
+    font-size: 19px;
     font-weight: 700;
-    line-height: 1.25;
-    color: var(--text-primary, #111827);
+    line-height: 1.3;
+    letter-spacing: -0.015em;
+    color: var(--kl-fg-primary, var(--text-primary, #1d1c1a));
 }
 
 .wiki-discussion-count-badge,
 .wiki-discussion-count {
-    font-size: 0.875rem;
-    font-weight: 500;
-    color: var(--text-secondary, #6b7280);
-    background: none;
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 9px;
+    border-radius: 999px;
+    background: var(--kl-bg-surface-alt, #efece7);
+    border: 1px solid var(--kl-border, #e3e0d8);
+    font-size: 12px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--kl-fg-secondary, #5a5853);
+}
+
+/* Segmented Sort Controls injected by wiki-comments.js */
+.wiki-discussion-section .kl-comment-sort-group,
+.wiki-discussion-section .wiki-comment-sort-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 10px;
+    background: var(--kl-bg-surface-alt, #efece7);
+    border: 1px solid var(--kl-border, #e3e0d8);
+    margin-left: auto;
+}
+
+.wiki-discussion-section .kl-comment-sort-btn,
+.wiki-discussion-section .wiki-comment-sort-btn {
+    min-height: 30px;
+    padding: 4px 12px;
     border: none;
-    border-radius: 0;
-    padding: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--kl-fg-secondary, #5a5853);
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.wiki-discussion-section .kl-comment-sort-btn:hover,
+.wiki-discussion-section .wiki-comment-sort-btn:hover {
+    color: var(--kl-fg-primary, #1d1c1a);
+}
+
+.wiki-discussion-section .kl-comment-sort-btn.is-active,
+.wiki-discussion-section .kl-comment-sort-btn[aria-pressed="true"],
+.wiki-discussion-section .wiki-comment-sort-btn.is-active,
+.wiki-discussion-section .wiki-comment-sort-btn[aria-pressed="true"] {
+    background: var(--kl-interaction-accent, var(--kl-accent, #456b5b));
+    color: var(--kl-interaction-accent-fg, var(--kl-accent-fg, #ffffff));
+}
+
+.wiki-discussion-section .kl-comment-sort-btn:focus-visible,
+.wiki-discussion-section .wiki-comment-sort-btn:focus-visible {
+    outline: 2px solid var(--kl-focus, #456b5b);
+    outline-offset: 2px;
 }
 
 /* =========================================================
-   ROOT COMPOSER
+   UNIFIED 12px ROOT COMPOSER (Figma 72:2799 / 332:9579)
    ========================================================= */
 
 .wiki-comment-composer {
-    margin-bottom: 2rem;
+    margin-bottom: 20px;
 }
 
 .wiki-comment-composer--root {
-    padding: 1.25rem;
-    border: 1px solid var(--border-color);
-    border-radius: 8px;
-    background: var(--surface-secondary, #f9fafb);
+    padding: 0;
+    border: none;
+    border-radius: 0;
+    background: transparent;
 }
 
 .wiki-comment-composer-form {
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 8px;
+    padding: 12px 14px;
+    background: var(--kl-bg-surface, var(--surface-bg, #ffffff));
+    border: 1px solid var(--kl-border, var(--border-color, #e3e0d8));
+    border-radius: 12px;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.wiki-comment-composer-form:focus-within {
+    border-color: var(--kl-interaction-accent, var(--kl-accent, #456b5b));
+    box-shadow: 0 0 0 3px var(--kl-interaction-accent-subtle, rgba(69, 107, 91, 0.16));
 }
 
 .wiki-comment-textarea {
     width: 100%;
-    min-height: 80px;
-    padding: 0.75rem 0.875rem;
-    border: 1px solid var(--border-color, #d1d5db);
-    border-radius: 8px;
-    background: var(--input-bg, #ffffff);
-    color: var(--input-text, inherit);
+    min-height: 44px;
+    max-height: 200px;
+    padding: 2px 0;
+    border: none !important;
+    border-radius: 0;
+    background: transparent !important;
+    color: var(--kl-fg-primary, var(--text-primary, #1d1c1a));
     font-family: inherit;
-    font-size: 0.9375rem;
+    font-size: 13.5px;
     line-height: 1.5;
-    resize: vertical;
+    resize: none;
     box-sizing: border-box;
-    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    box-shadow: none !important;
 }
 
 .wiki-comment-textarea:focus {
     outline: none;
-    border-color: var(--bs-primary, #0d6efd);
-    box-shadow: 0 0 0 3px rgba(13, 110, 253, 0.2);
+    box-shadow: none !important;
 }
 
 .wiki-comment-textarea::placeholder {
-    color: var(--text-secondary);
-    opacity: 0.8;
+    color: var(--kl-fg-muted, #6b6861);
+    opacity: 0.9;
 }
 
 .wiki-comment-composer-footer {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
+    gap: 10px;
     flex-wrap: wrap;
 }
 
@@ -114,65 +185,101 @@
 }
 
 .wiki-comment-composer-error {
-    font-size: 0.85rem;
-    color: #dc3545;
+    font-size: 12.5px;
+    color: var(--kl-danger-fg, #b42318);
     font-weight: 500;
 }
 
+/* Guest Entry Card (Figma 202:9074) */
+.wiki-discussion-section .wiki-comment-guest-prompt,
+.wiki-discussion-section .kl-comment-guest-entry {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+    padding: 14px 18px;
+    margin-bottom: 20px;
+    background: var(--kl-bg-surface, #ffffff);
+    border: 1px solid var(--kl-border, #e3e0d8);
+    border-radius: 12px;
+    font-size: 13.5px;
+    color: var(--kl-fg-secondary, #5a5853);
+}
+
 /* =========================================================
-   BUTTONS
+   BUTTONS (Wiki Sage Accent)
    ========================================================= */
 
 .wiki-comment-btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-height: 38px;
-    padding: 7px 18px;
+    gap: 6px;
+    min-height: 32px;
+    padding: 7px 16px;
     border-radius: 8px;
-    font-size: 0.9rem;
-    font-weight: 600;
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 700;
+    line-height: 1.25;
     cursor: pointer;
     text-decoration: none;
-    transition: background-color 0.18s ease, border-color 0.18s ease, opacity 0.18s ease;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, opacity 0.15s ease;
 }
 
 .wiki-comment-btn:disabled {
-    opacity: 0.6;
+    opacity: var(--kl-disabled-opacity, 0.48);
     cursor: not-allowed;
+}
+
+.wiki-comment-btn:focus-visible {
+    outline: 2px solid var(--kl-focus, #456b5b);
+    outline-offset: 2px;
 }
 
 .wiki-comment-btn--primary {
     border: 1px solid transparent;
-    background-color: var(--bs-primary, #0d6efd);
-    color: #ffffff;
+    background-color: var(--kl-interaction-accent, var(--kl-accent, #456b5b));
+    color: var(--kl-interaction-accent-fg, var(--kl-accent-fg, #ffffff));
 }
 
 .wiki-comment-btn--primary:hover:not(:disabled),
 .wiki-comment-btn--primary:focus-visible:not(:disabled) {
-    filter: brightness(0.92);
+    background-color: var(--kl-interaction-accent-hover, var(--kl-accent-hover, #365548));
+    color: var(--kl-interaction-accent-fg, var(--kl-accent-fg, #ffffff));
 }
 
 .wiki-comment-btn--secondary {
-    border: 1px solid var(--border-color);
-    background-color: var(--surface-bg);
-    color: var(--text-primary);
+    min-height: 40px;
+    padding: 8px 18px;
+    border: 1px solid var(--kl-border, #e3e0d8);
+    background-color: var(--kl-bg-surface, #ffffff);
+    color: var(--kl-fg-primary, #1d1c1a);
+    font-size: 13.5px;
+    font-weight: 600;
 }
 
 .wiki-comment-btn--secondary:hover:not(:disabled),
 .wiki-comment-btn--secondary:focus-visible:not(:disabled) {
-    background-color: var(--surface-secondary);
+    background-color: var(--kl-interaction-accent-subtle, #edf3f0);
+    border-color: var(--kl-interaction-accent, #456b5b);
+    color: var(--kl-interaction-accent, #456b5b);
 }
 
 /* =========================================================
-   STATUS / EMPTY / LOADING
+   STATUS / EMPTY / LOADING / ERROR RETRY
    ========================================================= */
 
 .wiki-discussion-status {
-    padding: 16px;
+    padding: 14px 16px;
     text-align: center;
-    color: var(--text-secondary);
-    font-size: 0.95rem;
+    color: var(--kl-fg-secondary, #5a5853);
+    font-size: 13.5px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
 }
 
 .wiki-discussion-status:empty {
@@ -180,40 +287,58 @@
 }
 
 .wiki-discussion-status--empty {
-    padding: 32px 16px;
-    font-style: italic;
+    padding: 28px 16px;
+    color: var(--kl-fg-muted, #6b6861);
 }
 
 .wiki-discussion-status--error {
-    padding: 16px 20px;
-    border: 1px solid rgba(220, 53, 69, 0.3);
-    border-radius: 10px;
-    background: rgba(220, 53, 69, 0.08);
-    color: #dc3545;
+    padding: 14px 18px;
+    border: 1px solid var(--kl-danger-border, rgba(180, 35, 24, 0.28));
+    border-radius: 12px;
+    background: var(--kl-danger-subtle, rgba(180, 35, 24, 0.08));
+    color: var(--kl-danger-fg, #b42318);
     font-weight: 500;
 }
 
 .wiki-discussion-status--success {
-    padding: 16px 20px;
-    border: 1px solid rgba(25, 135, 84, 0.3);
-    border-radius: 10px;
-    background: rgba(25, 135, 84, 0.08);
-    color: #198754;
+    padding: 14px 18px;
+    border: 1px solid var(--kl-interaction-accent, #456b5b);
+    border-radius: 12px;
+    background: var(--kl-interaction-accent-subtle, #edf3f0);
+    color: var(--kl-interaction-accent, #456b5b);
     font-weight: 500;
 }
 
+.wiki-discussion-retry-btn {
+    min-height: 36px;
+    padding: 6px 14px;
+    border-radius: 8px;
+    border: 1px solid var(--kl-danger-fg, #b42318);
+    background: transparent;
+    color: var(--kl-danger-fg, #b42318);
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.wiki-discussion-retry-btn:hover {
+    background: var(--kl-danger-fg, #b42318);
+    color: #ffffff;
+}
+
 /* =========================================================
-   THREAD LIST & THREADS (Single Shared Frame)
+   OPEN HAIRLINE THREAD LIST (Zero Heavy Outer Box)
    ========================================================= */
 
 .wiki-discussion-thread-list {
     display: flex;
     flex-direction: column;
     gap: 0;
-    background: var(--surface-bg);
-    border: 1px solid var(--border-color);
-    border-radius: 10px;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03);
+    background: transparent;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
 }
 
 .wiki-discussion-thread-list:empty {
@@ -224,37 +349,129 @@
     background: transparent;
     border: none;
     border-radius: 0;
-    padding: 1.25rem;
+    padding: 16px 0;
     box-shadow: none;
     transition: background-color 0.15s ease;
 }
 
 .wiki-thread + .wiki-thread {
-    border-top: 1px solid var(--border-color);
+    border-top: 1px solid var(--kl-border, #e3e0d8);
+}
+
+/* Single-Axis Comment Header & Typography (Figma 72:2771 / 323:14379) */
+.wiki-discussion-section .kl-comment__header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.wiki-discussion-section .kl-comment--root .kl-comment__avatar,
+.wiki-discussion-section .kl-comment--root .kl-comment__avatar--fallback {
+    width: 28px;
+    height: 28px;
+    font-size: 11px;
+    font-weight: 700;
+    border-radius: 50%;
+    flex-shrink: 0;
+}
+
+.wiki-discussion-section .kl-comment--reply .kl-comment__avatar,
+.wiki-discussion-section .kl-comment--reply .kl-comment__avatar--fallback {
+    width: 24px;
+    height: 24px;
+    font-size: 10px;
+    font-weight: 700;
+    border-radius: 50%;
+    flex-shrink: 0;
+}
+
+.wiki-discussion-section .kl-comment__author {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--kl-fg-primary, #1d1c1a);
+}
+
+.wiki-discussion-section .kl-comment__time {
+    font-size: 12px;
+    color: var(--kl-fg-muted, #6b6861);
+}
+
+.wiki-discussion-section .kl-comment__body {
+    margin-top: 6px;
+    font-size: 13.5px;
+    line-height: 1.55;
+    color: var(--kl-fg-primary, #1d1c1a);
+    text-align: left;
+}
+
+/* Wiki Sage Interaction Reactions & Actions (Figma 72:2629 / 28A / 28B) */
+.wiki-discussion-section .kl-comment__primary-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 8px;
+}
+
+.wiki-discussion-section .kl-reaction-trigger {
+    min-height: 30px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--kl-border, #e3e0d8);
+    background: var(--kl-bg-surface, #ffffff);
+    color: var(--kl-fg-secondary, #5a5853);
+    font-size: 12.5px;
+    font-weight: 600;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.wiki-discussion-section .kl-reaction-trigger:hover {
+    border-color: var(--kl-interaction-accent, #456b5b);
+    color: var(--kl-interaction-accent, #456b5b);
+}
+
+.wiki-discussion-section .kl-reaction-trigger.has-reaction,
+.wiki-discussion-section .kl-reaction-trigger.is-active,
+.wiki-discussion-section .kl-reaction-trigger[aria-pressed="true"] {
+    background: var(--kl-interaction-accent-subtle, #edf3f0);
+    border-color: var(--kl-interaction-accent, #456b5b);
+    color: var(--kl-interaction-accent, #456b5b);
+}
+
+.wiki-discussion-section .kl-comment__primary-action {
+    color: var(--kl-fg-secondary, #5a5853);
+    font-size: 12.5px;
+    font-weight: 600;
+}
+
+.wiki-discussion-section .kl-comment__primary-action:hover {
+    color: var(--kl-interaction-accent, #456b5b);
 }
 
 /* =========================================================
-   FLAT REPLIES CONTAINER (LEVEL 1 ONLY)
+   BORDERLESS 2px REPLY GUIDE RAIL (Stage03D.3F §8 / 202:9049)
    ========================================================= */
 
 .wiki-thread-replies {
-    margin-top: 0.85rem;
-    margin-left: 0;
-    padding-left: 1rem;
-    border-left: 2px solid var(--border-color);
+    margin-top: 12px;
+    margin-left: 12px;
+    padding-left: 12px;
+    border-left: 2px solid var(--kl-border, #e3e0d8);
     display: flex;
     flex-direction: column;
-    gap: 0.85rem;
+    gap: 10px;
+    background: transparent;
 }
 
 .wiki-comment--reply {
-    padding-top: 4px;
+    padding: 2px 0;
+    background: transparent;
+    border: none;
 }
 
 .wiki-comment-reply-mention {
     display: inline;
     font-weight: 600;
-    color: var(--bs-primary, #0d6efd);
+    color: var(--kl-interaction-accent, #456b5b);
     margin-right: 6px;
     user-select: text;
 }
@@ -263,22 +480,46 @@
     display: inline;
 }
 
+.wiki-discussion-section .wiki-replies-toggle-btn,
+.wiki-discussion-section .kl-comment-replies-more-btn {
+    align-self: flex-start;
+    padding: 4px 8px;
+    margin-left: -8px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--kl-interaction-accent, #456b5b);
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.wiki-discussion-section .wiki-replies-toggle-btn:hover,
+.wiki-discussion-section .kl-comment-replies-more-btn:hover {
+    background: var(--kl-interaction-accent-subtle, #edf3f0);
+}
+
 /* =========================================================
    INLINE COMPOSERS (REPLY & EDIT)
    ========================================================= */
 
 .wiki-inline-composer {
-    margin-top: 0.75rem;
-    padding: 0.75rem 1rem;
-    border: 1px solid var(--border-color);
-    border-radius: 8px;
-    background: var(--surface-secondary, #f9fafb);
+    margin-top: 10px;
+    padding: 12px 14px;
+    border: 1px solid var(--kl-border, #e3e0d8);
+    border-radius: 12px;
+    background: var(--kl-bg-surface, #ffffff);
+}
+
+.wiki-inline-composer:focus-within {
+    border-color: var(--kl-interaction-accent, #456b5b);
+    box-shadow: 0 0 0 3px var(--kl-interaction-accent-subtle, rgba(69, 107, 91, 0.16));
 }
 
 .wiki-inline-edit-form {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 8px;
     margin-top: 6px;
 }
 
@@ -287,37 +528,49 @@
    ========================================================= */
 
 .wiki-discussion-footer {
-    margin-top: 24px;
-    text-align: center;
+    margin-top: 20px;
+    display: flex;
+    justify-content: center;
 }
 
 .wiki-discussion-footer[hidden] {
     display: none !important;
 }
 
+#wikiDiscussionLoadMoreBtn {
+    width: 100%;
+    min-height: 44px;
+    border-radius: 12px;
+}
+
 /* =========================================================
-   RESPONSIVE
+   RESPONSIVE (<= 768px)
    ========================================================= */
 
 @media (max-width: 768px) {
     .wiki-discussion-section {
-        padding: 20px 16px;
-        margin-top: 24px;
-        border-radius: 10px;
+        padding: 24px 0 0;
+        margin-top: 28px;
     }
 
     .wiki-thread {
-        padding: 1rem;
+        padding: 14px 0;
     }
 
     .wiki-thread-replies {
-        margin-left: 0;
-        padding-left: 0.75rem;
+        margin-left: 8px;
+        padding-left: 12px;
+    }
+
+    /* 44px mobile touch envelope on comment menu & reaction buttons */
+    .wiki-discussion-section .kl-comment__overflow-btn {
+        min-width: 44px;
+        min-height: 44px;
     }
 }
 
 /* =========================================================
-   REVISION HISTORY MODAL (MS-05E6D)
+   REVISION HISTORY MODAL (MS-05E6D — Sage Harmonized)
    ========================================================= */
 
 .wiki-comment-history-modal {
@@ -337,7 +590,7 @@
 .wiki-comment-history-backdrop {
     position: fixed;
     inset: 0;
-    background-color: rgba(0, 0, 0, 0.5);
+    background-color: rgba(17, 18, 21, 0.52);
     backdrop-filter: blur(2px);
     z-index: 1061;
 }
@@ -345,14 +598,14 @@
 .wiki-comment-history-card {
     position: relative;
     z-index: 1062;
-    background: var(--surface-bg);
-    color: var(--text-primary);
-    border: 1px solid var(--border-color);
-    border-radius: 14px;
-    box-shadow: 0 20px 40px var(--shadow-color, rgba(0, 0, 0, 0.2));
+    background: var(--kl-bg-elevated, var(--kl-bg-surface, #ffffff));
+    color: var(--kl-fg-primary, #1d1c1a);
+    border: 1px solid var(--kl-border, #e3e0d8);
+    border-radius: 16px;
+    box-shadow: var(--kl-shadow-popover, 0 16px 40px rgba(24, 22, 18, 0.14));
     width: 100%;
     max-width: 520px;
-    max-height: 80vh;
+    max-height: 80dvh;
     display: flex;
     flex-direction: column;
     overflow: hidden;
@@ -375,78 +628,82 @@
     align-items: center;
     justify-content: space-between;
     padding: 16px 20px;
-    border-bottom: 1px solid var(--border-color);
+    border-bottom: 1px solid var(--kl-border, #e3e0d8);
 }
 
 .wiki-comment-history-title {
-    font-size: 1.15rem;
+    font-size: 16px;
     font-weight: 700;
     margin: 0;
-    color: var(--text-primary);
-    letter-spacing: -0.01em;
+    color: var(--kl-fg-primary, #1d1c1a);
 }
 
 .wiki-comment-history-close-btn {
-    background: none;
-    border: none;
-    color: var(--text-secondary);
-    font-size: 1.25rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--kl-fg-secondary, #5a5853);
+    font-size: 18px;
     line-height: 1;
     cursor: pointer;
-    padding: 4px 8px;
-    border-radius: 6px;
+    border-radius: 8px;
     transition: color 0.15s ease, background-color 0.15s ease;
 }
 
 .wiki-comment-history-close-btn:hover {
-    color: var(--text-primary);
-    background-color: var(--surface-secondary);
+    color: var(--kl-fg-primary, #1d1c1a);
+    background-color: var(--kl-bg-surface-alt, #efece7);
 }
 
 .wiki-comment-history-close-btn:focus-visible {
-    outline: 2px solid var(--bs-primary, #0d6efd);
+    outline: 2px solid var(--kl-focus, #456b5b);
     outline-offset: 2px;
 }
 
 .wiki-comment-history-body {
-    padding: 20px;
+    padding: 18px 20px;
     overflow-y: auto;
+    overscroll-behavior: contain;
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    gap: 14px;
     flex: 1;
 }
 
 .wiki-comment-history-status {
-    font-size: 0.9rem;
-    color: var(--text-secondary);
+    font-size: 13.5px;
+    color: var(--kl-fg-secondary, #5a5853);
     text-align: center;
-    padding: 16px;
+    padding: 14px;
 }
 
 .wiki-comment-history-status--error {
-    color: #dc3545;
-    background-color: rgba(220, 53, 69, 0.08);
-    border: 1px solid rgba(220, 53, 69, 0.2);
-    border-radius: 8px;
+    color: var(--kl-danger-fg, #b42318);
+    background-color: var(--kl-danger-subtle, rgba(180, 35, 24, 0.08));
+    border: 1px solid var(--kl-danger-border, rgba(180, 35, 24, 0.25));
+    border-radius: 10px;
 }
 
 .wiki-comment-history-status--empty,
 .wiki-comment-history-status--unavailable {
-    color: var(--text-secondary);
+    color: var(--kl-fg-muted, #6b6861);
     font-style: italic;
 }
 
 .wiki-comment-history-list {
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 12px;
 }
 
 .wiki-comment-history-entry {
-    background-color: var(--surface-secondary);
-    border: 1px solid var(--border-color);
-    border-radius: 10px;
+    background-color: var(--kl-bg-surface-alt, #efece7);
+    border: 1px solid var(--kl-border, #e3e0d8);
+    border-radius: 12px;
     padding: 14px 16px;
     display: flex;
     flex-direction: column;
@@ -461,24 +718,24 @@
 }
 
 .wiki-comment-history-badge {
-    font-size: 0.78rem;
+    font-size: 11.5px;
     font-weight: 700;
-    background-color: var(--surface-bg);
-    color: var(--text-primary);
-    border: 1px solid var(--border-color);
+    background-color: var(--kl-bg-surface, #ffffff);
+    color: var(--kl-fg-primary, #1d1c1a);
+    border: 1px solid var(--kl-border, #e3e0d8);
     padding: 2px 8px;
     border-radius: 6px;
 }
 
 .wiki-comment-history-time {
-    font-size: 0.78rem;
-    color: var(--text-secondary);
+    font-size: 12px;
+    color: var(--kl-fg-muted, #6b6861);
 }
 
 .wiki-comment-history-entry-body {
-    font-size: 0.92rem;
-    line-height: 1.6;
-    color: var(--text-primary);
+    font-size: 13.5px;
+    line-height: 1.55;
+    color: var(--kl-fg-primary, #1d1c1a);
     white-space: pre-wrap;
     word-break: break-word;
     overflow-wrap: anywhere;
@@ -487,55 +744,58 @@
 .wiki-comment-history-more {
     display: flex;
     justify-content: center;
-    padding-top: 8px;
+    padding-top: 6px;
 }
 
 .wiki-comment-history-more-btn {
     padding: 8px 18px;
     border-radius: 8px;
-    font-size: 0.88rem;
+    font-size: 13px;
     font-weight: 600;
     cursor: pointer;
-    background-color: var(--surface-secondary);
-    color: var(--text-primary);
-    border: 1px solid var(--border-color);
+    background-color: var(--kl-bg-surface, #ffffff);
+    color: var(--kl-fg-primary, #1d1c1a);
+    border: 1px solid var(--kl-border, #e3e0d8);
     transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
 .wiki-comment-history-more-btn:hover:not(:disabled) {
-    background-color: var(--border-color);
+    border-color: var(--kl-interaction-accent, #456b5b);
+    color: var(--kl-interaction-accent, #456b5b);
 }
 
 .wiki-comment-history-more-btn:disabled {
-    opacity: 0.6;
+    opacity: var(--kl-disabled-opacity, 0.48);
     cursor: not-allowed;
 }
 
 .wiki-comment-history-more-btn:focus-visible {
-    outline: 2px solid var(--bs-primary, #0d6efd);
+    outline: 2px solid var(--kl-focus, #456b5b);
     outline-offset: 2px;
 }
 
 /* =========================================================
-   RESTORED INTERACTION TARGET HIGHLIGHT (MS-05E5C2B)
+   RESTORED INTERACTION TARGET HIGHLIGHT (Wiki Sage)
    ========================================================= */
+
 .wiki-discussion-section .wiki-thread.is-restored-target,
 .wiki-discussion-section .wiki-comment.is-restored-target,
 #wikiDiscussion .wiki-thread.is-restored-target,
 #wikiDiscussion .wiki-comment.is-restored-target {
-    border-radius: 6px;
-    outline: 2px solid var(--accent, #b45309);
-    outline-offset: 2px;
-    background-color: var(--wiki-target-bg, rgba(180, 83, 9, 0.08));
+    border-radius: 10px;
+    outline: 2px solid var(--kl-interaction-highlight-border, var(--kl-accent, #456b5b));
+    outline-offset: 4px;
+    background-color: var(--kl-interaction-accent-subtle, #edf3f0);
     transition: outline-color 0.4s ease, background-color 0.4s ease;
 }
 
 @media (prefers-reduced-motion: reduce) {
+    .wiki-comment-history-card,
     .wiki-discussion-section .wiki-thread.is-restored-target,
     .wiki-discussion-section .wiki-comment.is-restored-target,
     #wikiDiscussion .wiki-thread.is-restored-target,
     #wikiDiscussion .wiki-comment.is-restored-target {
+        animation: none;
         transition: none;
     }
 }
-

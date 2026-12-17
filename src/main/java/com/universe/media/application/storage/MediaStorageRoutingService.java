@@ -22,6 +22,14 @@ public class MediaStorageRoutingService {
     public static final StorageProviderId R2_PROVIDER = StorageProviderId.of("r2");
     public static final StorageProviderId B2_PROVIDER = StorageProviderId.of("b2");
     public static final StorageProviderId R2_MOVIE_PROVIDER = StorageProviderId.of("r2-movie");
+    public static final StorageProviderId R2_HOMEPAGE_PROVIDER = StorageProviderId.of("r2-homepage");
+
+    public static final String HOMEPAGE_DECORATIVE_CONSUMER = "homepage-decorative";
+    public static final String HOMEPAGE_IMAGE_TAG = "homepage";
+    public static final String HOMEPAGE_IMAGE_TAG_PREFIX = "homepage.";
+    public static final String HOMEPAGE_IMAGE_FOLDER = "kiemlai/homepage";
+    public static final String HOMEPAGE_VIDEO_TAG = "homepage.video";
+    public static final String HOMEPAGE_VIDEO_NAMESPACE_PREFIX = "homepage/videos/";
 
     public static final String WIKI_ARTICLE_COVER_TAG_PREFIX = "wiki.article.cover";
     public static final String IDENTITY_AVATAR_TAG_PREFIX = "identity.avatar";
@@ -35,22 +43,37 @@ public class MediaStorageRoutingService {
     private final String r2Bucket;
     private final String r2MovieBucket;
     private final boolean movieR2Enabled;
+    private final String r2HomepageBucket;
+    private final boolean homepageR2Enabled;
 
     @Autowired
     public MediaStorageRoutingService(
             @Value("${media.storage.b2.bucket:}") String b2Bucket,
             @Value("${media.storage.r2.bucket:}") String r2Bucket,
             @Value("${media.storage.r2-movie.bucket:}") String r2MovieBucket,
-            @Value("${media.storage.routing.movie-r2-enabled:false}") boolean movieR2Enabled
+            @Value("${media.storage.routing.movie-r2-enabled:false}") boolean movieR2Enabled,
+            @Value("${media.storage.r2-homepage.bucket:}") String r2HomepageBucket,
+            @Value("${media.storage.r2-homepage.enabled:false}") boolean homepageR2Enabled
     ) {
         this.b2Bucket = (b2Bucket != null && !b2Bucket.isBlank()) ? b2Bucket.trim() : null;
         this.r2Bucket = (r2Bucket != null && !r2Bucket.isBlank()) ? r2Bucket.trim() : null;
         this.r2MovieBucket = (r2MovieBucket != null && !r2MovieBucket.isBlank()) ? r2MovieBucket.trim() : null;
         this.movieR2Enabled = movieR2Enabled;
+        this.r2HomepageBucket = (r2HomepageBucket != null && !r2HomepageBucket.isBlank()) ? r2HomepageBucket.trim() : null;
+        this.homepageR2Enabled = homepageR2Enabled;
+    }
+
+    public MediaStorageRoutingService(
+            String b2Bucket,
+            String r2Bucket,
+            String r2MovieBucket,
+            boolean movieR2Enabled
+    ) {
+        this(b2Bucket, r2Bucket, r2MovieBucket, movieR2Enabled, null, false);
     }
 
     public MediaStorageRoutingService(String b2Bucket, String r2Bucket) {
-        this(b2Bucket, r2Bucket, null, false);
+        this(b2Bucket, r2Bucket, null, false, null, false);
     }
 
     /**
@@ -85,6 +108,15 @@ public class MediaStorageRoutingService {
             }
             return this.r2MovieBucket;
         }
+        if (R2_HOMEPAGE_PROVIDER.equals(providerId)) {
+            if (this.r2HomepageBucket == null || this.r2HomepageBucket.isBlank()
+                    || StorageKeyAllocation.CANONICAL_BUCKETLESS_SENTINEL.equalsIgnoreCase(this.r2HomepageBucket)) {
+                throw new IllegalStateException(
+                        "Storage provider 'r2-homepage' requires an authentic configured bucket ('media.storage.r2-homepage.bucket'), but none was configured."
+                );
+            }
+            return this.r2HomepageBucket;
+        }
         if (R2_PROVIDER.equals(providerId)) {
             if (this.r2Bucket != null && !this.r2Bucket.isBlank()
                     && !StorageKeyAllocation.CANONICAL_BUCKETLESS_SENTINEL.equalsIgnoreCase(this.r2Bucket)) {
@@ -110,7 +142,18 @@ public class MediaStorageRoutingService {
         return switch (mediaType) {
             case IMAGE -> CLOUDINARY_PROVIDER;
             case AUDIO -> R2_PROVIDER;
-            case VIDEO -> (movieR2Enabled && isScreenVideo(consumerContext, clientTag)) ? R2_MOVIE_PROVIDER : B2_PROVIDER;
+            case VIDEO -> {
+                if (isHomepageDecorativeVideo(consumerContext, clientTag)) {
+                    if (!homepageR2Enabled) {
+                        throw new StorageException(
+                                "Homepage decorative video storage ('r2-homepage') is disabled. "
+                                        + "Configure media.storage.r2-homepage.enabled=true before uploading decorative videos."
+                        );
+                    }
+                    yield R2_HOMEPAGE_PROVIDER;
+                }
+                yield (movieR2Enabled && isScreenVideo(consumerContext, clientTag)) ? R2_MOVIE_PROVIDER : B2_PROVIDER;
+            }
             case DOCUMENT -> {
                 if (clientTag != null && clientTag.startsWith(SCREEN_SUBTITLE_TAG_PREFIX)) {
                     yield R2_PROVIDER;
@@ -187,6 +230,17 @@ public class MediaStorageRoutingService {
     }
 
     /**
+     * Authoritative guard for Homepage decorative VIDEO routing (UIUX-HOME06C.2B V1).
+     * Strictly requires BOTH the trusted server-controlled consumer context ({@code "homepage-decorative"})
+     * AND the exact {@code "homepage.video"} client tag so generic callers cannot bypass protected VIDEO routing.
+     */
+    public static boolean isHomepageDecorativeVideo(String consumerContext, String clientTag) {
+        return consumerContext != null
+                && HOMEPAGE_DECORATIVE_CONSUMER.equalsIgnoreCase(consumerContext.trim())
+                && HOMEPAGE_VIDEO_TAG.equals(clientTag);
+    }
+
+    /**
      * Generates a globally unique, domain-appropriate StorageKey for an asset write (initial or version replacement).
      *
      * @param mediaType     the MediaType of the asset (must not be null)
@@ -252,6 +306,9 @@ public class MediaStorageRoutingService {
                 if (clientTag.startsWith("novel.")) {
                     return "kiemlai/novel";
                 }
+                if (HOMEPAGE_IMAGE_TAG.equals(clientTag) || clientTag.startsWith(HOMEPAGE_IMAGE_TAG_PREFIX)) {
+                    return HOMEPAGE_IMAGE_FOLDER;
+                }
             }
             return "kiemlai/images";
         }
@@ -273,6 +330,10 @@ public class MediaStorageRoutingService {
                 return "objects/screen/subtitles";
             }
             return "objects";
+        }
+
+        if (mediaType == MediaType.VIDEO && HOMEPAGE_VIDEO_TAG.equals(clientTag)) {
+            return "homepage/videos";
         }
 
         return "objects";

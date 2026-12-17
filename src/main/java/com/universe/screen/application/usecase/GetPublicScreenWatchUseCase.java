@@ -342,7 +342,10 @@ public class GetPublicScreenWatchUseCase {
                 directStageImageUrl,
                 publicSubtitles,
                 videoProgressKey,
-                hybridBootstrapManifestUrl
+                hybridBootstrapManifestUrl,
+                title.getSynopsis(),
+                title.getReleaseYear(),
+                title.getAiringStatus()
         );
     }
 

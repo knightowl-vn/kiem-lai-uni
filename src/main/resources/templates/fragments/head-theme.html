@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org">
+<head></head>
+<body>
+<th:block th:fragment="themeBootstrap">
+<script>(function(){var k="kiemlai-theme",t=null,r=document.documentElement;try{var s=window.localStorage.getItem(k);if(s==="dark"||s==="light"){t=s;}}catch(e){}if(!t){try{t=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";}catch(e){t="light";}}r.dataset.theme=t;r.dataset.bsTheme=t;})();</script>
+<link rel="stylesheet" th:href="@{/css/kl-ds-fonts.css}">
+<link rel="stylesheet" th:href="@{/css/kl-ds-tokens.css}">
+<link rel="stylesheet" th:href="@{/css/kl-ds-foundation.css}">
+<link rel="stylesheet" th:href="@{/css/kl-ds-components.css}">
+</th:block>
+</body>
+</html>

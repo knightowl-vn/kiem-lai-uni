@@ -1,6 +1,8 @@
 package com.universe.identity.infrastructure.security;
 
 import com.universe.configuration.SecurityBeanConfig;
+import com.universe.homepage.application.PublicHomepageSnapshotMapper;
+import com.universe.homepage.contracts.interfaces.PublicHomepageReadContract;
 import com.universe.identity.entry.web.IdentityPageController;
 import com.universe.novel.application.reader.GetReaderChapterDetailUseCase;
 import com.universe.novel.application.reader.IsChapterBookmarkedUseCase;
@@ -97,8 +99,13 @@ class SecurityLoginRedirectIntegrationTest {
     @MockBean
     private com.universe.shared.security.AuthenticatedEmailResolver authenticatedEmailResolver;
 
+    @MockBean
+    private PublicHomepageReadContract publicHomepageReadContract;
+
     @BeforeEach
     void setUp() throws Exception {
+        when(publicHomepageReadContract.getActivePublishedSnapshot())
+                .thenReturn(PublicHomepageSnapshotMapper.builtInDefaultsSnapshot());
         doAnswer(invocation -> {
             ServletRequest request = invocation.getArgument(0);
             ServletResponse response = invocation.getArgument(1);

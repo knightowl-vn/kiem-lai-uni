@@ -1,8 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const REPO_ROOT = path.resolve(__dirname, '..', '..', '..', '..');
 const ScreenPlayerHls = require('../../../main/resources/static/js/screen/screen-player-hls.js');
 
 const ENTRY_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -510,6 +517,34 @@ test('AUD-14: pinned self-hosted hls.js@1.5.18 URL, SRI integrity, shared script
         ScreenPlayerHls._resetHlsLoaderState();
         globalThis.window = prevWindow;
     }
+});
+
+test('UIUX-HLS-VENDOR-INTEGRITY01: vendored hls.min.js raw bytes match PINNED_HLS_JS_INTEGRITY and .gitattributes prevents CRLF conversion', () => {
+    const relativeStaticPath = ScreenPlayerHls.PINNED_HLS_JS_URL.replace(/^\/+/, '');
+    const vendorFilePath = path.join(REPO_ROOT, 'src', 'main', 'resources', 'static', ...relativeStaticPath.split('/'));
+    assert.equal(fs.existsSync(vendorFilePath), true, `Expected vendored HLS asset at ${vendorFilePath}`);
+
+    const rawBytes = fs.readFileSync(vendorFilePath);
+    const actualSri = 'sha384-' + crypto.createHash('sha384').update(rawBytes).digest('base64');
+    assert.equal(
+        actualSri,
+        ScreenPlayerHls.PINNED_HLS_JS_INTEGRITY,
+        'Vendored hls.min.js raw bytes must match PINNED_HLS_JS_INTEGRITY (check Git autocrlf / CRLF conversion)'
+    );
+    assert.equal(
+        rawBytes.includes(Buffer.from('\r\n')),
+        false,
+        'Vendored hls.min.js must not contain CRLF line endings'
+    );
+
+    const gitattributesPath = path.join(REPO_ROOT, '.gitattributes');
+    assert.equal(fs.existsSync(gitattributesPath), true, '.gitattributes must exist at repository root');
+    const gitattributesContent = fs.readFileSync(gitattributesPath, 'utf8');
+    assert.match(
+        gitattributesContent,
+        /^\/src\/main\/resources\/static\/js\/vendor\/\*\*\s+(-text|binary|text\s+eol=lf)\s*$/m,
+        '.gitattributes must prevent Git text/CRLF conversion for /src/main/resources/static/js/vendor/**'
+    );
 });
 
 test('AUD-06A: bounded network/media recovery, budget reset on playback, 401/403 fail-closed, and manual retry teardown', async () => {

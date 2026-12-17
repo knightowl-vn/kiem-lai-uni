@@ -1,5 +1,6 @@
 package com.universe.screen.application.dto;
 
+import com.universe.screen.domain.ScreenAiringStatus;
 import com.universe.screen.domain.ScreenEntryType;
 import com.universe.screen.domain.ScreenPresentation;
 import com.universe.screen.domain.ScreenStructure;
@@ -51,7 +52,10 @@ public record PublicScreenWatchDTO(
         String directStageImageUrl,
         List<PublicScreenSubtitleDTO> subtitles,
         String videoProgressKey,
-        String hybridBootstrapManifestUrl
+        String hybridBootstrapManifestUrl,
+        String titleSynopsis,
+        Integer titleReleaseYear,
+        ScreenAiringStatus titleAiringStatus
 ) {
 
     public PublicScreenWatchDTO {
@@ -66,6 +70,54 @@ public record PublicScreenWatchDTO(
         Objects.requireNonNull(entryTitle, "Entry title cannot be null.");
         playlist = playlist != null ? List.copyOf(playlist) : List.of();
         subtitles = subtitles != null ? List.copyOf(subtitles) : List.of();
+    }
+
+    /**
+     * Backward-compatible convenience constructor omitting title-level overview metadata.
+     */
+    public PublicScreenWatchDTO(
+            UUID titleId,
+            String titleSlug,
+            String titleDisplayName,
+            ScreenStructure titleStructure,
+            ScreenPresentation titlePresentation,
+            UUID posterMediaAssetId,
+            UUID backdropMediaAssetId,
+            UUID entryId,
+            String entrySlug,
+            ScreenEntryType entryType,
+            Integer entryNumber,
+            String entryTitle,
+            String entrySynopsis,
+            Long durationSeconds,
+            UUID thumbnailMediaAssetId,
+            boolean isPlayable,
+            String videoDeliveryUrl,
+            String videoMimeType,
+            PublicScreenEntryDTO previousEntry,
+            PublicScreenEntryDTO nextEntry,
+            List<PublicScreenEntryDTO> playlist,
+            Long effectiveIntroStartSeconds,
+            Long effectiveIntroEndSeconds,
+            boolean hasEffectiveIntro,
+            Long effectiveOutroStartSeconds,
+            Long effectiveOutroEndSeconds,
+            boolean hasEffectiveOutro,
+            String directStageImageUrl,
+            List<PublicScreenSubtitleDTO> subtitles,
+            String videoProgressKey,
+            String hybridBootstrapManifestUrl
+    ) {
+        this(
+                titleId, titleSlug, titleDisplayName, titleStructure, titlePresentation,
+                posterMediaAssetId, backdropMediaAssetId, entryId, entrySlug, entryType,
+                entryNumber, entryTitle, entrySynopsis, durationSeconds, thumbnailMediaAssetId,
+                isPlayable, videoDeliveryUrl, videoMimeType, previousEntry, nextEntry, playlist,
+                effectiveIntroStartSeconds, effectiveIntroEndSeconds, hasEffectiveIntro,
+                effectiveOutroStartSeconds, effectiveOutroEndSeconds, hasEffectiveOutro,
+                directStageImageUrl, subtitles, videoProgressKey, hybridBootstrapManifestUrl,
+                null, null, null
+        );
     }
 
     /**

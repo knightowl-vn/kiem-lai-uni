@@ -14,6 +14,7 @@ import com.universe.screen.application.usecase.GetPublicScreenCatalogUseCase;
 import com.universe.screen.application.usecase.GetPublicScreenEntryCharactersUseCase;
 import com.universe.screen.application.usecase.GetPublicScreenTitleDetailUseCase;
 import com.universe.screen.application.usecase.GetPublicScreenWatchUseCase;
+import com.universe.screen.domain.ScreenAiringStatus;
 import com.universe.screen.domain.ScreenEntryType;
 import com.universe.screen.domain.ScreenPresentation;
 import com.universe.screen.domain.ScreenStructure;
@@ -214,6 +215,7 @@ class PublicScreenWatchViewRenderingTest {
                 .andExpect(content().string(containsString("aria-label=\"Cài đặt\"")))
                 .andExpect(content().string(containsString("id=\"screenPlayerSettingsMenu\"")))
                 .andExpect(content().string(containsString("id=\"screenPlayerSettingsSpeedBadge\"")))
+                .andExpect(content().string(not(containsString("id=\"screenPlayerMiniBtn\""))))
                 .andExpect(content().string(containsString("id=\"screenPlayerPipBtn\"")))
                 .andExpect(content().string(containsString("id=\"screenPlayerFullscreenBtn\"")))
                 .andExpect(content().string(containsString("id=\"screenPlayerResumeModal\"")))
@@ -716,5 +718,90 @@ class PublicScreenWatchViewRenderingTest {
                     .andExpect(content().string(not(containsString("Nhân vật trong tập này"))))
                     .andExpect(content().string(not(containsString("tạm thời không khả dụng"))));
         }
+    }
+
+    @Test
+    @WithAnonymousUser
+    @DisplayName("UIUX-STAGE04.4-OWNER-UAT-CORRECTIVE01 SSR: Renders complete Watch movie overview, mobile peer disclosures, and 5-row hierarchical Player Settings Hub")
+    void shouldRenderCompleteWatchMovieInfoMobileDisclosuresAndHierarchicalPlayerSettings() throws Exception {
+        UUID titleId = UUID.randomUUID();
+        UUID entryId = UUID.randomUUID();
+        UUID videoAssetId = UUID.randomUUID();
+        UUID posterId = UUID.randomUUID();
+        UUID viSubId = UUID.randomUUID();
+
+        PublicScreenSubtitleDTO viSub = new PublicScreenSubtitleDTO(
+                viSubId, "vi", "Tiếng Việt", true, "/media/assets/" + viSubId + "/content"
+        );
+        PublicScreenEntryDTO ep1 = new PublicScreenEntryDTO(
+                entryId, "tap-1", ScreenEntryType.EPISODE, 1, "Tập 1: Khởi Hành", "Tóm tắt tập 1 riêng biệt.", 1500L, null, true
+        );
+        PublicScreenWatchDTO watchDTO = new PublicScreenWatchDTO(
+                titleId, "kiem-lai-1", "Kiếm Lai Phần 1",
+                ScreenStructure.SERIES, ScreenPresentation.ANIMATION_3D,
+                posterId, null, entryId, "tap-1", ScreenEntryType.EPISODE, 1,
+                "Tập 1: Khởi Hành", "Tóm tắt tập 1 riêng biệt.", 1500L, null,
+                true, "/media/assets/" + videoAssetId + "/content", "video/mp4",
+                null, null, List.of(ep1),
+                null, null, false, null, null, false,
+                null, List.of(viSub), "hls:" + videoAssetId + ":v1",
+                "/screen/playback/entries/" + entryId + "/master.m3u8",
+                "Đại thiên thế giới, không gì không có. Trần Bình An bước ra từ Ly Châu Động Thiên.",
+                2024,
+                ScreenAiringStatus.ONGOING
+        );
+        when(getPublicScreenWatchUseCase.execute("kiem-lai-1", "tap-1")).thenReturn(watchDTO);
+        when(getPublicScreenEntryCharactersUseCase.loadForWatchSafely(titleId, entryId))
+                .thenReturn(PublicScreenCharacterListDTO.available(List.of(
+                        new ScreenPublicWikiCharacterSummaryDTO(
+                                UUID.randomUUID(), "Trần Bình An", "/wiki/character/tran-binh-an",
+                                null, null, null, 50, 50
+                        )
+                )));
+
+        String html = mockMvc.perform(get("/screen/kiem-lai-1/watch/tap-1"))
+                .andExpect(status().isOk())
+                // Complete Watch movie overview metadata distinct from episode synopsis
+                .andExpect(content().string(containsString("id=\"screenWatchTitleOverview\"")))
+                .andExpect(content().string(containsString("href=\"/screen/kiem-lai-1\"")))
+                .andExpect(content().string(containsString("Đang chiếu")))
+                .andExpect(content().string(containsString("Phim bộ")))
+                .andExpect(content().string(containsString("Hoạt hình 3D")))
+                .andExpect(content().string(containsString(">2024<")))
+                .andExpect(content().string(containsString("Đại thiên thế giới, không gì không có. Trần Bình An bước ra từ Ly Châu Động Thiên.")))
+                .andExpect(content().string(containsString("Tóm tắt tập 1 riêng biệt.")))
+                // Mobile lightweight peer underline disclosures (collapsed default, zero franchise selector)
+                .andExpect(content().string(containsString("data-mobile-watch-panel=\"none\"")))
+                .andExpect(content().string(containsString("id=\"screenWatchMobileDisclosures\"")))
+                .andExpect(content().string(containsString("id=\"screenWatchMobileInfoTab\"")))
+                .andExpect(content().string(containsString("Thông tin phim")))
+                .andExpect(content().string(containsString("id=\"screenWatchMobileCharactersTab\"")))
+                .andExpect(content().string(containsString("Nhân vật")))
+                // Hierarchical two-level Player Settings Hub & submenus
+                .andExpect(content().string(containsString("data-active-view=\"hub\"")))
+                .andExpect(content().string(containsString("id=\"screenPlayerSettingsHub\"")))
+                .andExpect(content().string(containsString("id=\"screenPlayerSettingsCloseBtn\"")))
+                .andExpect(content().string(containsString("id=\"screenPlayerSettingsRowQuality\"")))
+                .andExpect(content().string(containsString("id=\"screenPlayerSettingsRowAudio\"")))
+                .andExpect(content().string(containsString("id=\"screenPlayerSettingsRowSubtitles\"")))
+                .andExpect(content().string(containsString("id=\"screenPlayerSettingsRowSpeed\"")))
+                .andExpect(content().string(containsString("id=\"screenPlayerSettingsRowSubtitleStyle\"")))
+                .andExpect(content().string(containsString("id=\"screenPlayerSpeedSubmenu\"")))
+                .andExpect(content().string(containsString("id=\"screenPlayerQualitySingleNote\"")))
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        // Exact 5-row hub order: Chất lượng -> Âm thanh -> Phụ đề -> Tốc độ phát -> Kiểu phụ đề
+        int qPos = html.indexOf("id=\"screenPlayerSettingsRowQuality\"");
+        int aPos = html.indexOf("id=\"screenPlayerSettingsRowAudio\"");
+        int sPos = html.indexOf("id=\"screenPlayerSettingsRowSubtitles\"");
+        int spPos = html.indexOf("id=\"screenPlayerSettingsRowSpeed\"");
+        int stPos = html.indexOf("id=\"screenPlayerSettingsRowSubtitleStyle\"");
+        org.assertj.core.api.Assertions.assertThat(qPos).isGreaterThan(0);
+        org.assertj.core.api.Assertions.assertThat(aPos).isGreaterThan(qPos);
+        org.assertj.core.api.Assertions.assertThat(sPos).isGreaterThan(aPos);
+        org.assertj.core.api.Assertions.assertThat(spPos).isGreaterThan(sPos);
+        org.assertj.core.api.Assertions.assertThat(stPos).isGreaterThan(spPos);
     }
 }

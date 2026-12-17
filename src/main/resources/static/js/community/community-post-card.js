@@ -33,17 +33,247 @@
     let activePostId = null;
     let activeCardEl = null;
     let activeOriginalCaption = null;
+    let activeEditTrigger = null;
     let isSubmitting = false;
 
     let currentDeleteSessionId = 0;
     let activeDeletePostId = null;
     let activeDeleteCardEl = null;
+    let activeDeleteTrigger = null;
     let isDeleting = false;
 
     let currentRevisionSessionId = 0;
     let activeRevisionPostId = null;
     let activeRevisionTrigger = null;
     let isFetchingRevisions = false;
+
+    function createPostCardSvgIcon(doc, iconName, className, size) {
+        const d = doc || (typeof document !== 'undefined' ? document : null);
+        if (!d) return null;
+        const svgNS = 'http://www.w3.org/2000/svg';
+        const px = String(size || 16);
+        if (typeof d.createElementNS === 'function') {
+            const svg = d.createElementNS(svgNS, 'svg');
+            svg.setAttribute('class', className ? ('kl-icon ' + className) : 'kl-icon');
+            svg.setAttribute('width', px);
+            svg.setAttribute('height', px);
+            svg.setAttribute('viewBox', '0 0 24 24');
+            svg.setAttribute('aria-hidden', 'true');
+            if (iconName === 'ellipsis') {
+                svg.setAttribute('fill', 'currentColor');
+                [5, 12, 19].forEach(function (cx) {
+                    const c = d.createElementNS(svgNS, 'circle');
+                    c.setAttribute('cx', String(cx));
+                    c.setAttribute('cy', '12');
+                    c.setAttribute('r', '1.75');
+                    svg.appendChild(c);
+                });
+                return svg;
+            }
+            svg.setAttribute('fill', 'none');
+            svg.setAttribute('stroke', 'currentColor');
+            svg.setAttribute('stroke-width', '1.75');
+            svg.setAttribute('stroke-linecap', 'round');
+            svg.setAttribute('stroke-linejoin', 'round');
+
+            function addPath(tag, attrs) {
+                const el = d.createElementNS(svgNS, tag);
+                Object.keys(attrs).forEach(function (k) { el.setAttribute(k, attrs[k]); });
+                svg.appendChild(el);
+            }
+
+            if (iconName === 'edit') {
+                addPath('path', { d: 'M12 20h9' });
+                addPath('path', { d: 'M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z' });
+            } else if (iconName === 'trash') {
+                addPath('polyline', { points: '3 6 5 6 21 6' });
+                addPath('path', { d: 'M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2' });
+            } else if (iconName === 'flag') {
+                addPath('path', { d: 'M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z' });
+                addPath('line', { x1: '4', y1: '22', x2: '4', y2: '15' });
+            } else if (iconName === 'thumbs-up') {
+                addPath('path', { d: 'M7 10v12' });
+                addPath('path', { d: 'M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z' });
+            } else if (iconName === 'comment') {
+                addPath('path', { d: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z' });
+            } else if (iconName === 'lock') {
+                addPath('rect', { x: '3', y: '11', width: '18', height: '11', rx: '2', ry: '2' });
+                addPath('path', { d: 'M7 11V7a5 5 0 0 1 10 0v4' });
+            }
+            return svg;
+        }
+        const fallback = d.createElement('span');
+        fallback.className = className ? ('kl-icon ' + className) : 'kl-icon';
+        fallback.setAttribute('aria-hidden', 'true');
+        return fallback;
+    }
+
+    const OVERLAY_EVENT = 'kl:overlay-open';
+    const FOCUSABLE_SELECTOR = [
+        'a[href]',
+        'button:not([disabled])',
+        'input:not([disabled]):not([type="hidden"])',
+        'select:not([disabled])',
+        'textarea:not([disabled])',
+        '[tabindex]:not([tabindex="-1"])'
+    ].join(', ');
+
+    let modalInertRecords = [];
+    let activeInertModal = null;
+
+    function dispatchOverlayOpen(doc, source) {
+        if (!doc || typeof doc.dispatchEvent !== 'function') return;
+        try {
+            const EventCtor = (typeof window !== 'undefined' && typeof window.CustomEvent === 'function')
+                ? window.CustomEvent
+                : (typeof CustomEvent === 'function' ? CustomEvent : null);
+            if (EventCtor) {
+                doc.dispatchEvent(new EventCtor(OVERLAY_EVENT, { detail: { source: source } }));
+            } else {
+                doc.dispatchEvent({ type: OVERLAY_EVENT, detail: { source: source } });
+            }
+        } catch (_) {
+            try { doc.dispatchEvent({ type: OVERLAY_EVENT, detail: { source: source } }); } catch (_e) {}
+        }
+    }
+
+    function isNonInteractiveTag(el) {
+        const tag = el && el.tagName ? String(el.tagName).toUpperCase() : '';
+        return tag === 'SCRIPT' || tag === 'STYLE' || tag === 'LINK' || tag === 'META';
+    }
+
+    function isDisabledFieldsetDescendant(el) {
+        if (!el) return false;
+        let cur = el.parentElement || el.parentNode;
+        while (cur && cur.nodeType !== 9) {
+            const tag = cur.tagName ? String(cur.tagName).toUpperCase() : '';
+            if (tag === 'FIELDSET' && (cur.disabled || (typeof cur.hasAttribute === 'function' && cur.hasAttribute('disabled')))) {
+                const firstLegend = typeof cur.querySelector === 'function' ? cur.querySelector('legend') : null;
+                if (firstLegend && typeof firstLegend.contains === 'function' && firstLegend.contains(el)) {
+                    cur = cur.parentElement || cur.parentNode;
+                    continue;
+                }
+                return true;
+            }
+            cur = cur.parentElement || cur.parentNode;
+        }
+        return false;
+    }
+
+    function isElementVisible(el, win) {
+        if (!el) return false;
+        const w = win || (typeof window !== 'undefined' ? window : null);
+        let cur = el;
+        while (cur && cur.nodeType !== 9) {
+            if (cur.hidden || (typeof cur.hasAttribute === 'function' && cur.hasAttribute('hidden'))) return false;
+            if (cur.inert || (typeof cur.hasAttribute === 'function' && cur.hasAttribute('inert'))) return false;
+            if (typeof cur.getAttribute === 'function' && cur.getAttribute('aria-hidden') === 'true') return false;
+            if (w && typeof w.getComputedStyle === 'function') {
+                try {
+                    const style = w.getComputedStyle(cur);
+                    if (style && (style.display === 'none' || style.visibility === 'hidden')) return false;
+                } catch (_) {}
+            }
+            cur = cur.parentElement || cur.parentNode;
+        }
+        return true;
+    }
+
+    function getFocusableElements(container, win) {
+        if (!container || typeof container.querySelectorAll !== 'function') return [];
+        const w = win || (typeof window !== 'undefined' ? window : null);
+        return Array.from(container.querySelectorAll(FOCUSABLE_SELECTOR)).filter(function (el) {
+            if (!el) return false;
+            if (el.disabled || (typeof el.hasAttribute === 'function' && el.hasAttribute('disabled'))) return false;
+            const tag = el.tagName ? String(el.tagName).toUpperCase() : '';
+            if (tag === 'INPUT' && String(el.type || (typeof el.getAttribute === 'function' ? el.getAttribute('type') : '') || '').toLowerCase() === 'hidden') {
+                return false;
+            }
+            const rawTabIdx = typeof el.getAttribute === 'function' ? el.getAttribute('tabindex') : null;
+            if (rawTabIdx !== null && rawTabIdx !== '') {
+                const parsed = parseInt(rawTabIdx, 10);
+                if (!isNaN(parsed) && parsed < 0) return false;
+            }
+            if (isDisabledFieldsetDescendant(el)) return false;
+            return isElementVisible(el, w);
+        });
+    }
+
+    function releaseModalBackgroundInert(doc) {
+        if (modalInertRecords.length > 0) {
+            modalInertRecords.forEach(function (rec) {
+                rec.el.inert = rec.prevProp;
+                if (!rec.hadAttr && typeof rec.el.removeAttribute === 'function') {
+                    rec.el.removeAttribute('inert');
+                }
+            });
+            modalInertRecords = [];
+        }
+        activeInertModal = null;
+        const d = doc || (typeof document !== 'undefined' ? document : null);
+        if (d && d.body && d.body.classList) {
+            d.body.classList.remove('has-community-modal-open');
+        }
+    }
+
+    function applyModalBackgroundInert(modal, doc) {
+        const d = doc || (modal ? modal.ownerDocument : null) || (typeof document !== 'undefined' ? document : null);
+        releaseModalBackgroundInert(d);
+        if (!modal || !d || !d.body || !d.body.children) return;
+        activeInertModal = modal;
+        Array.from(d.body.children).forEach(function (child) {
+            if (!child || child === modal || isNonInteractiveTag(child)) return;
+            if (typeof child.contains === 'function' && child.contains(modal)) return;
+            const hadAttr = typeof child.hasAttribute === 'function' && child.hasAttribute('inert');
+            const prevProp = Boolean(child.inert);
+            modalInertRecords.push({ el: child, hadAttr: hadAttr, prevProp: prevProp });
+            child.inert = true;
+            if (typeof child.setAttribute === 'function') {
+                child.setAttribute('inert', '');
+            }
+        });
+        if (d.body.classList) {
+            d.body.classList.add('has-community-modal-open');
+        }
+    }
+
+    function restoreFocusSafely(target, doc) {
+        if (target && typeof target.focus === 'function') {
+            const connected = (typeof target.isConnected === 'boolean') ? target.isConnected : true;
+            if (connected && isElementVisible(target)) {
+                try { target.focus(); return; } catch (_) {}
+            }
+        }
+        const d = doc || (typeof document !== 'undefined' ? document : null);
+        if (!d || typeof d.querySelector !== 'function') return;
+        const fallbacks = ['#communityComposerTrigger', '.community-back-link', '.community-title', 'main a, main button'];
+        for (let i = 0; i < fallbacks.length; i++) {
+            const fb = d.querySelector(fallbacks[i]);
+            if (fb && isElementVisible(fb) && typeof fb.focus === 'function') {
+                try { fb.focus(); return; } catch (_) {}
+            }
+        }
+    }
+
+    function trapModalFocus(modal, event, doc) {
+        if (!modal || modal.hidden || !event || event.key !== 'Tab') return;
+        const focusables = getFocusableElements(modal);
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = doc ? doc.activeElement : null;
+        if (event.shiftKey) {
+            if (active === first || !modal.contains || !modal.contains(active)) {
+                if (typeof event.preventDefault === 'function') event.preventDefault();
+                if (typeof last.focus === 'function') last.focus();
+            }
+        } else {
+            if (active === last || !modal.contains || !modal.contains(active)) {
+                if (typeof event.preventDefault === 'function') event.preventDefault();
+                if (typeof first.focus === 'function') first.focus();
+            }
+        }
+    }
 
     function resolveCurrentUserId(doc) {
         if (!doc) return null;
@@ -58,6 +288,10 @@
         const profileContainer = doc.querySelector('.community-profile-container');
         if (profileContainer && profileContainer.getAttribute('data-current-user-id')) {
             return profileContainer.getAttribute('data-current-user-id');
+        }
+        const permalinkContainer = doc.querySelector('.community-permalink-container');
+        if (permalinkContainer && permalinkContainer.getAttribute('data-current-user-id')) {
+            return permalinkContainer.getAttribute('data-current-user-id');
         }
         if (doc.body && doc.body.dataset && doc.body.dataset.currentUserId) {
             return doc.body.dataset.currentUserId;
@@ -77,9 +311,12 @@
         } else if (typeof document !== 'undefined') {
             const feedList = document.getElementById('communityFeedList');
             const profileContainer = document.querySelector('.community-profile-container');
+            const permalinkContainer = document.querySelector('.community-permalink-container');
             if (feedList && feedList.getAttribute('data-authenticated') === 'true') {
                 isAuthenticated = true;
             } else if (profileContainer && profileContainer.getAttribute('data-authenticated') === 'true') {
+                isAuthenticated = true;
+            } else if (permalinkContainer && permalinkContainer.getAttribute('data-authenticated') === 'true') {
                 isAuthenticated = true;
             } else if (document.body && document.body.dataset && document.body.dataset.authenticated === 'true') {
                 isAuthenticated = true;
@@ -207,9 +444,7 @@
             triggerBtn.setAttribute('aria-label', 'Tùy chọn bài viết');
             triggerBtn.title = 'Tùy chọn';
 
-            const triggerIcon = document.createElement('i');
-            triggerIcon.className = 'fa-solid fa-ellipsis';
-            triggerIcon.setAttribute('aria-hidden', 'true');
+            const triggerIcon = createPostCardSvgIcon(document, 'ellipsis', '', 18);
             triggerBtn.appendChild(triggerIcon);
             actionsDropdown.appendChild(triggerBtn);
 
@@ -225,9 +460,7 @@
             editBtn.setAttribute('data-action', 'edit-post');
             editBtn.setAttribute('data-post-id', String(item.id));
 
-            const editIcon = document.createElement('i');
-            editIcon.className = 'fa-regular fa-pen-to-square me-2';
-            editIcon.setAttribute('aria-hidden', 'true');
+            const editIcon = createPostCardSvgIcon(document, 'edit', 'post-actions-icon', 15);
             editBtn.appendChild(editIcon);
 
             const editSpan = document.createElement('span');
@@ -243,9 +476,7 @@
             deleteBtn.setAttribute('data-action', 'delete-post');
             deleteBtn.setAttribute('data-post-id', String(item.id));
 
-            const deleteIcon = document.createElement('i');
-            deleteIcon.className = 'fa-regular fa-trash-can me-2';
-            deleteIcon.setAttribute('aria-hidden', 'true');
+            const deleteIcon = createPostCardSvgIcon(document, 'trash', 'post-actions-icon', 15);
             deleteBtn.appendChild(deleteIcon);
 
             const deleteSpan = document.createElement('span');
@@ -268,9 +499,7 @@
             triggerBtn.setAttribute('aria-label', 'Tùy chọn bài viết');
             triggerBtn.title = 'Tùy chọn';
 
-            const triggerIcon = document.createElement('i');
-            triggerIcon.className = 'fa-solid fa-ellipsis';
-            triggerIcon.setAttribute('aria-hidden', 'true');
+            const triggerIcon = createPostCardSvgIcon(document, 'ellipsis', '', 18);
             triggerBtn.appendChild(triggerIcon);
             actionsDropdown.appendChild(triggerBtn);
 
@@ -281,14 +510,12 @@
 
             const reportBtn = document.createElement('button');
             reportBtn.type = 'button';
-            reportBtn.className = 'post-actions-item text-danger';
+            reportBtn.className = 'post-actions-item post-actions-item--danger text-danger';
             reportBtn.setAttribute('role', 'menuitem');
             reportBtn.setAttribute('data-action', 'report-post');
             reportBtn.setAttribute('data-post-id', String(item.id));
 
-            const reportIcon = document.createElement('i');
-            reportIcon.className = 'fa-regular fa-flag me-2';
-            reportIcon.setAttribute('aria-hidden', 'true');
+            const reportIcon = createPostCardSvgIcon(document, 'flag', 'post-actions-icon', 15);
             reportBtn.appendChild(reportIcon);
 
             const reportSpan = document.createElement('span');
@@ -350,16 +577,15 @@
             }
             guestLike.href = '/login?returnTo=' + returnTo;
             guestLike.title = 'Đăng nhập để thích';
+            guestLike.setAttribute('aria-label', String(item.reactionCount || 0) + ' lượt thích — Đăng nhập để thích');
 
-            const likeIcon = document.createElement('i');
-            likeIcon.className = 'fa-regular fa-thumbs-up me-1';
+            const likeIcon = createPostCardSvgIcon(document, 'thumbs-up', 'post-metric-icon', 15);
             guestLike.appendChild(likeIcon);
 
             const likeCountSpan = document.createElement('span');
+            likeCountSpan.className = 'post-metric-count';
             likeCountSpan.textContent = item.reactionCount || 0;
             guestLike.appendChild(likeCountSpan);
-
-            guestLike.appendChild(document.createTextNode(' lượt thích'));
             footer.appendChild(guestLike);
         }
 
@@ -370,18 +596,16 @@
         commentMetric.setAttribute('data-action', 'toggle-comments');
         commentMetric.setAttribute('data-post-id', String(item.id));
         commentMetric.setAttribute('aria-expanded', 'false');
+        commentMetric.setAttribute('aria-label', String(item.commentCount || 0) + ' bình luận');
         commentMetric.title = 'Bình luận';
 
-        const commentIcon = document.createElement('i');
-        commentIcon.className = 'fa-regular fa-comment me-1';
-        commentIcon.setAttribute('aria-hidden', 'true');
+        const commentIcon = createPostCardSvgIcon(document, 'comment', 'post-metric-icon', 15);
         commentMetric.appendChild(commentIcon);
 
         const commentCountSpan = document.createElement('span');
         commentCountSpan.className = 'post-comment-count';
         commentCountSpan.textContent = item.commentCount || 0;
         commentMetric.appendChild(commentCountSpan);
-        commentMetric.appendChild(document.createTextNode(' bình luận'));
         footer.appendChild(commentMetric);
 
         article.appendChild(footer);
@@ -427,6 +651,7 @@
         if (!isCurrentlyOpen) {
             menu.hidden = false;
             triggerBtn.setAttribute('aria-expanded', 'true');
+            dispatchOverlayOpen(doc, 'community-post-menu');
         }
     }
 
@@ -453,6 +678,11 @@
 
         const content = doc.createElement('div');
         content.className = 'kl-modal-content';
+
+        const sheetHandle = doc.createElement('div');
+        sheetHandle.className = 'kl-modal-sheet-handle';
+        sheetHandle.setAttribute('aria-hidden', 'true');
+        content.appendChild(sheetHandle);
 
         const header = doc.createElement('div');
         header.className = 'kl-modal-header';
@@ -510,6 +740,39 @@
         charCount.textContent = '0 / 2000';
         charRow.appendChild(charCount);
         body.appendChild(charRow);
+
+        // Read-only immutable image attachment notice (shown only when post has an image)
+        const attachmentNotice = doc.createElement('div');
+        attachmentNotice.id = 'communityEditAttachmentNotice';
+        attachmentNotice.className = 'community-edit-attachment';
+        attachmentNotice.hidden = true;
+
+        const attachmentThumb = doc.createElement('img');
+        attachmentThumb.id = 'communityEditAttachmentThumb';
+        attachmentThumb.className = 'community-edit-attachment__thumb';
+        attachmentThumb.src = '';
+        attachmentThumb.alt = 'Ảnh đính kèm hiện tại';
+        attachmentNotice.appendChild(attachmentThumb);
+
+        const attachmentCopy = doc.createElement('div');
+        attachmentCopy.className = 'community-edit-attachment__copy';
+
+        const attachmentTitleRow = doc.createElement('div');
+        attachmentTitleRow.className = 'community-edit-attachment__title';
+        const lockIcon = createPostCardSvgIcon(doc, 'lock', 'community-edit-attachment__lock', 13);
+        if (lockIcon) attachmentTitleRow.appendChild(lockIcon);
+        const attachmentTitleText = doc.createElement('span');
+        attachmentTitleText.textContent = 'Ảnh đính kèm';
+        attachmentTitleRow.appendChild(attachmentTitleText);
+        attachmentCopy.appendChild(attachmentTitleRow);
+
+        const attachmentHint = doc.createElement('p');
+        attachmentHint.className = 'community-edit-attachment__hint';
+        attachmentHint.textContent = 'Không thể đổi hoặc xóa ảnh khi chỉnh sửa.';
+        attachmentCopy.appendChild(attachmentHint);
+
+        attachmentNotice.appendChild(attachmentCopy);
+        body.appendChild(attachmentNotice);
 
         form.appendChild(body);
 
@@ -586,6 +849,7 @@
         const modal = getOrCreateEditModal(targetDoc);
         activePostId = postId;
         activeCardEl = cardEl;
+        activeEditTrigger = (cardEl && cardEl.querySelector('.post-actions-trigger')) || (targetDoc && targetDoc.activeElement) || null;
 
         const captionEl = cardEl ? cardEl.querySelector('.post-caption') : null;
         const currentCaption = captionEl ? (captionEl.textContent || '') : '';
@@ -594,6 +858,8 @@
         const textarea = modal.querySelector('#communityEditCaptionInput');
         const charCount = modal.querySelector('#communityEditCharCount');
         const alertDiv = modal.querySelector('#communityEditModalAlert');
+        const attachmentNotice = modal.querySelector('#communityEditAttachmentNotice');
+        const attachmentThumb = modal.querySelector('#communityEditAttachmentThumb');
 
         if (textarea) {
             textarea.value = currentCaption;
@@ -601,14 +867,31 @@
                 charCount.textContent = currentCaption.length + ' / 2000';
             }
         }
+        if (attachmentNotice && attachmentThumb) {
+            const postImg = cardEl ? cardEl.querySelector('.post-image') : null;
+            const imgSrc = postImg ? (postImg.getAttribute('src') || postImg.src || '') : '';
+            if (imgSrc) {
+                attachmentThumb.src = imgSrc;
+                attachmentNotice.hidden = false;
+            } else {
+                attachmentThumb.src = '';
+                attachmentNotice.hidden = true;
+            }
+        }
         if (alertDiv) {
             alertDiv.textContent = '';
             alertDiv.hidden = true;
         }
 
+        if (typeof window !== 'undefined' && window.CommunityComments && typeof window.CommunityComments.closeCommentsDrawer === 'function') {
+            window.CommunityComments.closeCommentsDrawer();
+        }
+
         setSubmittingState(modal, false);
-        modal.hidden = false;
         closeAllPostMenus(targetDoc);
+        dispatchOverlayOpen(targetDoc, 'community-edit-modal');
+        modal.hidden = false;
+        applyModalBackgroundInert(modal, targetDoc);
 
         if (textarea && typeof textarea.focus === 'function') {
             textarea.focus();
@@ -632,11 +915,17 @@
             }
             setSubmittingState(modal, false);
         }
+        if (activeInertModal === modal) {
+            releaseModalBackgroundInert(targetDoc);
+        }
+        const triggerToRestore = activeEditTrigger;
         currentEditSessionId++;
         activePostId = null;
         activeCardEl = null;
         activeOriginalCaption = null;
+        activeEditTrigger = null;
         isSubmitting = false;
+        restoreFocusSafely(triggerToRestore, targetDoc);
         return true;
     }
 
@@ -806,10 +1095,11 @@
                             editedBtn.setAttribute('title', 'Xem lịch sử chỉnh sửa');
                             editedBtn.textContent = 'Đã chỉnh sửa';
                             const timeEl = postMeta.querySelector('.post-time');
-                            if (timeEl && timeEl.nextSibling) {
-                                postMeta.insertBefore(editedBtn, timeEl.nextSibling);
+                            const sublineParent = (timeEl && timeEl.parentNode) ? timeEl.parentNode : postMeta;
+                            if (timeEl && timeEl.nextSibling && sublineParent.insertBefore) {
+                                sublineParent.insertBefore(editedBtn, timeEl.nextSibling);
                             } else {
-                                postMeta.appendChild(editedBtn);
+                                sublineParent.appendChild(editedBtn);
                             }
                         }
                     }
@@ -890,7 +1180,7 @@
 
         modal = targetDoc.createElement('div');
         modal.id = 'communityDeletePostModal';
-        modal.className = 'kl-modal';
+        modal.className = 'kl-modal community-delete-modal';
         modal.hidden = true;
         modal.setAttribute('role', 'dialog');
         modal.setAttribute('aria-modal', 'true');
@@ -911,11 +1201,18 @@
         const header = targetDoc.createElement('div');
         header.className = 'kl-modal-header';
 
+        const titleWrap = targetDoc.createElement('div');
+        titleWrap.className = 'kl-modal-title-group';
+
+        const trashIcon = createPostCardSvgIcon(targetDoc, 'trash', 'kl-modal-title-icon kl-modal-title-icon--danger', 18);
+        if (trashIcon) titleWrap.appendChild(trashIcon);
+
         const title = targetDoc.createElement('h3');
         title.id = 'communityDeleteModalTitle';
         title.className = 'kl-modal-title';
         title.textContent = 'Xóa bài viết';
-        header.appendChild(title);
+        titleWrap.appendChild(title);
+        header.appendChild(titleWrap);
 
         const closeBtn = targetDoc.createElement('button');
         closeBtn.type = 'button';
@@ -1014,6 +1311,7 @@
         const modal = getOrCreateDeleteModal(targetDoc);
         activeDeletePostId = postId;
         activeDeleteCardEl = cardEl;
+        activeDeleteTrigger = (cardEl && cardEl.querySelector('.post-actions-trigger')) || (targetDoc && targetDoc.activeElement) || null;
 
         const alertDiv = modal ? modal.querySelector('#communityDeleteModalAlert') : null;
         if (alertDiv) {
@@ -1021,15 +1319,22 @@
             alertDiv.hidden = true;
         }
 
+        if (typeof window !== 'undefined' && window.CommunityComments && typeof window.CommunityComments.closeCommentsDrawer === 'function') {
+            window.CommunityComments.closeCommentsDrawer();
+        }
+
         setDeletingState(modal, false);
+        closeAllPostMenus(targetDoc);
+        dispatchOverlayOpen(targetDoc, 'community-delete-modal');
         if (modal) {
             modal.hidden = false;
         }
-        closeAllPostMenus(targetDoc);
+        applyModalBackgroundInert(modal, targetDoc);
 
-        const confirmBtn = modal ? modal.querySelector('#communityDeleteConfirmBtn') : null;
-        if (confirmBtn && typeof confirmBtn.focus === 'function') {
-            confirmBtn.focus();
+        // Safe destructive confirmation focus placement: focus Cancel (never destructive confirm)
+        const cancelBtn = modal ? (modal.querySelector('#communityDeleteCancelBtn') || modal.querySelector('#communityDeleteCloseBtn')) : null;
+        if (cancelBtn && typeof cancelBtn.focus === 'function') {
+            cancelBtn.focus();
         }
         return true;
     }
@@ -1050,10 +1355,16 @@
             }
             setDeletingState(modal, false);
         }
+        if (activeInertModal === modal) {
+            releaseModalBackgroundInert(targetDoc);
+        }
+        const triggerToRestore = activeDeleteTrigger;
         currentDeleteSessionId++;
         activeDeletePostId = null;
         activeDeleteCardEl = null;
+        activeDeleteTrigger = null;
         isDeleting = false;
+        restoreFocusSafely(triggerToRestore, targetDoc);
         return true;
     }
 
@@ -1583,8 +1894,10 @@
             spinner.hidden = false;
         }
 
-        modal.hidden = false;
         closeAllPostMenus(targetDoc);
+        dispatchOverlayOpen(targetDoc, 'community-revision-modal');
+        modal.hidden = false;
+        applyModalBackgroundInert(modal, targetDoc);
 
         const closeBtn = modal.querySelector('#communityRevisionCloseBtn');
         if (closeBtn && typeof closeBtn.focus === 'function') {
@@ -1614,6 +1927,9 @@
                 listContainer.innerHTML = '';
             }
         }
+        if (activeInertModal === modal) {
+            releaseModalBackgroundInert(targetDoc);
+        }
 
         const triggerToRestore = activeRevisionTrigger;
 
@@ -1622,11 +1938,7 @@
         activeRevisionTrigger = null;
         isFetchingRevisions = false;
 
-        if (triggerToRestore && typeof triggerToRestore.focus === 'function') {
-            try {
-                triggerToRestore.focus();
-            } catch (_) {}
-        }
+        restoreFocusSafely(triggerToRestore, targetDoc);
 
         return true;
     }
@@ -1654,9 +1966,14 @@
 
     function openReportModal(postId, triggerEl, doc) {
         if (!postId) return false;
-        const modal = resolveReportModal(doc);
+        const targetDoc = doc || (typeof document !== 'undefined' ? document : null);
+        const modal = resolveReportModal(targetDoc);
         if (!modal || typeof modal.open !== 'function') {
             return false;
+        }
+        if (targetDoc) {
+            closeAllPostMenus(targetDoc);
+            dispatchOverlayOpen(targetDoc, 'community-report-modal');
         }
         const submitUrl = '/api/community/posts/' + encodeURIComponent(postId) + '/reports';
         return modal.open({
@@ -1664,7 +1981,7 @@
             submitUrl: submitUrl,
             contextLabel: 'bài viết',
             triggerEl: triggerEl || null,
-            doc: doc || (typeof document !== 'undefined' ? document : null)
+            doc: targetDoc
         });
     }
 
@@ -1781,7 +2098,55 @@
             }
         });
 
+        targetDoc.addEventListener(OVERLAY_EVENT, function (e) {
+            const src = e && e.detail ? e.detail.source : null;
+            if (src !== 'community-post-menu') {
+                closeAllPostMenus(targetDoc);
+            }
+            if (src !== 'community-edit-modal' && !isSubmitting) {
+                const editM = targetDoc.getElementById('communityEditPostModal');
+                if (editM && !editM.hidden) closeEditModal(targetDoc);
+            }
+            if (src !== 'community-delete-modal' && !isDeleting) {
+                const delM = targetDoc.getElementById('communityDeletePostModal');
+                if (delM && !delM.hidden) closeDeleteModal(targetDoc);
+            }
+            if (src !== 'community-revision-modal') {
+                const revM = targetDoc.getElementById('communityRevisionHistoryModal');
+                if (revM && !revM.hidden) closeRevisionModal(targetDoc);
+            }
+        });
+
+        targetDoc.addEventListener('focusin', function (e) {
+            if (!activeInertModal || activeInertModal.hidden) return;
+            const target = e && e.target;
+            if (!target || (typeof activeInertModal.contains === 'function' && activeInertModal.contains(target))) {
+                return;
+            }
+            const focusables = getFocusableElements(activeInertModal);
+            if (focusables.length > 0 && typeof focusables[0].focus === 'function') {
+                focusables[0].focus();
+            }
+        });
+
         targetDoc.addEventListener('keydown', function (e) {
+            if (e.key === 'Tab') {
+                const revModal = targetDoc.getElementById('communityRevisionHistoryModal');
+                if (revModal && !revModal.hidden) {
+                    trapModalFocus(revModal, e, targetDoc);
+                    return;
+                }
+                const deleteModal = targetDoc.getElementById('communityDeletePostModal');
+                if (deleteModal && !deleteModal.hidden) {
+                    trapModalFocus(deleteModal, e, targetDoc);
+                    return;
+                }
+                const editModal = targetDoc.getElementById('communityEditPostModal');
+                if (editModal && !editModal.hidden) {
+                    trapModalFocus(editModal, e, targetDoc);
+                    return;
+                }
+            }
             if (e.key === 'Escape' || e.keyCode === 27) {
                 const revModal = targetDoc.getElementById('communityRevisionHistoryModal');
                 if (revModal && !revModal.hidden) {

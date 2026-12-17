@@ -27,13 +27,14 @@ class CommunityPostPermalinkTemplateContractTest {
         // Shared navbar
         assertThat(template).contains("th:replace=\"~{fragments/navbar :: navbar(activeNav='community')}\"");
 
-        // Stylesheets
+        // Module semantic scope & Stylesheets (zero Font Awesome CDN; inline DS SVGs)
+        assertThat(template).contains("data-module=\"community\"");
         assertThat(template).contains("th:href=\"@{/css/theme.css}\"");
         assertThat(template).contains("th:href=\"@{/css/navbar.css}\"");
         assertThat(template).contains("th:href=\"@{/css/community/community.css}\"");
         assertThat(template).contains("th:href=\"@{/css/shared/comments.css}\"");
         assertThat(template).contains("th:href=\"@{/css/shared/interaction-reactions.css}\"");
-        assertThat(template).contains("https://cdnjs.cloudflare.com/ajax/libs/font-awesome/");
+        assertThat(template).doesNotContain("font-awesome");
 
         // Zero duplicate inline <style> block
         assertThat(template).doesNotContain("<style>");

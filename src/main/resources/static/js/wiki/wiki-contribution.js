@@ -753,6 +753,8 @@
             window.addEventListener('resize', handleWindowResize, { passive: true });
             document.addEventListener('keydown', handleKeyDown);
             document.addEventListener('mousedown', handleOutsideClick);
+            document.addEventListener('focusin', handleDocumentFocusIn);
+            document.addEventListener(OVERLAY_EVENT, handleExternalOverlayOpen);
         }
 
         // 3. Selection toolbar buttons
@@ -901,40 +903,250 @@
 
     function handleWindowResize() {
         hideSelectionToolbar();
+        syncLookupResponsiveMode();
+    }
+
+    const OVERLAY_EVENT = 'kl:overlay-open';
+    const MODAL_OVERLAY_SOURCE = 'wiki-contribution-modal';
+    const LOOKUP_OVERLAY_SOURCE = 'wiki-contextual-lookup';
+    const MODAL_BODY_OPEN_CLASS = 'has-wiki-contribution-modal-open';
+    const LOOKUP_BODY_OPEN_CLASS = 'has-wiki-lookup-sheet-open';
+    const LOOKUP_MOBILE_MAX_WIDTH = 640;
+    const FOCUSABLE_SELECTOR = [
+        'a[href]',
+        'button:not([disabled])',
+        'input:not([disabled]):not([type="hidden"])',
+        'select:not([disabled])',
+        'textarea:not([disabled])',
+        '[tabindex]:not([tabindex="-1"])'
+    ].join(', ');
+
+    let modalInertRecords = [];
+    let lookupInertRecords = [];
+    let isLookupMobileModalActive = false;
+    let lastLookupFocusedElement = null;
+
+    function isNonInteractiveTag(el) {
+        const tag = el && el.tagName ? String(el.tagName).toUpperCase() : '';
+        return tag === 'SCRIPT' || tag === 'STYLE' || tag === 'LINK' || tag === 'META';
+    }
+
+    function isElementFocusable(el, win) {
+        if (!el) {
+            return false;
+        }
+        if (el.disabled || (typeof el.hasAttribute === 'function' && el.hasAttribute('disabled'))) {
+            return false;
+        }
+        const tag = el.tagName ? String(el.tagName).toUpperCase() : '';
+        if (tag === 'INPUT' && typeof el.getAttribute === 'function' &&
+            String(el.getAttribute('type') || '').toLowerCase() === 'hidden') {
+            return false;
+        }
+        if (typeof el.getAttribute === 'function') {
+            const tabIdx = el.getAttribute('tabindex');
+            if (tabIdx !== null && parseInt(tabIdx, 10) < 0) {
+                return false;
+            }
+        }
+        const targetWin = win || (typeof window !== 'undefined' ? window : null);
+        let cur = el;
+        while (cur) {
+            if (cur.hidden || (typeof cur.hasAttribute === 'function' && cur.hasAttribute('hidden'))) {
+                return false;
+            }
+            if (cur.inert || (typeof cur.hasAttribute === 'function' && cur.hasAttribute('inert'))) {
+                return false;
+            }
+            if (typeof cur.getAttribute === 'function' && cur.getAttribute('aria-hidden') === 'true') {
+                return false;
+            }
+            if (cur !== el && cur.tagName && String(cur.tagName).toUpperCase() === 'FIELDSET' &&
+                (cur.disabled || (typeof cur.hasAttribute === 'function' && cur.hasAttribute('disabled')))) {
+                return false;
+            }
+            if (targetWin && typeof targetWin.getComputedStyle === 'function') {
+                try {
+                    const style = targetWin.getComputedStyle(cur);
+                    if (style && (style.display === 'none' || style.visibility === 'hidden')) {
+                        return false;
+                    }
+                } catch (_) {
+                    // Ignore non-browser mocks
+                }
+            }
+            cur = cur.parentElement || cur.parentNode || null;
+            if (cur && cur.nodeType === 9) {
+                break;
+            }
+        }
+        return true;
+    }
+
+    function getFocusableElements(container, win) {
+        if (!container || typeof container.querySelectorAll !== 'function') {
+            return [];
+        }
+        return Array.from(container.querySelectorAll(FOCUSABLE_SELECTOR)).filter(function (el) {
+            return isElementFocusable(el, win);
+        });
+    }
+
+    function releaseInertRecords(records) {
+        if (!records || records.length === 0) {
+            return [];
+        }
+        records.forEach(function (rec) {
+            rec.el.inert = rec.prevProp;
+            if (!rec.hadAttr && typeof rec.el.removeAttribute === 'function') {
+                rec.el.removeAttribute('inert');
+            }
+        });
+        return [];
+    }
+
+    function applyScopedBackgroundInert(activeContainer, excludeEl) {
+        if (!activeContainer || typeof document === 'undefined' || !document.body) {
+            return [];
+        }
+        const targets = [];
+        let current = activeContainer;
+        while (current && current !== document.body) {
+            const parent = current.parentElement || current.parentNode;
+            if (!parent || !parent.children) {
+                break;
+            }
+            Array.from(parent.children).forEach(function (sibling) {
+                if (!sibling || sibling === current || sibling === excludeEl || isNonInteractiveTag(sibling)) {
+                    return;
+                }
+                if (typeof sibling.contains === 'function' && sibling.contains(activeContainer)) {
+                    return;
+                }
+                targets.push(sibling);
+            });
+            current = parent;
+        }
+        const records = [];
+        targets.forEach(function (el) {
+            const hadAttr = typeof el.hasAttribute === 'function' && el.hasAttribute('inert');
+            const prevProp = Boolean(el.inert);
+            records.push({ el: el, hadAttr: hadAttr, prevProp: prevProp });
+            el.inert = true;
+            if (typeof el.setAttribute === 'function') {
+                el.setAttribute('inert', '');
+            }
+        });
+        return records;
+    }
+
+    function dispatchOverlayOpen(source) {
+        if (typeof document === 'undefined' || typeof document.dispatchEvent !== 'function') {
+            return;
+        }
+        const detail = { source: source };
+        try {
+            if (typeof CustomEvent === 'function') {
+                document.dispatchEvent(new CustomEvent(OVERLAY_EVENT, { detail: detail }));
+            } else {
+                document.dispatchEvent({ type: OVERLAY_EVENT, detail: detail });
+            }
+        } catch (_) {
+            document.dispatchEvent({ type: OVERLAY_EVENT, detail: detail });
+        }
+    }
+
+    function handleExternalOverlayOpen(e) {
+        const source = e && e.detail ? e.detail.source : null;
+        if (source !== MODAL_OVERLAY_SOURCE) {
+            closeModal({ restoreFocus: false });
+        }
+        if (source !== LOOKUP_OVERLAY_SOURCE) {
+            closeLookupContainer({ restoreFocus: false });
+        }
+    }
+
+    function isModalOpen() {
+        const modal = document.getElementById('wikiContributionModal');
+        return Boolean(modal && !modal.hasAttribute('hidden'));
+    }
+
+    function isLookupOpen() {
+        const container = document.getElementById('wikiContextualLookupContainer');
+        return Boolean(container && container.classList && container.classList.contains('is-visible') && !container.hasAttribute('hidden'));
+    }
+
+    function handleDocumentFocusIn(e) {
+        if (!e || !e.target) return;
+        if (isModalOpen()) {
+            const modal = document.getElementById('wikiContributionModal');
+            if (modal && typeof modal.contains === 'function' && !modal.contains(e.target)) {
+                focusContributionTypeControl();
+            }
+            return;
+        }
+        if (isLookupMobileModalActive && isLookupOpen()) {
+            const container = document.getElementById('wikiContextualLookupContainer');
+            if (container && typeof container.contains === 'function' && !container.contains(e.target)) {
+                const closeBtn = document.getElementById('wikiContextualLookupCloseBtn');
+                const focusables = getFocusableElements(container);
+                const target = (closeBtn && isElementFocusable(closeBtn)) ? closeBtn : focusables[0];
+                if (target && typeof target.focus === 'function') {
+                    target.focus();
+                }
+            }
+        }
     }
 
     function handleKeyDown(e) {
         if (e.key === 'Escape') {
             hideSelectionToolbar();
-            closeLookupContainer();
-            closeModal();
+            if (isModalOpen()) {
+                if (typeof e.preventDefault === 'function') e.preventDefault();
+                closeModal({ restoreFocus: true });
+                return;
+            }
+            if (isLookupOpen()) {
+                if (typeof e.preventDefault === 'function') e.preventDefault();
+                closeLookupContainer({ restoreFocus: true });
+                return;
+            }
             return;
         }
-        trapModalFocus(e);
+        trapOverlayFocus(e);
     }
 
-    function trapModalFocus(e) {
+    function trapOverlayFocus(e) {
         if (e.key !== 'Tab') return;
-        const modal = document.getElementById('wikiContributionModal');
-        if (!modal || modal.hasAttribute('hidden')) return;
 
-        const focusable = modal.querySelectorAll(
-            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-        );
-        if (focusable.length === 0) return;
+        let activeContainer = null;
+        if (isModalOpen()) {
+            activeContainer = document.getElementById('wikiContributionModal');
+        } else if (isLookupMobileModalActive && isLookupOpen()) {
+            activeContainer = document.getElementById('wikiContextualLookupContainer');
+        }
+        if (!activeContainer) return;
+
+        const focusable = getFocusableElements(activeContainer);
+        if (focusable.length === 0) {
+            if (typeof e.preventDefault === 'function') e.preventDefault();
+            return;
+        }
 
         const first = focusable[0];
         const last = focusable[focusable.length - 1];
+        const active = document.activeElement;
+        const inside = active && typeof activeContainer.contains === 'function' && activeContainer.contains(active);
 
         if (e.shiftKey) {
-            if (document.activeElement === first) {
-                e.preventDefault();
-                last.focus();
+            if (!inside || active === first) {
+                if (typeof e.preventDefault === 'function') e.preventDefault();
+                if (typeof last.focus === 'function') last.focus();
             }
         } else {
-            if (document.activeElement === last) {
-                e.preventDefault();
-                first.focus();
+            if (!inside || active === last) {
+                if (typeof e.preventDefault === 'function') e.preventDefault();
+                if (typeof first.focus === 'function') first.focus();
             }
         }
     }
@@ -1001,6 +1213,86 @@
     // MODAL LIFECYCLE & FORM INTERACTION
     // =========================================================
 
+    function getVisibleContributionTypePills() {
+        const grid = document.getElementById('wikiContributionTypeGrid');
+        if (!grid || typeof grid.querySelectorAll !== 'function') return [];
+        return Array.from(grid.querySelectorAll('.wiki-contribution-type-pill')).filter(function (pill) {
+            if (!pill) return false;
+            if (pill.disabled || (typeof pill.hasAttribute === 'function' && pill.hasAttribute('disabled'))) return false;
+            if (pill.hidden || (typeof pill.hasAttribute === 'function' && pill.hasAttribute('hidden'))) return false;
+            if (typeof pill.getAttribute === 'function' && pill.getAttribute('aria-hidden') === 'true') return false;
+            return true;
+        });
+    }
+
+    function syncContributionTypePills(selectedValue) {
+        const grid = document.getElementById('wikiContributionTypeGrid');
+        if (!grid || typeof grid.querySelectorAll !== 'function') return;
+        const pills = Array.from(grid.querySelectorAll('.wiki-contribution-type-pill'));
+        let hasMatched = false;
+        for (let i = 0; i < pills.length; i++) {
+            const pill = pills[i];
+            const val = pill.getAttribute('data-contribution-type');
+            const isSelected = Boolean(selectedValue && val === selectedValue);
+            if (isSelected) hasMatched = true;
+            if (pill.classList && typeof pill.classList.toggle === 'function') {
+                pill.classList.toggle('is-selected', isSelected);
+            }
+            pill.setAttribute('aria-checked', isSelected ? 'true' : 'false');
+            pill.setAttribute('tabindex', isSelected ? '0' : '-1');
+        }
+        if (!hasMatched && pills.length > 0) {
+            pills[0].setAttribute('tabindex', '0');
+        }
+    }
+
+    function selectContributionType(value) {
+        const nextVal = VALID_CONTRIBUTION_TYPES.includes(value) ? value : '';
+        const typeSelect = document.getElementById('wikiContributionTypeSelect');
+        if (typeSelect) {
+            typeSelect.value = nextVal;
+        }
+        syncContributionTypePills(nextVal);
+        return nextVal;
+    }
+
+    function getSelectedContributionType() {
+        const pills = getVisibleContributionTypePills();
+        for (let i = 0; i < pills.length; i++) {
+            if (pills[i].getAttribute('aria-checked') === 'true') {
+                const val = pills[i].getAttribute('data-contribution-type') || '';
+                if (VALID_CONTRIBUTION_TYPES.includes(val)) {
+                    return val;
+                }
+            }
+        }
+        const typeSelect = document.getElementById('wikiContributionTypeSelect');
+        return typeSelect ? (typeSelect.value || '') : '';
+    }
+
+    function focusContributionTypeControl() {
+        const pills = getVisibleContributionTypePills();
+        if (pills.length > 0) {
+            const checked = pills.find(function (p) {
+                return p.getAttribute('aria-checked') === 'true';
+            });
+            const target = checked || pills[0];
+            if (target && typeof target.focus === 'function') {
+                target.focus();
+                return target;
+            }
+        }
+        const fallbackIds = ['wikiContributionCloseBtn', 'wikiContributionMessageInput'];
+        for (let i = 0; i < fallbackIds.length; i++) {
+            const fallback = document.getElementById(fallbackIds[i]);
+            if (fallback && isElementFocusable(fallback) && typeof fallback.focus === 'function') {
+                fallback.focus();
+                return fallback;
+            }
+        }
+        return null;
+    }
+
     function bindModalEvents() {
         const modal = document.getElementById('wikiContributionModal');
         if (!modal) return;
@@ -1011,10 +1303,66 @@
         const form = document.getElementById('wikiContributionForm');
         const messageInput = document.getElementById('wikiContributionMessageInput');
         const addSourceBtn = document.getElementById('wikiContributionAddSourceBtn');
+        const typeSelect = document.getElementById('wikiContributionTypeSelect');
+        const typeGrid = document.getElementById('wikiContributionTypeGrid');
 
-        if (closeBtn) closeBtn.addEventListener('click', closeModal);
-        if (cancelBtn) cancelBtn.addEventListener('click', closeModal);
-        if (backdrop) backdrop.addEventListener('click', closeModal);
+        if (closeBtn) closeBtn.addEventListener('click', function () { closeModal({ restoreFocus: true }); });
+        if (cancelBtn) cancelBtn.addEventListener('click', function () { closeModal({ restoreFocus: true }); });
+        if (backdrop) backdrop.addEventListener('click', function () { closeModal({ restoreFocus: true }); });
+
+        if (typeGrid) {
+            typeGrid.addEventListener('click', function (e) {
+                const pill = e.target && typeof e.target.closest === 'function'
+                    ? e.target.closest('.wiki-contribution-type-pill')
+                    : null;
+                if (!pill) return;
+                const val = pill.getAttribute('data-contribution-type') || '';
+                selectContributionType(val);
+            });
+
+            typeGrid.addEventListener('keydown', function (e) {
+                const pills = getVisibleContributionTypePills();
+                if (pills.length === 0) return;
+
+                const currentPill = e.target && typeof e.target.closest === 'function'
+                    ? e.target.closest('.wiki-contribution-type-pill')
+                    : null;
+                const currentIndex = currentPill ? pills.indexOf(currentPill) : -1;
+                if (currentIndex === -1) return;
+
+                let nextIndex = -1;
+                if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+                    nextIndex = (currentIndex + 1) % pills.length;
+                } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+                    nextIndex = (currentIndex - 1 + pills.length) % pills.length;
+                } else if (e.key === 'Home') {
+                    nextIndex = 0;
+                } else if (e.key === 'End') {
+                    nextIndex = pills.length - 1;
+                } else if (e.key === ' ' || e.key === 'Spacebar' || e.key === 'Enter') {
+                    if (typeof e.preventDefault === 'function') e.preventDefault();
+                    const val = pills[currentIndex].getAttribute('data-contribution-type') || '';
+                    selectContributionType(val);
+                    return;
+                } else {
+                    return;
+                }
+
+                if (typeof e.preventDefault === 'function') e.preventDefault();
+                const targetPill = pills[nextIndex];
+                const nextVal = targetPill.getAttribute('data-contribution-type') || '';
+                selectContributionType(nextVal);
+                if (typeof targetPill.focus === 'function') {
+                    targetPill.focus();
+                }
+            });
+        }
+
+        if (typeSelect) {
+            typeSelect.addEventListener('change', function () {
+                syncContributionTypePills(typeSelect.value);
+            });
+        }
 
         if (messageInput) {
             messageInput.addEventListener('input', updateMessageCounter);
@@ -1073,6 +1421,7 @@
         if (typeSelect) {
             typeSelect.value = '';
         }
+        syncContributionTypePills('');
         if (sourcesList) {
             sourcesList.innerHTML = '';
         }
@@ -1099,14 +1448,19 @@
             if (anchorHintEl) anchorHintEl.setAttribute('hidden', '');
         }
 
+        // Notify other overlays to close cleanly before opening this modal
+        dispatchOverlayOpen(MODAL_OVERLAY_SOURCE);
+
         // Show modal dialog
         modal.removeAttribute('hidden');
-        document.body.style.overflow = 'hidden';
-
-        // Accessibility: focus initial field
-        if (typeSelect) {
-            typeSelect.focus();
+        if (document.body && document.body.classList) {
+            document.body.classList.add(MODAL_BODY_OPEN_CLASS);
         }
+        modalInertRecords = releaseInertRecords(modalInertRecords);
+        modalInertRecords = applyScopedBackgroundInert(modal, null);
+
+        // Accessibility: focus visible contribution-type control (never hidden legacy select)
+        focusContributionTypeControl();
         return true;
     }
 
@@ -1115,24 +1469,35 @@
      * When closing an open modal, increments currentModalGeneration to invalidate in-flight submissions.
      * Does NOT increment generation if called while already hidden.
      */
-    function closeModal() {
+    function closeModal(options) {
         const modal = document.getElementById('wikiContributionModal');
         if (!modal) return false;
 
-        // If modal is already hidden, do not advance generation unnecessarily
+        const restoreFocus = !(options && options.restoreFocus === false);
+
+        // If modal is already hidden, ensure inert/scroll state is clean and do not advance generation
         if (modal.hasAttribute('hidden')) {
+            modalInertRecords = releaseInertRecords(modalInertRecords);
+            if (document.body && document.body.classList) {
+                document.body.classList.remove(MODAL_BODY_OPEN_CLASS);
+            }
             return false;
         }
 
         currentModalGeneration++;
 
+        modalInertRecords = releaseInertRecords(modalInertRecords);
         modal.setAttribute('hidden', '');
-        document.body.style.overflow = '';
+        if (document.body && document.body.classList) {
+            document.body.classList.remove(MODAL_BODY_OPEN_CLASS);
+        }
         clearStatus();
 
-        // Accessibility: restore focus
-        if (lastFocusedElement && typeof lastFocusedElement.focus === 'function') {
-            if (typeof document !== 'undefined' && document.contains(lastFocusedElement)) {
+        // Accessibility: restore focus only when still in DOM and focusable
+        if (restoreFocus && lastFocusedElement && typeof lastFocusedElement.focus === 'function') {
+            const inDom = typeof document !== 'undefined' &&
+                (typeof document.contains !== 'function' || document.contains(lastFocusedElement));
+            if (inDom && isElementFocusable(lastFocusedElement)) {
                 lastFocusedElement.focus();
             }
         }
@@ -1291,10 +1656,10 @@
         }
 
         // Fail-closed contribution type check: must select from approved list
-        const contributionType = typeSelect ? typeSelect.value : '';
+        const contributionType = getSelectedContributionType();
         if (!contributionType || !VALID_CONTRIBUTION_TYPES.includes(contributionType)) {
             showStatus('Vui lòng chọn loại góp ý.', true);
-            if (typeSelect) typeSelect.focus();
+            focusContributionTypeControl();
             return;
         }
 
@@ -1427,6 +1792,7 @@
             if (classified.type === 'SUCCESS') {
                 showStatus(classified.thankYouMessage, false);
                 if (form) form.reset();
+                syncContributionTypePills('');
                 const sourcesListEl = document.getElementById('wikiContributionSourcesList');
                 if (sourcesListEl) sourcesListEl.innerHTML = '';
                 updateSourceCounter();
@@ -1468,8 +1834,64 @@
         const closeBtn = document.getElementById('wikiContextualLookupCloseBtn');
         const backdrop = document.getElementById('wikiContextualLookupBackdrop');
 
-        if (closeBtn) closeBtn.addEventListener('click', closeLookupContainer);
-        if (backdrop) backdrop.addEventListener('click', closeLookupContainer);
+        if (closeBtn) closeBtn.addEventListener('click', function () { closeLookupContainer({ restoreFocus: true }); });
+        if (backdrop) backdrop.addEventListener('click', function () { closeLookupContainer({ restoreFocus: true }); });
+    }
+
+    function isLookupMobileViewport() {
+        return typeof window !== 'undefined' && window.innerWidth <= LOOKUP_MOBILE_MAX_WIDTH;
+    }
+
+    function deactivateLookupMobileModal() {
+        const container = document.getElementById('wikiContextualLookupContainer');
+        const backdrop = document.getElementById('wikiContextualLookupBackdrop');
+        isLookupMobileModalActive = false;
+        if (container) {
+            container.removeAttribute('aria-modal');
+        }
+        if (backdrop) {
+            backdrop.classList.remove('is-visible');
+            backdrop.setAttribute('hidden', '');
+        }
+        if (document.body && document.body.classList) {
+            document.body.classList.remove(LOOKUP_BODY_OPEN_CLASS);
+        }
+        lookupInertRecords = releaseInertRecords(lookupInertRecords);
+    }
+
+    function activateLookupMobileModal(container, backdrop) {
+        if (isLookupMobileModalActive) return;
+        isLookupMobileModalActive = true;
+        if (container) {
+            container.setAttribute('aria-modal', 'true');
+            container.style.left = '';
+            container.style.top = '';
+        }
+        if (backdrop) {
+            backdrop.removeAttribute('hidden');
+            backdrop.classList.add('is-visible');
+        }
+        if (document.body && document.body.classList) {
+            document.body.classList.add(LOOKUP_BODY_OPEN_CLASS);
+        }
+        lookupInertRecords = releaseInertRecords(lookupInertRecords);
+        lookupInertRecords = applyScopedBackgroundInert(container, backdrop);
+    }
+
+    function syncLookupResponsiveMode() {
+        const container = document.getElementById('wikiContextualLookupContainer');
+        const backdrop = document.getElementById('wikiContextualLookupBackdrop');
+        if (!isLookupOpen()) {
+            if (isLookupMobileModalActive || lookupInertRecords.length > 0) {
+                deactivateLookupMobileModal();
+            }
+            return;
+        }
+        if (isLookupMobileViewport()) {
+            activateLookupMobileModal(container, backdrop);
+        } else {
+            deactivateLookupMobileModal();
+        }
     }
 
     function openLookupContainer(rect) {
@@ -1477,15 +1899,24 @@
         const backdrop = document.getElementById('wikiContextualLookupBackdrop');
         if (!container) return;
 
-        if (window.innerWidth <= 640) {
-            if (backdrop) backdrop.classList.add('is-visible');
-            container.style.left = '';
-            container.style.top = '';
-            container.classList.add('is-visible');
+        dispatchOverlayOpen(LOOKUP_OVERLAY_SOURCE);
+        lastLookupFocusedElement = (typeof document !== 'undefined' ? document.activeElement : null);
+
+        container.removeAttribute('hidden');
+        container.classList.add('is-visible');
+
+        if (isLookupMobileViewport()) {
+            activateLookupMobileModal(container, backdrop);
         } else {
-            if (backdrop) backdrop.classList.remove('is-visible');
+            deactivateLookupMobileModal();
             positionDesktopLookup(container, rect);
-            container.classList.add('is-visible');
+        }
+
+        const closeBtn = document.getElementById('wikiContextualLookupCloseBtn');
+        if (closeBtn && isElementFocusable(closeBtn) && typeof closeBtn.focus === 'function') {
+            closeBtn.focus();
+        } else if (typeof container.focus === 'function') {
+            container.focus();
         }
     }
 
@@ -1513,11 +1944,31 @@
         container.style.top = `${Math.round(top)}px`;
     }
 
-    function closeLookupContainer() {
+    function closeLookupContainer(options) {
         const container = document.getElementById('wikiContextualLookupContainer');
         const backdrop = document.getElementById('wikiContextualLookupBackdrop');
-        if (container) container.classList.remove('is-visible');
-        if (backdrop) backdrop.classList.remove('is-visible');
+        const restoreFocus = !(options && options.restoreFocus === false);
+        const wasOpen = isLookupOpen();
+
+        deactivateLookupMobileModal();
+        if (container) {
+            container.classList.remove('is-visible');
+            container.setAttribute('hidden', '');
+        }
+        if (backdrop) {
+            backdrop.classList.remove('is-visible');
+            backdrop.setAttribute('hidden', '');
+        }
+
+        if (wasOpen && restoreFocus && lastLookupFocusedElement &&
+            typeof lastLookupFocusedElement.focus === 'function') {
+            const inDom = typeof document !== 'undefined' &&
+                (typeof document.contains !== 'function' || document.contains(lastLookupFocusedElement));
+            if (inDom && isElementFocusable(lastLookupFocusedElement)) {
+                lastLookupFocusedElement.focus();
+            }
+        }
+        lastLookupFocusedElement = null;
     }
 
     async function executeLookup(query) {
@@ -1764,6 +2215,14 @@
         initWikiContribution,
         openModal,
         closeModal,
+        openLookupContainer,
+        closeLookupContainer,
+        selectContributionType,
+        focusContributionTypeControl,
+        isElementFocusable,
+        getFocusableElements,
+        getModalInertCount: function () { return modalInertRecords.length; },
+        getLookupInertCount: function () { return lookupInertRecords.length; },
         executeLookup,
         renderLookupResults,
         getModalGeneration,
