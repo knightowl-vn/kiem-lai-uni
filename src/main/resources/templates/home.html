@@ -559,6 +559,54 @@
 		</button>
 	</div>
 
+	<div class="kl-scene-nav-dock" id="klTouchSceneDock" aria-label="Điều hướng phân cảnh không cần vuốt">
+		<div class="kl-scene-nav-menu" id="klTouchSceneMenu" role="menu" aria-label="Chọn phân cảnh trang chủ" hidden>
+			<div class="kl-scene-nav-menu__head">
+				<span>Phân cảnh</span>
+				<div class="kl-scene-nav-steps" role="group" aria-label="Chuyển phân cảnh kế tiếp">
+					<button type="button" class="kl-scene-nav-step" id="klTouchScenePrev" aria-label="Phân cảnh trước" disabled>
+						<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+							<path d="m18 15-6-6-6 6"></path>
+						</svg>
+					</button>
+					<button type="button" class="kl-scene-nav-step" id="klTouchSceneNext" aria-label="Phân cảnh tiếp theo">
+						<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+							<path d="m6 9 6 6 6-6"></path>
+						</svg>
+					</button>
+				</div>
+			</div>
+			<button type="button" class="kl-scene-nav-opt" role="menuitem" data-scroll-to="sceneHero" data-scene-nav-target="sceneHero" aria-current="location">
+				<span th:text="${(homepage != null and homepage.hero() != null and homepage.hero().navLabel() != null) ? homepage.hero().navLabel() : 'Mở đầu'}">Mở đầu</span>
+			</button>
+			<th:block th:if="${homepage != null}">
+				<button type="button" class="kl-scene-nav-opt" role="menuitem"
+					th:each="ms : ${homepage.middleScenes()}"
+					th:attr="data-scroll-to=${ms.sceneId()},data-scene-nav-target=${ms.sceneId()}">
+					<span th:text="${ms.navLabel() != null ? ms.navLabel() : ms.heading()}"></span>
+				</button>
+			</th:block>
+			<th:block th:if="${homepage == null}">
+				<button type="button" class="kl-scene-nav-opt" role="menuitem" data-scroll-to="sceneNovel" data-scene-nav-target="sceneNovel"><span>Tiểu thuyết</span></button>
+				<button type="button" class="kl-scene-nav-opt" role="menuitem" data-scroll-to="sceneScreen" data-scene-nav-target="sceneScreen"><span>Phim</span></button>
+				<button type="button" class="kl-scene-nav-opt" role="menuitem" data-scroll-to="sceneWiki" data-scene-nav-target="sceneWiki"><span>Wiki</span></button>
+				<button type="button" class="kl-scene-nav-opt" role="menuitem" data-scroll-to="sceneCommunity" data-scene-nav-target="sceneCommunity"><span>Cộng đồng</span></button>
+			</th:block>
+			<button type="button" class="kl-scene-nav-opt" role="menuitem" data-scroll-to="sceneFooter" data-scene-nav-target="sceneFooter">
+				<span th:text="${(homepage != null and homepage.footer() != null and homepage.footer().navLabel() != null) ? homepage.footer().navLabel() : 'Thông tin'}">Thông tin</span>
+			</button>
+		</div>
+
+		<button type="button" class="kl-scene-nav-trigger" id="klTouchSceneTrigger" aria-haspopup="menu" aria-expanded="false" aria-controls="klTouchSceneMenu" aria-label="Phân cảnh 1/6 — Mở danh sách phân cảnh">
+			<svg class="kl-scene-nav-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+				<line x1="4" y1="7" x2="20" y2="7"></line>
+				<line x1="4" y1="12" x2="14" y2="12"></line>
+				<line x1="4" y1="17" x2="18" y2="17"></line>
+			</svg>
+			<span id="klTouchSceneLabel">1/6</span>
+		</button>
+	</div>
+
 	<div class="kl-media-dock" id="klMobileMediaDock">
 		<div class="kl-media-menu" id="klMediaModeMenu" role="menu" aria-label="Chế độ hiển thị phương tiện" hidden>
 			<div class="kl-media-menu__head">Chế độ phương tiện</div>

@@ -342,8 +342,183 @@ describe('HomeDesktopFullpage — Replay, Overlay Isolation, Theme Sync & WebGL 
   });
 });
 
-describe('HomeMobileCinema — Native Scroll, Single-Active Video & Touch Video Selection', () => {
-  test('Hero transfers 0 B video; portrait < 900px selects mobile video; wide tablet >= 900px selects desktop video for eligible scenes only', () => {
+describe('HomeMobileCinema — UIUX-POLISH01B-S1 One-Scene Touch Engine, iPad Coverage, Non-Gesture Nav & Media', () => {
+  function makeTouchEvent(touches, { cancelable = true, target = {} } = {}) {
+    let prevented = false;
+    return {
+      touches,
+      cancelable,
+      target,
+      preventDefault() { prevented = true; },
+      get defaultPrevented() { return prevented; }
+    };
+  }
+
+  function makeMobileTestHost({ width = 390, height = 844, reduced = false, overlayOpen = false } = {}) {
+    const host = makeDesktopTestHost({ reduced, overlayOpen });
+    const styleStore = {};
+    host.doc.documentElement.style = styleStore;
+    host.win.innerWidth = width;
+    host.win.innerHeight = height;
+
+    const navH = width >= 768 ? 60 : 56;
+    host.scenes[0]._top = navH; host.scenes[0].offsetHeight = height - navH;
+    host.scenes[1]._top = height; host.scenes[1].offsetHeight = height;
+    host.scenes[2]._top = height * 2; host.scenes[2].offsetHeight = height;
+    host.scenes[3]._top = height * 3; host.scenes[3].offsetHeight = height;
+    host.scenes[4]._top = height * 4; host.scenes[4].offsetHeight = height;
+    host.scenes[5]._top = height * 5; host.scenes[5].offsetHeight = height - 60;
+    host.scenes[5].classList.add('kl-scene--footer');
+    host.scenes.forEach((s) => {
+      s.getBoundingClientRect = function () {
+        return {
+          top: this._top - this._scrollRef.y,
+          bottom: this._top + this.offsetHeight - this._scrollRef.y,
+          width,
+          height: this.offsetHeight
+        };
+      };
+    });
+    host.doc.documentElement.scrollHeight = height * 6 - 60;
+
+    // Scoped gesture root (#mainContent) & mobile non-gesture controls
+    const mainListeners = {};
+    const mainEl = {
+      id: 'mainContent',
+      addEventListener: (t, fn) => { (mainListeners[t] = mainListeners[t] || []).push(fn); },
+      removeEventListener: (t, fn) => {
+        if (mainListeners[t]) mainListeners[t] = mainListeners[t].filter((f) => f !== fn);
+      }
+    };
+
+    const navListeners = {};
+    const makeBtn = (id) => {
+      const attrs = {};
+      let focusCount = 0;
+      return {
+        id,
+        disabled: false,
+        setAttribute: (k, v) => { attrs[k] = String(v); },
+        getAttribute: (k) => (k in attrs ? attrs[k] : null),
+        addEventListener: (t, fn) => { (navListeners[id + ':' + t] = navListeners[id + ':' + t] || []).push(fn); },
+        contains: () => false,
+        focus: () => { focusCount++; },
+        getFocusCount: () => focusCount
+      };
+    };
+
+    const touchNavPrev = makeBtn('klTouchScenePrev');
+    const touchNavNext = makeBtn('klTouchSceneNext');
+    const touchNavTrigger = makeBtn('klTouchSceneTrigger');
+    const touchNavLabel = { textContent: 'Khởi đầu' };
+    const sceneLabels = ['Khởi đầu', 'Đọc truyện', 'Hoạt hình', 'Bách khoa', 'Cộng đồng', 'Kết'];
+    const touchNavOpts = host.scenes.map((sc, i) => {
+      const attrs = { 'data-scene-nav-target': sc.id, 'data-scroll-to': sc.id };
+      return {
+        textContent: sceneLabels[i] || sc.id,
+        setAttribute: (k, v) => { attrs[k] = String(v); },
+        getAttribute: (k) => (k in attrs ? attrs[k] : null),
+        removeAttribute: (k) => { delete attrs[k]; },
+        addEventListener: (t, fn) => { (navListeners['opt:' + sc.id + ':' + t] = navListeners['opt:' + sc.id + ':' + t] || []).push(fn); }
+      };
+    });
+    const touchNavMenu = {
+      hidden: true,
+      setAttribute(k) { if (k === 'hidden') this.hidden = true; },
+      removeAttribute(k) { if (k === 'hidden') this.hidden = false; },
+      hasAttribute(k) { return k === 'hidden' && this.hidden; },
+      contains: () => false,
+      querySelectorAll: () => touchNavOpts
+    };
+
+    const railLinks = host.scenes.map((sc) => {
+      const attrs = { 'data-rail-target': sc.id, 'data-scroll-to': sc.id };
+      return {
+        setAttribute: (k, v) => { attrs[k] = String(v); },
+        getAttribute: (k) => (k in attrs ? attrs[k] : null),
+        removeAttribute: (k) => { delete attrs[k]; },
+        addEventListener: () => {}
+      };
+    });
+    host.rail.querySelectorAll = () => railLinks;
+
+    const origGetById = host.doc.getElementById;
+    host.doc.getElementById = (id) => {
+      if (id === 'mainContent') return mainEl;
+      if (id === 'klTouchScenePrev') return touchNavPrev;
+      if (id === 'klTouchSceneNext') return touchNavNext;
+      if (id === 'klTouchSceneTrigger') return touchNavTrigger;
+      if (id === 'klTouchSceneLabel') return touchNavLabel;
+      if (id === 'klTouchSceneMenu') return touchNavMenu;
+      return origGetById(id);
+    };
+
+    const origQuerySel = host.doc.querySelector;
+    let openSelector = null;
+    host.doc.querySelector = (sel) => {
+      if (openSelector && sel === openSelector) return { hidden: false, hasAttribute: () => false };
+      if (sel === '#klTouchSceneMenu:not([hidden])' && !touchNavMenu.hidden) return touchNavMenu;
+      return origQuerySel(sel);
+    };
+
+    const origQueryAll = host.doc.querySelectorAll;
+    host.doc.querySelectorAll = (sel) => {
+      if (sel === '[data-scroll-to]') return touchNavOpts;
+      return origQueryAll(sel);
+    };
+
+    const docDispatched = [];
+    host.doc.dispatchEvent = (ev) => {
+      docDispatched.push(ev);
+      (host.docListeners[ev.type] || []).forEach((fn) => fn(ev));
+    };
+
+    let fakeNow = 1000;
+    let rafQueue = [];
+    host.win.performance = { now: () => fakeNow };
+    host.win.requestAnimationFrame = (cb) => {
+      const id = rafQueue.length + 1;
+      rafQueue.push({ id, cb, active: true });
+      return id;
+    };
+    host.win.cancelAnimationFrame = (id) => {
+      const entry = rafQueue.find((r) => r.id === id);
+      if (entry) entry.active = false;
+    };
+    const origScrollTo = host.win.scrollTo;
+    host.win.scrollTo = (a, b) => origScrollTo(0, typeof a === 'object' ? a.top : b);
+
+    return {
+      ...host,
+      mainEl,
+      mainListeners,
+      navListeners,
+      touchNavPrev,
+      touchNavNext,
+      touchNavTrigger,
+      touchNavLabel,
+      touchNavMenu,
+      touchNavOpts,
+      railLinks,
+      docDispatched,
+      styleStore,
+      setOpenSelector(sel) { openSelector = sel; },
+      advanceTime(ms) { fakeNow += ms; },
+      stepRaf(dtMs) {
+        fakeNow += dtMs;
+        const batch = rafQueue.splice(0);
+        batch.forEach((r) => { if (r.active) r.cb(fakeNow); });
+      },
+      flushRaf(steps = 8, stepMs = 100) {
+        for (let i = 0; i < steps && rafQueue.length > 0; i++) {
+          this.stepRaf(stepMs);
+        }
+      },
+      getPendingRafCount: () => rafQueue.filter((r) => r.active).length
+    };
+  }
+
+  test('Hero/Wiki/Community transfer 0 B video; portrait < 900px selects mobile video; wide tablet >= 900px selects desktop video for eligible slots', () => {
     const hero = makeScene('sceneHero', 'dark', 0, 800, { 'data-video-desktop': '/desk-hero.mp4' });
     const novel = makeScene('sceneNovel', 'novel-adaptive', 800, 800, {
       'data-video-desktop': '/desk-novel.mp4',
@@ -358,281 +533,394 @@ describe('HomeMobileCinema — Native Scroll, Single-Active Video & Touch Video 
     assert.equal(MobileEngine.resolveTouchVideoSrc(novel, 1024), '/desk-novel.mp4');
   });
 
-  test('Enforces <= 1 playing decorative video and pauses on background tab visibilitychange', () => {
-    const host = makeDesktopTestHost();
-    host.win.innerWidth = 390;
-    host.win.innerHeight = 844;
+  test('Enforces <= 1 playing decorative video, detaches offscreen src >= 2 scenes away, pauses on background tab & cleans up', () => {
+    const host = makeMobileTestHost({ width: 390, height: 844 });
     const ctrl = MobileEngine.mountMobileCinema({ doc: host.doc, win: host.win });
 
-    assert.equal(ctrl.getState().scrollVariant, 'native');
-    assert.equal(ctrl.getState().timelineMs, 1000);
+    assert.equal(ctrl.getState().scrollVariant, 'controlled-one-scene');
+    assert.equal(ctrl.getState().oneSceneActive, true);
+    assert.equal(ctrl.getState().timelineMs, 680);
 
     // Media IO (3rd observer created) reports Novel and Screen both visible -> only 1 plays
     const mediaIO = host.ioInstances[2];
     mediaIO.trigger([
+      { target: host.scenes[0], intersectionRatio: 0 },
       { target: host.scenes[1], intersectionRatio: 0.75 },
       { target: host.scenes[2], intersectionRatio: 0.40 }
     ]);
     assert.equal(ctrl.getState().playingVideos, 1);
     assert.equal(ctrl.getState().activeVideoId, 'sceneNovel');
+    assert.equal(host.scenes[1].video.getAttribute('src'), '/synthetic/novel-mob.mp4');
 
-    // Background tab pauses all decorative videos
+    // Move to Wiki (index 3, distance 2 from Novel index 1) -> Novel src detached to release decoder memory
+    mediaIO.trigger([
+      { target: host.scenes[0], intersectionRatio: 0 },
+      { target: host.scenes[1], intersectionRatio: 0 },
+      { target: host.scenes[2], intersectionRatio: 0 },
+      { target: host.scenes[3], intersectionRatio: 0.90 }
+    ]);
+    assert.equal(ctrl.getState().playingVideos, 0);
+    assert.equal(host.scenes[1].video.getAttribute('src'), null);
+
+    // Switch back to Screen -> plays 1 video; then background tab pauses all
+    mediaIO.trigger([
+      { target: host.scenes[2], intersectionRatio: 0.80 },
+      { target: host.scenes[3], intersectionRatio: 0 }
+    ]);
+    assert.equal(ctrl.getState().playingVideos, 1);
     host.doc.hidden = true;
     host.docListeners.visibilitychange[0]();
     assert.equal(ctrl.getState().playingVideos, 0);
 
     ctrl.destroy();
     assert.equal(host.doc.documentElement.getAttribute('data-scroll-variant'), null);
-    assert.equal(host.doc.documentElement.getAttribute('data-mobile-snap'), null);
+    assert.equal(host.doc.documentElement.getAttribute('data-touch-active'), null);
     assert.equal(host.ioInstances.every((io) => io.disconnected === true), true);
   });
 
-  test('CLOSE08D Addition 01: Mobile snap eligibility (< 900px), wide touch tablet exclusion (>= 900px), tall-scene exception, Footer natural scrolling & cleanup', () => {
-    // 1. Mobile 393x852 with ordinary viewport-sized scenes (852px), one tall scene (sceneNovel = 1480px), and tall Footer (1100px)
-    const host = makeDesktopTestHost();
-    host.win.innerWidth = 393;
-    host.win.innerHeight = 852;
-    host.scenes.forEach((s) => { s.offsetHeight = 852; });
-    host.scenes[0].offsetHeight = 796; // Hero = 852 - 56px navbar
-    host.scenes[1].offsetHeight = 1480; // Tall Novel scene (> 852 + 24)
-    host.scenes[5].classList.add('kl-scene--footer');
-    host.scenes[5].offsetHeight = 1100; // Tall Footer — must NEVER be flagged as tall-snap override
-
-    const ctrl = MobileEngine.mountMobileCinema({ doc: host.doc, win: host.win });
-    const st = ctrl.getState();
-    assert.equal(st.scrollVariant, 'native');
-    assert.equal(st.mobileSnapEligible, true);
-    assert.equal(host.doc.documentElement.getAttribute('data-mobile-snap'), 'true');
-    assert.deepEqual(st.tallSceneIds, ['sceneNovel']);
-    assert.equal(host.scenes[1].getAttribute('data-scene-tall'), 'true');
-    assert.equal(host.scenes[5].getAttribute('data-scene-tall'), null);
-
-    // 2. Clean lifecycle teardown removes data-mobile-snap and data-scene-tall
-    ctrl.destroy();
-    assert.equal(host.doc.documentElement.getAttribute('data-mobile-snap'), null);
-    assert.equal(host.scenes[1].getAttribute('data-scene-tall'), null);
-
-    // 3. Wide coarse-pointer tablet (>= 900px) -> excluded from Mobile snap
-    const tabletHost = makeDesktopTestHost();
-    tabletHost.win.innerWidth = 1024;
-    tabletHost.win.innerHeight = 768;
-    const tabletCtrl = MobileEngine.mountMobileCinema({ doc: tabletHost.doc, win: tabletHost.win });
-    assert.equal(tabletCtrl.getState().mobileSnapEligible, false);
-    assert.equal(tabletHost.doc.documentElement.getAttribute('data-mobile-snap'), 'false');
-    assert.deepEqual(tabletCtrl.getState().tallSceneIds, []);
-    tabletCtrl.destroy();
-    assert.equal(tabletHost.doc.documentElement.getAttribute('data-mobile-snap'), null);
-  });
-
-  test('CLOSE08D.2: resolveMobileSnapTarget handles micro-swipes (20-40px), 0-8px jitter, horizontal swipes, reversals, wheel bursts, tall scenes, and Footer deterministically', () => {
+  test('resolveTouchGestureTarget: enforces ONE GESTURE = AT MOST ONE SCENE across 10/18/40/140/400px, thumb-roll, reversal, rapid swipes, touchcancel, tall scenes & Footer', () => {
     const metrics = [
-      { id: 'sceneHero', top: 56, snapTop: 0, bottom: 852, height: 796, isHero: true, isFooter: false, isTall: false },
-      { id: 'sceneNovel', top: 852, snapTop: 852, bottom: 1704, height: 852, isHero: false, isFooter: false, isTall: false },
-      { id: 'sceneScreen', top: 1704, snapTop: 1704, bottom: 2556, height: 852, isHero: false, isFooter: false, isTall: false },
-      { id: 'sceneFooter', top: 2556, snapTop: 2490, bottom: 3342, height: 786, isHero: false, isFooter: true, isTall: false }
+      { id: 'sceneHero', top: 56, snapTop: 0, bottom: 844, height: 788, isHero: true, isFooter: false, isTall: false },
+      { id: 'sceneNovel', top: 844, snapTop: 844, bottom: 1688, height: 844, isHero: false, isFooter: false, isTall: false },
+      { id: 'sceneScreen', top: 1688, snapTop: 1688, bottom: 2532, height: 844, isHero: false, isFooter: false, isTall: false },
+      { id: 'sceneWiki', top: 2532, snapTop: 2532, bottom: 3376, height: 844, isHero: false, isFooter: false, isTall: false },
+      { id: 'sceneFooter', top: 3376, snapTop: 3376, bottom: 4500, height: 1124, isHero: false, isFooter: true, isTall: false }
     ];
 
-    // 1. Accidental 0-8px jitter -> stays on sceneHero (never advances)
-    const jitterZero = MobileEngine.resolveMobileSnapTarget({
-      metrics, currentY: 0, startY: 0, fingerDeltaY: 6, fingerDeltaX: 1, viewportHeight: 852, maxScrollY: 2490, velocityPxPerMs: 0.02, lastMoveDeltaPx: 1, source: 'touch'
+    // 1. 10px accidental jitter NEVER changes scenes (even with velocity spike)
+    const jitter10 = MobileEngine.resolveTouchGestureTarget({
+      metrics, baseIndex: 0, currentY: 5, viewportHeight: 844, netDy: 10, peakPosY: 10, releaseVelocity: 0.9
     });
-    assert.equal(jitterZero, null);
-    const jitterDrifted = MobileEngine.resolveMobileSnapTarget({
-      metrics, currentY: 8, startY: 0, fingerDeltaY: 8, fingerDeltaX: 1, viewportHeight: 852, maxScrollY: 2490, velocityPxPerMs: 0.02, lastMoveDeltaPx: 1, source: 'touch'
-    });
-    assert.equal(jitterDrifted.id, 'sceneHero');
+    assert.notEqual(jitter10.action, 'navigate');
+    assert.equal(jitter10.targetIndex, 0);
+    assert.equal(jitter10.reason, 'jitter');
 
-    // 2. Intentional 20px, 30px, 40px slow upward micro-swipes (even when touch-slop leaves scrollY at 0!) -> advance exactly 1 scene
-    const micro20TouchSlop = MobileEngine.resolveMobileSnapTarget({
-      metrics, currentY: 0, startY: 0, fingerDeltaY: 20, fingerDeltaX: 2, peakPosY: 20, viewportHeight: 852, maxScrollY: 2490, velocityPxPerMs: 0.04, lastMoveDeltaPx: 2, source: 'touch'
-    });
-    assert.equal(micro20TouchSlop.id, 'sceneNovel');
+    // 2. Deliberate 18px, 40px, 140px, 400px swipes ALL advance STRICTLY +1 scene (never skip!)
+    for (const dy of [18, 40, 140, 400]) {
+      const res = MobileEngine.resolveTouchGestureTarget({
+        metrics, baseIndex: 0, currentY: 20, viewportHeight: 844, netDy: dy, peakPosY: dy, releaseVelocity: dy >= 140 ? 2.8 : 0.0
+      });
+      assert.equal(res.action, 'navigate', `dy=${dy}px must navigate`);
+      assert.equal(res.targetIndex, 1, `dy=${dy}px must strictly land on sceneNovel (index 1), never skip`);
+    }
 
-    const micro30Slow = MobileEngine.resolveMobileSnapTarget({
-      metrics, currentY: 14, startY: 0, fingerDeltaY: 30, fingerDeltaX: 2, peakPosY: 30, viewportHeight: 852, maxScrollY: 2490, velocityPxPerMs: 0.05, lastMoveDeltaPx: 2, source: 'touch'
+    // 3. Fast short flick (14px with >= 0.28 px/ms velocity) advances +1; slow 14px drag settles back
+    const fastShort = MobileEngine.resolveTouchGestureTarget({
+      metrics, baseIndex: 0, currentY: 8, viewportHeight: 844, netDy: 14, peakPosY: 14, releaseVelocity: 0.35
     });
-    assert.equal(micro30Slow.id, 'sceneNovel');
+    assert.equal(fastShort.action, 'navigate');
+    assert.equal(fastShort.targetIndex, 1);
 
-    // 40px slow swipe with brief pause before release (velocity decayed to 0) -> still advances cleanly to sceneNovel
-    const micro40Paused = MobileEngine.resolveMobileSnapTarget({
-      metrics, currentY: 40, startY: 0, fingerDeltaY: 40, fingerDeltaX: 1, peakPosY: 40, viewportHeight: 852, maxScrollY: 2490, velocityPxPerMs: 0, lastMoveDeltaPx: 1, source: 'touch'
+    const slowShort = MobileEngine.resolveTouchGestureTarget({
+      metrics, baseIndex: 0, currentY: 8, viewportHeight: 844, netDy: 14, peakPosY: 14, releaseVelocity: 0.05
     });
-    assert.equal(micro40Paused.id, 'sceneNovel');
+    assert.equal(slowShort.action, 'settle-back');
+    assert.equal(slowShort.targetIndex, 0);
 
-    // 3. Intentional 30px downward micro-swipe from Novel -> returns exactly 1 scene to Hero (snapTop = 0)
-    const back30 = MobileEngine.resolveMobileSnapTarget({
-      metrics, currentY: 840, startY: 852, fingerDeltaY: -30, fingerDeltaX: 1, peakNegY: 30, viewportHeight: 852, maxScrollY: 2490, velocityPxPerMs: -0.05, lastMoveDeltaPx: -2, source: 'touch'
+    // 4. Anti-thumb-roll: 70px upward swipe + 7-12px downward thumb-roll on finger lift still advances +1!
+    const thumbRoll7 = MobileEngine.resolveTouchGestureTarget({
+      metrics, baseIndex: 0, currentY: 32, viewportHeight: 844, netDy: 63, peakPosY: 70, releaseVelocity: -0.15
     });
-    assert.equal(back30.id, 'sceneHero');
-    assert.equal(back30.snapTop, 0);
+    assert.equal(thumbRoll7.action, 'navigate');
+    assert.equal(thumbRoll7.targetIndex, 1);
 
-    // 4. Horizontal 80px swipe -> NEVER triggers vertical scene advancement
-    const horiz = MobileEngine.resolveMobileSnapTarget({
-      metrics, currentY: 0, startY: 0, fingerDeltaY: 22, fingerDeltaX: 80, maxAbsX: 80, viewportHeight: 852, maxScrollY: 2490, velocityPxPerMs: 0.04, lastMoveDeltaPx: 2, source: 'touch'
+    const thumbRoll12 = MobileEngine.resolveTouchGestureTarget({
+      metrics, baseIndex: 0, currentY: 30, viewportHeight: 844, netDy: 58, peakPosY: 70, releaseVelocity: -0.20
     });
-    assert.equal(horiz, null);
+    assert.equal(thumbRoll12.action, 'navigate');
+    assert.equal(thumbRoll12.targetIndex, 1);
 
-    // 5. Reversal mid-gesture (dragged up then pulled back downward before release) -> stays on sceneHero
-    const rev = MobileEngine.resolveMobileSnapTarget({
-      metrics, currentY: 200, startY: 0, fingerDeltaY: 200, peakPosY: 240, viewportHeight: 852, maxScrollY: 2490, velocityPxPerMs: -0.2, lastMoveDeltaPx: -12, source: 'touch'
+    // 5. True direction reversal: 120px up -> 60px pullback -> settles back cleanly to base scene
+    const trueRev = MobileEngine.resolveTouchGestureTarget({
+      metrics, baseIndex: 0, currentY: 30, viewportHeight: 844, netDy: 60, peakPosY: 120, releaseVelocity: -0.35
     });
-    assert.equal(rev.id, 'sceneHero');
+    assert.equal(trueRev.action, 'settle-back');
+    assert.equal(trueRev.targetIndex, 0);
+    assert.equal(trueRev.reason, 'reversed');
 
-    const revBackToZero = MobileEngine.resolveMobileSnapTarget({
-      metrics, currentY: 12, startY: 0, fingerDeltaY: 8, peakPosY: 45, viewportHeight: 852, maxScrollY: 2490, velocityPxPerMs: -0.1, lastMoveDeltaPx: -8, source: 'touch'
+    // 6. Rapid double swipe mid-flight (>= 110ms -> advances to interruptedTargetIndex + 1; < 110ms -> completes target without double-skip)
+    const rapidValid = MobileEngine.resolveTouchGestureTarget({
+      metrics, baseIndex: 1, currentY: 420, viewportHeight: 844, netDy: 60, peakPosY: 60,
+      interrupted: true, interruptedDir: 1, interruptedElapsedMs: 220, interruptedTargetIndex: 1
     });
-    assert.equal(revBackToZero.id, 'sceneHero');
+    assert.equal(rapidValid.action, 'navigate');
+    assert.equal(rapidValid.targetIndex, 2);
+    assert.equal(rapidValid.reason, 'rapid-next');
 
-    // 6. Mid-transition interruption between Hero (0) and Novel (852): upward step lands on Novel (never skips to Screen!)
-    const midUp = MobileEngine.resolveMobileSnapTarget({
-      metrics, currentY: 520, startY: 480, fingerDeltaY: 40, peakPosY: 40, viewportHeight: 852, maxScrollY: 2490, velocityPxPerMs: 0.1, lastMoveDeltaPx: 4, source: 'touch'
+    const rapidDebounce = MobileEngine.resolveTouchGestureTarget({
+      metrics, baseIndex: 1, currentY: 180, viewportHeight: 844, netDy: 40, peakPosY: 40,
+      interrupted: true, interruptedDir: 1, interruptedElapsedMs: 60, interruptedTargetIndex: 1
     });
-    assert.equal(midUp.id, 'sceneNovel');
-    const midDown = MobileEngine.resolveMobileSnapTarget({
-      metrics, currentY: 440, startY: 480, fingerDeltaY: -40, peakNegY: 40, viewportHeight: 852, maxScrollY: 2490, velocityPxPerMs: -0.1, lastMoveDeltaPx: -4, source: 'touch'
-    });
-    assert.equal(midDown.id, 'sceneHero');
+    assert.equal(rapidDebounce.action, 'navigate');
+    assert.equal(rapidDebounce.targetIndex, 1);
+    assert.equal(rapidDebounce.reason, 'rapid-debounced-complete');
 
-    // 7. Bounded wheel bursts (3x35px = 105px, 2x25px = 50px, reverse 3x-35px = -105px) -> advance/return 1 scene cleanly
-    const wheel105 = MobileEngine.resolveMobileSnapTarget({
-      metrics, currentY: 105, startY: 0, wheelBurstDeltaY: 105, viewportHeight: 852, maxScrollY: 2490, source: 'wheel-burst'
+    // 7. Mid-flight opposite-direction reversal (Hero -> Novel reversed back to Hero)
+    const midRev = MobileEngine.resolveTouchGestureTarget({
+      metrics, baseIndex: 1, currentY: 420, viewportHeight: 844, netDy: -45, peakNegY: 45,
+      interrupted: true, interruptedDir: 1, interruptedElapsedMs: 200, interruptedTargetIndex: 1
     });
-    assert.equal(wheel105.id, 'sceneNovel');
-    const wheel50 = MobileEngine.resolveMobileSnapTarget({
-      metrics, currentY: 50, startY: 0, wheelBurstDeltaY: 50, viewportHeight: 852, maxScrollY: 2490, source: 'wheel-burst'
-    });
-    assert.equal(wheel50.id, 'sceneNovel');
-    const wheelRev = MobileEngine.resolveMobileSnapTarget({
-      metrics, currentY: 747, startY: 852, wheelBurstDeltaY: -105, viewportHeight: 852, maxScrollY: 2490, source: 'wheel-burst'
-    });
-    assert.equal(wheelRev.id, 'sceneHero');
+    assert.equal(midRev.action, 'navigate');
+    assert.equal(midRev.targetIndex, 0);
+    assert.equal(midRev.reason, 'mid-flight-reverse');
 
-    // 8. Tall scene exception: micro-swipe from top OR reading inside tall Novel (height 1800px) NEVER skips or traps!
+    // 8. touchcancel & horizontal swipe NEVER advance scenes
+    const canceled = MobileEngine.resolveTouchGestureTarget({
+      metrics, baseIndex: 0, currentY: 25, viewportHeight: 844, netDy: 90, peakPosY: 90, wasCanceled: true
+    });
+    assert.equal(canceled.action, 'settle-back');
+    assert.equal(canceled.targetIndex, 0);
+
+    const horiz = MobileEngine.resolveTouchGestureTarget({
+      metrics, baseIndex: 0, currentY: 0, viewportHeight: 844, netDy: 24, peakPosY: 24, maxAbsX: 80
+    });
+    assert.notEqual(horiz.action, 'navigate');
+
+    // 9. Tall scene & Footer interior protection + jitter at tall bottom settles back to startScrollY (never jumps to top!)
     const tallMetrics = [
       metrics[0],
-      { id: 'sceneNovel', top: 852, snapTop: 852, bottom: 2652, height: 1800, isHero: false, isFooter: false, isTall: true },
-      { id: 'sceneScreen', top: 2652, snapTop: 2652, bottom: 3504, height: 852, isHero: false, isFooter: false, isTall: false }
+      { id: 'sceneNovel', top: 844, snapTop: 844, bottom: 2444, height: 1600, isHero: false, isFooter: false, isTall: true },
+      { id: 'sceneScreen', top: 2444, snapTop: 2444, bottom: 3288, height: 844, isHero: false, isFooter: false, isTall: false }
     ];
-    const tallTopMicro = MobileEngine.resolveMobileSnapTarget({
-      metrics: tallMetrics, currentY: 852, startY: 852, fingerDeltaY: 35, peakPosY: 35, viewportHeight: 852, maxScrollY: 2652, velocityPxPerMs: 0.1, lastMoveDeltaPx: 4, source: 'touch'
+    const tallInterior = MobileEngine.resolveTouchGestureTarget({
+      metrics: tallMetrics, baseIndex: 1, currentY: 1100, startScrollY: 1100, viewportHeight: 844, netDy: 80, peakPosY: 80
     });
-    assert.equal(tallTopMicro, null);
-    const insideTall = MobileEngine.resolveMobileSnapTarget({
-      metrics: tallMetrics, currentY: 1320, startY: 852, fingerDeltaY: 468, viewportHeight: 852, maxScrollY: 2652, velocityPxPerMs: 0.2, lastMoveDeltaPx: 8, source: 'touch'
-    });
-    assert.equal(insideTall, null);
-    // Crossing past tall scene's bottom resumes snapping cleanly to sceneScreen
-    const exitTall = MobileEngine.resolveMobileSnapTarget({
-      metrics: tallMetrics, currentY: 1860, startY: 1650, fingerDeltaY: 210, viewportHeight: 852, maxScrollY: 2652, velocityPxPerMs: 0.3, lastMoveDeltaPx: 10, source: 'touch'
-    });
-    assert.equal(exitTall.id, 'sceneScreen');
+    assert.equal(tallInterior.action, 'none');
+    assert.equal(tallInterior.reason, 'tall-interior-down');
 
-    // 9. Footer natural scrolling: inside Footer returns null; intentional downward micro-swipe from Footer top returns to sceneScreen
-    const inFooter = MobileEngine.resolveMobileSnapTarget({
-      metrics, currentY: 2490, startY: 2490, fingerDeltaY: 30, viewportHeight: 852, maxScrollY: 2490, velocityPxPerMs: 0.1, lastMoveDeltaPx: 4, source: 'touch'
+    const tallBottomExit = MobileEngine.resolveTouchGestureTarget({
+      metrics: tallMetrics, baseIndex: 1, currentY: 1600, startScrollY: 1600, viewportHeight: 844, netDy: 50, peakPosY: 50
     });
-    assert.equal(inFooter, null);
-    const exitFooterUp = MobileEngine.resolveMobileSnapTarget({
-      metrics, currentY: 2490, startY: 2490, fingerDeltaY: -35, peakNegY: 35, viewportHeight: 852, maxScrollY: 2490, velocityPxPerMs: -0.05, lastMoveDeltaPx: -3, source: 'touch'
-    });
-    assert.equal(exitFooterUp.id, 'sceneScreen');
+    assert.equal(tallBottomExit.action, 'navigate');
+    assert.equal(tallBottomExit.targetIndex, 2);
 
-    // 10. Bounded snap duration stays strictly within 145-205ms (fast, decisive, smooth)
-    assert.ok(MobileEngine.computeSnapDurationMs(426, 852) >= 145 && MobileEngine.computeSnapDurationMs(426, 852) <= 205);
-    assert.ok(MobileEngine.computeSnapDurationMs(852, 852) <= 205);
+    const tallBottomJitter = MobileEngine.resolveTouchGestureTarget({
+      metrics: tallMetrics, baseIndex: 1, currentY: 1605, startScrollY: 1600, viewportHeight: 844, netDy: 8, peakPosY: 8
+    });
+    assert.equal(tallBottomJitter.action, 'settle-back');
+    assert.equal(tallBottomJitter.targetScrollY, 1600);
+
+    // Footer top upward return to Wiki
+    const footerReturn = MobileEngine.resolveTouchGestureTarget({
+      metrics, baseIndex: 4, currentY: 3376, startScrollY: 3376, viewportHeight: 844, netDy: -40, peakNegY: 40
+    });
+    assert.equal(footerReturn.action, 'navigate');
+    assert.equal(footerReturn.targetIndex, 3);
   });
 
-  test('CLOSE08D.2: touch micro-swipe, touchcancel/multi-touch/horizontal isolation, wheel burst without preventDefault, interruption, and Reduced Motion', async () => {
-    const host = makeDesktopTestHost();
-    host.win.innerWidth = 393;
-    host.win.innerHeight = 852;
-    host.scenes[0]._top = 56; host.scenes[0].offsetHeight = 796;
-    host.scenes[1]._top = 852; host.scenes[1].offsetHeight = 852;
-    host.scenes[2]._top = 1704; host.scenes[2].offsetHeight = 852;
-    host.scenes[3]._top = 2556; host.scenes[3].offsetHeight = 852;
-    host.scenes[4]._top = 3408; host.scenes[4].offsetHeight = 852;
-    host.scenes[5]._top = 4260; host.scenes[5].offsetHeight = 780; host.scenes[5].classList.add('kl-scene--footer');
-    host.doc.documentElement.scrollHeight = 5040;
+  test('State machine lifecycle: 18px..400px one-scene, zero overflowY lock, rapid triple swipe, touchcancel, cancelable=false fallback, PTR, pinch, horizontal, overlays, tall & iPad >= 900px', () => {
+    // 1. Verify coarse-pointer iPad widths (820px, 1024px, 1180px, 1366px) all activate one-scene engine
+    for (const [w, h] of [[820, 1180], [1024, 1366], [1180, 820], [1366, 1024]]) {
+      const iHost = makeMobileTestHost({ width: w, height: h });
+      const iCtrl = MobileEngine.mountMobileCinema({ doc: iHost.doc, win: iHost.win });
+      assert.equal(iCtrl.getState().oneSceneActive, true, `iPad ${w}x${h} must run controlled one-scene engine`);
+      assert.equal(iCtrl.getState().scrollVariant, 'controlled-one-scene');
+      assert.equal(iHost.styleStore.overflowY, undefined, `iPad ${w}x${h} must NEVER mutate documentElement.style.overflowY`);
+      iCtrl.destroy();
+    }
 
-    let pendingRaf = null;
-    host.win.requestAnimationFrame = (cb) => { pendingRaf = cb; return 42; };
-    host.win.cancelAnimationFrame = () => { pendingRaf = null; };
-    const origScrollTo = host.win.scrollTo;
-    host.win.scrollTo = (a, b) => origScrollTo(0, typeof a === 'object' ? a.top : b);
-
+    // 2. Full state machine interactions on iPhone 390x844
+    const host = makeMobileTestHost({ width: 390, height: 844 });
     const ctrl = MobileEngine.mountMobileCinema({ doc: host.doc, win: host.win });
 
-    // 1. Short 25px slow upward touch (even with scrollY still at 0 due to touch-slop) immediately targets sceneNovel
-    host.winListeners.touchstart[0]({ touches: [{ clientX: 200, clientY: 500 }] });
-    host.winListeners.touchmove[0]({ touches: [{ clientX: 202, clientY: 475 }] });
-    host.winListeners.touchend[0]({ touches: [] });
+    // Helper to perform a single vertical swipe on #mainContent
+    const swipe = (y0, y1, { x0 = 200, x1 = 202, dtMs = 40, cancelable = true, cancel = false } = {}) => {
+      const ts = makeTouchEvent([{ clientX: x0, clientY: y0 }], { cancelable });
+      host.mainListeners.touchstart[0](ts);
+      host.advanceTime(Math.max(10, Math.round(dtMs / 2)));
+      const midY = y0 + (y1 - y0) * 0.5;
+      const midX = x0 + (x1 - x0) * 0.5;
+      const tm1 = makeTouchEvent([{ clientX: midX, clientY: midY }], { cancelable });
+      host.mainListeners.touchmove[0](tm1);
+      host.advanceTime(Math.max(10, Math.round(dtMs / 2)));
+      const tm2 = makeTouchEvent([{ clientX: x1, clientY: y1 }], { cancelable });
+      host.mainListeners.touchmove[0](tm2);
+      if (cancel) {
+        host.mainListeners.touchcancel[0](makeTouchEvent([]));
+      } else {
+        host.mainListeners.touchend[0](makeTouchEvent([]));
+      }
+      return { tm1, tm2 };
+    };
 
-    assert.equal(ctrl.getState().snapAnimating, true);
-    assert.equal(ctrl.getState().snapTargetId, 'sceneNovel');
+    // 2a. Hero top Pull-to-Refresh (swipe DOWN at scrollY=0) yields to NATIVE_PASSTHROUGH without preventDefault
+    const ptr = swipe(300, 380);
+    assert.equal(ptr.tm1.defaultPrevented, false, 'Pull-to-Refresh at Hero top must NOT call preventDefault()');
+    assert.equal(ptr.tm2.defaultPrevented, false);
+    assert.equal(ctrl.getState().activeSceneId, 'sceneHero');
+    assert.equal(ctrl.getState().gestureState, 'IDLE');
 
-    // 2. Immediate user touchstart cancels active snap animation cleanly
-    host.winListeners.touchstart[0]({ touches: [{ clientX: 200, clientY: 400 }] });
-    assert.equal(ctrl.getState().snapAnimating, false);
-    assert.equal(ctrl.getState().snapTargetId, null);
+    // 2b. 10px jitter never changes scene
+    swipe(500, 490);
+    host.flushRaf();
+    assert.equal(ctrl.getState().activeSceneId, 'sceneHero');
+    assert.equal(host.win.scrollY, 0);
 
-    // 3. touchcancel MUST NOT trigger forward navigation!
-    host.winListeners.touchmove[0]({ touches: [{ clientX: 200, clientY: 350 }] });
-    host.winListeners.touchcancel[0]();
-    assert.equal(ctrl.getState().snapAnimating, false);
-    assert.equal(ctrl.getState().snapTargetId, null);
+    // 2c. 400px fast flick advances STRICTLY 1 scene (Hero -> Novel) and never touches overflowY
+    const flick400 = swipe(700, 300, { dtMs: 36 });
+    assert.equal(flick400.tm1.defaultPrevented, true, 'Owned vertical swipe must prevent native fling');
+    assert.equal(ctrl.getState().gestureState, 'ANIMATING');
+    assert.equal(ctrl.getState().animTargetId, 'sceneNovel');
+    assert.equal(host.styleStore.overflowY, undefined, 'Must NEVER set documentElement.style.overflowY');
+    // Proactive mid-glide entrance triggers before landing
+    host.stepRaf(220);
+    assert.equal(host.scenes[1].classList.contains('is-animating'), true, 'Target scene entrance must trigger mid-glide');
+    host.flushRaf();
+    assert.equal(ctrl.getState().activeSceneId, 'sceneNovel');
+    assert.equal(host.win.scrollY, 844);
+    assert.equal(ctrl.getState().gestureState, 'IDLE');
 
-    // 4. Multi-touch gesture (pinch/zoom) MUST NOT trigger scene navigation on finger lift
-    host.winListeners.touchstart[0]({ touches: [{ clientX: 180, clientY: 500 }] });
-    host.winListeners.touchmove[0]({ touches: [{ clientX: 180, clientY: 450 }, { clientX: 220, clientY: 550 }] });
-    host.winListeners.touchend[0]({ touches: [] });
-    assert.equal(ctrl.getState().snapAnimating, false);
+    // 2d. Rapid double & triple gestures (Novel -> Screen -> Wiki -> Community)
+    swipe(550, 460); // Novel -> Screen
+    host.stepRaf(180); // mid-flight >= 110ms
+    swipe(550, 460); // rapid 2nd -> Wiki
+    assert.equal(ctrl.getState().animTargetId, 'sceneWiki');
+    host.stepRaf(180); // mid-flight >= 110ms
+    swipe(550, 460); // rapid 3rd -> Community
+    assert.equal(ctrl.getState().animTargetId, 'sceneCommunity');
+    host.flushRaf();
+    assert.equal(ctrl.getState().activeSceneId, 'sceneCommunity');
+    assert.equal(host.win.scrollY, 844 * 4);
 
-    // 5. Horizontal 80px swipe MUST NOT trigger vertical scene navigation
-    host.winListeners.touchstart[0]({ touches: [{ clientX: 300, clientY: 500 }] });
-    host.winListeners.touchmove[0]({ touches: [{ clientX: 220, clientY: 482 }] });
-    host.winListeners.touchend[0]({ touches: [] });
-    assert.equal(ctrl.getState().snapAnimating, false);
+    // 2e. Mid-flight opposite-direction reversal (Community -> Wiki, reversed back to Community)
+    swipe(400, 500); // Community -> Wiki
+    assert.equal(ctrl.getState().animTargetId, 'sceneWiki');
+    host.stepRaf(180);
+    swipe(550, 460); // opposite -> Community
+    assert.equal(ctrl.getState().animTargetId, 'sceneCommunity');
+    host.flushRaf();
+    assert.equal(ctrl.getState().activeSceneId, 'sceneCommunity');
 
-    // 6. Small bounded wheel burst (2x25px = 50px) NEVER calls preventDefault() and advances 1 scene cleanly without duplicate skip
-    let wheelPrevented = false;
-    host.winListeners.wheel[0]({ deltaY: 25, preventDefault: () => { wheelPrevented = true; } });
-    host.win.scrollTo({ top: 25 });
-    host.winListeners.wheel[0]({ deltaY: 25, preventDefault: () => { wheelPrevented = true; } });
-    host.win.scrollTo({ top: 50 });
-    assert.equal(wheelPrevented, false);
+    // 2f. touchcancel never advances scenes
+    swipe(400, 520, { cancel: true });
+    host.flushRaf();
+    assert.equal(ctrl.getState().activeSceneId, 'sceneCommunity');
 
-    await new Promise((r) => setTimeout(r, 95));
-    assert.equal(ctrl.getState().snapAnimating, true);
-    assert.equal(ctrl.getState().snapTargetId, 'sceneNovel');
+    // 2g. ev.cancelable === false degrades safely to NATIVE_ABORTED without throwing or locking
+    const nonCancelable = swipe(400, 520, { cancelable: false });
+    assert.equal(nonCancelable.tm1.defaultPrevented, false);
+    assert.equal(ctrl.getState().gestureState, 'IDLE');
 
-    // Trailing same-direction trackpad inertia tick during active wheel-burst snap does NOT double-advance to sceneScreen!
-    host.winListeners.wheel[0]({ deltaY: 35, preventDefault: () => { wheelPrevented = true; } });
-    assert.equal(wheelPrevented, false);
-    assert.equal(ctrl.getState().snapTargetId, 'sceneNovel');
+    // 2h. Horizontal swipe & pinch-zoom yield to NATIVE_PASSTHROUGH
+    const horiz = swipe(500, 480, { x0: 300, x1: 180 });
+    assert.equal(horiz.tm1.defaultPrevented, false);
+    assert.equal(ctrl.getState().activeSceneId, 'sceneCommunity');
+
+    host.mainListeners.touchstart[0](makeTouchEvent([{ clientX: 150, clientY: 500 }]));
+    const pinchMove = makeTouchEvent([{ clientX: 150, clientY: 450 }, { clientX: 250, clientY: 550 }]);
+    host.mainListeners.touchmove[0](pinchMove);
+    host.mainListeners.touchend[0](makeTouchEvent([]));
+    assert.equal(pinchMove.defaultPrevented, false);
+    assert.equal(ctrl.getState().activeSceneId, 'sceneCommunity');
+
+    // 2i. Open Stage04 overlays (drawer, notifications, media menu, scene menu) block vertical hijack
+    for (const overlayCheck of [
+      () => host.doc.body.classList.add('kl-mobile-nav-open'),
+      () => host.setOpenSelector('#klMobileNavDrawer:not([hidden])'),
+      () => host.setOpenSelector('#navbarNotificationsPanel:not([hidden])'),
+      () => host.setOpenSelector('#klMediaModeMenu:not([hidden])')
+    ]) {
+      host.doc.body.classList.remove('kl-mobile-nav-open');
+      host.setOpenSelector(null);
+      overlayCheck();
+      const blocked = swipe(400, 520);
+      assert.equal(blocked.tm1.defaultPrevented, false);
+      assert.equal(ctrl.getState().activeSceneId, 'sceneCommunity');
+    }
+    host.doc.body.classList.remove('kl-mobile-nav-open');
+    host.setOpenSelector(null);
 
     ctrl.destroy();
-    assert.equal(host.doc.documentElement.getAttribute('data-mobile-snap'), null);
+  });
 
-    // 7. Reduced Motion: 30px micro-swipe aligns immediately on release with ZERO rAF animation loop
-    const rmHost = makeDesktopTestHost({ reduced: true });
-    rmHost.win.innerWidth = 393;
-    rmHost.win.innerHeight = 852;
-    rmHost.scenes[0]._top = 56; rmHost.scenes[0].offsetHeight = 796;
-    rmHost.scenes[1]._top = 852; rmHost.scenes[1].offsetHeight = 852;
-    rmHost.doc.documentElement.scrollHeight = 5040;
+  test('Mobile non-gesture navigation (#klTouchSceneDock, #klDocRail, keyboard), orientation re-alignment & Reduced Motion', async () => {
+    const host = makeMobileTestHost({ width: 390, height: 844 });
+    const ctrl = MobileEngine.mountMobileCinema({ doc: host.doc, win: host.win });
+
+    // 1. Mobile Scene Navigator compact index pill, menu steppers & overlay mutual exclusion
+    assert.equal(host.touchNavLabel.textContent, '1/6');
+    assert.ok(host.touchNavTrigger.getAttribute('aria-label').includes('Khởi đầu'));
+    assert.equal(host.touchNavPrev.disabled, true);
+    host.navListeners['klTouchSceneNext:click'][0]();
+    host.flushRaf();
+    assert.equal(ctrl.getState().activeSceneId, 'sceneNovel');
+    assert.equal(host.touchNavLabel.textContent, '2/6');
+    assert.ok(host.touchNavTrigger.getAttribute('aria-label').includes('Đọc truyện'));
+    assert.equal(host.touchNavPrev.disabled, false);
+
+    // Open scene menu -> emits kl:overlay-open, sibling overlay closes it
+    host.navListeners['klTouchSceneTrigger:click'][0]({ stopPropagation: () => {} });
+    assert.equal(host.touchNavMenu.hidden, false);
+    assert.equal(host.docDispatched.some((e) => e.type === 'kl:overlay-open' && e.detail.source === 'home-scene-nav'), true);
+
+    host.doc.dispatchEvent({ type: 'kl:overlay-open', detail: { source: 'home-media' } });
+    assert.equal(host.touchNavMenu.hidden, true);
+
+    // Reopen and jump directly to Footer via option click
+    host.navListeners['klTouchSceneTrigger:click'][0]({ stopPropagation: () => {} });
+    host.navListeners['opt:sceneFooter:click'][0]({ preventDefault: () => {} });
+    host.flushRaf();
+    assert.equal(ctrl.getState().activeSceneId, 'sceneFooter');
+    assert.equal(host.touchNavMenu.hidden, true);
+    assert.equal(host.touchNavNext.disabled, true);
+
+    // 2. Keyboard navigation (Home, ArrowDown, PageDown, ArrowUp, End)
+    let keyPrevented = false;
+    host.winListeners.keydown[0]({ key: 'Home', target: { tagName: 'BODY' }, preventDefault: () => { keyPrevented = true; } });
+    host.flushRaf();
+    assert.equal(keyPrevented, true);
+    assert.equal(ctrl.getState().activeSceneId, 'sceneHero');
+
+    host.winListeners.keydown[0]({ key: 'ArrowDown', target: { tagName: 'BODY' }, preventDefault: () => {} });
+    host.flushRaf();
+    assert.equal(ctrl.getState().activeSceneId, 'sceneNovel');
+
+    // Rail tone reflects adaptive Novel scene (light theme -> light rail tone)
+    assert.equal(host.rail.getAttribute('data-tone'), 'light');
+
+    // 3. Orientation change (width changes 390 -> 844) re-aligns active scene cleanly
+    host.win.scrollTo({ top: 910 }); // slight drift
+    host.win.innerWidth = 844;
+    host.win.innerHeight = 390;
+    host.scenes[1]._top = 390; host.scenes[1].offsetHeight = 390;
+    host.winListeners.orientationchange[0]();
+    await new Promise((r) => setTimeout(r, 175));
+    assert.equal(host.win.scrollY, 390);
+    ctrl.destroy();
+
+    // 4. Reduced Motion: deliberate 24px swipe navigates +1 scene instantly with 0 rAF animation loops
+    const rmHost = makeMobileTestHost({ width: 390, height: 844, reduced: true });
     let rmRafCalls = 0;
     rmHost.win.requestAnimationFrame = () => { rmRafCalls++; return 1; };
-    const rmOrigScrollTo = rmHost.win.scrollTo;
-    rmHost.win.scrollTo = (a, b) => rmOrigScrollTo(0, typeof a === 'object' ? a.top : b);
-
     const rmCtrl = MobileEngine.mountMobileCinema({ doc: rmHost.doc, win: rmHost.win });
-    rmHost.winListeners.touchstart[0]({ touches: [{ clientX: 200, clientY: 600 }] });
-    rmHost.winListeners.touchmove[0]({ touches: [{ clientX: 200, clientY: 570 }] });
-    rmHost.winListeners.touchend[0]({ touches: [] });
 
-    assert.equal(rmCtrl.getState().snapAnimating, false);
-    assert.ok(rmRafCalls <= 1, 'Reduced Motion must never run a multi-frame animation loop');
-    assert.equal(rmHost.win.scrollY, 852);
+    rmHost.mainListeners.touchstart[0](makeTouchEvent([{ clientX: 200, clientY: 600 }]));
+    rmHost.mainListeners.touchmove[0](makeTouchEvent([{ clientX: 200, clientY: 576 }]));
+    rmHost.mainListeners.touchend[0](makeTouchEvent([]));
+
+    assert.equal(rmCtrl.getState().animating, false);
+    assert.equal(rmRafCalls, 0, 'Reduced Motion must navigate without running an rAF animation loop');
+    assert.equal(rmHost.win.scrollY, 844);
+    assert.equal(rmCtrl.getState().activeSceneId, 'sceneNovel');
     rmCtrl.destroy();
+
+    // 5. UIUX-POLISH01B-S2: Sticky mobile navbar (48px) subtracts sticky navOffset so scenes land flush below bar
+    const stickyHost = makeMobileTestHost({ width: 390, height: 844 });
+    const stageH = 844 - 48; // 796px below sticky 48px bar
+    stickyHost.scenes[0]._top = 48; stickyHost.scenes[0].offsetHeight = stageH;
+    stickyHost.scenes[1]._top = 48 + stageH; stickyHost.scenes[1].offsetHeight = stageH;
+    stickyHost.scenes[2]._top = 48 + stageH * 2; stickyHost.scenes[2].offsetHeight = stageH;
+    stickyHost.doc.documentElement.scrollHeight = 48 + stageH * 6;
+    const stickyNav = { offsetHeight: 48, getBoundingClientRect: () => ({ height: 48, top: 0, bottom: 48 }) };
+    const origStickyQS = stickyHost.doc.querySelector;
+    stickyHost.doc.querySelector = (sel) => (sel === '.main-navbar.kl-navbar' ? stickyNav : origStickyQS(sel));
+    stickyHost.win.getComputedStyle = () => ({ position: 'sticky' });
+
+    const stickyCtrl = MobileEngine.mountMobileCinema({ doc: stickyHost.doc, win: stickyHost.win });
+    stickyCtrl.navigateToSceneIndex(1);
+    stickyHost.flushRaf();
+    assert.equal(stickyHost.win.scrollY, stageH, 'Scene 1 must land flush beneath 48px sticky navbar (top 844 - 48 = 796)');
+    assert.equal(stickyCtrl.getState().activeSceneId, 'sceneNovel');
+    stickyCtrl.destroy();
   });
 });

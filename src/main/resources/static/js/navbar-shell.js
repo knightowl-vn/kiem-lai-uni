@@ -324,6 +324,17 @@
             openProfileMenu = menu;
         }
 
+        function focusWithoutScroll(el) {
+            if (!el || typeof el.focus !== 'function') {
+                return;
+            }
+            try {
+                el.focus({ preventScroll: true });
+            } catch (_err) {
+                el.focus();
+            }
+        }
+
         function closeMobileNav(restoreFocus) {
             if (!isMobileNavOpen) {
                 return;
@@ -348,11 +359,11 @@
             if (restoreFocus) {
                 const isDesktopViewport = w && typeof w.innerWidth === 'number' && w.innerWidth >= DESKTOP_BREAKPOINT;
                 if (!isDesktopViewport && mobileToggle && isElementVisible(mobileToggle, w) && typeof mobileToggle.focus === 'function') {
-                    mobileToggle.focus();
+                    focusWithoutScroll(mobileToggle);
                 } else {
                     const fallback = findVisibleDesktopFocusFallback();
                     if (fallback) {
-                        fallback.focus();
+                        focusWithoutScroll(fallback);
                     }
                 }
             }

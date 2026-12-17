@@ -600,21 +600,55 @@
     let destroyed = false;
     let recalcRaf = 0;
     let ro = null;
+    let lastRecalcWidth = 0;
+    let lastRecalcHeight = 0;
 
     function getCurrentLayoutTier() {
       return resolveLayoutTier(w.innerWidth || (d.documentElement && d.documentElement.clientWidth) || 390);
     }
 
+    function hasAnySceneOverride(scenes) {
+      for (let i = 0; i < scenes.length; i++) {
+        const sc = scenes[i];
+        if (!sc || typeof sc.getAttribute !== 'function') continue;
+        if (
+          sc.getAttribute('data-content-pos-desktop') ||
+          sc.getAttribute('data-content-pos-mobile') ||
+          sc.getAttribute('data-typo-desktop-font') ||
+          sc.getAttribute('data-typo-desktop-heading-scale') ||
+          sc.getAttribute('data-typo-desktop-subtitle-scale') ||
+          sc.getAttribute('data-typo-desktop-description-scale') ||
+          sc.getAttribute('data-typo-desktop-weight') ||
+          sc.getAttribute('data-typo-desktop-color') ||
+          sc.getAttribute('data-typo-desktop-align') ||
+          sc.getAttribute('data-typo-mobile-font') ||
+          sc.getAttribute('data-typo-mobile-heading-scale') ||
+          sc.getAttribute('data-typo-mobile-subtitle-scale') ||
+          sc.getAttribute('data-typo-mobile-description-scale') ||
+          sc.getAttribute('data-typo-mobile-weight') ||
+          sc.getAttribute('data-typo-mobile-color') ||
+          sc.getAttribute('data-typo-mobile-align')
+        ) {
+          return true;
+        }
+      }
+      return false;
+    }
+
     function recalculateAll() {
       recalcRaf = 0;
       if (destroyed) return null;
-      const tier = getCurrentLayoutTier();
+      const vw = w.innerWidth || (d.documentElement && d.documentElement.clientWidth) || 390;
+      const vh = w.innerHeight || (d.documentElement && d.documentElement.clientHeight) || 844;
+      const tier = resolveLayoutTier(vw);
       if (d.documentElement) {
         d.documentElement.setAttribute('data-home-layout', tier);
       }
       const scenes = typeof d.querySelectorAll === 'function'
         ? Array.from(d.querySelectorAll('.kl-scene[data-scene-id]'))
         : [];
+      lastRecalcWidth = vw;
+      lastRecalcHeight = vh;
       const summary = {};
       scenes.forEach(function (sc) {
         const id = sc.getAttribute('data-scene-id') || sc.id;
@@ -628,6 +662,24 @@
 
     function scheduleRecalc() {
       if (destroyed || recalcRaf) return;
+      const vw = w.innerWidth || (d.documentElement && d.documentElement.clientWidth) || 390;
+      const vh = w.innerHeight || (d.documentElement && d.documentElement.clientHeight) || 844;
+      const widthChanged = vw !== lastRecalcWidth;
+      if (!widthChanged) {
+        // Ignore dynamic browser toolbar height jitter during active touch/scroll when width is unchanged
+        const touchActive = d.documentElement && typeof d.documentElement.getAttribute === 'function'
+          && d.documentElement.getAttribute('data-touch-active') === 'true';
+        if (touchActive && Math.abs(vh - lastRecalcHeight) < 140) {
+          return;
+        }
+        const scenes = typeof d.querySelectorAll === 'function'
+          ? Array.from(d.querySelectorAll('.kl-scene[data-scene-id]'))
+          : [];
+        if (lastRecalcWidth > 0 && !hasAnySceneOverride(scenes)) {
+          lastRecalcHeight = vh;
+          return;
+        }
+      }
       if (typeof w.requestAnimationFrame === 'function') {
         recalcRaf = w.requestAnimationFrame(recalculateAll);
       } else {

@@ -326,4 +326,51 @@ describe('HomeVisualRuntime — Shared Contract v1.1 Typography Allowlist, Bound
     assert.equal(VisualRuntime.HOME04_DEFAULTS.sceneFooter.contentDesktop, null);
     assert.equal(VisualRuntime.HOME04_DEFAULTS.sceneFooter.contentMobile, null);
   });
+
+  test('UIUX-POLISH01B-S1: mountVisualRuntime skips height-only URL-bar resize jitter during active touch gestures and recalculates on width change', () => {
+    let applyCount = 0;
+    const htmlAttrs = { 'data-touch-active': 'true' };
+    const scene = createMockScene('sceneNovel', 390, 844, 240, 180, {
+      'data-content-pos-mobile': '50,50'
+    });
+    const origSetProp = scene.style.setProperty;
+    scene.style.setProperty = (k, v) => {
+      if (k === '--kl-pos-left') applyCount++;
+      origSetProp(k, v);
+    };
+
+    const winListeners = {};
+    const doc = {
+      documentElement: {
+        getAttribute: (k) => (k in htmlAttrs ? htmlAttrs[k] : null),
+        setAttribute: (k, v) => { htmlAttrs[k] = String(v); }
+      },
+      querySelectorAll: () => [scene]
+    };
+    const win = {
+      innerWidth: 390,
+      innerHeight: 844,
+      requestAnimationFrame: (cb) => { cb(); return 1; },
+      cancelAnimationFrame: () => {},
+      addEventListener: (t, fn) => { (winListeners[t] = winListeners[t] || []).push(fn); },
+      removeEventListener: () => {}
+    };
+
+    const handle = VisualRuntime.mountVisualRuntime(doc, win);
+    const afterBootCount = applyCount;
+    assert.ok(afterBootCount >= 1);
+
+    // Simulate dynamic Safari URL bar resize (76px height-only change while data-touch-active="true") -> skipped
+    win.innerHeight = 768;
+    winListeners.resize[0]();
+    assert.equal(applyCount, afterBootCount, 'Height-only URL-bar jitter during active touch must not trigger layout recalculation');
+
+    // Simulate orientation/width change (390 -> 844) -> recalculates cleanly
+    win.innerWidth = 844;
+    win.innerHeight = 390;
+    winListeners.resize[0]();
+    assert.ok(applyCount > afterBootCount, 'Width change must trigger layout recalculation');
+
+    handle.destroy();
+  });
 });

@@ -1,16 +1,25 @@
 /* ============================================================================
- * KIEM LAI UNIVERSE — UIUX-HOME06B.2 MOBILE & TABLET TOUCH CINEMA ENGINE
+ * KIEM LAI UNIVERSE — UIUX-POLISH01B-S1 MOBILE & IPAD ONE-SCENE CINEMA ENGINE
  * ============================================================================
- * Preserves locked HOME04 Mobile/Tablet touch-safe behavior:
- * - Native touch momentum ONLY (zero wheel/touch preventDefault interception,
- *   zero prototype URL scroll overrides)
- * - Generation-safe independent time-based timelines (TIMELINE_MS = 1000ms)
- * - Seam-aware adjacent departure re-arming (-72px resetIO + rearmDepartedScenes)
- * - Static -> Standard/Enhanced offscreen scene re-arm recovery
- * - Unified KiemLaiMediaPolicy (Save-Data & OS Reduced Motion enforced)
- * - Lazy single-active video (0 B video on initial Hero; landscape source on
- *   wide >= 900px coarse-pointer tablets only for touch-video-eligible scenes)
- * - bfcache pageshow recovery & AbortController-backed zero-leak destroy()
+ * Authoritative Contract: ONE INTENTIONAL GESTURE = AT MOST ONE ADJACENT SCENE
+ * Applies uniformly to phones (< 900px) and coarse-pointer tablets (including
+ * iPad Portrait 768-899px, iPad Landscape 1024-1366px, and iPad Pro).
+ *
+ * Key Guarantees:
+ * - Deterministic touch state machine:
+ *     IDLE -> TRACKING -> OWNED_VERTICAL | NATIVE_PASSTHROUGH | NATIVE_ABORTED -> ANIMATING -> IDLE
+ * - Scoped pre-slop vertical touch claim ({ passive: false } on #mainContent)
+ *   with strict ev.cancelable checks and fail-safe native fallback (zero
+ *   overflow-y: hidden lock hack, zero competing passive-idle snap timers).
+ * - Preserves Pull-to-Refresh at Hero top, pinch-zoom, horizontal swipe,
+ *   text selection, interactive controls, Stage04 overlays, tall-scene &
+ *   Footer natural reading, and non-gesture scene navigation (#klDocRail on
+ *   tablets >= 768px, #klTouchSceneDock on phones < 768px, plus keyboard).
+ * - Subtle live damped finger-drag feedback -> 580ms cinematicEase glide with
+ *   proactive mid-glide scene entrance triggers and anti-thumb-roll reversal.
+ * - Preserves unified KiemLaiMediaPolicy (enhanced default, Save-Data & OS
+ *   Reduced Motion enforced, <= 1 active touch video, 0 B Hero/Wiki/Community).
+ * - AbortController-backed zero-leak destroy() and bfcache pageshow recovery.
  * ============================================================================ */
 
 (function (root, factory) {
@@ -23,265 +32,289 @@
 })(typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : this, function () {
   'use strict';
 
-  const TIMELINE_MS = 1000;
+  const TIMELINE_MS = 680;
   const SEAM_OVERLAP_PX = 72;
-  const SNAP_MIN_DURATION_MS = 145;
-  const SNAP_MAX_DURATION_MS = 205;
-  const SNAP_TALL_TOLERANCE_PX = 24;
-  const SNAP_JITTER_PX = 10;
-  const SNAP_MICRO_SWIPE_PX = 18;
-  const SNAP_VELOCITY_THRESHOLD_PX_MS = 0.22;
-  const SNAP_HORIZONTAL_RATIO = 1.15;
-  const SNAP_WHEEL_BURST_MIN_PX = 24;
-  const SNAP_WHEEL_BURST_IDLE_MS = 65;
-  const SNAP_WHEEL_BURST_TTL_MS = 450;
-  const SNAP_PASSIVE_IDLE_MS = 110;
+  const TRANSITION_MS = 580;
+  const SETTLE_BACK_MS = 220;
+  const AXIS_LOCK_PX = 6;
+  const JITTER_MAX_PX = 10;
+  const NAV_COMMIT_PX = 18;
+  const VELOCITY_COMMIT_PX_MS = 0.28;
+  const VELOCITY_WINDOW_MS = 80;
+  const VELOCITY_PAUSE_DECAY_MS = 85;
+  const HORIZONTAL_RATIO = 1.15;
+  const REVERSAL_MIN_PULLBACK_PX = 24;
+  const REVERSAL_PEAK_RATIO = 0.45;
+  const RAPID_NEXT_GUARD_MS = 110;
+  const REVERSE_GUARD_MS = 90;
+  const WHEEL_ACCUM_THRESHOLD = 18;
+  const WHEEL_COOLDOWN_MS = 520;
+  const TALL_TOLERANCE_PX = 24;
+  const BOUNDARY_TOLERANCE_PX = 10;
+  const DRAG_PREVIEW_MAX_PX = 44;
+  const VIDEO_DETACH_DISTANCE_SCENES = 2;
+  const OVERLAY_EVENT = 'kl:overlay-open';
+  const SCENE_NAV_OVERLAY_SOURCE = 'home-scene-nav';
 
-  function computeSnapDurationMs(distancePx, viewportHeight) {
-    const vh = Math.max(320, Number(viewportHeight) || 844);
-    const ratio = Math.min(1, Math.abs(Number(distancePx) || 0) / vh);
-    return Math.round(Math.max(SNAP_MIN_DURATION_MS, Math.min(SNAP_MAX_DURATION_MS, 145 + ratio * 60)));
+  function cinematicEase(t) {
+    const inOut = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+    const outQuart = 1 - Math.pow(1 - t, 4);
+    return 0.38 * inOut + 0.62 * outQuart;
+  }
+
+  function easeOutCubic(t) {
+    return 1 - Math.pow(1 - t, 3);
+  }
+
+  function computeDragPreviewOffset(dy) {
+    const absDy = Math.abs(Number(dy) || 0);
+    if (absDy < AXIS_LOCK_PX) return 0;
+    const mag = Math.min(DRAG_PREVIEW_MAX_PX, Math.pow(absDy - AXIS_LOCK_PX + 1, 0.78));
+    return Math.round((dy > 0 ? 1 : -1) * mag);
+  }
+
+  function computeRollingVelocity(samples, now) {
+    if (!Array.isArray(samples) || samples.length < 2) return 0;
+    const latest = samples[samples.length - 1];
+    if (now - latest.t > VELOCITY_PAUSE_DECAY_MS) return 0;
+    let oldest = samples[0];
+    for (let i = samples.length - 2; i >= 0; i--) {
+      if (latest.t - samples[i].t <= VELOCITY_WINDOW_MS) {
+        oldest = samples[i];
+      } else {
+        break;
+      }
+    }
+    const dt = latest.t - oldest.t;
+    if (dt < 8) return 0;
+    // Positive velocity = finger moving UP (clientY decreasing -> forward +1 scene)
+    return (oldest.y - latest.y) / dt;
+  }
+
+  function isStage04OverlayOpen(doc) {
+    if (!doc) return false;
+    if (doc.body && doc.body.classList) {
+      if (doc.body.classList.contains('kl-mobile-nav-open') || doc.body.classList.contains('notifications-panel-open')) {
+        return true;
+      }
+    }
+    if (typeof doc.querySelector === 'function') {
+      const checks = [
+        '#navbarNotificationsPanel:not([hidden])',
+        '.profile-menu.is-open',
+        '#navbarWikiSearch.is-open',
+        '#klMobileNavDrawer:not([hidden])',
+        '#klMediaModeMenu:not([hidden])',
+        '#klTouchSceneMenu:not([hidden])'
+      ];
+      for (let i = 0; i < checks.length; i++) {
+        const el = doc.querySelector(checks[i]);
+        if (el && !el.hidden && !(typeof el.hasAttribute === 'function' && el.hasAttribute('hidden'))) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  function isInteractiveControlTarget(target, doc) {
+    if (target) {
+      const tag = target.tagName ? String(target.tagName).toLowerCase() : '';
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || tag === 'option') return true;
+      if (target.isContentEditable) return true;
+      if (typeof target.closest === 'function') {
+        if (target.closest('[role="dialog"], [role="menu"], .navbar-notifications-panel, .profile-dropdown, .kl-media-dock, .kl-scene-nav-dock, .kl-doc-rail, .kl-mobile-nav-drawer, .kl-navbar')) {
+          return true;
+        }
+      }
+    }
+    const ae = doc && doc.activeElement;
+    if (ae && ae.tagName) {
+      const activeTag = String(ae.tagName).toLowerCase();
+      if (activeTag === 'input' || activeTag === 'textarea' || activeTag === 'select' || ae.isContentEditable) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function hasActiveTextSelection(win) {
+    if (!win || typeof win.getSelection !== 'function') return false;
+    try {
+      const sel = win.getSelection();
+      return !!(sel && typeof sel.toString === 'function' && sel.toString().trim().length > 0);
+    } catch (_err) {
+      return false;
+    }
   }
 
   /**
-   * Pure, deterministic target-scene resolver for Mobile (< 900px) micro-swipe,
-   * wheel-burst, and release-to-snap completion (UIUX-HOME06C.2C-CLOSE08D.2).
+   * Pure, deterministic target resolver for ONE INTENTIONAL GESTURE = AT MOST
+   * ONE ADJACENT SCENE across phones and coarse-pointer iPads (all widths).
    *
-   * Guarantees:
-   * - Tall scenes (> vh + 24px) never trap reading while viewport remains inside scene bounds
-   *   and never get skipped over on a micro-swipe from the top of the tall scene.
-   * - Footer never traps reading and clamps cleanly to maxScrollY.
-   * - Small intentional upward/downward swipes (>= 18px vertical finger travel) advance or
-   *   return exactly one ordinary scene immediately, even when native touch-slop absorbs scrollY.
-   * - Accidental 0-9px jitter, horizontal swipes, and mid-gesture reversals stay on current scene.
-   * - Bounded wheel bursts (>= 24px cumulative deltaY) advance/return one scene without
-   *   preventDefault() interception or boundary bounce-back loops.
+   * Rules:
+   * - Accidental jitter (<= 10px) never navigates.
+   * - Deliberate gesture >= 18px (or > 10px with velocity >= 0.28 px/ms)
+   *   advances or returns strictly +/-1 adjacent scene, regardless of total
+   *   drag length (18px, 40px, 140px, 400px).
+   * - True reversal requires pullback >= max(24px, 45% of peak) or crossing
+   *   origin; realistic 6-12px thumb-roll on finger lift never false-reverses.
+   * - Mid-flight rapid same-direction gesture after >= 110ms advances from
+   *   interruptedTargetIdx; opposite-direction gesture reverses cleanly back.
+   * - Canceled gestures (touchcancel), horizontal swipes, and tall-scene
+   *   interior drags never skip or trap.
    */
-  function resolveMobileSnapTarget(params) {
+  function resolveTouchGestureTarget(params) {
     const p = params || {};
     const metrics = Array.isArray(p.metrics) ? p.metrics : [];
-    if (!metrics.length) return null;
+    if (!metrics.length) return { action: 'none', targetIndex: 0, reason: 'no-metrics' };
 
+    const lastIdx = metrics.length - 1;
+    const baseIdx = Math.max(0, Math.min(lastIdx, Number(p.baseIndex) || 0));
     const currentY = Math.max(0, Number(p.currentY) || 0);
-    const startY = Math.max(0, Number(p.startY !== undefined ? p.startY : currentY) || 0);
+    const startScrollY = p.startScrollY !== undefined ? Math.max(0, Number(p.startScrollY) || 0) : null;
     const vh = Math.max(320, Number(p.viewportHeight) || 844);
-    const maxScrollY = Math.max(0, Number(p.maxScrollY) || 0);
-    const velocity = Number(p.velocityPxPerMs) || 0;
-    const lastMoveDelta = Number(p.lastMoveDeltaPx) || 0;
-    const source = p.source || 'touch';
-
-    const hasFingerDeltaY = p.fingerDeltaY !== undefined && p.fingerDeltaY !== null;
-    const fingerDeltaY = hasFingerDeltaY ? (Number(p.fingerDeltaY) || 0) : 0;
-    const fingerDeltaX = Number(p.fingerDeltaX) || 0;
-    const maxAbsX = Math.max(Math.abs(fingerDeltaX), Number(p.maxAbsX) || 0);
+    const netDy = Number(p.netDy) || 0;
     const peakPosY = Math.max(0, Number(p.peakPosY) || 0);
     const peakNegY = Math.max(0, Number(p.peakNegY) || 0);
-    const wheelBurstDeltaY = Number(p.wheelBurstDeltaY) || 0;
-    const scrollDelta = currentY - startY;
+    const maxAbsX = Math.max(0, Number(p.maxAbsX) || 0);
+    const velocity = Number(p.releaseVelocity) || 0;
+    const wasCanceled = !!p.wasCanceled;
+    const interrupted = !!p.interrupted;
+    const interruptedDir = Number(p.interruptedDir) || 0;
+    const interruptedElapsedMs = Math.max(0, Number(p.interruptedElapsedMs) || 0);
+    const interruptedTargetIdx = Math.max(0, Math.min(lastIdx, Number(p.interruptedTargetIndex !== undefined ? p.interruptedTargetIndex : baseIdx)));
+    const baseMetric = metrics[baseIdx];
 
-    const effectiveDeltaY = hasFingerDeltaY
-      ? (Math.sign(fingerDeltaY) === Math.sign(scrollDelta) && Math.abs(scrollDelta) > Math.abs(fingerDeltaY)
-          ? scrollDelta
-          : fingerDeltaY)
-      : scrollDelta;
-
-    function clampTarget(m) {
-      if (!m) return null;
-      const clampedTop = Math.min(Math.max(0, m.snapTop), maxScrollY);
-      return clampedTop === m.snapTop ? m : Object.assign({}, m, { snapTop: clampedTop });
+    function settleBack(reason) {
+      const settleY = (baseMetric && (baseMetric.isTall || baseMetric.isFooter) && startScrollY !== null && !interrupted)
+        ? startScrollY
+        : baseMetric.snapTop;
+      const drift = Math.abs(currentY - settleY);
+      return drift > 2
+        ? { action: 'settle-back', targetIndex: baseIdx, targetMetric: baseMetric, targetScrollY: settleY, reason }
+        : { action: 'none', targetIndex: baseIdx, targetMetric: baseMetric, targetScrollY: settleY, reason };
     }
 
-    // 1. Tall-scene & Footer natural reading exceptions first (zero scroll traps)
-    for (let i = 0; i < metrics.length; i++) {
-      const m = metrics[i];
-      if (m.isTall) {
-        if (currentY > m.top + 8 && currentY < m.bottom - vh - 8) {
-          return null;
-        }
-      }
-      if (m.isFooter) {
-        if (currentY >= m.snapTop - 2) {
-          const intentionalExitUp =
-            (source === 'touch' && effectiveDeltaY <= -SNAP_MICRO_SWIPE_PX && currentY <= m.snapTop + 24) ||
-            (source === 'wheel-burst' && wheelBurstDeltaY <= -SNAP_WHEEL_BURST_MIN_PX && currentY <= m.snapTop + 24);
-          if (!intentionalExitUp) {
-            return null;
-          }
-        }
-      }
+    // 1. Canceled gesture must NEVER advance scenes
+    if (wasCanceled) {
+      return settleBack('touchcancel');
     }
 
-    // 2. Locate nearest boundary to currentY and starting anchor scene for startY
-    let nearestIdx = 0;
-    let nearestDist = Infinity;
-    let startIdx = 0;
-    let startDist = Infinity;
-    for (let i = 0; i < metrics.length; i++) {
-      const dCur = Math.abs(currentY - metrics[i].snapTop);
-      if (dCur < nearestDist) {
-        nearestDist = dCur;
-        nearestIdx = i;
+    // 2. Horizontal dominance never triggers vertical scene transitions
+    if (maxAbsX >= 12 && maxAbsX > Math.abs(netDy) * HORIZONTAL_RATIO) {
+      return settleBack('horizontal');
+    }
+
+    // 3. Tall scene or Footer interior protection (zero scroll traps)
+    if (baseMetric && (baseMetric.isTall || baseMetric.isFooter)) {
+      if (netDy > 0 && currentY < baseMetric.bottom - vh - BOUNDARY_TOLERANCE_PX) {
+        return { action: 'none', targetIndex: baseIdx, targetMetric: baseMetric, reason: 'tall-interior-down' };
       }
-      const dStart = Math.abs(startY - metrics[i].snapTop);
-      if (dStart < startDist) {
-        startDist = dStart;
-        startIdx = i;
+      if (netDy < 0 && currentY > baseMetric.snapTop + BOUNDARY_TOLERANCE_PX) {
+        return { action: 'none', targetIndex: baseIdx, targetMetric: baseMetric, reason: 'tall-interior-up' };
       }
     }
 
-    // Mid-transition anchor: if gesture began between two scene boundaries (e.g. interrupting
-    // an active snap), resolve directional step to the bounding pair so we never skip a scene.
-    let stepNextIdx = Math.min(metrics.length - 1, startIdx + 1);
-    let stepPrevIdx = Math.max(0, startIdx - 1);
-    if (startDist > 24) {
-      for (let i = 0; i < metrics.length - 1; i++) {
-        if (startY > metrics[i].snapTop + 24 && startY < metrics[i + 1].snapTop - 24) {
-          stepPrevIdx = i;
-          stepNextIdx = i + 1;
-          break;
-        }
-      }
+    // 4. Accidental jitter (<= 10px) must NEVER change scenes even if instantaneous velocity spikes
+    if (Math.abs(netDy) <= JITTER_MAX_PX) {
+      return settleBack('jitter');
     }
 
-    const startScene = metrics[startIdx];
+    // 5. Deliberate reversal detection (immune to realistic 6-12px thumb-roll on release)
+    const upPullBack = peakPosY - netDy;
+    const downPullBack = peakNegY - (-netDy);
+    const reversedFromUp = peakPosY >= NAV_COMMIT_PX
+      && netDy > -NAV_COMMIT_PX
+      && (netDy <= 0 || upPullBack >= Math.max(REVERSAL_MIN_PULLBACK_PX, peakPosY * REVERSAL_PEAK_RATIO));
+    const reversedFromDown = peakNegY >= NAV_COMMIT_PX
+      && netDy < NAV_COMMIT_PX
+      && (netDy >= 0 || downPullBack >= Math.max(REVERSAL_MIN_PULLBACK_PX, peakNegY * REVERSAL_PEAK_RATIO));
 
-    // 3. Touch intent resolution (inspected BEFORE nearestDist <= 1.5 so touch-slop never suppresses micro-swipes)
-    if (source === 'touch') {
-      // 3a. Primarily horizontal swipe -> never navigate vertically
-      if (maxAbsX >= 12 && maxAbsX > Math.abs(effectiveDeltaY) * SNAP_HORIZONTAL_RATIO) {
-        return nearestDist > 1.5 ? clampTarget(metrics[startIdx]) : null;
-      }
-
-      // 3b. Accidental tiny tap / jitter (0-9px) -> stay on current scene
-      if (Math.abs(effectiveDeltaY) < SNAP_JITTER_PX && Math.abs(velocity) < SNAP_VELOCITY_THRESHOLD_PX_MS) {
-        return nearestDist > 1.5 ? clampTarget(metrics[startIdx]) : null;
-      }
-
-      // 3c. Tall-scene boundary guard: never jump over a tall scene from its top/bottom edge
-      if (startScene && startScene.isTall) {
-        if (effectiveDeltaY > 0) {
-          if (currentY >= startScene.bottom - vh - 12) {
-            return clampTarget(metrics[Math.min(metrics.length - 1, startIdx + 1)]);
-          }
-          return null;
-        }
-        if (effectiveDeltaY < 0) {
-          if (currentY <= startScene.top + 12) {
-            return clampTarget(metrics[Math.max(0, startIdx - 1)]);
-          }
-          return null;
-        }
-      }
-
-      // 3d. Mid-gesture reversal detection (upward then pulled back downward, or vice versa)
-      const reversedFromUp =
-        (peakPosY >= SNAP_MICRO_SWIPE_PX && (lastMoveDelta <= -6 || effectiveDeltaY < Math.min(SNAP_MICRO_SWIPE_PX, peakPosY * 0.45)) && Math.abs(scrollDelta) < vh * 0.48) ||
-        (effectiveDeltaY > 0 && lastMoveDelta <= -6 && Math.abs(scrollDelta) < vh * 0.48);
-      const reversedFromDown =
-        (peakNegY >= SNAP_MICRO_SWIPE_PX && (lastMoveDelta >= 6 || -effectiveDeltaY < Math.min(SNAP_MICRO_SWIPE_PX, peakNegY * 0.45)) && Math.abs(scrollDelta) < vh * 0.48) ||
-        (effectiveDeltaY < 0 && lastMoveDelta >= 6 && Math.abs(scrollDelta) < vh * 0.48);
-
-      if (reversedFromUp || reversedFromDown) {
-        return nearestDist > 1.5 ? clampTarget(metrics[startIdx]) : null;
-      }
-
-      // 3e. Intentional upward micro-swipe -> advance exactly ONE ordinary scene (unless long fling already passed it)
-      if (effectiveDeltaY >= SNAP_MICRO_SWIPE_PX || velocity >= SNAP_VELOCITY_THRESHOLD_PX_MS || (scrollDelta > 0 && currentY >= metrics[startIdx].snapTop + vh * 0.36)) {
-        const nextMetric = metrics[stepNextIdx];
-        if (stepNextIdx < metrics.length - 1 && currentY > nextMetric.snapTop + 84) {
-          for (let j = stepNextIdx; j < metrics.length; j++) {
-            if (metrics[j].snapTop >= currentY - 84) {
-              return clampTarget(metrics[j]);
-            }
-          }
-          return clampTarget(metrics[metrics.length - 1]);
-        }
-        const chosenUp = clampTarget(nextMetric);
-        return chosenUp && Math.abs(chosenUp.snapTop - currentY) > 1.5 ? chosenUp : null;
-      }
-
-      // 3f. Intentional downward micro-swipe -> return exactly ONE ordinary scene
-      if (effectiveDeltaY <= -SNAP_MICRO_SWIPE_PX || velocity <= -SNAP_VELOCITY_THRESHOLD_PX_MS || (scrollDelta < 0 && currentY <= metrics[startIdx].snapTop - vh * 0.36)) {
-        const prevMetric = metrics[stepPrevIdx];
-        if (stepPrevIdx > 0 && currentY < prevMetric.snapTop - 84) {
-          for (let j = stepPrevIdx; j >= 0; j--) {
-            if (metrics[j].snapTop <= currentY + 84) {
-              return clampTarget(metrics[j]);
-            }
-          }
-          return clampTarget(metrics[0]);
-        }
-        const chosenDown = clampTarget(prevMetric);
-        return chosenDown && Math.abs(chosenDown.snapTop - currentY) > 1.5 ? chosenDown : null;
-      }
-
-      // 3g. Intermediate sub-threshold zone (10-17px, low velocity): align back to start scene if drifted
-      return nearestDist > 1.5 ? clampTarget(metrics[startIdx]) : null;
+    if (reversedFromUp || reversedFromDown) {
+      return settleBack('reversed');
     }
 
-    // 4. Bounded wheel/trackpad burst (DevTools mobile emulation & desktop trackpads; ZERO wheel preventDefault)
-    if (source === 'wheel-burst') {
-      if (startScene && startScene.isTall) {
-        if (wheelBurstDeltaY > 0) {
-          if (currentY >= startScene.bottom - vh - 12) {
-            return clampTarget(metrics[Math.min(metrics.length - 1, startIdx + 1)]);
-          }
-          return null;
-        }
-        if (wheelBurstDeltaY < 0) {
-          if (currentY <= startScene.top + 12) {
-            return clampTarget(metrics[Math.max(0, startIdx - 1)]);
-          }
-          return null;
-        }
-      }
-
-      if (wheelBurstDeltaY >= SNAP_WHEEL_BURST_MIN_PX) {
-        const chosenWheelUp = clampTarget(metrics[stepNextIdx]);
-        return chosenWheelUp && Math.abs(chosenWheelUp.snapTop - currentY) > 1.5 ? chosenWheelUp : null;
-      }
-      if (wheelBurstDeltaY <= -SNAP_WHEEL_BURST_MIN_PX) {
-        const chosenWheelDown = clampTarget(metrics[stepPrevIdx]);
-        return chosenWheelDown && Math.abs(chosenWheelDown.snapTop - currentY) > 1.5 ? chosenWheelDown : null;
-      }
-      return nearestDist > 1.5 ? clampTarget(metrics[nearestIdx]) : null;
+    // 6. Determine single-step directional intent (+1 forward, -1 backward)
+    let stepDir = 0;
+    if (netDy >= NAV_COMMIT_PX || (netDy > JITTER_MAX_PX && velocity >= VELOCITY_COMMIT_PX_MS)) {
+      stepDir = 1;
+    } else if (netDy <= -NAV_COMMIT_PX || (netDy < -JITTER_MAX_PX && velocity <= -VELOCITY_COMMIT_PX_MS)) {
+      stepDir = -1;
     }
 
-    // 5. Passive non-touch idle fallback (only when drifted off boundary without an active wheel burst)
-    if (nearestDist <= 1.5) return null;
-
-    const passiveDir = Number(p.passiveDirection) || 0;
-    if (passiveDir > 0) {
-      for (let i = 0; i < metrics.length - 1; i++) {
-        const a = metrics[i];
-        const b = metrics[i + 1];
-        if (currentY > a.snapTop && currentY < b.snapTop) {
-          const span = Math.max(1, b.snapTop - a.snapTop);
-          return clampTarget(((currentY - a.snapTop) / span >= 0.14) ? b : a);
-        }
-      }
-    } else if (passiveDir < 0) {
-      for (let i = 0; i < metrics.length - 1; i++) {
-        const a = metrics[i];
-        const b = metrics[i + 1];
-        if (currentY > a.snapTop && currentY < b.snapTop) {
-          const span = Math.max(1, b.snapTop - a.snapTop);
-          return clampTarget(((b.snapTop - currentY) / span >= 0.14) ? a : b);
-        }
-      }
+    if (stepDir === 0) {
+      return settleBack('sub-threshold');
     }
 
-    return clampTarget(metrics[nearestIdx]);
+    // 7. Mid-flight interrupted gesture resolution (deterministic rapid double/triple swipes & reversal)
+    if (interrupted && interruptedDir !== 0) {
+      if (stepDir === interruptedDir) {
+        if (interruptedElapsedMs >= RAPID_NEXT_GUARD_MS) {
+          const nextRapidIdx = Math.max(0, Math.min(lastIdx, interruptedTargetIdx + stepDir));
+          return {
+            action: 'navigate',
+            targetIndex: nextRapidIdx,
+            targetMetric: metrics[nextRapidIdx],
+            direction: stepDir,
+            reason: 'rapid-next'
+          };
+        }
+        return {
+          action: 'navigate',
+          targetIndex: interruptedTargetIdx,
+          targetMetric: metrics[interruptedTargetIdx],
+          direction: interruptedDir,
+          reason: 'rapid-debounced-complete'
+        };
+      }
+      // Opposite direction mid-flight -> reverse cleanly back toward origin scene
+      const revIdx = Math.max(0, Math.min(lastIdx, interruptedTargetIdx + stepDir));
+      return {
+        action: 'navigate',
+        targetIndex: revIdx,
+        targetMetric: metrics[revIdx],
+        direction: stepDir,
+        reason: 'mid-flight-reverse'
+      };
+    }
+
+    // 8. Ordinary single-scene step: strictly +/-1 adjacent scene regardless of swipe length (18px..400px)
+    const nextIdx = Math.max(0, Math.min(lastIdx, baseIdx + stepDir));
+    if (nextIdx === baseIdx) {
+      return settleBack('boundary-edge');
+    }
+
+    return {
+      action: 'navigate',
+      targetIndex: nextIdx,
+      targetMetric: metrics[nextIdx],
+      direction: stepDir,
+      reason: 'touch-step'
+    };
   }
 
   function resolveTouchVideoSrc(sc, viewportWidth) {
     if (!sc || typeof sc.getAttribute !== 'function') return null;
     const mobileSrc = sc.getAttribute('data-video-mobile');
-    if (!mobileSrc) return null; // Guarantees 0 B initial Hero video and respects disallowed mobile slots
+    if (!mobileSrc) return null; // Guarantees 0 B initial Hero/Wiki/Community video on touch devices
     if (Number(viewportWidth) >= 900) {
       return sc.getAttribute('data-video-desktop') || mobileSrc;
     }
     return mobileSrc;
+  }
+
+  function dispatchCustom(target, win, name, detail) {
+    if (!target || typeof target.dispatchEvent !== 'function') return;
+    try {
+      const Ctor = (win && typeof win.CustomEvent === 'function')
+        ? win.CustomEvent
+        : (typeof CustomEvent === 'function' ? CustomEvent : null);
+      if (Ctor) target.dispatchEvent(new Ctor(name, { detail }));
+      else target.dispatchEvent({ type: name, detail });
+    } catch (_err) {
+      try { target.dispatchEvent({ type: name, detail }); } catch (_e) {}
+    }
   }
 
   function mountMobileCinema(options) {
@@ -297,9 +330,29 @@
     const signal = ac ? ac.signal : undefined;
     const listenerOpts = signal ? { signal } : false;
     const passiveOpts = signal ? { passive: true, signal } : { passive: true };
+    const activeTouchOpts = signal ? { passive: false, signal } : { passive: false };
     let destroyed = false;
 
+    const mainEl = typeof d.getElementById === 'function' ? d.getElementById('mainContent') : null;
+    const gestureRoot = (mainEl && typeof mainEl.addEventListener === 'function') ? mainEl : w;
+    const rail = typeof d.getElementById === 'function' ? d.getElementById('klDocRail') : null;
+    const railLinks = rail && typeof rail.querySelectorAll === 'function'
+      ? Array.from(rail.querySelectorAll('[data-rail-target]'))
+      : [];
+    const touchNavTrigger = typeof d.getElementById === 'function' ? d.getElementById('klTouchSceneTrigger') : null;
+    const touchNavLabel = typeof d.getElementById === 'function' ? d.getElementById('klTouchSceneLabel') : null;
+    const touchNavMenu = typeof d.getElementById === 'function' ? d.getElementById('klTouchSceneMenu') : null;
+    const touchNavPrev = typeof d.getElementById === 'function' ? d.getElementById('klTouchScenePrev') : null;
+    const touchNavNext = typeof d.getElementById === 'function' ? d.getElementById('klTouchSceneNext') : null;
+    const touchNavOpts = touchNavMenu && typeof touchNavMenu.querySelectorAll === 'function'
+      ? Array.from(touchNavMenu.querySelectorAll('[data-scene-nav-target]'))
+      : [];
+
     const policy = opts.mediaPolicy || w.KiemLaiMediaPolicy || null;
+
+    function nowMs() {
+      return (w.performance && typeof w.performance.now === 'function') ? w.performance.now() : Date.now();
+    }
 
     function isReduced() {
       if (policy && typeof policy.isReducedMotion === 'function') return !!policy.isReducedMotion();
@@ -319,16 +372,19 @@
       return !destroyed && (policy ? policy.canPlayVideo() : !isReduced());
     }
 
-    let activeSceneId = opts.initialSceneId && scenes.some(function (s) { return s.id === opts.initialSceneId; })
-      ? opts.initialSceneId
-      : scenes[0].id;
+    const initialIdx = opts.initialSceneId
+      ? Math.max(0, scenes.findIndex(function (s) { return s.id === opts.initialSceneId; }))
+      : 0;
+
+    let activeIndex = initialIdx;
+    let committedIndex = initialIdx;
+    let activeSceneId = scenes[initialIdx].id;
     let activeVideoScene = null;
     let mediaToken = 0;
     let attachedVideoCount = 0;
     let autoplayBlockedCount = 0;
     let telemetryEnabled = typeof opts.onUpdate === 'function';
 
-    const sceneMediaEls = new Map();
     const sceneVideoEls = new Map();
     const visRatios = new Map();
     const sceneStates = new Map();
@@ -336,86 +392,103 @@
     const replayCounts = new Map();
     const timers = new Map();
 
-    let parallaxRaf = 0;
     let settleTimer = 0;
     let bootMediaTimer = 0;
     let orientationTimer = 0;
-    let mobileSnapEligible = false;
     let tallSceneIds = [];
-    let cachedSceneMetrics = [];
 
-    // Bounded Mobile micro-swipe & wheel-burst completion state (CLOSE08D.2)
-    let isTouching = false;
-    let touchInvalidated = false;
+    // Explicit One-Scene Touch State Machine
+    // States: 'IDLE' | 'TRACKING' | 'OWNED_VERTICAL' | 'NATIVE_PASSTHROUGH' | 'NATIVE_ABORTED' | 'ANIMATING'
+    let gestureState = 'IDLE';
     let touchStartX = 0;
     let touchStartY = 0;
-    let touchStartScrollY = 0;
     let lastTouchX = 0;
     let lastTouchY = 0;
-    let lastTouchTime = 0;
+    let touchStartScrollY = 0;
     let touchPeakPosY = 0;
     let touchPeakNegY = 0;
     let touchMaxAbsX = 0;
-    let lastMoveDeltaPx = 0;
-    let recentVelocityPxPerMs = 0;
-    let snapAnimRaf = 0;
-    let snapAnimActive = false;
-    let snapAnimTargetId = null;
-    let snapAnimDirection = 0;
-    let snapAnimReason = null;
-    let snapAnimStartTime = 0;
-    let snapAnimGen = 0;
-    let passiveSnapTimer = 0;
-    let wheelBurstTimer = 0;
-    let wheelBurstDeltaY = 0;
-    let wheelBurstStartY = 0;
-    let wheelBurstLastTime = 0;
-    let savedOverflowY = null;
-    let overflowLocked = false;
-    let lastObservedScrollY = Math.round(w.scrollY || 0);
-    let lastPassiveDirection = 0;
-    let suppressPassiveUntil = 0;
+    let touchSamples = [];
+    let touchBaseIndex = initialIdx;
+    let touchInterrupted = false;
+    let touchInterruptedDir = 0;
+    let touchInterruptedElapsedMs = 0;
+    let touchInterruptedTargetIdx = initialIdx;
 
-    function nowMs() {
-      return (w.performance && typeof w.performance.now === 'function') ? w.performance.now() : Date.now();
+    let animRaf = 0;
+    let animActive = false;
+    let animTargetIndex = initialIdx;
+    let animTargetId = null;
+    let animDir = 0;
+    let animStartTime = 0;
+    let animGen = 0;
+    let lastTransitionDurationMs = 0;
+
+    // Hybrid trackpad/mouse wheel support on coarse-pointer tablets & DevTools
+    let wheelAccum = 0;
+    let wheelResetTimer = 0;
+    let wheelCooldownUntil = 0;
+
+    function setTouchActiveFlag(active) {
+      if (d.documentElement && typeof d.documentElement.setAttribute === 'function') {
+        if (active) d.documentElement.setAttribute('data-touch-active', 'true');
+        else d.documentElement.removeAttribute('data-touch-active');
+      }
+    }
+
+    // Forward-compatible with S2 Global Sticky Navbar (returns 0 while navbar is position: relative in S1)
+    function getStickyNavbarOffset() {
+      if (typeof d.querySelector !== 'function' || typeof w.getComputedStyle !== 'function') return 0;
+      const nav = d.querySelector('.main-navbar.kl-navbar');
+      if (!nav) return 0;
+      try {
+        const cs = w.getComputedStyle(nav);
+        if (cs && (cs.position === 'sticky' || cs.position === 'fixed')) {
+          const rect = typeof nav.getBoundingClientRect === 'function' ? nav.getBoundingClientRect() : null;
+          return Math.max(0, Math.round((rect && rect.height) || nav.offsetHeight || 0));
+        }
+      } catch (_err) {}
+      return 0;
+    }
+
+    function getViewportHeight() {
+      return Math.max(320, Number(w.innerHeight) || 844);
     }
 
     function getMaxScrollY() {
-      const vh = w.innerHeight || 844;
+      const vh = getViewportHeight();
       const sh = d.documentElement ? (d.documentElement.scrollHeight || 0) : 0;
       return Math.max(0, sh - vh);
     }
 
-    function isInteractiveOverlayOrInputActive() {
-      if (typeof d.querySelector === 'function') {
-        if (d.querySelector('#navbarNotificationsPanel:not([hidden]), #klMediaModeMenu:not([hidden]), .kl-navbar-drawer.is-open')) {
-          return true;
-        }
-      }
-      const ae = d.activeElement;
-      if (ae && ae.tagName) {
-        const tag = String(ae.tagName).toUpperCase();
-        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || ae.isContentEditable) {
-          return true;
-        }
-      }
-      return false;
-    }
-
-    function refreshSceneMetrics() {
-      const vh = w.innerHeight || 844;
+    function measureSceneMetrics() {
+      const vh = getViewportHeight();
       const sy = w.scrollY || 0;
       const maxY = getMaxScrollY();
+      const navOffset = getStickyNavbarOffset();
+      const stageHeight = Math.max(240, vh - navOffset);
+      const nextTall = [];
       const list = [];
+
       scenes.forEach(function (sc, idx) {
         const isFooter = !!(sc.classList && typeof sc.classList.contains === 'function' && sc.classList.contains('kl-scene--footer'));
         const isHero = idx === 0 || !!(sc.classList && typeof sc.classList.contains === 'function' && sc.classList.contains('kl-scene--hero'));
         const rect = typeof sc.getBoundingClientRect === 'function' ? sc.getBoundingClientRect() : null;
-        const h = sc.offsetHeight || (rect ? rect.height : vh);
+        const h = sc.offsetHeight || (rect ? rect.height : stageHeight);
         const top = rect ? Math.round(rect.top + sy) : (idx * vh);
-        const isTall = !isFooter && mobileSnapEligible && (h > (vh + SNAP_TALL_TOLERANCE_PX) || (sc.classList && typeof sc.classList.contains === 'function' && sc.classList.contains('kl-scene--pos-overflow-fallback')));
-        const snapTop = isHero ? 0 : Math.min(Math.max(0, top), maxY);
+        const hasFallback = !!(sc.classList && typeof sc.classList.contains === 'function' && sc.classList.contains('kl-scene--pos-overflow-fallback'));
+        const isTall = !isFooter && (h > (stageHeight + TALL_TOLERANCE_PX) || hasFallback);
+        const snapTop = isHero ? 0 : Math.min(Math.max(0, top - navOffset), maxY);
+
+        if (isTall) {
+          nextTall.push(sc.id);
+          if (typeof sc.setAttribute === 'function') sc.setAttribute('data-scene-tall', 'true');
+        } else if (typeof sc.removeAttribute === 'function') {
+          sc.removeAttribute('data-scene-tall');
+        }
+
         list.push({
+          index: idx,
           id: sc.id,
           el: sc,
           top,
@@ -427,48 +500,43 @@
           isTall
         });
       });
-      cachedSceneMetrics = list;
+
+      tallSceneIds = nextTall;
       return list;
     }
 
-    function unlockOverflowY() {
-      if (!overflowLocked) return;
-      overflowLocked = false;
-      const root = d.documentElement;
-      if (root && root.style) {
-        root.style.overflowY = savedOverflowY !== null ? savedOverflowY : '';
+    function findNearestSceneIndex(metrics) {
+      const m = metrics || measureSceneMetrics();
+      const y = w.scrollY || 0;
+      const maxY = getMaxScrollY();
+      if (m.length > 1 && maxY > 0 && y >= maxY - 4) {
+        return m.length - 1;
       }
-      savedOverflowY = null;
-    }
-
-    function lockOverflowYForOneCommit() {
-      const root = d.documentElement;
-      if (!root || !root.style || overflowLocked) return;
-      savedOverflowY = root.style.overflowY;
-      root.style.overflowY = 'hidden';
-      overflowLocked = true;
-    }
-
-    function resetWheelBurst() {
-      clearTimeout(wheelBurstTimer);
-      wheelBurstTimer = 0;
-      wheelBurstDeltaY = 0;
-      wheelBurstLastTime = 0;
-    }
-
-    function cancelSnapAnimation() {
-      unlockOverflowY();
-      if (snapAnimRaf && typeof w.cancelAnimationFrame === 'function') {
-        w.cancelAnimationFrame(snapAnimRaf);
+      let bestIdx = 0;
+      let bestDist = Infinity;
+      for (let i = 0; i < m.length; i++) {
+        // Prefer containing tall/footer scene when scrolled inside its vertical span
+        if ((m[i].isTall || m[i].isFooter) && y >= m[i].snapTop - 4 && y <= m[i].bottom - getViewportHeight() + 4) {
+          return i;
+        }
+        const dist = Math.abs(y - m[i].snapTop);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestIdx = i;
+        }
       }
-      snapAnimRaf = 0;
-      snapAnimActive = false;
-      snapAnimTargetId = null;
-      snapAnimDirection = 0;
-      snapAnimReason = null;
-      snapAnimGen++;
-      clearTimeout(passiveSnapTimer);
-      passiveSnapTimer = 0;
+      return bestIdx;
+    }
+
+    function canScrollInsideScene(metric, dir, currentY, vh) {
+      if (!metric || (!metric.isTall && !metric.isFooter)) return false;
+      if (dir > 0) {
+        return currentY < (metric.bottom - vh - BOUNDARY_TOLERANCE_PX);
+      }
+      if (dir < 0) {
+        return currentY > (metric.snapTop + BOUNDARY_TOLERANCE_PX);
+      }
+      return false;
     }
 
     function scrollToExact(y) {
@@ -480,134 +548,71 @@
           w.scrollTo(0, clamped);
         }
       }
-      lastObservedScrollY = clamped;
     }
 
-    function animateSnapTo(targetMetric, reason) {
-      if (destroyed || !mobileSnapEligible || !targetMetric) return;
-      cancelSnapAnimation();
-      const startPos = w.scrollY || 0;
-      const targetPos = Math.max(0, Math.min(getMaxScrollY(), targetMetric.snapTop));
-      const delta = targetPos - startPos;
-      if (Math.abs(delta) <= 1.5) return;
+    // -------------------------------------------------------------------------
+    // A. NON-GESTURE NAVIGATION SYNC (#klDocRail on tablets + #klTouchSceneDock on phones)
+    // -------------------------------------------------------------------------
+    function getSceneDisplayLabel(sc) {
+      if (!sc) return '';
+      const navMatch = touchNavOpts.find(function (btn) { return btn.getAttribute('data-scene-nav-target') === sc.id; });
+      if (navMatch && navMatch.textContent) return navMatch.textContent.trim();
+      const railMatch = railLinks.find(function (a) { return a.getAttribute('data-rail-target') === sc.id; });
+      if (railMatch && railMatch.textContent) return railMatch.textContent.trim();
+      return sc.id;
+    }
 
-      // Hold overflow-y: hidden across 1 compositor commit so Blink's compositor fling
-      // is 100% terminated instead of coalesced away; always unlocked on frame 1 or touchstart/destroy.
-      lockOverflowYForOneCommit();
-
-      // Reduced Motion: single instant alignment with ZERO animated programmatic scrolling
-      if (isReduced()) {
-        const rmGen = ++snapAnimGen;
-        suppressPassiveUntil = nowMs() + 260;
-        scrollToExact(targetPos);
-        if (targetMetric.id) activeSceneId = targetMetric.id;
-        ensureVisibleScenesRevealed(reason || 'snap-reduced-instant');
-        evaluatePrimaryScene();
-        emitState({ lastEvent: 'snap-settled', lastSceneId: targetMetric.id });
-        if (typeof w.requestAnimationFrame === 'function') {
-          snapAnimRaf = w.requestAnimationFrame(function () {
-            if (destroyed || isTouching || rmGen !== snapAnimGen) { unlockOverflowY(); snapAnimRaf = 0; return; }
-            scrollToExact(targetPos);
-            snapAnimRaf = w.requestAnimationFrame(function () {
-              snapAnimRaf = 0;
-              unlockOverflowY();
-              if (destroyed || isTouching || rmGen !== snapAnimGen) return;
-              scrollToExact(targetPos);
-            });
-          });
-        } else {
-          unlockOverflowY();
-        }
-        return;
-      }
-
-      scrollToExact(startPos);
-
-      const durationMs = computeSnapDurationMs(delta, w.innerHeight || 844);
-      const t0 = nowMs();
-      const gen = ++snapAnimGen;
-      snapAnimActive = true;
-      snapAnimTargetId = targetMetric.id;
-      snapAnimDirection = delta > 0 ? 1 : -1;
-      snapAnimReason = reason || 'snap';
-      snapAnimStartTime = t0;
-      suppressPassiveUntil = t0 + durationMs + 220;
-      let frameCount = 0;
-
-      const step = function () {
-        if (destroyed || !snapAnimActive || gen !== snapAnimGen) {
-          unlockOverflowY();
-          return;
-        }
-        frameCount++;
-        // Unlock after 2nd frame once compositor commit has definitively canceled any pending fling
-        if (frameCount === 2) {
-          unlockOverflowY();
-        }
-        const elapsed = nowMs() - t0;
-        const p = Math.min(1, Math.max(0, elapsed / durationMs));
-        const eased = 1 - Math.pow(1 - p, 3); // decisive cubic ease-out
-        const nextY = p >= 1 ? targetPos : (startPos + delta * eased);
-        scrollToExact(nextY);
-        if (p < 1 && typeof w.requestAnimationFrame === 'function') {
-          snapAnimRaf = w.requestAnimationFrame(step);
-        } else {
-          unlockOverflowY();
-          snapAnimRaf = 0;
-          snapAnimActive = false;
-          snapAnimTargetId = null;
-          snapAnimDirection = 0;
-          snapAnimReason = null;
-          if (targetMetric.id) activeSceneId = targetMetric.id;
-          if (effectiveMediaMode() !== 'static' && (w.innerWidth || 390) < 900) {
-            updateSubtleParallax();
-          }
-          rearmDepartedScenes(activeSceneId);
-          ensureVisibleScenesRevealed(reason || 'snap-settled');
-          evaluatePrimaryScene();
-          emitState({ lastEvent: 'snap-settled', lastSceneId: targetMetric.id });
-        }
-      };
-
-      if (typeof w.requestAnimationFrame === 'function') {
-        snapAnimRaf = w.requestAnimationFrame(step);
-      } else {
-        unlockOverflowY();
-        scrollToExact(targetPos);
-        snapAnimActive = false;
-        snapAnimTargetId = null;
+    function closeTouchSceneMenu(restoreFocus) {
+      if (!touchNavMenu || !touchNavTrigger) return;
+      const wasOpen = !touchNavMenu.hidden && !(typeof touchNavMenu.hasAttribute === 'function' && touchNavMenu.hasAttribute('hidden'));
+      touchNavMenu.hidden = true;
+      if (typeof touchNavMenu.setAttribute === 'function') touchNavMenu.setAttribute('hidden', '');
+      if (typeof touchNavTrigger.setAttribute === 'function') touchNavTrigger.setAttribute('aria-expanded', 'false');
+      if (restoreFocus && wasOpen && typeof touchNavTrigger.focus === 'function') {
+        touchNavTrigger.focus();
       }
     }
 
-    function syncMobileSnapState() {
-      const vw = w.innerWidth || 390;
-      const vh = w.innerHeight || 844;
-      mobileSnapEligible = vw < 900;
-      const nextTall = [];
-      scenes.forEach(function (sc) {
-        const isFooter = sc.classList && typeof sc.classList.contains === 'function' && sc.classList.contains('kl-scene--footer');
-        const h = sc.offsetHeight || (typeof sc.getBoundingClientRect === 'function' ? sc.getBoundingClientRect().height : 0);
-        const isTall = !isFooter && mobileSnapEligible && h > (vh + SNAP_TALL_TOLERANCE_PX);
-        if (isTall) {
-          nextTall.push(sc.id);
-          if (typeof sc.setAttribute === 'function') sc.setAttribute('data-scene-tall', 'true');
-        } else if (typeof sc.removeAttribute === 'function') {
-          sc.removeAttribute('data-scene-tall');
-        }
+    function syncNavigationControls(idx) {
+      const clamped = Math.max(0, Math.min(scenes.length - 1, idx));
+      const sc = scenes[clamped];
+      if (!sc) return;
+
+      if (rail) {
+        const theme = d.documentElement && d.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+        let tone = sc.getAttribute('data-tone') || 'dark';
+        if (tone === 'theme') tone = theme;
+        if (tone === 'novel-adaptive') tone = theme === 'dark' ? 'dark' : 'light';
+        rail.setAttribute('data-tone', tone);
+        railLinks.forEach(function (a) {
+          if (a.getAttribute('data-rail-target') === sc.id) a.setAttribute('aria-current', 'location');
+          else a.removeAttribute('aria-current');
+        });
+      }
+
+      const compactIndex = (clamped + 1) + '/' + scenes.length;
+      if (touchNavLabel) {
+        touchNavLabel.textContent = compactIndex;
+      }
+      if (touchNavTrigger && typeof touchNavTrigger.setAttribute === 'function') {
+        touchNavTrigger.setAttribute('aria-label', 'Phân cảnh ' + compactIndex + ': ' + getSceneDisplayLabel(sc) + ' — Mở danh sách phân cảnh');
+      }
+      if (touchNavPrev) {
+        touchNavPrev.disabled = clamped <= 0;
+      }
+      if (touchNavNext) {
+        touchNavNext.disabled = clamped >= scenes.length - 1;
+      }
+      touchNavOpts.forEach(function (btn) {
+        if (btn.getAttribute('data-scene-nav-target') === sc.id) btn.setAttribute('aria-current', 'location');
+        else btn.removeAttribute('aria-current');
       });
-      tallSceneIds = nextTall;
-      if (d.documentElement && typeof d.documentElement.setAttribute === 'function') {
-        d.documentElement.setAttribute('data-mobile-snap', mobileSnapEligible ? 'true' : 'false');
-      }
-      if (mobileSnapEligible) {
-        refreshSceneMetrics();
-      } else {
-        cancelSnapAnimation();
-      }
     }
 
+    // -------------------------------------------------------------------------
+    // B. GENERATION-SAFE SCENE ENTRANCE TIMELINES & RE-ARMING
+    // -------------------------------------------------------------------------
     scenes.forEach(function (sc) {
-      sceneMediaEls.set(sc, typeof sc.querySelector === 'function' ? sc.querySelector('.kl-scene__media') : null);
       sceneVideoEls.set(sc, typeof sc.querySelector === 'function' ? sc.querySelector('video.kl-scene__video') : null);
       visRatios.set(sc, sc.id === activeSceneId ? 1 : 0);
       sceneStates.set(sc.id, 'waiting');
@@ -621,14 +626,14 @@
       return count;
     }
 
-    // -------------------------------------------------------------------------
-    // A. GENERATION-SAFE INDEPENDENT TIME-BASED TIMELINES (1000ms)
-    // -------------------------------------------------------------------------
     function settleAllImmediately(reason) {
       scenes.forEach(function (sc) {
         clearTimeout(timers.get(sc.id));
         sceneGen.set(sc.id, (sceneGen.get(sc.id) || 0) + 1);
         sc.classList.remove('is-waiting', 'is-animating', 'is-holding');
+        if (w.KiemLaiHomeTextMotion && typeof w.KiemLaiHomeTextMotion.deactivateScene === 'function') {
+          w.KiemLaiHomeTextMotion.deactivateScene(sc);
+        }
         sceneStates.set(sc.id, 'settled');
       });
       emitState({ lastEvent: reason || 'settled-static' });
@@ -640,6 +645,9 @@
         clearTimeout(timers.get(sc.id));
         sceneGen.set(sc.id, (sceneGen.get(sc.id) || 0) + 1);
         sc.classList.remove('is-waiting', 'is-animating', 'is-holding');
+        if (w.KiemLaiHomeTextMotion && typeof w.KiemLaiHomeTextMotion.deactivateScene === 'function') {
+          w.KiemLaiHomeTextMotion.deactivateScene(sc);
+        }
         sceneStates.set(sc.id, 'settled');
         emitState({ lastEvent: reason || 'static-instant', lastSceneId: sc.id });
         return;
@@ -693,7 +701,7 @@
 
     function rearmDepartedScenes(keepSceneId) {
       if (destroyed || effectiveMediaMode() === 'static') return;
-      const vh = w.innerHeight || 844;
+      const vh = getViewportHeight();
       scenes.forEach(function (sc) {
         if (sc.id === keepSceneId) return;
         if (sceneStates.get(sc.id) === 'waiting') return;
@@ -706,11 +714,11 @@
 
     function ensureVisibleScenesRevealed(reason) {
       if (destroyed || effectiveMediaMode() === 'static') return;
-      const vh = w.innerHeight || 844;
+      const vh = getViewportHeight();
       scenes.forEach(function (sc) {
         if (sceneStates.get(sc.id) !== 'waiting') return;
         const rect = sc.getBoundingClientRect();
-        if (rect.top < vh * 0.84 && rect.bottom > vh * 0.16) {
+        if (rect.top < vh * 0.85 && rect.bottom > vh * 0.15) {
           triggerSceneEntrance(sc, reason || 'failsafe-visible', true);
         }
       });
@@ -721,20 +729,21 @@
       if (destroyed) return;
       entries.forEach(function (entry) {
         const sc = entry.target;
+        if (animActive && sc !== scenes[animTargetIndex]) return;
         if (entry.isIntersecting && entry.intersectionRatio >= 0.12) {
           if (sceneStates.get(sc.id) === 'waiting') {
             triggerSceneEntrance(sc, 'viewport-entry', true);
           }
         }
       });
-    }, { threshold: [0.12, 0.25, 0.40] }) : null;
+    }, { rootMargin: '0px', threshold: [0.12, 0.25] }) : null;
 
     const resetIO = IO ? new IO(function (entries) {
       if (destroyed) return;
       entries.forEach(function (entry) {
         const sc = entry.target;
         if (!entry.isIntersecting && entry.intersectionRatio === 0) {
-          if (sc.id !== activeSceneId && sceneStates.get(sc.id) !== 'waiting') {
+          if (sc.id !== activeSceneId && (!animActive || sc !== scenes[animTargetIndex]) && sceneStates.get(sc.id) !== 'waiting') {
             resetSceneForReplay(sc);
           }
         }
@@ -742,10 +751,142 @@
     }, { rootMargin: '-' + SEAM_OVERLAP_PX + 'px 0px -' + SEAM_OVERLAP_PX + 'px 0px', threshold: 0 }) : null;
 
     // -------------------------------------------------------------------------
-    // B. SINGLE-ACTIVE-VIDEO LIFECYCLE (LAZY ATTACH + POSTER CONTINUITY)
+    // C. CINEMATIC GLIDE ANIMATOR (ZERO overflow-y LOCK, PROACTIVE MID-GLIDE ENTRANCE)
     // -------------------------------------------------------------------------
-    function pauseAllVideosExcept(keepScene) {
+    function cancelGlide(nextState) {
+      if (animRaf && typeof w.cancelAnimationFrame === 'function') {
+        w.cancelAnimationFrame(animRaf);
+      }
+      animRaf = 0;
+      animActive = false;
+      animTargetId = null;
+      animDir = 0;
+      animGen++;
+      if (nextState) {
+        gestureState = nextState;
+      } else if (gestureState === 'ANIMATING') {
+        gestureState = 'IDLE';
+      }
+      setTouchActiveFlag(gestureState === 'TRACKING' || gestureState === 'OWNED_VERTICAL' || gestureState === 'ANIMATING');
+    }
+
+    function navigateToSceneIndex(targetIdx, navOpts) {
+      if (destroyed) return;
+      const o = navOpts || {};
+      const metrics = measureSceneMetrics();
+      const idx = Math.max(0, Math.min(metrics.length - 1, Number(targetIdx)));
+      const targetMetric = metrics[idx];
+      const targetScene = scenes[idx];
+      const startY = w.scrollY || 0;
+      const targetY = (o.settleBack && typeof o.targetScrollY === 'number')
+        ? Math.max(0, Math.min(getMaxScrollY(), Math.round(o.targetScrollY)))
+        : targetMetric.snapTop;
+      const dist = targetY - startY;
+
+      cancelGlide('IDLE');
+      activeIndex = idx;
+      activeSceneId = targetScene.id;
+      syncNavigationControls(idx);
+
+      // Reduced motion or no movement or missing rAF: instant accessible 1-scene navigation
+      if (Math.abs(dist) < 2 || isReduced() || typeof w.requestAnimationFrame !== 'function') {
+        scrollToExact(targetY);
+        committedIndex = idx;
+        lastTransitionDurationMs = 0;
+        gestureState = 'IDLE';
+        setTouchActiveFlag(false);
+        rearmDepartedScenes(activeSceneId);
+        if (sceneStates.get(targetScene.id) === 'waiting') {
+          triggerSceneEntrance(targetScene, o.reason || 'instant-step', true);
+        }
+        syncVisibilityRatiosFromGeometry();
+        evaluatePrimaryScene();
+        emitState({ lastEvent: 'scene-settled', lastSceneId: targetScene.id });
+        return;
+      }
+
+      // Re-arm offscreen target scene before gliding in so entrance replays cleanly
+      const vh = getViewportHeight();
+      const targetRect = targetScene.getBoundingClientRect();
+      if ((targetRect.bottom <= 4 || targetRect.top >= vh - 4) && sceneStates.get(targetScene.id) !== 'waiting') {
+        resetSceneForReplay(targetScene);
+      }
+
+      const durationMs = o.durationMs || (o.settleBack ? SETTLE_BACK_MS : TRANSITION_MS);
+      const easeFn = o.settleBack ? easeOutCubic : cinematicEase;
+      const myGen = ++animGen;
+
+      animActive = true;
+      animTargetIndex = idx;
+      animTargetId = targetScene.id;
+      animDir = dist > 0 ? 1 : -1;
+      animStartTime = nowMs();
+      gestureState = 'ANIMATING';
+      setTouchActiveFlag(true);
+      emitState({ lastEvent: 'scene-traveling', lastSceneId: targetScene.id });
+
+      const step = function (rafNow) {
+        if (destroyed || !animActive || myGen !== animGen) return;
+        const now = typeof rafNow === 'number' ? rafNow : nowMs();
+        const elapsed = Math.max(0, now - animStartTime);
+        const t = Math.min(1, elapsed / durationMs);
+        const nextY = t >= 1 ? targetY : (startY + dist * easeFn(t));
+        scrollToExact(nextY);
+
+        // Proactive mid-glide scene entrance trigger (mirrors Desktop smoothness!)
+        if (sceneStates.get(targetScene.id) === 'waiting') {
+          const curVh = getViewportHeight();
+          const r = targetScene.getBoundingClientRect();
+          if (r.top < curVh * 0.85 && r.bottom > curVh * 0.15) {
+            triggerSceneEntrance(targetScene, 'glide-entry', true);
+          }
+        }
+
+        if (t < 1) {
+          animRaf = w.requestAnimationFrame(step);
+        } else {
+          scrollToExact(targetY);
+          lastTransitionDurationMs = Math.round(now - animStartTime);
+          animRaf = 0;
+          animActive = false;
+          animTargetId = null;
+          animDir = 0;
+          activeIndex = idx;
+          committedIndex = idx;
+          activeSceneId = targetScene.id;
+          gestureState = 'IDLE';
+          setTouchActiveFlag(false);
+
+          rearmDepartedScenes(activeSceneId);
+          if (sceneStates.get(targetScene.id) === 'waiting') {
+            triggerSceneEntrance(targetScene, 'glide-settled', true);
+          }
+          syncNavigationControls(idx);
+          syncVisibilityRatiosFromGeometry();
+          evaluatePrimaryScene();
+          emitState({ lastEvent: 'scene-settled', lastSceneId: targetScene.id });
+        }
+      };
+
+      animRaf = w.requestAnimationFrame(step);
+    }
+
+    // -------------------------------------------------------------------------
+    // D. SINGLE-ACTIVE-VIDEO LIFECYCLE + MOBILE DECODER MEMORY DETACH
+    // -------------------------------------------------------------------------
+    function syncVisibilityRatiosFromGeometry() {
+      const vh = getViewportHeight();
       scenes.forEach(function (sc) {
+        const r = sc.getBoundingClientRect();
+        const visible = Math.max(0, Math.min(r.bottom, vh) - Math.max(r.top, 0));
+        const denom = Math.max(1, Math.min(r.height || vh, vh));
+        visRatios.set(sc, Math.max(0, Math.min(1, visible / denom)));
+      });
+    }
+
+    function pauseAllVideosExcept(keepScene) {
+      const keepIdx = keepScene ? scenes.indexOf(keepScene) : activeIndex;
+      scenes.forEach(function (sc, idx) {
         if (sc === keepScene) return;
         const v = sceneVideoEls.get(sc);
         sc.classList.remove('is-video-ready');
@@ -754,13 +895,18 @@
           v.onplaying = null;
           v.onerror = null;
           if (!v.paused) { try { v.pause(); } catch (_err) {} }
+          // Release hardware decoder buffers when >= 2 scenes away from active scene
+          if (keepIdx >= 0 && Math.abs(idx - keepIdx) >= VIDEO_DETACH_DISTANCE_SCENES && v.getAttribute('src')) {
+            v.removeAttribute('src');
+            try { if (typeof v.load === 'function') v.load(); } catch (_err) {}
+          }
         }
       });
     }
 
     function evaluatePrimaryScene() {
       if (destroyed) return;
-      let bestScene = scenes[0];
+      let bestScene = scenes[activeIndex] || scenes[0];
       let bestRatio = -1;
       let bestVideoScene = null;
       let bestVideoScore = 0.35;
@@ -782,9 +928,16 @@
       });
 
       const prevActiveId = activeSceneId;
-      if (bestScene && bestRatio > 0) activeSceneId = bestScene.id;
+      if (!animActive && bestScene && bestRatio > 0) {
+        activeSceneId = bestScene.id;
+        const foundIdx = scenes.indexOf(bestScene);
+        if (foundIdx >= 0) {
+          activeIndex = foundIdx;
+          syncNavigationControls(foundIdx);
+        }
+      }
 
-      if (bestScene && prevActiveId !== activeSceneId) {
+      if (bestScene && prevActiveId !== activeSceneId && !animActive) {
         rearmDepartedScenes(activeSceneId);
       }
 
@@ -854,35 +1007,360 @@
     }, { threshold: [0, 0.08, 0.18, 0.30, 0.45, 0.65, 0.85] }) : null;
 
     // -------------------------------------------------------------------------
-    // C. SUBTLE PASSIVE VERTICAL DEPTH PARALLAX (MAX +-14px, < 900px ONLY)
+    // E. TOUCH STATE MACHINE HANDLERS (SCOPED TO #mainContent)
     // -------------------------------------------------------------------------
-    function clearParallaxTransforms() {
-      sceneMediaEls.forEach(function (m) {
-        if (m && m.style && m.style.transform) m.style.transform = '';
-      });
+    function resetTouchTracking() {
+      touchPeakPosY = 0;
+      touchPeakNegY = 0;
+      touchMaxAbsX = 0;
+      touchSamples = [];
+      touchInterrupted = false;
+      touchInterruptedDir = 0;
+      touchInterruptedElapsedMs = 0;
     }
 
-    function updateSubtleParallax() {
-      parallaxRaf = 0;
-      if (destroyed || effectiveMediaMode() === 'static' || (w.innerWidth || 390) >= 900) {
-        clearParallaxTransforms();
+    function onTouchStart(ev) {
+      if (destroyed) return;
+      if (!ev || !ev.touches || ev.touches.length !== 1) {
+        // Multi-touch (pinch-zoom): release immediately to native browser handling
+        if (gestureState === 'TRACKING' || gestureState === 'OWNED_VERTICAL') {
+          gestureState = 'NATIVE_PASSTHROUGH';
+          setTouchActiveFlag(false);
+        }
         return;
       }
-      const vh = w.innerHeight || 844;
-      scenes.forEach(function (sc) {
-        const m = sceneMediaEls.get(sc);
-        if (!m || !m.style) return;
-        const rect = sc.getBoundingClientRect();
-        if (rect.bottom < -40 || rect.top > vh + 40) return;
-        const centerOffset = (rect.top + rect.height * 0.5 - vh * 0.5) / vh;
-        const shiftY = Math.max(-14, Math.min(14, Math.round(centerOffset * -14 * 10) / 10));
-        m.style.transform = 'translate3d(0,' + shiftY + 'px,0)';
+      if (isStage04OverlayOpen(d) || isInteractiveControlTarget(ev.target, d) || hasActiveTextSelection(w)) {
+        gestureState = 'NATIVE_PASSTHROUGH';
+        setTouchActiveFlag(false);
+        return;
+      }
+
+      const wasAnimating = animActive;
+      const prevDir = animDir;
+      const prevElapsed = wasAnimating ? Math.max(0, nowMs() - animStartTime) : 0;
+      const prevTargetIdx = animTargetIndex;
+
+      if (wasAnimating) {
+        cancelGlide('TRACKING');
+      }
+
+      const metrics = measureSceneMetrics();
+      const nearestIdx = findNearestSceneIndex(metrics);
+
+      resetTouchTracking();
+      touchInterrupted = wasAnimating;
+      touchInterruptedDir = prevDir;
+      touchInterruptedElapsedMs = prevElapsed;
+      touchInterruptedTargetIdx = prevTargetIdx;
+      touchBaseIndex = wasAnimating ? prevTargetIdx : nearestIdx;
+
+      const t = nowMs();
+      touchStartX = Number(ev.touches[0].clientX) || 0;
+      touchStartY = Number(ev.touches[0].clientY) || 0;
+      lastTouchX = touchStartX;
+      lastTouchY = touchStartY;
+      touchStartScrollY = w.scrollY || 0;
+      touchSamples = [{ t, y: touchStartY }];
+
+      gestureState = 'TRACKING';
+      setTouchActiveFlag(true);
+    }
+
+    function onTouchMove(ev) {
+      if (destroyed) return;
+      if (gestureState !== 'TRACKING' && gestureState !== 'OWNED_VERTICAL') return;
+
+      if (!ev || !ev.touches || ev.touches.length !== 1) {
+        gestureState = 'NATIVE_PASSTHROUGH';
+        setTouchActiveFlag(false);
+        return;
+      }
+      if (isStage04OverlayOpen(d) || hasActiveTextSelection(w)) {
+        gestureState = 'NATIVE_PASSTHROUGH';
+        setTouchActiveFlag(false);
+        return;
+      }
+
+      const cx = Number(ev.touches[0].clientX) || 0;
+      const cy = Number(ev.touches[0].clientY) || 0;
+      const t = nowMs();
+      const dx = cx - touchStartX;
+      const dy = touchStartY - cy; // positive = finger UP -> forward (+1 scene)
+      const absX = Math.abs(dx);
+      const absY = Math.abs(dy);
+
+      lastTouchX = cx;
+      lastTouchY = cy;
+      if (dy > touchPeakPosY) touchPeakPosY = dy;
+      if (-dy > touchPeakNegY) touchPeakNegY = -dy;
+      if (absX > touchMaxAbsX) touchMaxAbsX = absX;
+      touchSamples.push({ t, y: cy });
+      if (touchSamples.length > 10) touchSamples.shift();
+
+      if (gestureState === 'TRACKING') {
+        if (Math.hypot(dx, dy) < AXIS_LOCK_PX) {
+          return; // Still inside 6px axis-classification zone
+        }
+
+        // 1. Horizontal gesture -> yield to native browser (carousels / swipe-back)
+        if (absX > absY * HORIZONTAL_RATIO) {
+          gestureState = 'NATIVE_PASSTHROUGH';
+          setTouchActiveFlag(false);
+          return;
+        }
+
+        // 2. Pull-to-Refresh at very top of Hero -> yield cleanly to native OS PTR
+        if (!touchInterrupted && touchBaseIndex === 0 && dy < 0 && (w.scrollY || 0) <= 2) {
+          gestureState = 'NATIVE_PASSTHROUGH';
+          setTouchActiveFlag(false);
+          return;
+        }
+
+        // 3. Tall scene or Footer internal scrolling -> yield natively while scroll room remains
+        const metrics = measureSceneMetrics();
+        const baseMetric = metrics[touchBaseIndex];
+        const moveDir = dy > 0 ? 1 : -1;
+        if (!touchInterrupted && canScrollInsideScene(baseMetric, moveDir, w.scrollY || 0, getViewportHeight())) {
+          gestureState = 'NATIVE_PASSTHROUGH';
+          setTouchActiveFlag(false);
+          return;
+        }
+
+        // 4. Critical WebKit/Blink safety check: only claim ownership when event is cancelable
+        if (ev.cancelable === false) {
+          gestureState = 'NATIVE_ABORTED';
+          setTouchActiveFlag(false);
+          return;
+        }
+
+        if (typeof ev.preventDefault === 'function') ev.preventDefault();
+        gestureState = 'OWNED_VERTICAL';
+      } else if (gestureState === 'OWNED_VERTICAL') {
+        if (ev.cancelable === false) {
+          gestureState = 'NATIVE_ABORTED';
+          setTouchActiveFlag(false);
+          return;
+        }
+        if (typeof ev.preventDefault === 'function') ev.preventDefault();
+      }
+
+      // Live damped visual drag feedback during OWNED_VERTICAL (unless Reduced Motion)
+      if (gestureState === 'OWNED_VERTICAL' && !isReduced()) {
+        const previewOffset = computeDragPreviewOffset(dy);
+        scrollToExact(touchStartScrollY + previewOffset);
+      }
+    }
+
+    function finishTouchGesture(ev, wasCanceled) {
+      if (destroyed) return;
+      if (!wasCanceled && ev && ev.touches && ev.touches.length > 0) return;
+
+      const prevState = gestureState;
+      if (prevState === 'IDLE' || prevState === 'ANIMATING') return;
+
+      if (prevState === 'NATIVE_PASSTHROUGH' || prevState === 'NATIVE_ABORTED') {
+        gestureState = 'IDLE';
+        setTouchActiveFlag(false);
+        const metrics = measureSceneMetrics();
+        const nearest = findNearestSceneIndex(metrics);
+        activeIndex = nearest;
+        committedIndex = nearest;
+        activeSceneId = scenes[nearest].id;
+        syncNavigationControls(nearest);
+        return;
+      }
+
+      const t = nowMs();
+      const netDy = touchStartY - lastTouchY;
+      const releaseVelocity = computeRollingVelocity(touchSamples, t);
+      const metrics = measureSceneMetrics();
+
+      const decision = resolveTouchGestureTarget({
+        metrics,
+        baseIndex: touchBaseIndex,
+        currentY: w.scrollY || 0,
+        startScrollY: touchStartScrollY,
+        viewportHeight: getViewportHeight(),
+        netDy,
+        peakPosY: touchPeakPosY,
+        peakNegY: touchPeakNegY,
+        maxAbsX: touchMaxAbsX,
+        releaseVelocity,
+        wasCanceled: !!wasCanceled,
+        interrupted: touchInterrupted,
+        interruptedDir: touchInterruptedDir,
+        interruptedElapsedMs: touchInterruptedElapsedMs,
+        interruptedTargetIndex: touchInterruptedTargetIdx
+      });
+
+      if (decision.action === 'navigate') {
+        navigateToSceneIndex(decision.targetIndex, { reason: decision.reason });
+      } else if (decision.action === 'settle-back') {
+        navigateToSceneIndex(decision.targetIndex, {
+          settleBack: true,
+          targetScrollY: decision.targetScrollY,
+          reason: decision.reason
+        });
+      } else {
+        gestureState = 'IDLE';
+        setTouchActiveFlag(false);
+      }
+    }
+
+    function onTouchEnd(ev) {
+      finishTouchGesture(ev, false);
+    }
+
+    function onTouchCancel(ev) {
+      finishTouchGesture(ev, true);
+    }
+
+    gestureRoot.addEventListener('touchstart', onTouchStart, passiveOpts);
+    gestureRoot.addEventListener('touchmove', onTouchMove, activeTouchOpts);
+    gestureRoot.addEventListener('touchend', onTouchEnd, passiveOpts);
+    gestureRoot.addEventListener('touchcancel', onTouchCancel, passiveOpts);
+
+    // -------------------------------------------------------------------------
+    // F. HYBRID TRACKPAD / WHEEL & KEYBOARD NAVIGATION (ONE-SCENE PARITY)
+    // -------------------------------------------------------------------------
+    function onWheel(ev) {
+      if (destroyed || !ev || ev.ctrlKey) return;
+      if (isStage04OverlayOpen(d) || isInteractiveControlTarget(ev.target, d)) return;
+      const dir = ev.deltaY > 0 ? 1 : (ev.deltaY < 0 ? -1 : 0);
+      if (!dir) return;
+
+      const metrics = measureSceneMetrics();
+      const curIdx = animActive ? animTargetIndex : findNearestSceneIndex(metrics);
+      if (!animActive && canScrollInsideScene(metrics[curIdx], dir, w.scrollY || 0, getViewportHeight())) {
+        return;
+      }
+
+      if (ev.cancelable !== false && typeof ev.preventDefault === 'function') {
+        ev.preventDefault();
+      }
+
+      const now = nowMs();
+      if (animActive) {
+        if (dir === animDir) return;
+        if (now - animStartTime < REVERSE_GUARD_MS) return;
+        const revIdx = Math.max(0, Math.min(metrics.length - 1, animTargetIndex + dir));
+        if (revIdx !== animTargetIndex) {
+          wheelCooldownUntil = now + 380;
+          navigateToSceneIndex(revIdx, { reason: 'wheel-reverse' });
+        }
+        return;
+      }
+
+      if (now < wheelCooldownUntil) return;
+
+      wheelAccum += ev.deltaY;
+      clearTimeout(wheelResetTimer);
+      wheelResetTimer = setTimeout(function () { wheelAccum = 0; }, 120);
+
+      if (Math.abs(wheelAccum) >= WHEEL_ACCUM_THRESHOLD) {
+        const stepDir = wheelAccum > 0 ? 1 : -1;
+        wheelAccum = 0;
+        const nextIdx = Math.max(0, Math.min(metrics.length - 1, curIdx + stepDir));
+        if (nextIdx !== curIdx) {
+          wheelCooldownUntil = now + WHEEL_COOLDOWN_MS;
+          navigateToSceneIndex(nextIdx, { reason: 'wheel-step' });
+        }
+      }
+    }
+
+    function onKeyDown(ev) {
+      if (destroyed || !ev) return;
+      if (ev.key === 'Escape') {
+        closeTouchSceneMenu(true);
+        return;
+      }
+      if (isStage04OverlayOpen(d) || isInteractiveControlTarget(ev.target, d)) return;
+
+      const metrics = measureSceneMetrics();
+      const curIdx = animActive ? animTargetIndex : findNearestSceneIndex(metrics);
+
+      if (ev.key === 'ArrowDown' || ev.key === 'PageDown') {
+        if (canScrollInsideScene(metrics[curIdx], 1, w.scrollY || 0, getViewportHeight())) return;
+        if (typeof ev.preventDefault === 'function') ev.preventDefault();
+        navigateToSceneIndex(curIdx + 1, { reason: 'key-next' });
+      } else if (ev.key === 'ArrowUp' || ev.key === 'PageUp') {
+        if (canScrollInsideScene(metrics[curIdx], -1, w.scrollY || 0, getViewportHeight())) return;
+        if (typeof ev.preventDefault === 'function') ev.preventDefault();
+        navigateToSceneIndex(curIdx - 1, { reason: 'key-prev' });
+      } else if (ev.key === 'Home') {
+        if (typeof ev.preventDefault === 'function') ev.preventDefault();
+        navigateToSceneIndex(0, { reason: 'key-home' });
+      } else if (ev.key === 'End') {
+        if (typeof ev.preventDefault === 'function') ev.preventDefault();
+        navigateToSceneIndex(metrics.length - 1, { reason: 'key-end' });
+      }
+    }
+
+    gestureRoot.addEventListener('wheel', onWheel, activeTouchOpts);
+    w.addEventListener('keydown', onKeyDown, listenerOpts);
+
+    // -------------------------------------------------------------------------
+    // G. NON-GESTURE CONTROLS, SCROLL SETTLE, ORIENTATION & THEME SYNC
+    // -------------------------------------------------------------------------
+    if (touchNavPrev) {
+      touchNavPrev.addEventListener('click', function () {
+        closeTouchSceneMenu(false);
+        navigateToSceneIndex(Math.max(0, activeIndex - 1), { reason: 'nav-prev-btn' });
+      }, listenerOpts);
+    }
+
+    if (touchNavNext) {
+      touchNavNext.addEventListener('click', function () {
+        closeTouchSceneMenu(false);
+        navigateToSceneIndex(Math.min(scenes.length - 1, activeIndex + 1), { reason: 'nav-next-btn' });
+      }, listenerOpts);
+    }
+
+    if (touchNavTrigger && touchNavMenu) {
+      touchNavTrigger.addEventListener('click', function (e) {
+        if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+        const willOpen = touchNavMenu.hidden || (typeof touchNavMenu.hasAttribute === 'function' && touchNavMenu.hasAttribute('hidden'));
+        if (willOpen) {
+          dispatchCustom(d, w, OVERLAY_EVENT, { source: SCENE_NAV_OVERLAY_SOURCE });
+          touchNavMenu.hidden = false;
+          if (typeof touchNavMenu.removeAttribute === 'function') touchNavMenu.removeAttribute('hidden');
+          if (typeof touchNavTrigger.setAttribute === 'function') touchNavTrigger.setAttribute('aria-expanded', 'true');
+        } else {
+          closeTouchSceneMenu(false);
+        }
+      }, listenerOpts);
+    }
+
+    if (typeof d.addEventListener === 'function') {
+      d.addEventListener(OVERLAY_EVENT, function (e) {
+        const source = e && e.detail ? e.detail.source : null;
+        if (source && source !== SCENE_NAV_OVERLAY_SOURCE) {
+          closeTouchSceneMenu(false);
+        }
+      }, listenerOpts);
+
+      d.addEventListener('click', function (e) {
+        if (!touchNavMenu || touchNavMenu.hidden || (typeof touchNavMenu.hasAttribute === 'function' && touchNavMenu.hasAttribute('hidden'))) return;
+        const target = e && e.target;
+        if (touchNavTrigger && typeof touchNavTrigger.contains === 'function' && touchNavTrigger.contains(target)) return;
+        if (typeof touchNavMenu.contains === 'function' && touchNavMenu.contains(target)) return;
+        closeTouchSceneMenu(false);
+      }, listenerOpts);
+    }
+
+    if (typeof d.querySelectorAll === 'function') {
+      d.querySelectorAll('[data-scroll-to]').forEach(function (el) {
+        el.addEventListener('click', function (e) {
+          if (e && typeof e.preventDefault === 'function') e.preventDefault();
+          closeTouchSceneMenu(false);
+          const id = el.getAttribute('data-scroll-to');
+          const idx = scenes.findIndex(function (s) { return s.id === id; });
+          if (idx === -1) return;
+          navigateToSceneIndex(idx, { reason: 'cta-scroll-to' });
+        }, listenerOpts);
       });
     }
 
-    // -------------------------------------------------------------------------
-    // D. ABORTCONTROLLER-MANAGED BINDINGS
-    // -------------------------------------------------------------------------
     scenes.forEach(function (sc) {
       if (typeof sc.addEventListener === 'function') {
         sc.addEventListener('focusin', function () {
@@ -891,281 +1369,62 @@
       }
     });
 
-    // Passive touch tracking for low-distance micro-swipe navigation (ZERO preventDefault!)
-    function onTouchStart(ev) {
-      if (destroyed || !mobileSnapEligible) return;
-      cancelSnapAnimation();
-      resetWheelBurst();
-      if (!ev || !ev.touches || ev.touches.length !== 1) {
-        // Multi-touch (pinch/zoom): invalidate gesture so finger lifts never trigger scene snaps
-        isTouching = false;
-        touchInvalidated = true;
-        return;
-      }
-      if (isInteractiveOverlayOrInputActive()) {
-        isTouching = false;
-        touchInvalidated = true;
-        return;
-      }
-      isTouching = true;
-      touchInvalidated = false;
-      touchStartX = Number(ev.touches[0].clientX) || 0;
-      touchStartY = Number(ev.touches[0].clientY) || 0;
-      touchStartScrollY = w.scrollY || 0;
-      lastTouchX = touchStartX;
-      lastTouchY = touchStartY;
-      lastTouchTime = nowMs();
-      touchPeakPosY = 0;
-      touchPeakNegY = 0;
-      touchMaxAbsX = 0;
-      lastMoveDeltaPx = 0;
-      recentVelocityPxPerMs = 0;
-      refreshSceneMetrics();
-    }
-
-    function onTouchMove(ev) {
-      if (destroyed || !isTouching) return;
-      if (!ev || !ev.touches || ev.touches.length !== 1) {
-        isTouching = false;
-        touchInvalidated = true;
-        return;
-      }
-      const cx = Number(ev.touches[0].clientX) || 0;
-      const cy = Number(ev.touches[0].clientY) || 0;
-      const t = nowMs();
-      const dy = lastTouchY - cy; // positive when finger moves UP (scrolling down page)
-      const totalFingerY = touchStartY - cy;
-      const totalAbsX = Math.abs(cx - touchStartX);
-      if (totalFingerY > touchPeakPosY) touchPeakPosY = totalFingerY;
-      if (-totalFingerY > touchPeakNegY) touchPeakNegY = -totalFingerY;
-      if (totalAbsX > touchMaxAbsX) touchMaxAbsX = totalAbsX;
-      const dt = Math.max(1, t - lastTouchTime);
-      if (Math.abs(dy) >= 0.5) {
-        lastMoveDeltaPx = dy;
-        const instantV = dy / dt;
-        recentVelocityPxPerMs = recentVelocityPxPerMs * 0.45 + instantV * 0.55;
-      }
-      lastTouchX = cx;
-      lastTouchY = cy;
-      lastTouchTime = t;
-    }
-
-    function onTouchCancel() {
-      const wasTouching = isTouching;
-      isTouching = false;
-      touchInvalidated = true;
-      lastMoveDeltaPx = 0;
-      recentVelocityPxPerMs = 0;
-      lastPassiveDirection = 0;
-      // Canceled gestures must NEVER advance to another scene; if native scroll drifted slightly
-      // off an ordinary starting scene before cancellation, gently re-align back to that same scene.
-      if (!destroyed && wasTouching && mobileSnapEligible && !isInteractiveOverlayOrInputActive()) {
-        const metrics = cachedSceneMetrics.length ? cachedSceneMetrics : refreshSceneMetrics();
-        if (metrics.length) {
-          let startIdx = 0;
-          let startDist = Infinity;
-          for (let i = 0; i < metrics.length; i++) {
-            const d0 = Math.abs(touchStartScrollY - metrics[i].snapTop);
-            if (d0 < startDist) {
-              startDist = d0;
-              startIdx = i;
-            }
-          }
-          const startScene = metrics[startIdx];
-          const curY = w.scrollY || 0;
-          const vh = w.innerHeight || 844;
-          if (startScene && !startScene.isTall && !startScene.isFooter) {
-            const drift = Math.abs(curY - startScene.snapTop);
-            if (drift > 1.5 && drift < vh * 0.45) {
-              animateSnapTo(startScene, 'touch-cancel-realign');
-            }
-          }
-        }
-      }
-    }
-
-    function onTouchEnd(ev) {
-      if (destroyed || !isTouching) return;
-      if (ev && ev.touches && ev.touches.length > 0) return;
-      isTouching = false;
-      if (touchInvalidated || !mobileSnapEligible || isInteractiveOverlayOrInputActive()) {
-        touchInvalidated = false;
-        return;
-      }
-      const t = nowMs();
-      // Decay velocity if finger paused briefly before releasing, while preserving displacement intent
-      const pauseMs = t - lastTouchTime;
-      const effectiveVel = pauseMs > 70 ? 0 : recentVelocityPxPerMs;
-      const fingerDeltaY = touchStartY - lastTouchY;
-      const fingerDeltaX = touchStartX - lastTouchX;
-      const metrics = cachedSceneMetrics.length ? cachedSceneMetrics : refreshSceneMetrics();
-      const target = resolveMobileSnapTarget({
-        metrics,
-        currentY: w.scrollY || 0,
-        startY: touchStartScrollY,
-        viewportHeight: w.innerHeight || 844,
-        maxScrollY: getMaxScrollY(),
-        velocityPxPerMs: effectiveVel,
-        lastMoveDeltaPx,
-        fingerDeltaY,
-        fingerDeltaX,
-        peakPosY: touchPeakPosY,
-        peakNegY: touchPeakNegY,
-        maxAbsX: touchMaxAbsX,
-        source: 'touch'
-      });
-      if (target) {
-        animateSnapTo(target, 'touch-release-snap');
-      }
-    }
-
-    w.addEventListener('touchstart', onTouchStart, passiveOpts);
-    w.addEventListener('touchmove', onTouchMove, passiveOpts);
-    w.addEventListener('touchend', onTouchEnd, passiveOpts);
-    w.addEventListener('touchcancel', onTouchCancel, passiveOpts);
-
-    // Passive wheel burst & key handling (NEVER call preventDefault() on Mobile!)
-    w.addEventListener('wheel', function (ev) {
-      if (destroyed || !mobileSnapEligible || isInteractiveOverlayOrInputActive()) return;
-      if (!ev || typeof ev.deltaY !== 'number' || ev.deltaY === 0) return;
-      const dir = ev.deltaY > 0 ? 1 : -1;
-      const t = nowMs();
-
-      // Suppress trailing same-direction trackpad inertia ticks during an active wheel-burst snap
-      // so one logical burst never double-advances; opposite-direction or non-wheel animations cancel immediately.
-      if (snapAnimActive) {
-        if (snapAnimReason === 'wheel-burst' && dir === snapAnimDirection && (t - snapAnimStartTime) < 220) {
-          return;
-        }
-        cancelSnapAnimation();
-        resetWheelBurst();
-      }
-
-      if (wheelBurstDeltaY === 0 || (t - wheelBurstLastTime) > SNAP_WHEEL_BURST_TTL_MS || Math.sign(ev.deltaY) !== Math.sign(wheelBurstDeltaY)) {
-        wheelBurstStartY = w.scrollY || 0;
-        wheelBurstDeltaY = 0;
-      }
-      wheelBurstDeltaY = Math.max(-1200, Math.min(1200, wheelBurstDeltaY + ev.deltaY));
-      wheelBurstLastTime = t;
-      lastPassiveDirection = dir;
-
-      clearTimeout(passiveSnapTimer);
-      passiveSnapTimer = 0;
-      clearTimeout(wheelBurstTimer);
-      const waitMs = Math.abs(wheelBurstDeltaY) >= SNAP_WHEEL_BURST_MIN_PX ? SNAP_WHEEL_BURST_IDLE_MS : SNAP_PASSIVE_IDLE_MS;
-      wheelBurstTimer = setTimeout(function () {
-        wheelBurstTimer = 0;
-        const burstDelta = wheelBurstDeltaY;
-        const burstStartY = wheelBurstStartY;
-        wheelBurstDeltaY = 0;
-        if (destroyed || !mobileSnapEligible || isTouching || snapAnimActive || isInteractiveOverlayOrInputActive()) return;
-        const metrics = refreshSceneMetrics();
-        const target = resolveMobileSnapTarget({
-          metrics,
-          currentY: w.scrollY || 0,
-          startY: burstStartY,
-          viewportHeight: w.innerHeight || 844,
-          maxScrollY: getMaxScrollY(),
-          wheelBurstDeltaY: burstDelta,
-          source: 'wheel-burst'
-        });
-        if (target) {
-          animateSnapTo(target, 'wheel-burst');
-        }
-      }, waitMs);
-    }, passiveOpts);
-
-    w.addEventListener('keydown', function (ev) {
-      if (destroyed || !mobileSnapEligible) return;
-      const k = ev && ev.key;
-      if (k === 'ArrowDown' || k === 'ArrowUp' || k === 'PageDown' || k === 'PageUp' || k === 'Home' || k === 'End' || k === ' ') {
-        cancelSnapAnimation();
-        resetWheelBurst();
-        suppressPassiveUntil = nowMs() + 500;
-      }
-    }, passiveOpts);
-
     w.addEventListener('scroll', function () {
       if (destroyed) return;
-      const curY = w.scrollY || 0;
-      if (!snapAnimActive && !isTouching && curY !== lastObservedScrollY) {
-        lastPassiveDirection = curY > lastObservedScrollY ? 1 : -1;
-      }
-      lastObservedScrollY = curY;
-      if (!parallaxRaf && effectiveMediaMode() !== 'static' && (w.innerWidth || 390) < 900 && typeof w.requestAnimationFrame === 'function') {
-        parallaxRaf = w.requestAnimationFrame(updateSubtleParallax);
-      }
       clearTimeout(settleTimer);
       settleTimer = setTimeout(function () {
-        if (destroyed) return;
+        if (destroyed || animActive || gestureState === 'TRACKING' || gestureState === 'OWNED_VERTICAL') return;
+        const metrics = measureSceneMetrics();
+        const nearest = findNearestSceneIndex(metrics);
+        activeIndex = nearest;
+        committedIndex = nearest;
+        activeSceneId = scenes[nearest].id;
+        syncNavigationControls(nearest);
         rearmDepartedScenes(activeSceneId);
         ensureVisibleScenesRevealed('scroll-settle');
+        syncVisibilityRatiosFromGeometry();
         evaluatePrimaryScene();
       }, 150);
-
-      // Passive non-touch idle settle fallback when no wheel-burst timer is active
-      if (mobileSnapEligible && !isTouching && !snapAnimActive && !wheelBurstTimer && nowMs() >= suppressPassiveUntil && !isInteractiveOverlayOrInputActive()) {
-        clearTimeout(passiveSnapTimer);
-        passiveSnapTimer = setTimeout(function () {
-          passiveSnapTimer = 0;
-          if (destroyed || !mobileSnapEligible || isTouching || snapAnimActive || wheelBurstTimer || nowMs() < suppressPassiveUntil || isInteractiveOverlayOrInputActive()) return;
-          const metrics = refreshSceneMetrics();
-          const target = resolveMobileSnapTarget({
-            metrics,
-            currentY: w.scrollY || 0,
-            startY: w.scrollY || 0,
-            viewportHeight: w.innerHeight || 844,
-            maxScrollY: getMaxScrollY(),
-            passiveDirection: lastPassiveDirection,
-            source: 'passive-idle'
-          });
-          if (target) {
-            animateSnapTo(target, 'passive-idle-snap');
-          }
-        }, SNAP_PASSIVE_IDLE_MS);
-      }
     }, passiveOpts);
 
+    let lastLayoutWidth = w.innerWidth || 390;
     const onOrientationOrResize = function () {
       clearTimeout(orientationTimer);
       orientationTimer = setTimeout(function () {
         if (destroyed) return;
-        syncMobileSnapState();
-        if ((w.innerWidth || 390) >= 900) clearParallaxTransforms();
-        else if (effectiveMediaMode() !== 'static') updateSubtleParallax();
+        const curWidth = w.innerWidth || 390;
+        const widthChanged = curWidth !== lastLayoutWidth;
+        lastLayoutWidth = curWidth;
+        const metrics = measureSceneMetrics();
+        // Re-align active non-tall scene cleanly on orientation/width change (not during URL-bar height jitter)
+        if (widthChanged && !animActive && gestureState === 'IDLE') {
+          const curMetric = metrics[activeIndex];
+          if (curMetric && !curMetric.isTall && !curMetric.isFooter) {
+            scrollToExact(curMetric.snapTop);
+          }
+        }
+        syncNavigationControls(activeIndex);
         ensureVisibleScenesRevealed('orientation-change');
+        syncVisibilityRatiosFromGeometry();
         evaluatePrimaryScene();
       }, 140);
     };
     w.addEventListener('orientationchange', onOrientationOrResize, passiveOpts);
     w.addEventListener('resize', onOrientationOrResize, passiveOpts);
 
-    if (typeof d.querySelectorAll === 'function') {
-      d.querySelectorAll('[data-scroll-to]').forEach(function (el) {
-        el.addEventListener('click', function (e) {
-          if (e && typeof e.preventDefault === 'function') e.preventDefault();
-          const target = typeof d.getElementById === 'function' ? d.getElementById(el.getAttribute('data-scroll-to')) : null;
-          if (!target) return;
-          if (mobileSnapEligible) {
-            const metrics = refreshSceneMetrics();
-            const found = metrics.find(function (m) { return m.id === target.id; });
-            if (found) {
-              animateSnapTo(found, 'cta-scroll-to');
-              return;
-            }
-          }
-          if (typeof target.scrollIntoView !== 'function') return;
-          target.scrollIntoView({
-            behavior: effectiveMediaMode() === 'static' ? 'auto' : 'smooth',
-            block: 'start'
-          });
-        }, listenerOpts);
+    let themeObserver = null;
+    const MO = w.MutationObserver || (typeof MutationObserver !== 'undefined' ? MutationObserver : null);
+    if (MO && d.documentElement) {
+      themeObserver = new MO(function () {
+        if (!destroyed) syncNavigationControls(activeIndex);
       });
+      themeObserver.observe(d.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     }
 
     if (typeof d.addEventListener === 'function') {
       d.addEventListener('visibilitychange', function () {
         if (d.hidden) {
+          cancelGlide('IDLE');
           pauseAllVideosExcept(null);
           emitState({ lastEvent: 'tab-hidden-pause' });
         } else {
@@ -1178,6 +1437,7 @@
     w.addEventListener('pageshow', function (e) {
       if (destroyed) return;
       if (e && e.persisted) {
+        cancelGlide('IDLE');
         ensureVisibleScenesRevealed('bfcache-pageshow');
         activeVideoScene = null;
         evaluatePrimaryScene();
@@ -1188,12 +1448,11 @@
       const prevEff = e && e.detail ? e.detail.prevEffective : null;
       const nextEff = effectiveMediaMode();
       if (nextEff === 'static') {
+        cancelGlide('IDLE');
         pauseAllVideosExcept(null);
         activeVideoScene = null;
         settleAllImmediately('mode-static');
-        clearParallaxTransforms();
       } else {
-        updateSubtleParallax();
         if (prevEff === 'static') rearmDepartedScenes(activeSceneId);
         ensureVisibleScenesRevealed('mode-' + nextEff);
         activeVideoScene = null;
@@ -1213,16 +1472,20 @@
       const includeLayout = !!(stateOpts && stateOpts.includeLayoutMetrics);
       const st = {
         mode: 'mobile',
-        scrollVariant: 'native',
-        mobileSnapEligible,
-        snapAnimating: snapAnimActive,
-        snapTargetId: snapAnimTargetId,
+        scrollVariant: 'controlled-one-scene',
+        oneSceneActive: true,
+        gestureState,
+        animating: animActive,
+        animTargetId,
+        activeIndex,
+        committedIndex,
+        activeSceneId,
         tallSceneIds: tallSceneIds.slice(),
+        lastTransitionDurationMs,
         requestedMediaMode: policy ? policy.getRequestedMode() : 'enhanced',
         effectiveMediaMode: effectiveMediaMode(),
         mediaReason: policy ? policy.getReason() : 'capable-default',
         saveDataActive: policy ? policy.isSaveDataActive() : false,
-        activeSceneId,
         activeVideoId: activeVideoScene ? activeVideoScene.id : null,
         playingVideos: getPlayingVideoCount(),
         attachedVideos: attachedVideoCount,
@@ -1235,7 +1498,7 @@
       };
       if (includeLayout) {
         st.horizontalOverflow = d.documentElement ? d.documentElement.scrollWidth > (w.innerWidth || 390) : false;
-        st.viewport = { width: w.innerWidth || 390, height: w.innerHeight || 844 };
+        st.viewport = { width: w.innerWidth || 390, height: getViewportHeight() };
       }
       return st;
     }
@@ -1244,32 +1507,24 @@
       if (destroyed || !telemetryEnabled) return;
       const st = Object.assign(getState({ includeLayoutMetrics: true }), extra || {});
       if (typeof opts.onUpdate === 'function') opts.onUpdate(st);
-      if (typeof w.dispatchEvent === 'function') {
-        try {
-          const Ctor = typeof w.CustomEvent === 'function' ? w.CustomEvent : (typeof CustomEvent === 'function' ? CustomEvent : null);
-          if (Ctor) w.dispatchEvent(new Ctor('kl:mobilecinemastate', { detail: st }));
-        } catch (_err) {}
-      }
+      dispatchCustom(w, w, 'kl:mobilecinemastate', st);
     }
 
     // -------------------------------------------------------------------------
-    // E. BOOT (NATIVE SCROLL DEFAULT)
+    // H. BOOT
     // -------------------------------------------------------------------------
     if (d.documentElement) {
-      d.documentElement.setAttribute('data-scroll-variant', 'native');
+      d.documentElement.setAttribute('data-scroll-variant', 'controlled-one-scene');
     }
-    syncMobileSnapState();
+    const bootMetrics = measureSceneMetrics();
     if (policy && typeof policy.syncControls === 'function') policy.syncControls();
 
-    if ((opts.preservePosition || (activeSceneId && activeSceneId !== 'sceneHero')) && typeof d.getElementById === 'function') {
-      const targetEl = d.getElementById(activeSceneId);
-      if (targetEl && typeof targetEl.scrollIntoView === 'function') {
-        targetEl.scrollIntoView({ behavior: 'auto', block: 'start' });
-      }
+    if (opts.preservePosition || initialIdx > 0) {
+      scrollToExact(bootMetrics[initialIdx].snapTop);
     }
 
     const initialEff = effectiveMediaMode();
-    const bootVh = w.innerHeight || 844;
+    const bootVh = getViewportHeight();
     scenes.forEach(function (sc, idx) {
       sc.classList.remove('is-waiting', 'is-animating', 'is-holding', 'is-video-ready');
       if (entryIO) entryIO.observe(sc);
@@ -1280,7 +1535,7 @@
       } else if (opts.preservePosition && sc.id === activeSceneId) {
         sc.classList.add('is-holding');
         sceneStates.set(sc.id, 'settled');
-      } else if (!opts.preservePosition && idx === 0 && activeSceneId === 'sceneHero') {
+      } else if (!opts.preservePosition && idx === initialIdx) {
         triggerSceneEntrance(sc, 'initial-hero', true);
       } else {
         const rect = sc.getBoundingClientRect();
@@ -1293,9 +1548,7 @@
       }
     });
 
-    if (initialEff !== 'static' && (w.innerWidth || 390) < 900 && typeof w.requestAnimationFrame === 'function') {
-      parallaxRaf = w.requestAnimationFrame(updateSubtleParallax);
-    }
+    syncNavigationControls(initialIdx);
     bootMediaTimer = setTimeout(function () { evaluatePrimaryScene(); }, 250);
 
     function destroy() {
@@ -1303,26 +1556,25 @@
       const lastSceneId = activeSceneId;
       destroyed = true;
 
-      cancelSnapAnimation();
-      resetWheelBurst();
-      isTouching = false;
-      touchInvalidated = false;
-      if (ac) ac.abort();
-      if (entryIO) entryIO.disconnect();
-      if (resetIO) resetIO.disconnect();
-      if (mediaIO) mediaIO.disconnect();
-
-      if (parallaxRaf && typeof w.cancelAnimationFrame === 'function') {
-        w.cancelAnimationFrame(parallaxRaf);
-        parallaxRaf = 0;
-      }
+      cancelGlide('IDLE');
+      closeTouchSceneMenu(false);
+      setTouchActiveFlag(false);
+      clearTimeout(wheelResetTimer);
       clearTimeout(settleTimer);
       clearTimeout(bootMediaTimer);
       clearTimeout(orientationTimer);
       timers.forEach(function (t) { clearTimeout(t); });
       timers.clear();
 
-      clearParallaxTransforms();
+      if (ac) ac.abort();
+      if (themeObserver) {
+        themeObserver.disconnect();
+        themeObserver = null;
+      }
+      if (entryIO) entryIO.disconnect();
+      if (resetIO) resetIO.disconnect();
+      if (mediaIO) mediaIO.disconnect();
+
       mediaToken++;
       activeVideoScene = null;
       scenes.forEach(function (sc) {
@@ -1346,7 +1598,7 @@
 
       if (d.documentElement) {
         d.documentElement.removeAttribute('data-scroll-variant');
-        d.documentElement.removeAttribute('data-mobile-snap');
+        d.documentElement.removeAttribute('data-touch-active');
       }
       scenes.forEach(function (sc) {
         if (typeof sc.removeAttribute === 'function') sc.removeAttribute('data-scene-tall');
@@ -1356,6 +1608,7 @@
 
     return {
       mode: 'mobile',
+      navigateToSceneIndex,
       replayScene,
       getState,
       getActiveSceneId: function () { return activeSceneId; },
@@ -1366,13 +1619,22 @@
   return {
     TIMELINE_MS,
     SEAM_OVERLAP_PX,
-    SNAP_MIN_DURATION_MS,
-    SNAP_MAX_DURATION_MS,
-    SNAP_JITTER_PX,
-    SNAP_MICRO_SWIPE_PX,
-    SNAP_WHEEL_BURST_MIN_PX,
-    computeSnapDurationMs,
-    resolveMobileSnapTarget,
+    TRANSITION_MS,
+    SETTLE_BACK_MS,
+    AXIS_LOCK_PX,
+    JITTER_MAX_PX,
+    NAV_COMMIT_PX,
+    VELOCITY_COMMIT_PX_MS,
+    REVERSAL_MIN_PULLBACK_PX,
+    RAPID_NEXT_GUARD_MS,
+    REVERSE_GUARD_MS,
+    cinematicEase,
+    easeOutCubic,
+    computeDragPreviewOffset,
+    computeRollingVelocity,
+    isStage04OverlayOpen,
+    isInteractiveControlTarget,
+    resolveTouchGestureTarget,
     resolveTouchVideoSrc,
     mountMobileCinema
   };

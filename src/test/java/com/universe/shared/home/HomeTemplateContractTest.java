@@ -78,6 +78,16 @@ class HomeTemplateContractTest {
                 .contains("href=\"#sceneNovel\"")
                 .contains("Khám phá");
 
+        // Accessible non-gesture Mobile Scene Navigator (separate from #klMobileMediaDock, no duplicate data-scene-id)
+        assertThat(home)
+                .contains("id=\"klTouchSceneDock\"")
+                .contains("id=\"klTouchScenePrev\"")
+                .contains("id=\"klTouchSceneTrigger\"")
+                .contains("id=\"klTouchSceneLabel\"")
+                .contains("id=\"klTouchSceneNext\"")
+                .contains("id=\"klTouchSceneMenu\"")
+                .contains("data-scene-nav-target=");
+
         // Legacy two-card homepage structure removed
         assertThat(home)
                 .doesNotContain("class=\"home-hero\"")

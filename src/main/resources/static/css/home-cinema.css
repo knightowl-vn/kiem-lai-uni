@@ -47,13 +47,20 @@ html.kl-home-page[data-theme="dark"] {
 
 html.kl-home-page {
   height: auto;
-  overflow-y: auto;
+  overflow-y: visible;
   overflow-x: clip;
   scroll-behavior: auto;
+  scroll-padding-top: calc(var(--kl-nav-h-mobile, 48px) + env(safe-area-inset-top, 0px));
   background-color: var(--kl-bg-page);
   color: var(--kl-fg-primary);
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
+}
+
+@media (min-width: 768px) {
+  html.kl-home-page {
+    scroll-padding-top: calc(var(--kl-nav-h-desktop, 60px) + env(safe-area-inset-top, 0px));
+  }
 }
 
 body.kl-home-body {
@@ -70,6 +77,25 @@ body.kl-home-body {
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
   transition: background-color 200ms ease, color 200ms ease;
+}
+
+/* Preserve Stage04 navbar overlay scroll lock on Homepage (overrides body.kl-home-body overflow-y: visible) */
+body.kl-home-body.kl-mobile-nav-open,
+body.kl-home-body.notifications-panel-open {
+  overflow: hidden;
+  touch-action: none;
+}
+
+@supports selector(:has(*)) {
+  html.kl-home-page:has(body.kl-mobile-nav-open) {
+    overflow: hidden;
+    touch-action: none;
+  }
+
+  body.kl-home-body.kl-mobile-nav-open {
+    overflow-y: visible;
+    overflow-x: clip;
+  }
 }
 
 body.kl-home-body ::selection {
@@ -152,7 +178,7 @@ body.kl-home-body .kl-skip-link:focus {
 /* Layer 1: Responsive Artwork & Decorative Video */
 .kl-home-body .kl-scene__media {
   position: absolute;
-  inset: -18px 0; /* 18px vertical bleed for subtle mobile micro-parallax without gaps */
+  inset: 0;
   overflow: hidden;
   z-index: 0;
   transform: translate3d(0, 0, 0);
@@ -194,12 +220,16 @@ body.kl-home-body .kl-skip-link:focus {
   z-index: 1;
   pointer-events: none;
   opacity: 0;
+  animation-play-state: paused;
   transition: opacity 600ms ease;
 }
 
-html.kl-home-page[data-home-mode="mobile"][data-media-mode="standard"] .kl-scene__atmo,
-html.kl-home-page[data-home-mode="mobile"][data-media-mode="enhanced"] .kl-scene__atmo {
+html.kl-home-page[data-home-mode="mobile"][data-media-mode="standard"] .kl-scene.is-animating .kl-scene__atmo,
+html.kl-home-page[data-home-mode="mobile"][data-media-mode="standard"] .kl-scene.is-holding .kl-scene__atmo,
+html.kl-home-page[data-home-mode="mobile"][data-media-mode="enhanced"] .kl-scene.is-animating .kl-scene__atmo,
+html.kl-home-page[data-home-mode="mobile"][data-media-mode="enhanced"] .kl-scene.is-holding .kl-scene__atmo {
   opacity: 1;
+  animation-play-state: running;
 }
 
 .kl-home-body .kl-scene__scrim {
@@ -419,7 +449,7 @@ html.kl-home-page[data-theme="dark"] .kl-mist-bridge--novel-screen {
 .kl-home-body .kl-scene--hero {
   --kl-focal-mobile: 50% 42%;
   --kl-focal-desktop: 50% 48%;
-  min-height: calc(100svh - var(--kl-nav-h-mobile, 56px));
+  min-height: calc(100svh - var(--kl-nav-h-mobile, 48px) - env(safe-area-inset-top, 0px));
   background-color: #081214;
 }
 
@@ -499,11 +529,12 @@ html.kl-home-page[data-theme="dark"] .kl-mist-bridge--novel-screen {
   text-shadow: 0 2px 14px rgba(4, 10, 12, 0.68);
 }
 
-/* Detached Hero scroll cue wrapper (isolates positioning from inner CTA animation) */
+/* Detached Hero scroll cue wrapper (isolates positioning from inner CTA animation;
+   generous lower clearance keeps "Khám phá" well above quiet corner micro-pills on all phones) */
 .kl-home-body .kl-scene--hero .kl-hero-cue-wrap {
   position: relative;
   z-index: 6;
-  margin: -60px auto 68px;
+  margin: -54px auto max(80px, calc(68px + env(safe-area-inset-bottom, 0px)));
   display: flex;
   justify-content: center;
 }
@@ -578,9 +609,9 @@ html.kl-home-page[data-home-mode="mobile"][data-media-mode="enhanced"] .kl-hero-
 
 .kl-home-body .kl-scene--novel .kl-scene__cta {
   background-color: #1F1E1C;
-  border-color: #1F1E1C;
+  border-color: var(--kl-color-novel-gold-300, #C4A482);
   color: #FAF9F6;
-  box-shadow: 0 6px 18px rgba(31, 30, 28, 0.14);
+  box-shadow: inset 0 0 0 1px rgba(214, 185, 140, 0.32), 0 6px 18px rgba(31, 30, 28, 0.16);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
@@ -588,14 +619,14 @@ html.kl-home-page[data-home-mode="mobile"][data-media-mode="enhanced"] .kl-hero-
 @media (hover: hover) and (pointer: fine) {
   .kl-home-body .kl-scene--novel .kl-scene__cta:hover {
     background-color: #6C584C;
-    border-color: #6C584C;
+    border-color: var(--kl-color-novel-gold-200, #D6BDA0);
     color: #FAF9F6;
   }
 }
 
 .kl-home-body .kl-scene--novel .kl-scene__cta:focus-visible {
   background-color: #6C584C;
-  border-color: #6C584C;
+  border-color: var(--kl-color-novel-gold-200, #D6BDA0);
   color: #FAF9F6;
 }
 
@@ -635,6 +666,12 @@ html.kl-home-page[data-theme="dark"] .kl-scene--novel .kl-scene__cta {
     border-color: #C4A482;
     color: #14120F;
   }
+}
+
+html.kl-home-page[data-theme="dark"] .kl-scene--novel .kl-scene__cta:focus-visible {
+  background-color: #C4A482;
+  border-color: #C4A482;
+  color: #14120F;
 }
 
 /* --- 02. PHIM (Obsidian & Amber Gold) --- */
@@ -899,10 +936,178 @@ html.kl-home-page[data-home-mode="desktop"] .kl-ambient-dock {
   display: block;
 }
 
+/* Coarse-pointer tablets (>= 768px) reuse right-edge rail with touch-safe hit targets */
+@media (min-width: 768px) {
+  html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"] .kl-doc-rail {
+    display: flex;
+    gap: 2px;
+  }
+
+  html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"] .kl-rail-link {
+    min-height: 40px;
+    padding: 6px 9px;
+    font-size: 12.5px;
+    touch-action: manipulation;
+  }
+}
+
+/* Minimal Non-Gesture Mobile Scene Index Pill (Bottom-Left on < 768px — whisper-light match to Media Dock, clears Hero CTA cleanly) */
+.kl-home-body .kl-scene-nav-dock {
+  position: fixed;
+  left: max(12px, env(safe-area-inset-left));
+  bottom: max(12px, env(safe-area-inset-bottom));
+  z-index: 60;
+  display: none;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+@media (max-width: 767.98px) {
+  html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"] .kl-scene-nav-dock {
+    display: flex;
+  }
+}
+
+.kl-home-body .kl-scene-nav-trigger {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 36px;
+  min-width: 56px;
+  padding: 0 11px;
+  border-radius: var(--kl-radius-pill, 999px);
+  border: 1px solid rgba(244, 240, 232, 0.18);
+  background-color: rgba(14, 17, 22, 0.62);
+  color: rgba(244, 240, 232, 0.94);
+  font-size: 0.71875rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
+  touch-action: manipulation;
+  transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease, transform 120ms ease;
+}
+
+/* Preserve >= 44px accessible touch target while keeping visual chrome sleek and unobtrusive */
+.kl-home-body .kl-scene-nav-trigger::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+}
+
+.kl-home-body .kl-scene-nav-icon {
+  opacity: 0.78;
+  flex-shrink: 0;
+}
+
+.kl-home-body .kl-scene-nav-trigger:hover,
+.kl-home-body .kl-scene-nav-trigger:focus-visible,
+.kl-home-body .kl-scene-nav-trigger[aria-expanded="true"] {
+  background-color: rgba(14, 17, 22, 0.78);
+  border-color: rgba(214, 185, 140, 0.42);
+  color: #FAF7F0;
+}
+
+.kl-home-body .kl-scene-nav-trigger:active {
+  transform: scale(0.96);
+}
+
+.kl-home-body .kl-scene-nav-menu {
+  width: 212px;
+  max-height: min(332px, 54svh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px;
+  border-radius: var(--kl-radius-md, 12px);
+  border: 1px solid rgba(239, 236, 230, 0.18);
+  background-color: rgba(15, 18, 23, 0.95);
+  color: #F4F0E8;
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.42);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.kl-home-body .kl-scene-nav-menu__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 6px 8px 10px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: #A6A9B1;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.10);
+  margin-bottom: 4px;
+}
+
+.kl-home-body .kl-scene-nav-steps {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.kl-home-body .kl-scene-nav-step {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: var(--kl-radius-xs, 6px);
+  background: rgba(255, 255, 255, 0.04);
+  color: #F4F0E8;
+  touch-action: manipulation;
+  transition: background-color 140ms ease, opacity 140ms ease;
+}
+
+.kl-home-body .kl-scene-nav-step:hover:not(:disabled),
+.kl-home-body .kl-scene-nav-step:focus-visible:not(:disabled) {
+  background-color: rgba(255, 255, 255, 0.14);
+}
+
+.kl-home-body .kl-scene-nav-step:disabled {
+  opacity: 0.32;
+  cursor: default;
+}
+
+.kl-home-body .kl-scene-nav-opt {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--kl-radius-sm, 8px);
+  background: transparent;
+  color: #EFECE6;
+  font-size: 0.84375rem;
+  font-weight: 500;
+  text-align: left;
+  touch-action: manipulation;
+}
+
+.kl-home-body .kl-scene-nav-opt:hover,
+.kl-home-body .kl-scene-nav-opt:focus-visible {
+  background-color: rgba(255, 255, 255, 0.08);
+}
+
+.kl-home-body .kl-scene-nav-opt[aria-current="location"] {
+  background-color: rgba(214, 185, 140, 0.18);
+  color: #E4CCA6;
+  font-weight: 600;
+}
+
 .kl-home-body .kl-media-dock {
   position: fixed;
-  right: max(14px, env(safe-area-inset-right));
-  bottom: max(14px, env(safe-area-inset-bottom));
+  right: max(12px, env(safe-area-inset-right));
+  bottom: max(12px, env(safe-area-inset-bottom));
   z-index: 60;
   display: none;
   flex-direction: column;
@@ -915,22 +1120,38 @@ html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"] .kl-media-dock {
 }
 
 .kl-home-body .kl-media-trigger {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  min-height: 44px;
-  padding: 0 13px;
+  gap: 6px;
+  height: 36px;
+  padding: 0 11px;
   border-radius: var(--kl-radius-pill, 999px);
-  border: 1px solid rgba(239, 236, 230, 0.22);
-  background-color: rgba(14, 17, 22, 0.74);
-  color: #F4F0E8;
-  font-size: 0.75rem;
-  font-weight: 600;
+  border: 1px solid rgba(244, 240, 232, 0.18);
+  background-color: rgba(14, 17, 22, 0.62);
+  color: rgba(244, 240, 232, 0.94);
+  font-size: 0.71875rem;
+  font-weight: 500;
+  letter-spacing: 0.01em;
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.26);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
   touch-action: manipulation;
-  transition: border-color 160ms ease, background-color 160ms ease, transform 120ms ease;
+  transition: border-color 160ms ease, background-color 160ms ease, color 160ms ease, transform 120ms ease;
+}
+
+.kl-home-body .kl-media-trigger::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+}
+
+.kl-home-body .kl-media-trigger:hover,
+.kl-home-body .kl-media-trigger:focus-visible,
+.kl-home-body .kl-media-trigger[aria-expanded="true"] {
+  background-color: rgba(14, 17, 22, 0.78);
+  border-color: rgba(214, 185, 140, 0.42);
+  color: #FAF7F0;
 }
 
 .kl-home-body .kl-media-trigger:active {
@@ -1173,7 +1394,7 @@ html.kl-home-page[data-media-mode="standard"] .kl-media-dot {
  * ============================================================================ */
 @media (max-width: 359.98px) {
   .kl-home-body .kl-scene--hero .kl-hero-brand { padding: 28px 16px 86px; }
-  .kl-home-body .kl-scene--hero .kl-hero-cue-wrap { margin: -66px auto 74px; }
+  .kl-home-body .kl-scene--hero .kl-hero-cue-wrap { margin: -58px auto max(82px, calc(70px + env(safe-area-inset-bottom, 0px))); }
   .kl-home-body .kl-scene--hero .kl-hero-brand__title { font-size: 2.375rem; }
   .kl-home-body .kl-scene__content { padding: 44px 16px 52px; }
   .kl-home-body .kl-scene__title { font-size: 1.9375rem; }
@@ -1181,6 +1402,10 @@ html.kl-home-page[data-media-mode="standard"] .kl-media-dot {
   .kl-home-body .kl-scene__cta { width: 100%; }
   .kl-home-body .kl-footer-body { padding-left: 16px; padding-right: 16px; }
   .kl-home-body .kl-footer-grid { grid-template-columns: 1fr; gap: 18px; }
+  .kl-home-body .kl-scene-nav-dock { left: max(8px, env(safe-area-inset-left)); bottom: max(10px, env(safe-area-inset-bottom)); }
+  .kl-home-body .kl-scene-nav-trigger { height: 34px; min-width: 50px; padding: 0 9px; font-size: 0.6875rem; }
+  .kl-home-body .kl-media-dock { right: max(8px, env(safe-area-inset-right)); bottom: max(10px, env(safe-area-inset-bottom)); }
+  .kl-home-body .kl-media-trigger { height: 34px; padding: 0 9px; font-size: 0.6875rem; }
 }
 
 @media (min-width: 430px) and (max-width: 899.98px) {
@@ -1303,6 +1528,16 @@ html.kl-home-page[data-media-mode="standard"] .kl-media-dot {
   .kl-home-body .kl-scene--hero {
     min-height: calc(100vh - var(--kl-nav-h-desktop, 60px));
     height: calc(100vh - var(--kl-nav-h-desktop, 60px));
+  }
+
+  /* Coarse-pointer wide tablets (>= 900px, data-home-mode="mobile"): exact below-sticky-navbar svh framing */
+  html.kl-home-page[data-home-mode="mobile"] .kl-scene:not(.kl-scene--hero):not(.kl-scene--footer) {
+    min-height: calc(100svh - var(--kl-nav-h-desktop, 60px) - env(safe-area-inset-top, 0px));
+  }
+
+  html.kl-home-page[data-home-mode="mobile"] .kl-scene--hero {
+    min-height: calc(100svh - var(--kl-nav-h-desktop, 60px) - env(safe-area-inset-top, 0px));
+    height: calc(100svh - var(--kl-nav-h-desktop, 60px) - env(safe-area-inset-top, 0px));
   }
 
   .kl-home-body .kl-scene--hero .kl-scene__scrim {
@@ -2050,22 +2285,23 @@ html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"]:not([data-media-mode="
   html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"]:not([data-media-mode="static"]):not([data-reduced-motion="true"]) .kl-scene.is-animating[data-reveal-mobile="cinema-curtain"] .kl-scene__media,
   html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"]:not([data-media-mode="static"]):not([data-reduced-motion="true"]) .kl-scene.is-animating[data-reveal-mobile="scroll-unroll"] .kl-scene__media,
   html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"]:not([data-media-mode="static"]):not([data-reduced-motion="true"]) .kl-scene.is-animating[data-reveal-mobile="lantern-bloom"] .kl-scene__media {
-    animation: klMobSmoothSettle 560ms var(--kl-home-ease-wipe) 0ms both;
+    animation: klMobSmoothSettle 480ms var(--kl-home-ease-wipe) 0ms both;
   }
-  html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"]:not([data-media-mode="static"]):not([data-reduced-motion="true"]) .kl-scene.is-animating[data-reveal-mobile="horizon-settle"] .kl-footer-horizon { animation: klMobSmoothSettle 520ms var(--kl-ease) 0ms both; }
+  html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"]:not([data-media-mode="static"]):not([data-reduced-motion="true"]) .kl-scene.is-animating[data-reveal-mobile="horizon-settle"] .kl-footer-horizon { animation: klMobSmoothSettle 440ms var(--kl-ease) 0ms both; }
 
-  html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"]:not([data-media-mode="static"]):not([data-reduced-motion="true"]) .kl-scene.is-animating [data-anim="rule"] { animation: klMobRuleDraw 420ms var(--kl-ease) 180ms both; }
-  html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"]:not([data-media-mode="static"]):not([data-reduced-motion="true"]) .kl-scene.is-animating [data-anim="heading-left"] { animation: klMobTextSlide 520ms var(--kl-ease) 220ms both; }
+  /* Crisp Mobile / iPad Stagger (triggered proactively mid-glide so headings & CTAs arrive readable with zero blank delay) */
+  html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"]:not([data-media-mode="static"]):not([data-reduced-motion="true"]) .kl-scene.is-animating [data-anim="rule"] { animation: klMobRuleDraw 340ms var(--kl-ease) 40ms both; }
+  html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"]:not([data-media-mode="static"]):not([data-reduced-motion="true"]) .kl-scene.is-animating [data-anim="heading-left"] { animation: klMobTextSlide 420ms var(--kl-ease) 60ms both; }
   html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"]:not([data-media-mode="static"]):not([data-reduced-motion="true"]) .kl-scene.is-animating [data-anim="heading-right"],
-  html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"]:not([data-media-mode="static"]):not([data-reduced-motion="true"]) .kl-scene.is-animating [data-anim="heading-up"] { animation: klMobTextRise 520ms var(--kl-ease) 200ms both; }
+  html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"]:not([data-media-mode="static"]):not([data-reduced-motion="true"]) .kl-scene.is-animating [data-anim="heading-up"] { animation: klMobTextRise 420ms var(--kl-ease) 60ms both; }
   html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"]:not([data-media-mode="static"]):not([data-reduced-motion="true"]) .kl-scene.is-animating [data-anim="body-left"],
   html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"]:not([data-media-mode="static"]):not([data-reduced-motion="true"]) .kl-scene.is-animating [data-anim="body-right"],
-  html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"]:not([data-media-mode="static"]):not([data-reduced-motion="true"]) .kl-scene.is-animating [data-anim="body-up"] { animation: klMobTextRise 480ms var(--kl-ease) 330ms both; }
+  html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"]:not([data-media-mode="static"]):not([data-reduced-motion="true"]) .kl-scene.is-animating [data-anim="body-up"] { animation: klMobTextRise 400ms var(--kl-ease) 120ms both; }
   html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"]:not([data-media-mode="static"]):not([data-reduced-motion="true"]) .kl-scene.is-animating [data-anim="meta-right"],
-  html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"]:not([data-media-mode="static"]):not([data-reduced-motion="true"]) .kl-scene.is-animating [data-anim="meta-up"] { animation: klMobTextRise 440ms var(--kl-ease) 410ms both; }
+  html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"]:not([data-media-mode="static"]):not([data-reduced-motion="true"]) .kl-scene.is-animating [data-anim="meta-up"] { animation: klMobTextRise 380ms var(--kl-ease) 160ms both; }
   html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"]:not([data-media-mode="static"]):not([data-reduced-motion="true"]) .kl-scene.is-animating [data-anim="cta-left"],
   html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"]:not([data-media-mode="static"]):not([data-reduced-motion="true"]) .kl-scene.is-animating [data-anim="cta-right"],
-  html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"]:not([data-media-mode="static"]):not([data-reduced-motion="true"]) .kl-scene.is-animating [data-anim="cta-up"] { animation: klMobTextRise 460ms var(--kl-ease) 480ms both; }
+  html.kl-home-page.kl-js-enhanced[data-home-mode="mobile"]:not([data-media-mode="static"]):not([data-reduced-motion="true"]) .kl-scene.is-animating [data-anim="cta-up"] { animation: klMobTextRise 380ms var(--kl-ease) 200ms both; }
 }
 
 /* ============================================================================
@@ -2189,49 +2425,27 @@ html.kl-home-page[data-admin-preview="true"] .kl-admin-preview-banner__error {
  *     configures a custom or disabled scrim, preventing 3-band edge artifacts.
  * ============================================================================ */
 @media (max-width: 899.98px) {
-  /* CLOSE08D Addition 01: Native CSS Scroll Snap baseline for Mobile (< 900px) ONLY.
-     Desktop (>= 900px) and wide coarse-pointer tablets (>= 900px) are strictly excluded.
-     Tall scenes (height > 100dvh) and Footer scroll naturally without trapping. */
-  html.kl-home-page {
-    scroll-snap-type: y mandatory;
-  }
-
-  /* CLOSE08D.1: When JS responsive snap completion is mounted on Mobile (< 900px),
-     disable competing native compositor snap tail (~695ms) so bounded release-to-snap
-     completion settles decisively (~300-400ms) without double-snapping or oscillation.
-     No-JS and failed-enhancement retain native CSS y mandatory automatically. */
-  html.kl-home-page[data-mobile-snap="true"] {
-    scroll-snap-type: none;
-  }
-
-  .kl-home-body .kl-scene--hero {
-    min-height: calc(100svh - var(--kl-nav-h-mobile, 56px));
-    min-height: calc(100dvh - var(--kl-nav-h-mobile, 56px));
-    scroll-snap-align: start;
-    scroll-margin-top: var(--kl-nav-h-mobile, 56px);
-    scroll-snap-stop: always;
-  }
-
+  /* UIUX-POLISH01B-S2: Exact below-sticky-navbar svh stage framing so every touch scene
+     lands flush beneath the sticky top navbar without clipped top artwork or dynamic URL-bar jumps. */
+  .kl-home-body .kl-scene--hero,
   .kl-home-body .kl-scene:not(.kl-scene--hero):not(.kl-scene--footer) {
-    min-height: 100svh;
-    min-height: 100dvh;
-  }
-
-  .kl-home-body .kl-scene--snap:not(.kl-scene--hero) {
-    scroll-snap-align: start;
-    scroll-snap-stop: always;
-  }
-
-  .kl-home-body .kl-scene[data-scene-tall="true"],
-  .kl-home-body .kl-scene.kl-scene--pos-overflow-fallback {
-    scroll-snap-stop: normal;
+    min-height: calc(100svh - var(--kl-nav-h-mobile, 48px) - env(safe-area-inset-top, 0px));
   }
 
   .kl-home-body .kl-scene--footer {
     min-height: auto;
-    scroll-snap-align: start;
-    scroll-snap-stop: normal;
   }
+}
+
+@media (min-width: 768px) and (max-width: 899.98px) {
+  /* Preserve 60px sticky tablet navbar clearance on iPad Portrait (768-899px) */
+  .kl-home-body .kl-scene--hero,
+  .kl-home-body .kl-scene:not(.kl-scene--hero):not(.kl-scene--footer) {
+    min-height: calc(100svh - var(--kl-nav-h-desktop, 60px) - env(safe-area-inset-top, 0px));
+  }
+}
+
+@media (max-width: 899.98px) {
 
   /* CLOSE08D UAT-F03: Restrained scene-internal atmospheric edge dissolve softens
      scene-to-scene transitions without opaque stripes, extra flow height, or text interference. */
@@ -2260,10 +2474,9 @@ html.kl-home-page[data-admin-preview="true"] .kl-admin-preview-banner__error {
     padding-top: 0;
   }
 
-  /* Preserve -18px vertical media bleed for micro-parallax (prevents 14px empty edge bars) */
   .kl-home-body .kl-scene[data-scrim-mobile="custom"] .kl-scene__media,
   .kl-home-body .kl-scene[data-scrim-mobile="off"] .kl-scene__media {
-    inset: -18px 0;
+    inset: 0;
   }
 
   .kl-home-body .kl-scene[data-scrim-mobile="custom"] .kl-scene__scrim {

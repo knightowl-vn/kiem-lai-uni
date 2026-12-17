@@ -68,6 +68,25 @@ class NavbarTemplateContractTest {
         assertThat(navbar).contains("role=\"search\" aria-hidden=\"true\" inert");
         assertThat(navbar).contains("th:src=\"@{/js/navbar-shell.js}\"");
 
+        // 5b. Deduplicated guest auth entry: single "Đăng nhập" in guest profile dropdown;
+        // zero redundant auth/signup footer rows in mobile navigation drawer
+        int guestIdx = navbar.indexOf("id=\"klGuestProfileDropdown\"");
+        int authGroupIdx = navbar.indexOf("class=\"navbar-authenticated-group\"");
+        String guestDropdownHtml = navbar.substring(guestIdx, authGroupIdx);
+        assertThat(guestDropdownHtml)
+                .contains("data-auth-type=\"login\"")
+                .contains("Đăng nhập")
+                .doesNotContain("data-auth-type=\"register\"")
+                .doesNotContain("Đăng ký");
+
+        int drawerIdx = navbar.indexOf("id=\"klMobileNavDrawer\"");
+        String mobileDrawerHtml = navbar.substring(drawerIdx);
+        assertThat(mobileDrawerHtml)
+                .doesNotContain("data-auth-type=\"login\"")
+                .doesNotContain("data-auth-type=\"register\"")
+                .doesNotContain("class=\"kl-mobile-nav-auth\"")
+                .doesNotContain("class=\"kl-mobile-nav-account\"");
+
         // 5. Account area, server-side role-gated Admin entry, and zero Font Awesome dependency
         assertThat(navbar).contains("class=\"navbar-account-area\"");
         assertThat(navbar).contains("sec:authorize=\"isAnonymous()\"");
@@ -154,7 +173,8 @@ class NavbarTemplateContractTest {
         assertThat(css).contains("@media (max-width: 1199.98px)");
         assertThat(css).doesNotContain("overflow-x: hidden");
 
-        // Mobile breakpoint switches to accessible drawer trigger & 44px touch targets (Figma 11:330)
+        // Mobile breakpoint switches to sticky slim bar, accessible drawer trigger & 44px touch targets
+        assertThat(css).contains("position: sticky;");
         assertThat(css).contains("@media (max-width: 767.98px)");
         int mediaQueryIndex = css.indexOf("@media (max-width: 767.98px)");
         String mobileCss = css.substring(mediaQueryIndex);

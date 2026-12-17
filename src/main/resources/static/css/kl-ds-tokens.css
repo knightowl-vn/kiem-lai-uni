@@ -237,7 +237,7 @@
 
   /* --- Layout & Touch Target Metrics --- */
   --kl-nav-h-desktop: 60px;
-  --kl-nav-h-mobile: 56px;
+  --kl-nav-h-mobile: 48px;
   --kl-sidebar-admin-w: 248px;
   --kl-sidebar-admin-compact-w: 72px;
   --kl-touch-min: 40px;
