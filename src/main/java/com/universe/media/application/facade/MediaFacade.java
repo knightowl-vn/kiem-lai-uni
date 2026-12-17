@@ -40,6 +40,8 @@ import com.universe.media.application.hls.OptInHlsPackagingEnqueueCoordinator;
 import com.universe.media.application.ports.MediaAssetCandidate;
 import com.universe.media.application.asset.StreamMediaAssetUseCase;
 import com.universe.media.application.image.ResolveMediaPublicImageDeliveryUrlUseCase;
+import com.universe.media.application.storage.MediaStorageRoutingService;
+import com.universe.media.application.video.ResolveMediaPublicDecorativeVideoDeliveryUrlUseCase;
 import com.universe.media.application.variant.GenerateMediaImageVariantCommand;
 import com.universe.media.application.variant.GenerateMediaImageVariantUseCase;
 import com.universe.media.application.storage.MediaUploadSessionService;
@@ -115,6 +117,7 @@ public class MediaFacade implements MediaContract {
     private final LockAndValidateActiveMediaAssetUseCase lockAndValidateActiveMediaAssetUseCase;
     private final LockAndInspectMediaAssetUseCase lockAndInspectMediaAssetUseCase;
     private final ResolveMediaPublicImageDeliveryUrlUseCase resolveMediaPublicImageDeliveryUrlUseCase;
+    private final ResolveMediaPublicDecorativeVideoDeliveryUrlUseCase resolveMediaPublicDecorativeVideoDeliveryUrlUseCase;
     private final OptInHlsPackagingEnqueueCoordinator optInEnqueueCoordinator;
 
     @Autowired
@@ -138,7 +141,8 @@ public class MediaFacade implements MediaContract {
             OptInHlsPackagingEnqueueCoordinator optInEnqueueCoordinator,
             @Autowired(required = false) MediaUploadSessionService mediaUploadSessionService,
             @Autowired(required = false) StreamMediaAssetUseCase streamMediaAssetUseCase,
-            @Autowired(required = false) ResolveMediaPublicImageDeliveryUrlUseCase resolveMediaPublicImageDeliveryUrlUseCase
+            @Autowired(required = false) ResolveMediaPublicImageDeliveryUrlUseCase resolveMediaPublicImageDeliveryUrlUseCase,
+            @Autowired(required = false) ResolveMediaPublicDecorativeVideoDeliveryUrlUseCase resolveMediaPublicDecorativeVideoDeliveryUrlUseCase
     ) {
         this(
                 getMediaAssetDetailUseCase,
@@ -160,8 +164,56 @@ public class MediaFacade implements MediaContract {
                 mediaUploadSessionService,
                 streamMediaAssetUseCase,
                 resolveMediaPublicImageDeliveryUrlUseCase,
+                resolveMediaPublicDecorativeVideoDeliveryUrlUseCase,
                 Objects.requireNonNull(optInEnqueueCoordinator, "OptInHlsPackagingEnqueueCoordinator cannot be null."),
                 true
+        );
+    }
+
+    public MediaFacade(
+            GetMediaAssetDetailUseCase getMediaAssetDetailUseCase,
+            GetMediaAssetCurrentMetadataUseCase getMediaAssetCurrentMetadataUseCase,
+            ChangeMediaVisibilityUseCase changeMediaVisibilityUseCase,
+            ArchiveMediaAssetUseCase archiveMediaAssetUseCase,
+            RestoreMediaAssetUseCase restoreMediaAssetUseCase,
+            DeleteMediaAssetUseCase deleteMediaAssetUseCase,
+            UploadMediaAssetUseCase uploadMediaAssetUseCase,
+            UploadMediaAssetVersionUseCase uploadMediaAssetVersionUseCase,
+            GenerateMediaImageVariantUseCase generateMediaImageVariantUseCase,
+            GetCurrentMediaAssetVersionSnapshotUseCase getCurrentMediaAssetVersionSnapshotUseCase,
+            OpenMediaAssetVersionContentUseCase openMediaAssetVersionContentUseCase,
+            AssignMediaAssetClientTagUseCase assignMediaAssetClientTagUseCase,
+            FindActiveMediaAssetsByClientTagKeysetUseCase findActiveMediaAssetsByClientTagKeysetUseCase,
+            UploadMediaAssetVersionConditionalUseCase uploadMediaAssetVersionConditionalUseCase,
+            LockAndValidateActiveMediaAssetUseCase lockAndValidateActiveMediaAssetUseCase,
+            LockAndInspectMediaAssetUseCase lockAndInspectMediaAssetUseCase,
+            OptInHlsPackagingEnqueueCoordinator optInEnqueueCoordinator,
+            MediaUploadSessionService mediaUploadSessionService,
+            StreamMediaAssetUseCase streamMediaAssetUseCase,
+            ResolveMediaPublicImageDeliveryUrlUseCase resolveMediaPublicImageDeliveryUrlUseCase
+    ) {
+        this(
+                getMediaAssetDetailUseCase,
+                getMediaAssetCurrentMetadataUseCase,
+                changeMediaVisibilityUseCase,
+                archiveMediaAssetUseCase,
+                restoreMediaAssetUseCase,
+                deleteMediaAssetUseCase,
+                uploadMediaAssetUseCase,
+                uploadMediaAssetVersionUseCase,
+                generateMediaImageVariantUseCase,
+                getCurrentMediaAssetVersionSnapshotUseCase,
+                openMediaAssetVersionContentUseCase,
+                assignMediaAssetClientTagUseCase,
+                findActiveMediaAssetsByClientTagKeysetUseCase,
+                uploadMediaAssetVersionConditionalUseCase,
+                lockAndValidateActiveMediaAssetUseCase,
+                lockAndInspectMediaAssetUseCase,
+                optInEnqueueCoordinator,
+                mediaUploadSessionService,
+                streamMediaAssetUseCase,
+                resolveMediaPublicImageDeliveryUrlUseCase,
+                null
         );
     }
 
@@ -279,6 +331,56 @@ public class MediaFacade implements MediaContract {
             OptInHlsPackagingEnqueueCoordinator optInEnqueueCoordinator,
             boolean strictAutoEnqueueWiring
     ) {
+        this(
+                getMediaAssetDetailUseCase,
+                getMediaAssetCurrentMetadataUseCase,
+                changeMediaVisibilityUseCase,
+                archiveMediaAssetUseCase,
+                restoreMediaAssetUseCase,
+                deleteMediaAssetUseCase,
+                uploadMediaAssetUseCase,
+                uploadMediaAssetVersionUseCase,
+                generateMediaImageVariantUseCase,
+                getCurrentMediaAssetVersionSnapshotUseCase,
+                openMediaAssetVersionContentUseCase,
+                assignMediaAssetClientTagUseCase,
+                findActiveMediaAssetsByClientTagKeysetUseCase,
+                uploadMediaAssetVersionConditionalUseCase,
+                lockAndValidateActiveMediaAssetUseCase,
+                lockAndInspectMediaAssetUseCase,
+                mediaUploadSessionService,
+                streamMediaAssetUseCase,
+                resolveMediaPublicImageDeliveryUrlUseCase,
+                null,
+                optInEnqueueCoordinator,
+                strictAutoEnqueueWiring
+        );
+    }
+
+    private MediaFacade(
+            GetMediaAssetDetailUseCase getMediaAssetDetailUseCase,
+            GetMediaAssetCurrentMetadataUseCase getMediaAssetCurrentMetadataUseCase,
+            ChangeMediaVisibilityUseCase changeMediaVisibilityUseCase,
+            ArchiveMediaAssetUseCase archiveMediaAssetUseCase,
+            RestoreMediaAssetUseCase restoreMediaAssetUseCase,
+            DeleteMediaAssetUseCase deleteMediaAssetUseCase,
+            UploadMediaAssetUseCase uploadMediaAssetUseCase,
+            UploadMediaAssetVersionUseCase uploadMediaAssetVersionUseCase,
+            GenerateMediaImageVariantUseCase generateMediaImageVariantUseCase,
+            GetCurrentMediaAssetVersionSnapshotUseCase getCurrentMediaAssetVersionSnapshotUseCase,
+            OpenMediaAssetVersionContentUseCase openMediaAssetVersionContentUseCase,
+            AssignMediaAssetClientTagUseCase assignMediaAssetClientTagUseCase,
+            FindActiveMediaAssetsByClientTagKeysetUseCase findActiveMediaAssetsByClientTagKeysetUseCase,
+            UploadMediaAssetVersionConditionalUseCase uploadMediaAssetVersionConditionalUseCase,
+            LockAndValidateActiveMediaAssetUseCase lockAndValidateActiveMediaAssetUseCase,
+            LockAndInspectMediaAssetUseCase lockAndInspectMediaAssetUseCase,
+            MediaUploadSessionService mediaUploadSessionService,
+            StreamMediaAssetUseCase streamMediaAssetUseCase,
+            ResolveMediaPublicImageDeliveryUrlUseCase resolveMediaPublicImageDeliveryUrlUseCase,
+            ResolveMediaPublicDecorativeVideoDeliveryUrlUseCase resolveMediaPublicDecorativeVideoDeliveryUrlUseCase,
+            OptInHlsPackagingEnqueueCoordinator optInEnqueueCoordinator,
+            boolean strictAutoEnqueueWiring
+    ) {
         this.getMediaAssetDetailUseCase = Objects.requireNonNull(
                 getMediaAssetDetailUseCase,
                 "GetMediaAssetDetailUseCase cannot be null."
@@ -340,6 +442,7 @@ public class MediaFacade implements MediaContract {
         this.lockAndValidateActiveMediaAssetUseCase = lockAndValidateActiveMediaAssetUseCase;
         this.lockAndInspectMediaAssetUseCase = lockAndInspectMediaAssetUseCase;
         this.resolveMediaPublicImageDeliveryUrlUseCase = resolveMediaPublicImageDeliveryUrlUseCase;
+        this.resolveMediaPublicDecorativeVideoDeliveryUrlUseCase = resolveMediaPublicDecorativeVideoDeliveryUrlUseCase;
         this.optInEnqueueCoordinator = strictAutoEnqueueWiring
                 ? Objects.requireNonNull(optInEnqueueCoordinator, "OptInHlsPackagingEnqueueCoordinator cannot be null.")
                 : optInEnqueueCoordinator;
@@ -1183,6 +1286,22 @@ public class MediaFacade implements MediaContract {
     }
 
     @Override
+    public Optional<MediaAssetVersionSnapshotDTO> getVersionSnapshot(UUID assetId, UUID versionId) {
+        if (resolveMediaPublicImageDeliveryUrlUseCase == null || assetId == null || versionId == null) {
+            return Optional.empty();
+        }
+        return resolveMediaPublicImageDeliveryUrlUseCase.findActivePinnedVersion(assetId, versionId)
+                .map(v -> new MediaAssetVersionSnapshotDTO(
+                        v.getAssetId(),
+                        v.getVersionNumber(),
+                        v.getContentHash().value(),
+                        v.getMimeType().value(),
+                        v.getSizeBytes(),
+                        v.getOriginalFilename()
+                ));
+    }
+
+    @Override
     public Optional<String> resolvePublicImageVersionDeliveryUrl(
             UUID assetId,
             UUID versionId,
@@ -1193,5 +1312,38 @@ public class MediaFacade implements MediaContract {
             return Optional.empty();
         }
         return resolveMediaPublicImageDeliveryUrlUseCase.executeForVersion(assetId, versionId, variantKey, fallbackToSource);
+    }
+
+    @Override
+    public UploadMediaAssetResponseDTO uploadHomepageDecorativeVideo(
+            java.io.InputStream content,
+            long sizeBytes,
+            String mimeType,
+            String originalFilename
+    ) {
+        Objects.requireNonNull(content, "Content InputStream cannot be null.");
+        UploadMediaAssetCommand command = new UploadMediaAssetCommand(
+                content,
+                sizeBytes,
+                mimeType,
+                MediaType.VIDEO,
+                MediaVisibility.PUBLIC,
+                originalFilename,
+                MediaStorageRoutingService.HOMEPAGE_VIDEO_TAG,
+                MediaStorageRoutingService.HOMEPAGE_DECORATIVE_CONSUMER
+        );
+        UploadMediaAssetResult result = uploadMediaAssetUseCase.execute(command);
+        return UploadMediaAssetResponseDTO.newlyAllocated(result.assetId());
+    }
+
+    @Override
+    public Optional<String> resolvePublicDecorativeVideoVersionDeliveryUrl(
+            UUID assetId,
+            UUID versionId
+    ) {
+        if (resolveMediaPublicDecorativeVideoDeliveryUrlUseCase == null || assetId == null || versionId == null) {
+            return Optional.empty();
+        }
+        return resolveMediaPublicDecorativeVideoDeliveryUrlUseCase.executeForVersion(assetId, versionId);
     }
 }

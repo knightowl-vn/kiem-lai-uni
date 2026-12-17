@@ -183,10 +183,16 @@ public class UploadMediaAssetUseCase {
             );
         }
 
-        StorageProviderId providerId = mediaStorageRoutingService.resolveWriteProvider(
-                command.mediaType(),
-                command.clientTag()
-        );
+        StorageProviderId providerId = command.consumerContext() != null
+                ? mediaStorageRoutingService.resolveWriteProvider(
+                        command.mediaType(),
+                        command.consumerContext(),
+                        command.clientTag()
+                )
+                : mediaStorageRoutingService.resolveWriteProvider(
+                        command.mediaType(),
+                        command.clientTag()
+                );
         StorageKey storageKey = mediaStorageRoutingService.generateStorageKey(
                 command.mediaType(),
                 command.clientTag(),
@@ -267,7 +273,9 @@ public class UploadMediaAssetUseCase {
             throw primaryException;
         }
 
-        if (registerResult.mediaType() == MediaType.VIDEO && optInEnqueueCoordinator != null) {
+        if (registerResult.mediaType() == MediaType.VIDEO
+                && !MediaStorageRoutingService.isHomepageDecorativeVideo(command.consumerContext(), command.clientTag())
+                && optInEnqueueCoordinator != null) {
             optInEnqueueCoordinator.enqueueVideoVersionIfEnabledSafely(
                     registerResult.assetId(),
                     registerResult.versionNumber(),

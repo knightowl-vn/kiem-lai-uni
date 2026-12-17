@@ -250,6 +250,21 @@ public class ResolveMediaPublicImageDeliveryUrlUseCase {
     }
 
     /**
+     * Resolves an exact immutable {@link MediaAssetVersion} for an {@code ACTIVE} media asset
+     * (supporting historical pinned versions without substituting the current version — CLOSE06).
+     */
+    public Optional<MediaAssetVersion> findActivePinnedVersion(UUID assetId, UUID versionId) {
+        if (assetId == null || versionId == null) {
+            return Optional.empty();
+        }
+        Optional<MediaAsset> assetOpt = mediaAssetRepositoryPort.findById(assetId);
+        if (assetOpt.isEmpty() || assetOpt.get().getStatus() != MediaAssetStatus.ACTIVE) {
+            return Optional.empty();
+        }
+        return findPinnedVersion(assetId, versionId);
+    }
+
+    /**
      * Resolves an approved direct Cloudinary delivery URL for an exact pinned immutable {@link MediaAssetVersion}
      * of an {@code ACTIVE}, {@code PUBLIC}, {@code IMAGE} asset (ADM-F05).
      *

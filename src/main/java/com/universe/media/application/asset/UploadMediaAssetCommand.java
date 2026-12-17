@@ -13,8 +13,21 @@ public record UploadMediaAssetCommand(
         MediaType mediaType,
         MediaVisibility visibility,
         String originalFilename,
-        String clientTag
+        String clientTag,
+        String consumerContext
 ) {
+    public UploadMediaAssetCommand(
+            InputStream content,
+            long sizeBytes,
+            String mimeType,
+            MediaType mediaType,
+            MediaVisibility visibility,
+            String originalFilename,
+            String clientTag
+    ) {
+        this(content, sizeBytes, mimeType, mediaType, visibility, originalFilename, clientTag, null);
+    }
+
     public UploadMediaAssetCommand(
             InputStream content,
             long sizeBytes,
@@ -23,7 +36,7 @@ public record UploadMediaAssetCommand(
             MediaVisibility visibility,
             String originalFilename
     ) {
-        this(content, sizeBytes, mimeType, mediaType, visibility, originalFilename, null);
+        this(content, sizeBytes, mimeType, mediaType, visibility, originalFilename, null, null);
     }
 
     public UploadMediaAssetCommand {
