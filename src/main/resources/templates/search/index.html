@@ -24,12 +24,11 @@
         <!-- SEARCH PAGE HEADER (HEADING + SCOPE TABS) -->
         <header class="search-page-header">
             <div class="search-page-heading-area">
-                <span class="search-page-eyebrow">TÌM KIẾM ĐIỀU HƯỚNG</span>
                 <h1 th:if="${query != null and !query.isBlank()}" class="search-page-title">
                     Kết quả cho “<span th:text="${query}">Trần Bình An</span>”
                 </h1>
                 <h1 th:unless="${query != null and !query.isBlank()}" class="search-page-title">
-                    Tìm kiếm Kiếm Lai Universe
+                    Tìm kiếm
                 </h1>
             </div>
 
@@ -45,7 +44,7 @@
                 <a th:href="@{/search(q=${query}, scope='novel')}"
                    class="search-scope-tab"
                    th:classappend="${scope == 'novel'} ? ' is-active' : ''"
-                   th:attr="aria-current=${scope == 'novel' ? 'page' : null}">Novel</a>
+                   th:attr="aria-current=${scope == 'novel' ? 'page' : null}">Tiểu thuyết</a>
                 <a th:href="@{/search(q=${query}, scope='screen')}"
                    class="search-scope-tab"
                    th:classappend="${scope == 'screen'} ? ' is-active' : ''"
@@ -60,9 +59,8 @@
         <!-- BLANK QUERY PROMPT STATE -->
         <section th:if="${query == null or query.isBlank()}" class="search-prompt-state">
             <div class="search-prompt-icon" aria-hidden="true">⌕</div>
-            <span class="search-empty-eyebrow">TÌM KIẾM ĐIỀU HƯỚNG</span>
-            <h2>Tìm kiếm Wiki, Novel, Phim và Cộng đồng</h2>
-            <p>Nhập tên nhân vật, địa danh, bảo vật trong Wiki, số chương / tiêu đề Novel, tên tác phẩm Phim hoặc thành viên Cộng đồng trên thanh điều hướng để tìm kiếm nhanh.</p>
+            <h2>Nhập từ khóa để tìm kiếm</h2>
+            <p>Gõ tên nhân vật, chương truyện, phim hoặc thành viên trên thanh tìm kiếm.</p>
         </section>
 
         <!-- NON-BLANK RESULTS PRESENTATION -->
@@ -72,55 +70,47 @@
             <section th:if="${scope == 'all' and searchResult.wiki.items.isEmpty() and searchResult.novel.items.isEmpty() and searchResult.screen.items.isEmpty() and searchResult.community.items.isEmpty()}"
                      class="search-empty-state">
                 <div class="search-empty-icon" aria-hidden="true">∅</div>
-                <span class="search-empty-eyebrow">KHÔNG CÓ KẾT QUẢ</span>
                 <h2>Không tìm thấy kết quả phù hợp</h2>
-                <p>Không tìm thấy bài viết Wiki, chương truyện Novel, tác phẩm Phim hoặc người dùng Cộng đồng nào khớp với từ khóa “<strong th:text="${query}">từ khóa</strong>”.</p>
+                <p>Không có kết quả nào khớp với “<strong th:text="${query}">từ khóa</strong>”. Thử từ khóa khác hoặc chuyển phạm vi.</p>
             </section>
 
             <!-- EMPTY STATE FOR SCOPE WIKI -->
             <section th:if="${scope == 'wiki' and searchResult.wiki.items.isEmpty()}"
                      class="search-empty-state">
                 <div class="search-empty-icon" aria-hidden="true">∅</div>
-                <span class="search-empty-eyebrow">KHÔNG CÓ KẾT QUẢ</span>
                 <h2>Không tìm thấy bài Wiki phù hợp</h2>
-                <p>Không tìm thấy bài viết Wiki nào khớp với từ khóa “<strong th:text="${query}">từ khóa</strong>”.</p>
+                <p>Không có bài Wiki nào khớp với “<strong th:text="${query}">từ khóa</strong>”.</p>
             </section>
 
             <!-- EMPTY STATE FOR SCOPE NOVEL -->
             <section th:if="${scope == 'novel' and searchResult.novel.items.isEmpty()}"
                      class="search-empty-state">
                 <div class="search-empty-icon" aria-hidden="true">∅</div>
-                <span class="search-empty-eyebrow">KHÔNG CÓ KẾT QUẢ</span>
                 <h2>Không tìm thấy chương truyện phù hợp</h2>
-                <p>Không tìm thấy chương truyện nào khớp với từ khóa “<strong th:text="${query}">từ khóa</strong>”.</p>
+                <p>Không có chương truyện nào khớp với “<strong th:text="${query}">từ khóa</strong>”.</p>
             </section>
 
             <!-- EMPTY STATE FOR SCOPE SCREEN -->
             <section th:if="${scope == 'screen' and searchResult.screen.items.isEmpty()}"
                      class="search-empty-state">
                 <div class="search-empty-icon" aria-hidden="true">∅</div>
-                <span class="search-empty-eyebrow">KHÔNG CÓ KẾT QUẢ</span>
                 <h2>Không tìm thấy tác phẩm phim phù hợp</h2>
-                <p>Không tìm thấy tác phẩm Phim nào khớp với từ khóa “<strong th:text="${query}">từ khóa</strong>”.</p>
+                <p>Không có phim nào khớp với “<strong th:text="${query}">từ khóa</strong>”.</p>
             </section>
 
             <!-- EMPTY STATE FOR SCOPE COMMUNITY -->
             <section th:if="${scope == 'community' and searchResult.community.items.isEmpty()}"
                      class="search-empty-state">
                 <div class="search-empty-icon" aria-hidden="true">∅</div>
-                <span class="search-empty-eyebrow">KHÔNG CÓ KẾT QUẢ</span>
                 <h2>Không tìm thấy người dùng phù hợp</h2>
-                <p>Không tìm thấy người dùng Cộng đồng nào khớp với từ khóa “<strong th:text="${query}">từ khóa</strong>”.</p>
+                <p>Không có người dùng nào khớp với “<strong th:text="${query}">từ khóa</strong>”.</p>
             </section>
 
             <!-- GROUP 1: WIKI RESULTS (REUSING EXISTING WIKI CARD STRUCTURE) -->
             <section th:if="${(scope == 'all' or scope == 'wiki') and !searchResult.wiki.items.isEmpty()}"
                      class="search-group search-group-wiki">
                 <header class="search-group-header">
-                    <h2 class="search-group-title">
-                        <span class="search-group-badge">Wiki</span>
-                        Bách khoa Kiếm Lai
-                    </h2>
+                    <h2 class="search-group-title">Wiki</h2>
                     <span class="search-group-count"
                           th:text="${searchResult.wiki.items.size() + ' kết quả'}">0 kết quả</span>
                 </header>
@@ -235,10 +225,7 @@
             <section th:if="${(scope == 'all' or scope == 'novel') and !searchResult.novel.items.isEmpty()}"
                      class="search-group search-group-novel">
                 <header class="search-group-header">
-                    <h2 class="search-group-title">
-                        <span class="search-group-badge">Novel</span>
-                        Chương truyện Kiếm Lai
-                    </h2>
+                    <h2 class="search-group-title">Tiểu thuyết</h2>
                     <span class="search-group-count"
                           th:text="${searchResult.novel.items.size() + ' kết quả'}">0 kết quả</span>
                 </header>
@@ -259,10 +246,7 @@
             <section th:if="${(scope == 'all' or scope == 'screen') and !searchResult.screen.items.isEmpty()}"
                      class="search-group search-group-screen">
                 <header class="search-group-header">
-                    <h2 class="search-group-title">
-                        <span class="search-group-badge">Phim</span>
-                        Tác phẩm Phim &amp; Hoạt hình
-                    </h2>
+                    <h2 class="search-group-title">Phim</h2>
                     <span class="search-group-count"
                           th:text="${searchResult.screen.items.size() + ' kết quả'}">0 kết quả</span>
                 </header>
@@ -307,10 +291,7 @@
             <section th:if="${(scope == 'all' or scope == 'community') and !searchResult.community.items.isEmpty()}"
                      class="search-group search-group-community">
                 <header class="search-group-header">
-                    <h2 class="search-group-title">
-                        <span class="search-group-badge">Cộng đồng</span>
-                        Người dùng Cộng đồng
-                    </h2>
+                    <h2 class="search-group-title">Cộng đồng</h2>
                     <span class="search-group-count"
                           th:text="${searchResult.community.items.size() + ' kết quả'}">0 kết quả</span>
                 </header>

@@ -96,7 +96,7 @@ class PublicSearchViewRenderingTest {
 
     @Test
     @WithAnonymousUser
-    @DisplayName("SSR: Blank query renders AUD-37 prompt mentioning Wiki, Novel, Phim, and Cộng đồng")
+    @DisplayName("SSR: Blank query renders concise prompt without redundant eyebrow and preserves Vietnamese scope labels")
     void blankQueryRendersUpdatedPromptCopy() throws Exception {
         SearchAggregationResultDTO empty = new SearchAggregationResultDTO(
                 "",
@@ -111,10 +111,15 @@ class PublicSearchViewRenderingTest {
 
         mockMvc.perform(get("/search"))
                 .andExpect(status().isOk())
-                .andExpect(content().string(containsString("Tìm kiếm Wiki, Novel, Phim và Cộng đồng")))
-                .andExpect(content().string(containsString("tác phẩm Phim")))
-                .andExpect(content().string(containsString("thành viên Cộng đồng")))
-                .andExpect(content().string(containsString("scope=screen")));
+                .andExpect(content().string(containsString("Nhập từ khóa để tìm kiếm")))
+                .andExpect(content().string(containsString(">Tiểu thuyết</a>")))
+                .andExpect(content().string(containsString("scope=novel")))
+                .andExpect(content().string(containsString("phim")))
+                .andExpect(content().string(containsString("thành viên")))
+                .andExpect(content().string(containsString("scope=screen")))
+                .andExpect(content().string(not(containsString("TÌM KIẾM ĐIỀU HƯỚNG"))))
+                .andExpect(content().string(not(containsString("search-page-eyebrow"))))
+                .andExpect(content().string(not(containsString("search-empty-eyebrow"))));
     }
 
     @Test
@@ -171,6 +176,10 @@ class PublicSearchViewRenderingTest {
                 .andExpect(content().string(containsString("Hoạt hình 3D")))
                 .andExpect(content().string(containsString("Phim lẻ")))
                 .andExpect(content().string(containsString("Người đóng")))
+                .andExpect(content().string(containsString("<h2 class=\"search-group-title\">Phim</h2>")))
+                .andExpect(content().string(not(containsString("Tác phẩm Phim &amp; Hoạt hình"))))
+                .andExpect(content().string(not(containsString("search-group-badge"))))
+                .andExpect(content().string(not(containsString("TÌM KIẾM ĐIỀU HƯỚNG"))))
                 .andExpect(content().string(containsString("aria-current=\"page\"")));
     }
 
@@ -192,7 +201,9 @@ class PublicSearchViewRenderingTest {
         mockMvc.perform(get("/search").param("q", "khong-ton-tai").param("scope", "screen"))
                 .andExpect(status().isOk())
                 .andExpect(content().string(containsString("search-empty-state")))
+                .andExpect(content().string(containsString("Không tìm thấy tác phẩm phim phù hợp")))
                 .andExpect(content().string(containsString("khong-ton-tai")))
+                .andExpect(content().string(not(containsString("KHÔNG CÓ KẾT QUẢ"))))
                 .andExpect(content().string(not(containsString("wiki-public-index-card"))));
     }
 }
