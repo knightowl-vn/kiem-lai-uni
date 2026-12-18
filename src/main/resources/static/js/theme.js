@@ -251,12 +251,274 @@
         return controller;
     }
 
+    const SCROLL_LOCK_CLASSES = [
+        "has-toc-open",
+        "has-block-discussion-open",
+        "has-reading-settings-sheet-open",
+        "has-wiki-contributors-modal-open",
+        "has-wiki-contribution-modal-open",
+        "has-wiki-lookup-sheet-open",
+        "has-wiki-settings-sheet-open",
+        "has-community-modal-open",
+        "has-community-comments-open",
+        "has-community-composer-open",
+        "kl-mobile-nav-open",
+        "notifications-panel-open"
+    ];
+
+    function measureScrollbarWidth(win, doc) {
+        if (!win || !doc || !doc.documentElement) {
+            return 0;
+        }
+        const innerW = win.innerWidth;
+        const clientW = doc.documentElement.clientWidth;
+        if (typeof innerW !== "number" || typeof clientW !== "number") {
+            return 0;
+        }
+        return Math.max(0, Math.round(innerW - clientW));
+    }
+
+    function hasActiveScrollLockClass(doc) {
+        const body = doc && doc.body;
+        if (!body || !body.classList || typeof body.classList.contains !== "function") {
+            return false;
+        }
+        for (let i = 0; i < SCROLL_LOCK_CLASSES.length; i++) {
+            if (body.classList.contains(SCROLL_LOCK_CLASSES[i])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    function isRootOverflowLocked(win, doc) {
+        if (!win || !doc || !doc.documentElement || !doc.body) {
+            return false;
+        }
+        if (typeof win.getComputedStyle !== "function") {
+            return hasActiveScrollLockClass(doc);
+        }
+        try {
+            const bodyStyle = win.getComputedStyle(doc.body);
+            const htmlStyle = win.getComputedStyle(doc.documentElement);
+            const bodyOverflowY = bodyStyle && (bodyStyle.overflowY || bodyStyle.overflow);
+            const htmlOverflowY = htmlStyle && (htmlStyle.overflowY || htmlStyle.overflow);
+            return bodyOverflowY === "hidden" || htmlOverflowY === "hidden";
+        } catch (e) {
+            return hasActiveScrollLockClass(doc);
+        }
+    }
+
+    function initScrollLockCompensation(win, doc) {
+        if (!win || !doc || !doc.documentElement) {
+            return null;
+        }
+        if (win.__klScrollLockController) {
+            return win.__klScrollLockController;
+        }
+
+        const explicitOwners = new Set();
+        let lastKnownScrollbarWidth = measureScrollbarWidth(win, doc);
+        let isCompensated = false;
+        let appliedCompPx = 0;
+        let hasSavedInlinePaddingRight = false;
+        let savedInlinePaddingRight = "";
+        let boundBody = null;
+        let observer = null;
+        let listenersBound = false;
+
+        function refreshMeasurementIfUnlocked() {
+            if (isCompensated || !doc.body) {
+                return lastKnownScrollbarWidth;
+            }
+            if (!isRootOverflowLocked(win, doc)) {
+                lastKnownScrollbarWidth = measureScrollbarWidth(win, doc);
+            }
+            return lastKnownScrollbarWidth;
+        }
+
+        function applyCompensation(compPx) {
+            const body = doc.body;
+            const root = doc.documentElement;
+            if (!body || !root || compPx <= 0) {
+                return;
+            }
+            if (body.style && typeof body.style.paddingRight === "string" && body.style.paddingRight.trim() !== "") {
+                savedInlinePaddingRight = body.style.paddingRight;
+                hasSavedInlinePaddingRight = true;
+                body.style.paddingRight = "calc(" + savedInlinePaddingRight + " + " + compPx + "px)";
+            } else {
+                hasSavedInlinePaddingRight = false;
+                savedInlinePaddingRight = "";
+            }
+            if (root.style && typeof root.style.setProperty === "function") {
+                root.style.setProperty("--kl-scrollbar-comp", compPx + "px");
+            }
+            if (typeof body.setAttribute === "function") {
+                body.setAttribute("data-kl-scroll-locked", "true");
+            }
+            isCompensated = true;
+            appliedCompPx = compPx;
+        }
+
+        function clearCompensation() {
+            const body = doc.body;
+            const root = doc.documentElement;
+            if (body && typeof body.removeAttribute === "function") {
+                body.removeAttribute("data-kl-scroll-locked");
+            }
+            if (root && root.style && typeof root.style.removeProperty === "function") {
+                root.style.removeProperty("--kl-scrollbar-comp");
+            }
+            if (hasSavedInlinePaddingRight && body && body.style) {
+                body.style.paddingRight = savedInlinePaddingRight;
+            }
+            hasSavedInlinePaddingRight = false;
+            savedInlinePaddingRight = "";
+            isCompensated = false;
+            appliedCompPx = 0;
+            if (body && !isRootOverflowLocked(win, doc)) {
+                lastKnownScrollbarWidth = measureScrollbarWidth(win, doc);
+            }
+        }
+
+        function syncScrollLock() {
+            if (!doc.body) {
+                return;
+            }
+            const hasLockOwner = explicitOwners.size > 0 || hasActiveScrollLockClass(doc);
+            const overflowLocked = explicitOwners.size > 0 || (hasLockOwner && isRootOverflowLocked(win, doc));
+
+            if (overflowLocked) {
+                if (isCompensated) {
+                    return;
+                }
+                const currentBar = measureScrollbarWidth(win, doc);
+                if (currentBar > 0) {
+                    lastKnownScrollbarWidth = currentBar;
+                    return;
+                }
+                if (lastKnownScrollbarWidth > 0) {
+                    applyCompensation(lastKnownScrollbarWidth);
+                }
+            } else if (isCompensated) {
+                clearCompensation();
+            } else {
+                lastKnownScrollbarWidth = measureScrollbarWidth(win, doc);
+            }
+        }
+
+        function handleResize() {
+            if (!doc.body) {
+                return;
+            }
+            if (!isCompensated) {
+                refreshMeasurementIfUnlocked();
+                return;
+            }
+            const stillLocked = explicitOwners.size > 0 || (hasActiveScrollLockClass(doc) && isRootOverflowLocked(win, doc));
+            if (!stillLocked) {
+                clearCompensation();
+                return;
+            }
+            try {
+                if (typeof win.matchMedia === "function" && win.matchMedia("(hover: none) and (pointer: coarse)").matches) {
+                    clearCompensation();
+                }
+            } catch (e) {
+                // Keep existing compensation safely if matchMedia is unavailable.
+            }
+        }
+
+        function bindBodyObserver() {
+            if (!doc.body || boundBody === doc.body) {
+                return;
+            }
+            boundBody = doc.body;
+            refreshMeasurementIfUnlocked();
+
+            const ObserverCtor = win.MutationObserver || (typeof MutationObserver === "function" ? MutationObserver : null);
+            if (typeof ObserverCtor === "function") {
+                observer = new ObserverCtor(function () {
+                    syncScrollLock();
+                });
+                observer.observe(boundBody, {
+                    attributes: true,
+                    attributeFilter: ["class"]
+                });
+            }
+
+            if (!listenersBound) {
+                listenersBound = true;
+                if (typeof win.addEventListener === "function") {
+                    win.addEventListener("resize", handleResize);
+                    win.addEventListener("load", refreshMeasurementIfUnlocked);
+                }
+                if (typeof doc.addEventListener === "function") {
+                    doc.addEventListener("pointerdown", refreshMeasurementIfUnlocked, { capture: true, passive: true });
+                    doc.addEventListener("keydown", refreshMeasurementIfUnlocked, { capture: true, passive: true });
+                }
+            }
+
+            syncScrollLock();
+        }
+
+        if (doc.body) {
+            bindBodyObserver();
+        } else if (doc.readyState === "loading" && typeof doc.addEventListener === "function") {
+            doc.addEventListener("DOMContentLoaded", bindBodyObserver);
+        }
+
+        const scrollLockController = {
+            sync: syncScrollLock,
+            refresh: refreshMeasurementIfUnlocked,
+            acquire: function (owner) {
+                const key = owner || "default";
+                if (!isCompensated) {
+                    refreshMeasurementIfUnlocked();
+                }
+                explicitOwners.add(key);
+                syncScrollLock();
+                return appliedCompPx;
+            },
+            release: function (owner) {
+                const key = owner || "default";
+                explicitOwners.delete(key);
+                syncScrollLock();
+                return appliedCompPx;
+            },
+            isCompensated: function () {
+                return isCompensated;
+            },
+            getCompensationPx: function () {
+                return appliedCompPx;
+            },
+            getLastKnownScrollbarWidth: function () {
+                return lastKnownScrollbarWidth;
+            },
+            destroy: function () {
+                if (observer && typeof observer.disconnect === "function") {
+                    observer.disconnect();
+                }
+                observer = null;
+                clearCompensation();
+                explicitOwners.clear();
+                boundBody = null;
+            }
+        };
+
+        win.__klScrollLockController = scrollLockController;
+        return scrollLockController;
+    }
+
     if (typeof window !== "undefined" && typeof document !== "undefined") {
         initThemeController(window, document);
+        initScrollLockCompensation(window, document);
     }
 
     const exported = {
         STORAGE_KEY: STORAGE_KEY,
+        SCROLL_LOCK_CLASSES: SCROLL_LOCK_CLASSES,
         isValidTheme: isValidTheme,
         getStoredTheme: getStoredTheme,
         getSystemTheme: getSystemTheme,
@@ -264,7 +526,11 @@
         persistTheme: persistTheme,
         applyTheme: applyTheme,
         resolveStorageEventTheme: resolveStorageEventTheme,
-        initThemeController: initThemeController
+        initThemeController: initThemeController,
+        measureScrollbarWidth: measureScrollbarWidth,
+        hasActiveScrollLockClass: hasActiveScrollLockClass,
+        isRootOverflowLocked: isRootOverflowLocked,
+        initScrollLockCompensation: initScrollLockCompensation
     };
 
     if (typeof module !== "undefined" && module.exports) {

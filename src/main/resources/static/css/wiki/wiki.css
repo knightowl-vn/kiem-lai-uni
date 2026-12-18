@@ -4852,10 +4852,11 @@ html[data-module="wiki"] .wiki-toc-list {
     flex-direction: column;
     gap: 2px;
     margin: 0;
-    padding: 0;
+    padding: 0 4px 0 0;
     list-style: none;
     max-height: calc(100vh - 280px);
     overflow-y: auto;
+    overscroll-behavior: contain;
 }
 
 html[data-module="wiki"] .wiki-public-reading-sidebar .wiki-toc-list a {

@@ -254,6 +254,11 @@
 
   /* --- Elevation Shadows (Flat-first editorial depth) --- */
   --kl-shadow-none: none;
+
+  /* --- Seamless Scrollbar Metrics (UIUX-POLISH03-P01C) --- */
+  --kl-scrollbar-size: 8px;
+  --kl-scrollbar-nested-size: 6px;
+  --kl-scrollbar-radius: 999px;
 }
 
 /* ============================================================================
@@ -329,6 +334,16 @@ html[data-theme="light"] {
   --kl-interaction-accent-subtle: var(--kl-accent-subtle);
   --kl-interaction-focus-ring: var(--kl-focus);
   --kl-interaction-highlight-border: var(--kl-accent);
+
+  /* Seamless Scrollbar (Light — Warm Stone with Subtle Mineral-Jade Undertone) */
+  --kl-scrollbar-track: transparent;
+  --kl-scrollbar-thumb: rgba(90, 96, 91, 0.30);
+  --kl-scrollbar-thumb-hover: rgba(70, 82, 76, 0.58);
+  --kl-scrollbar-thumb-active: rgba(56, 68, 62, 0.78);
+  --kl-scrollbar-thumb-fallback: rgba(84, 92, 87, 0.44);
+  --kl-scrollbar-nested-thumb: rgba(90, 96, 91, 0.24);
+  --kl-scrollbar-nested-thumb-hover: rgba(70, 82, 76, 0.50);
+  --kl-scrollbar-nested-thumb-active: rgba(56, 68, 62, 0.70);
 }
 
 html[data-theme="dark"] {
@@ -399,6 +414,16 @@ html[data-theme="dark"] {
   --kl-interaction-accent-subtle: var(--kl-accent-subtle);
   --kl-interaction-focus-ring: var(--kl-focus);
   --kl-interaction-highlight-border: var(--kl-accent);
+
+  /* Seamless Scrollbar (Dark — Quiet Stone-Jade on Obsidian) */
+  --kl-scrollbar-track: transparent;
+  --kl-scrollbar-thumb: rgba(148, 160, 155, 0.26);
+  --kl-scrollbar-thumb-hover: rgba(154, 170, 163, 0.50);
+  --kl-scrollbar-thumb-active: rgba(168, 186, 178, 0.72);
+  --kl-scrollbar-thumb-fallback: rgba(152, 166, 160, 0.38);
+  --kl-scrollbar-nested-thumb: rgba(148, 160, 155, 0.22);
+  --kl-scrollbar-nested-thumb-hover: rgba(154, 170, 163, 0.44);
+  --kl-scrollbar-nested-thumb-active: rgba(168, 186, 178, 0.66);
 }
 
 /* ============================================================================
@@ -540,6 +565,11 @@ html[data-theme="light"] [data-module="wiki"],
   --kl-interaction-accent-subtle: var(--kl-accent-subtle);
   --kl-interaction-focus-ring: var(--kl-focus);
   --kl-interaction-highlight-border: var(--kl-accent);
+
+  /* Subtle jade whisper on Wiki nested containers only */
+  --kl-scrollbar-nested-thumb: rgba(69, 107, 91, 0.24);
+  --kl-scrollbar-nested-thumb-hover: rgba(69, 107, 91, 0.48);
+  --kl-scrollbar-nested-thumb-active: rgba(54, 85, 72, 0.70);
 }
 
 html[data-module="wiki"][data-theme="dark"],
@@ -561,6 +591,11 @@ html[data-theme="dark"] [data-module="wiki"] {
   --kl-interaction-accent-subtle: var(--kl-accent-subtle);
   --kl-interaction-focus-ring: var(--kl-focus);
   --kl-interaction-highlight-border: var(--kl-accent);
+
+  /* Subtle sage whisper on Wiki Dark nested containers only */
+  --kl-scrollbar-nested-thumb: rgba(131, 171, 155, 0.24);
+  --kl-scrollbar-nested-thumb-hover: rgba(131, 171, 155, 0.46);
+  --kl-scrollbar-nested-thumb-active: rgba(152, 188, 175, 0.68);
 }
 
 /* --- 3.4 Community (Editorial Discussion / Neutral Ink & Warm Gold) --- */

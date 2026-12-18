@@ -140,3 +140,365 @@ html[data-theme="dark"] {
   min-width: var(--kl-touch-min, 40px);
   min-height: var(--kl-touch-min, 40px);
 }
+
+/* ============================================================================
+ * 6. SEAMLESS REFINED SCROLLBARS (UIUX-POLISH03-P01C — OPTION B)
+ * Chromium/Edge/WebKit: slim 8px viewport lane (4.5px idle -> 6px hover/active),
+ * 6px nested container lane (4px thumb), zero stepper arrows, seamless surface-
+ * blended track. Firefox standards fallback is isolated via @supports so
+ * Chromium 121+ precedence rules never disable ::-webkit-scrollbar styling.
+ * ============================================================================ */
+
+html[data-theme]::-webkit-scrollbar {
+  width: var(--kl-scrollbar-size, 8px);
+  height: var(--kl-scrollbar-size, 8px);
+  background: var(--kl-scrollbar-track, transparent);
+}
+
+html[data-theme]::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+html[data-theme]::-webkit-scrollbar-track {
+  background: var(--kl-scrollbar-track, transparent);
+  border: 0;
+  box-shadow: none;
+}
+
+html[data-theme]::-webkit-scrollbar-thumb {
+  background-color: var(--kl-scrollbar-thumb);
+  border-radius: var(--kl-scrollbar-radius, 999px);
+  border: 1.75px solid transparent;
+  background-clip: content-box;
+  min-height: 44px;
+}
+
+html[data-theme]::-webkit-scrollbar-thumb:hover {
+  background-color: var(--kl-scrollbar-thumb-hover);
+  border-width: 1px;
+}
+
+html[data-theme]::-webkit-scrollbar-thumb:active {
+  background-color: var(--kl-scrollbar-thumb-active);
+  border-width: 1px;
+}
+
+html[data-theme]::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* Verified public nested vertical scroll containers (6px lane / 4px thumb) */
+html[data-theme] :is(
+  .kl-modal,
+  .kl-drawer,
+  .kl-sheet,
+  .notif-panel-body,
+  .wiki-toc-list,
+  .wiki-table-of-contents,
+  .wiki-contributors-modal-body,
+  .wiki-comment-history-body,
+  .wiki-contribution-modal,
+  .wiki-contribution-body,
+  .wiki-contribution-blockquote,
+  .wiki-contextual-lookup-body,
+  .novel-toc-scrollable,
+  .novel-block-discussion-content,
+  .novel-block-discussion-passage-section,
+  .novel-comment-history-modal-body,
+  .novel-wiki-lookup-body,
+  .community-comments-drawer__body,
+  .community-revision-list,
+  .community-history-caption-box,
+  .community-composer-card.is-mobile-sheet .composer-scroll-region,
+  .community-edit-modal .kl-modal-body,
+  .comment-report-modal,
+  .comment-report-modal .modal-body,
+  .screen-comment-history-body
+)::-webkit-scrollbar {
+  width: var(--kl-scrollbar-nested-size, 6px);
+  height: var(--kl-scrollbar-nested-size, 6px);
+  background: transparent;
+}
+
+html[data-theme] :is(
+  .kl-modal,
+  .kl-drawer,
+  .kl-sheet,
+  .notif-panel-body,
+  .wiki-toc-list,
+  .wiki-table-of-contents,
+  .wiki-contributors-modal-body,
+  .wiki-comment-history-body,
+  .wiki-contribution-modal,
+  .wiki-contribution-body,
+  .wiki-contribution-blockquote,
+  .wiki-contextual-lookup-body,
+  .novel-toc-scrollable,
+  .novel-block-discussion-content,
+  .novel-block-discussion-passage-section,
+  .novel-comment-history-modal-body,
+  .novel-wiki-lookup-body,
+  .community-comments-drawer__body,
+  .community-revision-list,
+  .community-history-caption-box,
+  .community-composer-card.is-mobile-sheet .composer-scroll-region,
+  .community-edit-modal .kl-modal-body,
+  .comment-report-modal,
+  .comment-report-modal .modal-body,
+  .screen-comment-history-body
+)::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+html[data-theme] :is(
+  .kl-modal,
+  .kl-drawer,
+  .kl-sheet,
+  .notif-panel-body,
+  .wiki-toc-list,
+  .wiki-table-of-contents,
+  .wiki-contributors-modal-body,
+  .wiki-comment-history-body,
+  .wiki-contribution-modal,
+  .wiki-contribution-body,
+  .wiki-contribution-blockquote,
+  .wiki-contextual-lookup-body,
+  .novel-toc-scrollable,
+  .novel-block-discussion-content,
+  .novel-block-discussion-passage-section,
+  .novel-comment-history-modal-body,
+  .novel-wiki-lookup-body,
+  .community-comments-drawer__body,
+  .community-revision-list,
+  .community-history-caption-box,
+  .community-composer-card.is-mobile-sheet .composer-scroll-region,
+  .community-edit-modal .kl-modal-body,
+  .comment-report-modal,
+  .comment-report-modal .modal-body,
+  .screen-comment-history-body
+)::-webkit-scrollbar-track {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
+html[data-theme] :is(
+  .kl-modal,
+  .kl-drawer,
+  .kl-sheet,
+  .notif-panel-body,
+  .wiki-toc-list,
+  .wiki-table-of-contents,
+  .wiki-contributors-modal-body,
+  .wiki-comment-history-body,
+  .wiki-contribution-modal,
+  .wiki-contribution-body,
+  .wiki-contribution-blockquote,
+  .wiki-contextual-lookup-body,
+  .novel-toc-scrollable,
+  .novel-block-discussion-content,
+  .novel-block-discussion-passage-section,
+  .novel-comment-history-modal-body,
+  .novel-wiki-lookup-body,
+  .community-comments-drawer__body,
+  .community-revision-list,
+  .community-history-caption-box,
+  .community-composer-card.is-mobile-sheet .composer-scroll-region,
+  .community-edit-modal .kl-modal-body,
+  .comment-report-modal,
+  .comment-report-modal .modal-body,
+  .screen-comment-history-body
+)::-webkit-scrollbar-thumb {
+  background-color: var(--kl-scrollbar-nested-thumb);
+  border-radius: var(--kl-scrollbar-radius, 999px);
+  border: 1px solid transparent;
+  background-clip: content-box;
+  min-height: 32px;
+}
+
+html[data-theme] :is(
+  .kl-modal,
+  .kl-drawer,
+  .kl-sheet,
+  .notif-panel-body,
+  .wiki-toc-list,
+  .wiki-table-of-contents,
+  .wiki-contributors-modal-body,
+  .wiki-comment-history-body,
+  .wiki-contribution-modal,
+  .wiki-contribution-body,
+  .wiki-contribution-blockquote,
+  .wiki-contextual-lookup-body,
+  .novel-toc-scrollable,
+  .novel-block-discussion-content,
+  .novel-block-discussion-passage-section,
+  .novel-comment-history-modal-body,
+  .novel-wiki-lookup-body,
+  .community-comments-drawer__body,
+  .community-revision-list,
+  .community-history-caption-box,
+  .community-composer-card.is-mobile-sheet .composer-scroll-region,
+  .community-edit-modal .kl-modal-body,
+  .comment-report-modal,
+  .comment-report-modal .modal-body,
+  .screen-comment-history-body
+)::-webkit-scrollbar-thumb:hover {
+  background-color: var(--kl-scrollbar-nested-thumb-hover);
+}
+
+html[data-theme] :is(
+  .kl-modal,
+  .kl-drawer,
+  .kl-sheet,
+  .notif-panel-body,
+  .wiki-toc-list,
+  .wiki-table-of-contents,
+  .wiki-contributors-modal-body,
+  .wiki-comment-history-body,
+  .wiki-contribution-modal,
+  .wiki-contribution-body,
+  .wiki-contribution-blockquote,
+  .wiki-contextual-lookup-body,
+  .novel-toc-scrollable,
+  .novel-block-discussion-content,
+  .novel-block-discussion-passage-section,
+  .novel-comment-history-modal-body,
+  .novel-wiki-lookup-body,
+  .community-comments-drawer__body,
+  .community-revision-list,
+  .community-history-caption-box,
+  .community-composer-card.is-mobile-sheet .composer-scroll-region,
+  .community-edit-modal .kl-modal-body,
+  .comment-report-modal,
+  .comment-report-modal .modal-body,
+  .screen-comment-history-body
+)::-webkit-scrollbar-thumb:active {
+  background-color: var(--kl-scrollbar-nested-thumb-active);
+}
+
+html[data-theme] :is(
+  .kl-modal,
+  .kl-drawer,
+  .kl-sheet,
+  .notif-panel-body,
+  .wiki-toc-list,
+  .wiki-table-of-contents,
+  .wiki-contributors-modal-body,
+  .wiki-comment-history-body,
+  .wiki-contribution-modal,
+  .wiki-contribution-body,
+  .wiki-contribution-blockquote,
+  .wiki-contextual-lookup-body,
+  .novel-toc-scrollable,
+  .novel-block-discussion-content,
+  .novel-block-discussion-passage-section,
+  .novel-comment-history-modal-body,
+  .novel-wiki-lookup-body,
+  .community-comments-drawer__body,
+  .community-revision-list,
+  .community-history-caption-box,
+  .community-composer-card.is-mobile-sheet .composer-scroll-region,
+  .community-edit-modal .kl-modal-body,
+  .comment-report-modal,
+  .comment-report-modal .modal-body,
+  .screen-comment-history-body
+)::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* Firefox / non-WebKit standards fallback (isolated from Chromium 121+) */
+@supports not selector(::-webkit-scrollbar) {
+  html[data-theme] {
+    scrollbar-width: thin;
+    scrollbar-color: var(--kl-scrollbar-thumb-fallback) transparent;
+  }
+
+  html[data-theme] :is(
+    .kl-modal,
+    .kl-drawer,
+    .kl-sheet,
+    .notif-panel-body,
+    .wiki-toc-list,
+    .wiki-table-of-contents,
+    .wiki-contributors-modal-body,
+    .wiki-comment-history-body,
+    .wiki-contribution-modal,
+    .wiki-contribution-body,
+    .wiki-contribution-blockquote,
+    .wiki-contextual-lookup-body,
+    .novel-toc-scrollable,
+    .novel-block-discussion-content,
+    .novel-block-discussion-passage-section,
+    .novel-comment-history-modal-body,
+    .novel-wiki-lookup-body,
+    .community-comments-drawer__body,
+    .community-revision-list,
+    .community-history-caption-box,
+    .community-composer-card.is-mobile-sheet .composer-scroll-region,
+    .community-edit-modal .kl-modal-body,
+    .comment-report-modal,
+    .comment-report-modal .modal-body,
+    .screen-comment-history-body
+  ) {
+    scrollbar-width: thin;
+    scrollbar-color: var(--kl-scrollbar-nested-thumb) transparent;
+  }
+}
+
+/* Windows High Contrast / Forced Colors accessibility reset */
+@media (forced-colors: active) {
+  html[data-theme],
+  html[data-theme] :is(
+    .kl-modal,
+    .kl-drawer,
+    .kl-sheet,
+    .notif-panel-body,
+    .wiki-toc-list,
+    .wiki-table-of-contents,
+    .wiki-contributors-modal-body,
+    .wiki-comment-history-body,
+    .wiki-contribution-modal,
+    .wiki-contribution-body,
+    .wiki-contribution-blockquote,
+    .wiki-contextual-lookup-body,
+    .novel-toc-scrollable,
+    .novel-block-discussion-content,
+    .novel-block-discussion-passage-section,
+    .novel-comment-history-modal-body,
+    .novel-wiki-lookup-body,
+    .community-comments-drawer__body,
+    .community-revision-list,
+    .community-history-caption-box,
+    .community-composer-card.is-mobile-sheet .composer-scroll-region,
+    .community-edit-modal .kl-modal-body,
+    .comment-report-modal,
+    .comment-report-modal .modal-body,
+    .screen-comment-history-body
+  ) {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+  }
+}
+
+/* ============================================================================
+ * 7. S2 MEASURED SCROLL-LOCK COMPENSATION (ZERO HORIZONTAL SHIFT ON DESKTOP)
+ * Applied exclusively while an overlay actively locks root/body scrolling;
+ * zero permanent gutter on short pages or unlocked states.
+ * ============================================================================ */
+
+html[data-theme] body[data-kl-scroll-locked="true"] {
+  padding-right: var(--kl-scrollbar-comp, 0px);
+}
+
+html[data-theme] body[data-kl-scroll-locked="true"] .novel-narration-player:not(.is-collapsed) {
+  right: var(--kl-scrollbar-comp, 0px);
+}
+
+html[data-theme] body[data-kl-scroll-locked="true"] .kl-doc-rail,
+html[data-theme] body[data-kl-scroll-locked="true"] .kl-ambient-dock {
+  right: calc(22px + var(--kl-scrollbar-comp, 0px));
+}
