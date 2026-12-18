@@ -127,14 +127,14 @@
 	margin-top: 30px;
 	margin-bottom: 14px;
 	font-size: 1.3rem;
-	font-weight: 650;
+	font-weight: 600;
 }
 
 .wiki-article-content h4 {
 	margin-top: 24px;
 	margin-bottom: 12px;
 	font-size: 1.1rem;
-	font-weight: 650;
+	font-weight: 600;
 }
 
 .wiki-article-content p {
@@ -585,7 +585,7 @@ blockquote p {
 	background: var(--bs-tertiary-bg);
 	color: var(--bs-body-color);
 	font-size: 0.72rem;
-	font-weight: 800;
+	font-weight: 600;
 	letter-spacing: 0.45px;
 }
 
@@ -802,7 +802,7 @@ blockquote p {
 	margin-bottom: 5px;
 	color: var(--text-secondary);
 	font-size: 0.68rem;
-	font-weight: 800;
+	font-weight: 600;
 	letter-spacing: 1px;
 }
 
@@ -1226,7 +1226,7 @@ a::before {
 .wiki-public-font-button[aria-pressed="true"] {
 	background: var(--surface-bg);
 	color: var(--text-primary);
-	font-weight: 800;
+	font-weight: 700;
 	box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
 }
 
@@ -1277,7 +1277,7 @@ a::before {
 a.is-active::before {
 	color: var(--bs-primary);
 	opacity: 1;
-	font-weight: 800;
+	font-weight: 700;
 }
 
 /*
@@ -1358,7 +1358,7 @@ a.is-parent-active:not(.is-active) {
 		background: var(--surface-secondary);
 		color: var(--text-secondary);
 		font-size: 0.68rem;
-		font-weight: 800;
+		font-weight: 600;
 	}
 	.wiki-public-toc-toggle-icon {
 		color: var(--text-secondary);
@@ -1532,7 +1532,7 @@ a.is-parent-active:not(.is-active) {
 	margin-bottom: 8px;
 	color: var(--bs-primary);
 	font-size: 0.72rem;
-	font-weight: 800;
+	font-weight: 600;
 	letter-spacing: 1.1px;
 }
 
@@ -1752,7 +1752,7 @@ a.is-parent-active:not(.is-active) {
 	background: var(--surface-secondary);
 	color: var(--text-secondary);
 	font-size: 0.65rem;
-	font-weight: 800;
+	font-weight: 600;
 	letter-spacing: 0.35px;
 	line-height: 1.2;
 }
@@ -1778,8 +1778,8 @@ a.is-parent-active:not(.is-active) {
 }
 
 .wiki-public-index-card-summary.is-empty {
-	font-style: italic;
-	opacity: 0.7;
+	font-style: normal;
+	opacity: 0.78;
 }
 
 .wiki-public-index-card-meta {
@@ -1856,8 +1856,8 @@ a.is-parent-active:not(.is-active) {
 .wiki-public-index-card-appreciation-empty {
 	font-size: 0.8rem;
 	color: var(--text-secondary);
-	font-style: italic;
-	opacity: 0.75;
+	font-style: normal;
+	opacity: 0.78;
 	line-height: 1.4;
 }
 
@@ -2040,7 +2040,7 @@ a.is-parent-active:not(.is-active) {
 	margin-bottom: 7px;
 	color: var(--bs-primary);
 	font-size: 0.68rem;
-	font-weight: 800;
+	font-weight: 600;
 	letter-spacing: 1px;
 }
 
@@ -2207,7 +2207,7 @@ a.is-parent-active:not(.is-active) {
 
 .wiki-public-not-found-status span {
 	font-size: 1rem;
-	font-weight: 800;
+	font-weight: 600;
 	letter-spacing: 0.5px;
 }
 
@@ -2219,7 +2219,7 @@ a.is-parent-active:not(.is-active) {
 	margin-bottom: 9px;
 	color: var(--bs-primary);
 	font-size: 0.7rem;
-	font-weight: 800;
+	font-weight: 600;
 	letter-spacing: 1.1px;
 }
 
@@ -2538,7 +2538,8 @@ a.is-parent-active:not(.is-active) {
 	align-items: center;
 	gap: 10px;
 	color: var(--text-secondary);
-	font-style: italic;
+	font-style: normal;
+	opacity: 0.8;
 	font-size: 0.95rem;
 }
 
@@ -3168,7 +3169,8 @@ a.is-parent-active:not(.is-active) {
 	font-size: 0.8rem;
 	color: var(--text-secondary);
 	text-align: center;
-	font-style: italic;
+	font-style: normal;
+	opacity: 0.8;
 }
 
 
@@ -3696,7 +3698,8 @@ html[data-module="wiki"] .wiki-public-index-card-summary {
 }
 
 html[data-module="wiki"] .wiki-public-index-card-summary.is-empty {
-    font-style: italic;
+    font-style: normal;
+    opacity: 0.78;
     color: var(--kl-fg-muted);
     text-align: left;
 }
@@ -4658,7 +4661,8 @@ html[data-module="wiki"] .wiki-article-content figcaption {
     font-family: var(--kl-font-ui);
     font-size: 12.5px;
     line-height: 1.5;
-    font-style: italic;
+    font-style: normal;
+    opacity: 0.85;
     color: var(--kl-fg-muted);
     text-align: left;
 }
@@ -5198,9 +5202,10 @@ html[data-module="wiki"] .wiki-public-contributors-mobile-card {
     }
 
     html[data-module="wiki"] .wiki-public-title {
-        font-size: 23px;
+        font-size: 24px;
         line-height: 1.24;
-        margin-bottom: 8px;
+        letter-spacing: -0.015em;
+        margin-bottom: 6px;
     }
 
     html[data-module="wiki"] .wiki-public-summary {
@@ -5492,7 +5497,8 @@ html[data-module="wiki"] .wiki-saved-tombstone-info {
     gap: 10px;
     color: var(--kl-fg-muted);
     font-size: 14px;
-    font-style: italic;
+    font-style: normal;
+    opacity: 0.8;
 }
 
 /* My Contributions List & Cards (Figma 299:6727 / 302:6636) */
@@ -5766,6 +5772,80 @@ html[data-module="wiki"] .wiki-public-not-found-secondary {
     background: var(--kl-bg-surface-alt);
     color: var(--kl-fg-primary);
     border-radius: 10px;
+}
+
+/* =========================================================
+   UIUX-POLISH03-P01E.1 — WIKI MOBILE COMPACT TYPOGRAPHY
+   Strictly scoped to html[data-module="wiki"] <= 767.98px.
+   Preserves: Catalog H1 (24px), Article prose (16px * scale),
+   user font preferences, TOC scrollbar, and Desktop >= 768px.
+   ========================================================= */
+
+@media (max-width: 767.98px) {
+    /* MT-01: Restore clear H1 (24px/700) > H2 (18.5px/600) > H3 (16.5px/600 muted) */
+    html[data-module="wiki"] .wiki-article-content h2 {
+        font-family: var(--kl-font-editorial);
+        font-size: 1.15625em;
+        font-weight: 600;
+        line-height: 1.32;
+        letter-spacing: -0.01em;
+        color: var(--kl-fg-primary);
+        margin: 1.35em 0 0.45em;
+    }
+
+    html[data-module="wiki"] .wiki-article-content h3 {
+        font-family: var(--kl-font-editorial);
+        font-size: 1.03125em;
+        font-weight: 600;
+        line-height: 1.36;
+        letter-spacing: 0;
+        color: var(--kl-fg-secondary);
+        margin: 1.05em 0 0.35em;
+    }
+
+    html[data-module="wiki"] .wiki-article-content h4 {
+        font-family: var(--kl-font-ui);
+        font-size: 0.9375em;
+        font-weight: 600;
+        line-height: 1.42;
+        color: var(--kl-fg-secondary);
+        margin: 0.9em 0 0.3em;
+    }
+
+    /* MT-08: Prevent 320px two-column timestamp fragmentation */
+    html[data-module="wiki"] .wiki-public-index-card-meta {
+        flex-wrap: wrap;
+        row-gap: 2px;
+        column-gap: 4px;
+        line-height: 1.35;
+    }
+
+    html[data-module="wiki"] .wiki-public-index-card-meta > span,
+    html[data-module="wiki"] .wiki-public-index-card-meta strong {
+        white-space: nowrap;
+    }
+
+    /* MT-05: Compact balanced Wiki Not-Found H1 (replaces 32px orphan wrap) */
+    html[data-module="wiki"] .wiki-public-not-found-card h1 {
+        font-size: 1.4375rem;
+        line-height: 1.26;
+        letter-spacing: -0.015em;
+        text-wrap: balance;
+    }
+
+    /* MT-07: Unified mobile Wiki Settings sheet title */
+    html[data-module="wiki"] .wiki-reading-popover-title {
+        font-size: 1rem;
+        font-weight: 600;
+        line-height: 1.35;
+    }
+
+    /* MT-11: Restrained mobile Wiki Discussion heading (Desktop stays 19px/700) */
+    html[data-module="wiki"] .wiki-discussion-title {
+        font-size: 1.0625rem;
+        font-weight: 600;
+        line-height: 1.32;
+    }
 }
 
 @media (prefers-reduced-motion: reduce) {
