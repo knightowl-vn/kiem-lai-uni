@@ -3241,6 +3241,64 @@ html[data-bs-theme="dark"] .novel-narration-select {
     }
 }
 
+/* =========================================================
+   UIUX-POLISH03-P01E.2 — NOVEL MOBILE COMPACT TYPOGRAPHY
+   Strictly scoped to html[data-module="novel"] <= 767.98px.
+   Preserves: Reader prose (18px * --reading-scale, lh 1.95),
+   Serif/Sans toggle, reading themes, TOC/Narration behavior,
+   and Desktop >= 768px typography.
+   ========================================================= */
+
+@media (max-width: 767.98px) {
+    /* MT-03: Compact Novel Overview H1 (down from 32px) & restrained Volume titles */
+    html[data-module="novel"] .novel-reader-overview h1 {
+        font-size: 1.625rem;
+        line-height: 1.24;
+        letter-spacing: -0.015em;
+    }
+
+    html[data-module="novel"] .novel-reader-volume-main strong {
+        font-size: 0.875rem;
+        font-weight: 600;
+        line-height: 1.38;
+    }
+
+    /* MT-04: Compact Chapter H1 (down from 28px/36px); chapter body prose untouched */
+    html[data-module="novel"] .novel-chapter-title {
+        font-size: 1.5rem;
+        line-height: 1.3;
+        letter-spacing: -0.01em;
+    }
+
+    /* MT-07: Coherent mobile Reader overlay titles (13px -> 16px; 22px -> 17px) */
+    html[data-module="novel"] .novel-reading-popover-title {
+        font-size: 1rem;
+        font-weight: 600;
+        line-height: 1.35;
+    }
+
+    html[data-module="novel"] .novel-toc-header h2 {
+        font-size: 1.0625rem;
+        font-weight: 600;
+        line-height: 1.32;
+        letter-spacing: -0.01em;
+    }
+
+    /* MT-11: Restrained mobile Novel Discussion heading (Desktop stays 19px/700) */
+    html[data-module="novel"] .novel-chapter-comments-title {
+        font-size: 1.0625rem;
+        font-weight: 600;
+        line-height: 1.32;
+    }
+}
+
+@media (max-width: 360px) {
+    html[data-module="novel"] .novel-reader-overview h1 {
+        font-size: 1.4375rem;
+        line-height: 1.24;
+    }
+}
+
 @media (prefers-reduced-motion: reduce) {
     html[data-module="novel"] {
         scroll-behavior: auto;

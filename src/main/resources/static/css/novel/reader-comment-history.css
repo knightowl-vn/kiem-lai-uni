@@ -7,7 +7,8 @@ button.novel-comment-edited,
 .novel-comment-edited {
     font-size: 0.75rem;
     color: var(--reader-text-muted, #6b6861);
-    font-style: italic;
+    font-style: normal;
+    opacity: 0.78;
     margin-left: 0.25rem;
     background: none;
     border: none;
