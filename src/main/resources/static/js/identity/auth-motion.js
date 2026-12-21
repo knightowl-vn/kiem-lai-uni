@@ -1452,6 +1452,18 @@
     }
 
     function getActiveEmailInput() {
+      var forgotPanel = doc.getElementById("forgotFormPanel");
+      if (forgotPanel && !forgotPanel.hidden) {
+        return doc.getElementById("forgotEmail");
+      }
+      var resetValidPanel = doc.getElementById("resetValidPanel");
+      if (resetValidPanel && !resetValidPanel.hidden) {
+        return null;
+      }
+      var resetInvalidPanel = doc.getElementById("resetInvalidPanel");
+      if (resetInvalidPanel && !resetInvalidPanel.hidden) {
+        return null;
+      }
       var registerPanel = doc.getElementById("registerFormPanel");
       var isRegister = Boolean(registerPanel && !registerPanel.hidden);
       if (isRegister) {
@@ -4331,7 +4343,7 @@
       state.blurDecayTimer = win.setTimeout(function () {
         state.blurDecayTimer = null;
         var active = doc.activeElement;
-        if (active && (active.id === "username" || active.id === "registerEmail")) {
+        if (active && (active.id === "username" || active.id === "registerEmail" || active.id === "forgotEmail")) {
           state.focusedField = "email";
         } else if (active && (active.id === "loginPassword" || active.id === "registerPassword")) {
           state.focusedField = "password";
@@ -4344,7 +4356,11 @@
       }, 150);
     }
 
-    var emailFields = [doc.getElementById("username"), doc.getElementById("registerEmail")];
+    var emailFields = [
+      doc.getElementById("username"),
+      doc.getElementById("registerEmail"),
+      doc.getElementById("forgotEmail")
+    ];
     for (var ei = 0; ei < emailFields.length; ei++) {
       var ef = emailFields[ei];
       if (!ef) continue;
@@ -4402,8 +4418,17 @@
       });
     }
 
-    // Recompute active email when user switches Login/Register tab (NEVER resets flame or page turn!)
-    listen(win, "kl:auth-mode-change", function () {
+    // Recompute active email when user switches Auth Card mode (NEVER resets flame, book turn, leaves, or cinematic transition!)
+    listen(win, "kl:auth-mode-change", function (event) {
+      var nextMode = event && event.detail ? event.detail.mode : null;
+      if (nextMode && nextMode !== "login" && nextMode !== "register") {
+        state.googleHoverActive = false;
+        state.googleFocusActive = false;
+        state.googleActivatedPreview = false;
+        if (state.focusedField === "password" || state.focusedField === "displayName") {
+          state.focusedField = null;
+        }
+      }
       recomputeInteractiveTargets(false);
     });
 

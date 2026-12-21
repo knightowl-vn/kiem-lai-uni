@@ -3,9 +3,13 @@ package com.universe.shared.designsystem;
 import com.universe.configuration.SecurityBeanConfig;
 import com.universe.homepage.application.PublicHomepageSnapshotMapper;
 import com.universe.homepage.contracts.interfaces.PublicHomepageReadContract;
+import com.universe.identity.application.password.ForgotPasswordService;
+import com.universe.identity.application.password.ResetPasswordService;
 import com.universe.identity.application.ports.CurrentUserQueryPort;
 import com.universe.identity.contracts.interfaces.UserIdentityContract;
+import com.universe.identity.entry.web.ForgotPasswordPageController;
 import com.universe.identity.entry.web.IdentityPageController;
+import com.universe.identity.entry.web.ResetPasswordPageController;
 import com.universe.identity.infrastructure.security.AccountStatusFilter;
 import com.universe.identity.infrastructure.security.CustomAuthenticationFailureHandler;
 import com.universe.identity.infrastructure.security.GoogleOAuthSuccessHandler;
@@ -60,6 +64,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @WebMvcTest(controllers = {
         IdentityPageController.class,
+        ForgotPasswordPageController.class,
+        ResetPasswordPageController.class,
         PublicWikiController.class,
         ReaderNovelPageController.class
 })
@@ -78,6 +84,12 @@ class ThemeBootstrapRenderingTest {
 
     @MockBean
     private UserDetailsService userDetailsService;
+
+    @MockBean
+    private ForgotPasswordService forgotPasswordService;
+
+    @MockBean
+    private ResetPasswordService resetPasswordService;
 
     @MockBean
     private GoogleOAuthSuccessHandler googleOAuthSuccessHandler;
@@ -241,9 +253,19 @@ class ThemeBootstrapRenderingTest {
 
     @Test
     @WithAnonymousUser
-    @DisplayName("Rendered /login and /register HTML place pre-paint theme bootstrap once in <head> before auth.css with zero CDN links")
+    @DisplayName("Rendered /login, /register, /forgot-password, and /reset-password HTML place pre-paint theme bootstrap once in <head> before auth.css with zero CDN links")
     void renderedAuthRoutesPlaceBootstrapBeforeAuthStylesheet() throws Exception {
-        for (String route : List.of("/login", "/register")) {
+        when(resetPasswordService.isTokenValid("theme-test-valid")).thenReturn(true);
+        when(resetPasswordService.isTokenValid("theme-test-invalid")).thenReturn(false);
+
+        for (String route : List.of(
+                "/login",
+                "/register",
+                "/forgot-password",
+                "/reset-password",
+                "/reset-password?token=theme-test-invalid",
+                "/reset-password?token=theme-test-valid"
+        )) {
             MvcResult result = mockMvc.perform(get(route))
                     .andExpect(status().isOk())
                     .andReturn();

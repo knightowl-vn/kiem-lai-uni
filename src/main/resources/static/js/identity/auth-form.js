@@ -35,6 +35,112 @@
   "use strict";
 
   var EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+  var EPHEMERAL_PRG_THEME_KEY = "kl_auth_prg_theme";
+  var EPHEMERAL_PRG_THEME_TTL_MS = 15000;
+
+  var MODE_META = {
+    login: {
+      title: "Đăng nhập — KiemLaiUni",
+      srHeading: "Đăng nhập hoặc tạo tài khoản KiemLaiUni",
+      recoveryTitle: ""
+    },
+    register: {
+      title: "Tạo tài khoản — KiemLaiUni",
+      srHeading: "Đăng nhập hoặc tạo tài khoản KiemLaiUni",
+      recoveryTitle: ""
+    },
+    forgot: {
+      title: "Quên mật khẩu — KiemLaiUni",
+      srHeading: "Quên mật khẩu — KiemLaiUni",
+      recoveryTitle: "Quên mật khẩu"
+    },
+    "reset-valid": {
+      title: "Đặt lại mật khẩu — KiemLaiUni",
+      srHeading: "Đặt lại mật khẩu — KiemLaiUni",
+      recoveryTitle: "Đặt lại mật khẩu"
+    },
+    "reset-invalid": {
+      title: "Liên kết không hợp lệ — KiemLaiUni",
+      srHeading: "Liên kết đặt lại mật khẩu không hợp lệ — KiemLaiUni",
+      recoveryTitle: "Liên kết không hợp lệ"
+    }
+  };
+
+  function validateForgotEmail(emailRaw) {
+    var email = typeof emailRaw === "string" ? emailRaw.trim() : "";
+    if (!email) {
+      return { valid: false, error: "Vui lòng nhập địa chỉ email.", normalized: "" };
+    }
+    if (!EMAIL_REGEX.test(email)) {
+      return { valid: false, error: "Email không đúng định dạng.", normalized: email };
+    }
+    return { valid: true, error: "", normalized: email };
+  }
+
+  function validateResetPasswordPayload(payload) {
+    var errors = {};
+    var newPassword = payload && typeof payload.newPassword === "string" ? payload.newPassword : "";
+    var confirmPassword = payload && typeof payload.confirmPassword === "string" ? payload.confirmPassword : "";
+
+    if (!newPassword) {
+      errors.newPassword = "Mật khẩu mới không được để trống.";
+    } else if (newPassword.length < 8 || newPassword.length > 64) {
+      errors.newPassword = "Mật khẩu phải từ 8 đến 64 ký tự.";
+    } else if (!/[A-Z]/.test(newPassword) || !/[a-z]/.test(newPassword) || !/\d/.test(newPassword)) {
+      errors.newPassword = "Mật khẩu phải gồm ít nhất 1 chữ hoa, 1 chữ thường và 1 chữ số.";
+    }
+
+    if (!confirmPassword) {
+      errors.confirmPassword = "Vui lòng xác nhận mật khẩu mới.";
+    } else if (newPassword !== confirmPassword) {
+      errors.confirmPassword = "Xác nhận mật khẩu không khớp.";
+    }
+
+    return {
+      valid: Object.keys(errors).length === 0,
+      errors: errors
+    };
+  }
+
+  // Strictly ephemeral tab-scoped handoff across genuine native Recovery POST/PRG reload ONLY.
+  // Never writes to localStorage["kiemlai-theme"], never stores passwords or reset tokens.
+  function saveEphemeralPrgTheme(doc, win) {
+    if (!doc || !doc.documentElement || !win || !win.sessionStorage) {
+      return false;
+    }
+    var localOverride = doc.documentElement.getAttribute("data-auth-theme-target")
+      || doc.documentElement.getAttribute("data-auth-theme");
+    if (localOverride !== "dark" && localOverride !== "light") {
+      return false;
+    }
+    try {
+      win.sessionStorage.setItem(
+        EPHEMERAL_PRG_THEME_KEY,
+        JSON.stringify({
+          theme: localOverride,
+          exp: Date.now() + EPHEMERAL_PRG_THEME_TTL_MS
+        })
+      );
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function resolveModeFromLocation(pathname, hasResetValid, hasResetInvalid) {
+    var path = typeof pathname === "string" ? pathname : "";
+    if (path.indexOf("/register") === 0) {
+      return "register";
+    }
+    if (path.indexOf("/forgot-password") === 0) {
+      return "forgot";
+    }
+    if (path.indexOf("/reset-password") === 0) {
+      if (hasResetValid) return "reset-valid";
+      if (hasResetInvalid) return "reset-invalid";
+    }
+    return "login";
+  }
 
   function validateRegisterPayload(payload) {
     var errors = {};
@@ -307,79 +413,275 @@
       });
     }
 
-    // 2. Unified Canonical Route Tab Switching (Preserves returnTo, Zero Artwork Movement, Real History)
+    // 2. Unified Canonical In-Place Mode Switching (/login <-> /register <-> /forgot-password [& reset-invalid -> forgot/login])
+    // Preserves #authShell, #stillLifeStage, #authCardUnified, living canvases, active theme, and mid-flight transitions.
+    var cardEl = doc.getElementById("authCardUnified");
+    var pageHeadingEl = doc.getElementById("auth-page-heading");
     var tabsContainer = doc.getElementById("authEditorialTabs");
+    var recoveryHeaderBar = doc.getElementById("authRecoveryHeaderBar");
+    var recoveryTitleEl = doc.getElementById("authRecoveryTitle");
     var tabLogin = doc.getElementById("tabLogin");
     var tabRegister = doc.getElementById("tabRegister");
     var loginPanel = doc.getElementById("loginFormPanel");
     var registerPanel = doc.getElementById("registerFormPanel");
+    var forgotPanel = doc.getElementById("forgotFormPanel");
+    var resetValidPanel = doc.getElementById("resetValidPanel");
+    var resetInvalidPanel = doc.getElementById("resetInvalidPanel");
     var loginEmailInput = doc.getElementById("username");
     var registerEmailInput = doc.getElementById("registerEmail");
+    var forgotEmailInput = doc.getElementById("forgotEmail");
+    var forgotPasswordLink = doc.getElementById("forgotPasswordLink");
+    var forgotBackToLoginLink = doc.getElementById("forgotBackToLoginLink");
 
-    var currentMode = shell.getAttribute("data-initial-mode") === "register" ? "register" : "login";
+    var rawInitialMode = shell.getAttribute("data-initial-mode") || "login";
+    var currentMode = MODE_META[rawInitialMode] ? rawInitialMode : "login";
+
+    function canRenderModeInPlace(mode) {
+      if (mode === "login") return Boolean(loginPanel);
+      if (mode === "register") return Boolean(registerPanel);
+      if (mode === "forgot") return Boolean(forgotPanel);
+      if (mode === "reset-valid") return Boolean(resetValidPanel);
+      if (mode === "reset-invalid") return Boolean(resetInvalidPanel);
+      return false;
+    }
+
+    function getActivePanelEl(mode) {
+      if (mode === "login") return loginPanel;
+      if (mode === "register") return registerPanel;
+      if (mode === "forgot") return forgotPanel;
+      if (mode === "reset-valid") return resetValidPanel;
+      if (mode === "reset-invalid") return resetInvalidPanel;
+      return null;
+    }
+
+    function safeFocus(el) {
+      if (!el || typeof el.focus !== "function") {
+        return;
+      }
+      try {
+        el.focus({ preventScroll: true });
+      } catch (e) {
+        el.focus();
+      }
+    }
+
+    function prefersReducedMotion() {
+      return Boolean(
+        win &&
+        typeof win.matchMedia === "function" &&
+        win.matchMedia("(prefers-reduced-motion: reduce)").matches
+      );
+    }
+
+    var cardHeightTimerId = null;
+    var cardHeightEndHandler = null;
+
+    function clearCardHeightTransition() {
+      if (cardHeightTimerId !== null && typeof win.clearTimeout === "function") {
+        win.clearTimeout(cardHeightTimerId);
+        cardHeightTimerId = null;
+      }
+      if (cardEl && cardHeightEndHandler && typeof cardEl.removeEventListener === "function") {
+        cardEl.removeEventListener("transitionend", cardHeightEndHandler);
+        cardHeightEndHandler = null;
+      }
+      if (cardEl && cardEl.style) {
+        cardEl.style.height = "";
+        cardEl.style.transition = "";
+      }
+    }
+
+    function canAnimateCardHeight() {
+      if (!cardEl || !cardEl.style || typeof cardEl.getBoundingClientRect !== "function") {
+        return false;
+      }
+      if (prefersReducedMotion()) {
+        return false;
+      }
+      if (doc.documentElement && doc.documentElement.getAttribute("data-auth-transition")) {
+        return false;
+      }
+      return true;
+    }
+
+    function animateCardHeightTransition(prevHeight) {
+      if (!canAnimateCardHeight() || !(prevHeight > 0)) {
+        return;
+      }
+      var nextHeight = cardEl.getBoundingClientRect().height;
+      if (!(nextHeight > 0) || Math.abs(nextHeight - prevHeight) < 2) {
+        return;
+      }
+      cardEl.style.transition = "none";
+      cardEl.style.height = prevHeight + "px";
+      if (typeof cardEl.offsetHeight === "number") {
+        void cardEl.offsetHeight;
+      }
+      cardEl.style.transition = "height 180ms cubic-bezier(0.22, 1, 0.36, 1)";
+      cardEl.style.height = nextHeight + "px";
+
+      cardHeightEndHandler = function (ev) {
+        if (!ev || !ev.propertyName || ev.propertyName === "height") {
+          clearCardHeightTransition();
+        }
+      };
+      if (typeof cardEl.addEventListener === "function") {
+        cardEl.addEventListener("transitionend", cardHeightEndHandler);
+      }
+      if (typeof win.setTimeout === "function") {
+        cardHeightTimerId = win.setTimeout(clearCardHeightTransition, 230);
+      }
+    }
+
+    function triggerSubtlePanelReveal(panelEl) {
+      if (!panelEl || !panelEl.classList || typeof panelEl.classList.add !== "function") {
+        return;
+      }
+      panelEl.classList.remove("auth-panel-entering");
+      // Opacity-only micro-transition (disabled in reduced-motion CSS)
+      if (typeof panelEl.offsetWidth === "number") {
+        void panelEl.offsetWidth;
+      }
+      panelEl.classList.add("auth-panel-entering");
+    }
+
+    function carryNonSecretEmail(prevMode, nextMode) {
+      var sourceVal = "";
+      if (prevMode === "login" && loginEmailInput && typeof loginEmailInput.value === "string") {
+        sourceVal = loginEmailInput.value.trim();
+      } else if (prevMode === "register" && registerEmailInput && typeof registerEmailInput.value === "string") {
+        sourceVal = registerEmailInput.value.trim();
+      } else if (prevMode === "forgot" && forgotEmailInput && typeof forgotEmailInput.value === "string") {
+        sourceVal = forgotEmailInput.value.trim();
+      }
+      if (!sourceVal) {
+        return;
+      }
+      if (nextMode === "register" && registerEmailInput && !registerEmailInput.value.trim()) {
+        registerEmailInput.value = sourceVal;
+      } else if (nextMode === "login" && loginEmailInput && !loginEmailInput.value.trim()) {
+        loginEmailInput.value = sourceVal;
+      } else if (nextMode === "forgot" && forgotEmailInput && !forgotEmailInput.value.trim()) {
+        forgotEmailInput.value = sourceVal;
+      }
+    }
+
+    function resolveCanonicalHrefForMode(mode) {
+      if (mode === "register") {
+        return (tabRegister && tabRegister.getAttribute("href")) || "/register";
+      }
+      if (mode === "forgot") {
+        return (forgotPasswordLink && forgotPasswordLink.getAttribute("href")) || "/forgot-password";
+      }
+      if (mode === "login") {
+        return (tabLogin && tabLogin.getAttribute("href"))
+          || (forgotBackToLoginLink && forgotBackToLoginLink.getAttribute("href"))
+          || "/login";
+      }
+      return null;
+    }
 
     function applyAuthMode(nextMode, options) {
       var opts = options || {};
-      var mode = nextMode === "register" ? "register" : "login";
-      var isRegister = mode === "register";
-
-      // Carry over non-secret typed Email if target field is empty (NEVER copy passwords)
-      if (isRegister && loginEmailInput && registerEmailInput) {
-        if (!registerEmailInput.value.trim() && loginEmailInput.value.trim()) {
-          registerEmailInput.value = loginEmailInput.value.trim();
-        }
-      } else if (!isRegister && loginEmailInput && registerEmailInput) {
-        if (!loginEmailInput.value.trim() && registerEmailInput.value.trim()) {
-          loginEmailInput.value = registerEmailInput.value.trim();
-        }
+      var mode = MODE_META[nextMode] ? nextMode : "login";
+      if (!canRenderModeInPlace(mode)) {
+        return currentMode;
       }
 
+      var prevMode = currentMode;
+      var prevCardHeight = (prevMode !== mode && canAnimateCardHeight())
+        ? cardEl.getBoundingClientRect().height
+        : 0;
+      clearCardHeightTransition();
+
+      carryNonSecretEmail(prevMode, mode);
+
+      var isLogin = mode === "login";
+      var isRegister = mode === "register";
+      var isTabMode = isLogin || isRegister;
+      var meta = MODE_META[mode];
+
       currentMode = mode;
+
+      if (cardEl && typeof cardEl.setAttribute === "function") {
+        cardEl.setAttribute("data-card-mode", mode);
+      }
+      if (pageHeadingEl) {
+        pageHeadingEl.textContent = meta.srHeading;
+      }
+
       if (tabsContainer) {
-        tabsContainer.setAttribute("data-active-tab", mode);
+        tabsContainer.hidden = !isTabMode;
+        if (isTabMode) {
+          tabsContainer.setAttribute("data-active-tab", mode);
+        }
+      }
+      if (recoveryHeaderBar) {
+        recoveryHeaderBar.hidden = isTabMode;
+      }
+      if (recoveryTitleEl && !isTabMode) {
+        recoveryTitleEl.textContent = meta.recoveryTitle;
       }
 
       if (tabLogin) {
-        tabLogin.classList.toggle("is-active", !isRegister);
-        tabLogin.setAttribute("aria-selected", String(!isRegister));
-        tabLogin.setAttribute("tabindex", isRegister ? "-1" : "0");
+        tabLogin.classList.toggle("is-active", isLogin);
+        tabLogin.setAttribute("aria-selected", String(isLogin));
+        tabLogin.setAttribute("tabindex", isLogin ? "0" : "-1");
       }
       if (tabRegister) {
         tabRegister.classList.toggle("is-active", isRegister);
         tabRegister.setAttribute("aria-selected", String(isRegister));
         tabRegister.setAttribute("tabindex", isRegister ? "0" : "-1");
       }
-      if (loginPanel) {
-        loginPanel.hidden = isRegister;
-      }
-      if (registerPanel) {
-        registerPanel.hidden = !isRegister;
+
+      if (loginPanel) loginPanel.hidden = !isLogin;
+      if (registerPanel) registerPanel.hidden = !isRegister;
+      if (forgotPanel) forgotPanel.hidden = mode !== "forgot";
+      if (resetValidPanel) resetValidPanel.hidden = mode !== "reset-valid";
+      if (resetInvalidPanel) resetInvalidPanel.hidden = mode !== "reset-invalid";
+
+      if (prevMode !== mode) {
+        animateCardHeightTransition(prevCardHeight);
+        triggerSubtlePanelReveal(getActivePanelEl(mode));
       }
 
-      doc.title = isRegister ? "Tạo tài khoản — KiemLaiUni" : "Đăng nhập — KiemLaiUni";
+      doc.title = meta.title;
 
       if (opts.updateHistory && win.history && typeof win.history.pushState === "function") {
-        var targetTab = isRegister ? tabRegister : tabLogin;
-        var targetHref = targetTab && targetTab.getAttribute("href");
-        if (targetHref && win.location.pathname + win.location.search !== targetHref) {
+        var targetHref = opts.href || resolveCanonicalHrefForMode(mode);
+        var currentUrl = (win.location && win.location.pathname ? win.location.pathname : "")
+          + (win.location && win.location.search ? win.location.search : "");
+        if (targetHref && targetHref.charAt(0) === "/" && targetHref.indexOf("//") !== 0 && currentUrl !== targetHref) {
           win.history.pushState({ authMode: mode }, "", targetHref);
         }
       }
 
       if (opts.focusTab) {
-        var focusTarget = isRegister ? tabRegister : tabLogin;
-        if (focusTarget && typeof focusTarget.focus === "function") {
-          focusTarget.focus();
+        safeFocus(isRegister ? tabRegister : tabLogin);
+      } else if (opts.focusView) {
+        if (mode === "forgot") {
+          safeFocus(forgotEmailInput || recoveryTitleEl);
+        } else if (mode === "login") {
+          safeFocus(loginEmailInput || tabLogin);
+        } else if (mode === "register") {
+          safeFocus(doc.getElementById("displayName") || tabRegister);
+        } else if (mode === "reset-invalid") {
+          safeFocus(recoveryTitleEl);
         }
       }
 
       if (typeof win.dispatchEvent === "function" && typeof win.CustomEvent === "function") {
-        win.dispatchEvent(new win.CustomEvent("kl:auth-mode-change", { detail: { mode: mode } }));
+        win.dispatchEvent(new win.CustomEvent("kl:auth-mode-change", { detail: { mode: mode, previousMode: prevMode } }));
       }
+      return mode;
+    }
+
+    function isUnmodifiedPrimaryClick(event) {
+      return !(event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey);
     }
 
     function onTabClick(targetMode, event) {
-      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+      if (!isUnmodifiedPrimaryClick(event)) {
         return;
       }
       event.preventDefault();
@@ -411,10 +713,43 @@
       tabRegister.addEventListener("keydown", onTabKeydown);
     }
 
+    // Intercept ONLY explicit same-origin Auth Card navigation links ([data-auth-nav])
+    // NEVER intercepts Google OAuth anchors, Back button, or external links.
+    var inPlaceNavLinks = doc.querySelectorAll ? doc.querySelectorAll("[data-auth-nav]") : [];
+    for (var ni = 0; ni < inPlaceNavLinks.length; ni++) {
+      (function (linkEl) {
+        linkEl.addEventListener("click", function (event) {
+          if (!isUnmodifiedPrimaryClick(event)) {
+            return;
+          }
+          var targetMode = linkEl.getAttribute("data-auth-nav");
+          if (!targetMode || !canRenderModeInPlace(targetMode)) {
+            return;
+          }
+          event.preventDefault();
+          var targetHref = targetMode === "login"
+            ? resolveCanonicalHrefForMode("login")
+            : linkEl.getAttribute("href");
+          applyAuthMode(targetMode, {
+            updateHistory: true,
+            href: targetHref,
+            focusView: true
+          });
+        });
+      })(inPlaceNavLinks[ni]);
+    }
+
     win.addEventListener("popstate", function (event) {
       var modeFromState = event && event.state && event.state.authMode;
-      var modeFromPath = win.location && win.location.pathname && win.location.pathname.indexOf("/register") === 0 ? "register" : "login";
-      applyAuthMode(modeFromState || modeFromPath, { updateHistory: false, focusTab: false });
+      var modeFromPath = resolveModeFromLocation(
+        win.location ? win.location.pathname : "",
+        Boolean(resetValidPanel),
+        Boolean(resetInvalidPanel)
+      );
+      var target = modeFromState && canRenderModeInPlace(modeFromState) ? modeFromState : modeFromPath;
+      if (canRenderModeInPlace(target)) {
+        applyAuthMode(target, { updateHistory: false, focusTab: false, focusView: false });
+      }
     });
 
     // 3. Accessible Password Visibility Toggles
@@ -577,6 +912,162 @@
       });
     }
 
+    // 4b. Recovery Forms: Forgot Password & Reset Password (Real Native POST + Accessible Validation + Submit Guard)
+    var forgotForm = doc.getElementById("forgotForm");
+    var forgotEmailWrap = doc.getElementById("forgotEmailWrap");
+    var forgotEmailHint = doc.getElementById("forgotEmailHint");
+    var forgotSubmitBtn = doc.getElementById("forgotSubmitBtn");
+    var forgotSubmitting = false;
+
+    if (forgotEmailInput) {
+      forgotEmailInput.addEventListener("input", function () {
+        setFieldError(forgotEmailWrap, forgotEmailHint, "");
+        if (typeof forgotEmailInput.removeAttribute === "function") {
+          forgotEmailInput.removeAttribute("aria-invalid");
+        }
+      });
+    }
+
+    if (forgotForm) {
+      forgotForm.addEventListener("submit", function (event) {
+        if (forgotSubmitting) {
+          event.preventDefault();
+          return;
+        }
+        var check = validateForgotEmail(forgotEmailInput ? forgotEmailInput.value : "");
+        if (!check.valid) {
+          event.preventDefault();
+          setFieldError(forgotEmailWrap, forgotEmailHint, check.error);
+          if (forgotEmailInput && typeof forgotEmailInput.setAttribute === "function") {
+            forgotEmailInput.setAttribute("aria-invalid", "true");
+          }
+          safeFocus(forgotEmailInput);
+          return;
+        }
+        setFieldError(forgotEmailWrap, forgotEmailHint, "");
+        if (forgotEmailInput) {
+          forgotEmailInput.value = check.normalized;
+          if (typeof forgotEmailInput.removeAttribute === "function") {
+            forgotEmailInput.removeAttribute("aria-invalid");
+          }
+        }
+        forgotSubmitting = true;
+        saveEphemeralPrgTheme(doc, win);
+        if (forgotSubmitBtn) {
+          forgotSubmitBtn.disabled = true;
+          forgotSubmitBtn.textContent = "Đang gửi liên kết...";
+        }
+      });
+    }
+
+    var resetForm = doc.getElementById("resetPasswordForm");
+    var resetNewInput = doc.getElementById("resetNewPassword");
+    var resetConfirmInput = doc.getElementById("resetConfirmPassword");
+    var resetNewWrap = doc.getElementById("resetNewPasswordWrap");
+    var resetConfirmWrap = doc.getElementById("resetConfirmPasswordWrap");
+    var resetNewHint = doc.getElementById("resetNewPasswordHint");
+    var resetConfirmHint = doc.getElementById("resetConfirmPasswordHint");
+    var resetClientFeedback = doc.getElementById("resetClientFeedback");
+    var resetAlertStack = doc.getElementById("resetAlertStack");
+    var resetServerError = doc.getElementById("resetServerError");
+    var resetSubmitBtn = doc.getElementById("resetSubmitBtn");
+    var resetSubmitting = false;
+
+    function clearResetClientErrors() {
+      setFieldError(resetNewWrap, resetNewHint, "");
+      setFieldError(resetConfirmWrap, resetConfirmHint, "");
+      if (resetNewInput && typeof resetNewInput.removeAttribute === "function") {
+        resetNewInput.removeAttribute("aria-invalid");
+      }
+      if (resetConfirmInput && typeof resetConfirmInput.removeAttribute === "function") {
+        resetConfirmInput.removeAttribute("aria-invalid");
+      }
+      if (resetClientFeedback) {
+        resetClientFeedback.hidden = true;
+        resetClientFeedback.textContent = "";
+      }
+      if (resetAlertStack) {
+        resetAlertStack.hidden = !Boolean(resetServerError);
+      }
+    }
+
+    if (resetNewInput) {
+      resetNewInput.addEventListener("input", function () {
+        setFieldError(resetNewWrap, resetNewHint, "");
+        if (typeof resetNewInput.removeAttribute === "function") {
+          resetNewInput.removeAttribute("aria-invalid");
+        }
+      });
+    }
+    if (resetConfirmInput) {
+      resetConfirmInput.addEventListener("input", function () {
+        setFieldError(resetConfirmWrap, resetConfirmHint, "");
+        if (typeof resetConfirmInput.removeAttribute === "function") {
+          resetConfirmInput.removeAttribute("aria-invalid");
+        }
+      });
+    }
+
+    if (resetForm) {
+      resetForm.addEventListener("submit", function (event) {
+        if (resetSubmitting) {
+          event.preventDefault();
+          return;
+        }
+        clearResetClientErrors();
+        var check = validateResetPasswordPayload({
+          newPassword: resetNewInput ? resetNewInput.value : "",
+          confirmPassword: resetConfirmInput ? resetConfirmInput.value : ""
+        });
+        if (!check.valid) {
+          event.preventDefault();
+          if (check.errors.newPassword) {
+            setFieldError(resetNewWrap, resetNewHint, check.errors.newPassword);
+            if (resetNewInput && typeof resetNewInput.setAttribute === "function") {
+              resetNewInput.setAttribute("aria-invalid", "true");
+            }
+          }
+          if (check.errors.confirmPassword) {
+            setFieldError(resetConfirmWrap, resetConfirmHint, check.errors.confirmPassword);
+            if (resetConfirmInput && typeof resetConfirmInput.setAttribute === "function") {
+              resetConfirmInput.setAttribute("aria-invalid", "true");
+            }
+          }
+          var summaryMsg = check.errors.newPassword || check.errors.confirmPassword || "";
+          if (resetClientFeedback && summaryMsg) {
+            resetClientFeedback.textContent = summaryMsg;
+            resetClientFeedback.hidden = false;
+            if (resetAlertStack) {
+              resetAlertStack.hidden = false;
+            }
+          }
+          safeFocus(check.errors.newPassword ? resetNewInput : resetConfirmInput);
+          return;
+        }
+        resetSubmitting = true;
+        saveEphemeralPrgTheme(doc, win);
+        if (resetSubmitBtn) {
+          resetSubmitBtn.disabled = true;
+          resetSubmitBtn.textContent = "Đang đặt lại mật khẩu...";
+        }
+      });
+    }
+
+    if (typeof win.addEventListener === "function") {
+      win.addEventListener("pageshow", function () {
+        forgotSubmitting = false;
+        resetSubmitting = false;
+        if (forgotSubmitBtn) {
+          forgotSubmitBtn.disabled = false;
+          forgotSubmitBtn.textContent = "Gửi liên kết đặt lại mật khẩu";
+        }
+        if (resetSubmitBtn) {
+          resetSubmitBtn.disabled = false;
+          resetSubmitBtn.textContent = "Đặt lại mật khẩu";
+        }
+      });
+    }
+
     // 5. Living Still-Life Motion Bootstrap (Idempotent — supports both fresh SSR script tag and cached live templates)
     if (win.KiemLai && win.KiemLai.AuthMotion && typeof win.KiemLai.AuthMotion.initAuthMotion === "function") {
       win.KiemLai.AuthMotion.initAuthMotion(doc, win);
@@ -605,6 +1096,10 @@
 
   return {
     validateRegisterPayload: validateRegisterPayload,
+    validateForgotEmail: validateForgotEmail,
+    validateResetPasswordPayload: validateResetPasswordPayload,
+    saveEphemeralPrgTheme: saveEphemeralPrgTheme,
+    resolveModeFromLocation: resolveModeFromLocation,
     resolveEffectiveAuthTheme: resolveEffectiveAuthTheme,
     resolveIntendedAuthTheme: resolveIntendedAuthTheme,
     syncThemeSwitcherUi: syncThemeSwitcherUi,

@@ -66,15 +66,19 @@ public class IdentityPageController {
             String authMode,
             String returnTo
     ) {
-        materializeCsrfTokenBeforeResponseCommit(request);
-        String backUrl = (returnTo != null && safeReturnToValidator.isValid(returnTo))
+        materializeCsrfToken(request);
+        String validReturnTo = (returnTo != null && safeReturnToValidator.isValid(returnTo))
                 ? returnTo
-                : DEFAULT_BACK_URL;
+                : null;
+        String backUrl = validReturnTo != null ? validReturnTo : DEFAULT_BACK_URL;
         model.addAttribute("authMode", authMode);
         model.addAttribute("backUrl", backUrl);
+        if (validReturnTo != null) {
+            model.addAttribute("safeReturnTo", validReturnTo);
+        }
     }
 
-    private void materializeCsrfTokenBeforeResponseCommit(HttpServletRequest request) {
+    static void materializeCsrfToken(HttpServletRequest request) {
         if (request == null) {
             return;
         }

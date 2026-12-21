@@ -12,12 +12,14 @@ import org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequ
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.intercept.AuthorizationFilter;
 import org.springframework.security.web.header.writers.DelegatingRequestMatcherHeaderWriter;
+import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter;
 import org.springframework.security.web.header.writers.StaticHeadersWriter;
 import org.springframework.security.web.header.writers.frameoptions.XFrameOptionsHeaderWriter;
 import org.springframework.security.web.savedrequest.HttpSessionRequestCache;
 import org.springframework.security.web.savedrequest.RequestCache;
 import org.springframework.security.web.util.matcher.AntPathRequestMatcher;
 import org.springframework.security.web.util.matcher.NegatedRequestMatcher;
+import org.springframework.security.web.util.matcher.OrRequestMatcher;
 import org.springframework.security.web.util.matcher.RequestMatcher;
 
 import com.universe.identity.infrastructure.security.AccountStatusFilter;
@@ -138,6 +140,10 @@ public class SecurityBeanConfig {
 
         AntPathRequestMatcher adminHomepagePreviewMatcher =
                 new AntPathRequestMatcher("/admin/homepage/preview");
+        RequestMatcher recoveryNoReferrerMatcher = new OrRequestMatcher(
+                new AntPathRequestMatcher("/reset-password"),
+                new AntPathRequestMatcher("/forgot-password")
+        );
 
         http
                 .headers(headers -> headers
@@ -153,6 +159,10 @@ public class SecurityBeanConfig {
                         .addHeaderWriter(new DelegatingRequestMatcherHeaderWriter(
                                 new NegatedRequestMatcher(adminHomepagePreviewMatcher),
                                 new XFrameOptionsHeaderWriter(XFrameOptionsHeaderWriter.XFrameOptionsMode.DENY)
+                        ))
+                        .addHeaderWriter(new DelegatingRequestMatcherHeaderWriter(
+                                recoveryNoReferrerMatcher,
+                                new ReferrerPolicyHeaderWriter(ReferrerPolicyHeaderWriter.ReferrerPolicy.NO_REFERRER)
                         ))
                 )
                 .requestCache(cache -> cache

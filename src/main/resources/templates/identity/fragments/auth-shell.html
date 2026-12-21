@@ -4,6 +4,8 @@
 <body>
 
 <th:block th:fragment="authShell(initialMode)">
+  <!-- One-Shot Ephemeral Auth PRG Theme Continuity (Tab-Scoped, Never Global Site Theme, Zero Secrets) -->
+  <script>(function(){try{var raw=window.sessionStorage&&sessionStorage.getItem("kl_auth_prg_theme");if(!raw)return;sessionStorage.removeItem("kl_auth_prg_theme");var p=JSON.parse(raw);if(p&&(p.theme==="dark"||p.theme==="light")&&typeof p.exp==="number"&&Date.now()<=p.exp){document.documentElement.setAttribute("data-auth-theme",p.theme);}}catch(e){}})();</script>
   <div class="auth-shell" id="authShell" th:attr="data-initial-mode=${initialMode}">
     <!-- Subtle Atmospheric Continuity Layer (Dark Nocturnal / Light Morning) -->
     <div class="shell-atmosphere" id="shellAtmosphere" aria-hidden="true"></div>
@@ -138,12 +140,16 @@
         </div>
       </section>
 
-      <!-- Active-Theme-Only Static Image Hydration (Zero Inactive-Theme Downloads) -->
-      <script>(function(){var t=document.documentElement.getAttribute("data-theme")==="dark"?"dark":"light";var k=t==="dark"?"data-dark-src":"data-light-src";var imgs=document.querySelectorAll(".auth-static-plate");for(var i=0;i<imgs.length;i++){var u=imgs[i].getAttribute(k);if(u){imgs[i].setAttribute("src",u);}}})();</script>
+      <!-- Active-Theme-Only Static Image Hydration (Respects Ephemeral Auth PRG Theme; Zero Inactive-Theme Downloads) -->
+      <script>(function(){var a=document.documentElement.getAttribute("data-auth-theme");var t=(a==="dark"||a==="light")?a:(document.documentElement.getAttribute("data-theme")==="dark"?"dark":"light");var k=t==="dark"?"data-dark-src":"data-light-src";var imgs=document.querySelectorAll(".auth-static-plate");for(var i=0;i<imgs.length;i++){var u=imgs[i].getAttribute(k);if(u){imgs[i].setAttribute("src",u);}}})();</script>
 
       <!-- Layer C: Right Auth Region — Companion [K] KiemLaiUni Brand + Vertically Centered Unified Auth Card -->
       <section class="auth-workspace-pane" aria-labelledby="auth-page-heading">
-        <h1 id="auth-page-heading" class="sr-only">Đăng nhập hoặc tạo tài khoản KiemLaiUni</h1>
+        <h1
+          id="auth-page-heading"
+          class="sr-only"
+          th:text="${initialMode == 'forgot' ? 'Quên mật khẩu — KiemLaiUni' : (initialMode == 'reset-valid' ? 'Đặt lại mật khẩu — KiemLaiUni' : (initialMode == 'reset-invalid' ? 'Liên kết đặt lại mật khẩu không hợp lệ — KiemLaiUni' : 'Đăng nhập hoặc tạo tài khoản KiemLaiUni'))}"
+        >Đăng nhập hoặc tạo tài khoản KiemLaiUni</h1>
 
         <div class="auth-brand-slot">
           <div class="auth-brand-header" id="authBrandHeader" data-brand="KiemLaiUni" translate="no">
@@ -153,14 +159,16 @@
         </div>
 
         <div class="auth-workspace-inner">
-          <div class="auth-card-unified" id="authCardUnified">
-            <!-- Canonical Route Tabs (Accessible Links + Zero-Jump Client Toggle Preserving returnTo) -->
+          <div class="auth-card-unified" id="authCardUnified" th:attr="data-card-mode=${initialMode}">
+            <!-- Canonical Route Tabs (Login / Register modes; hidden when Recovery mode is active) -->
             <div
+              th:if="${initialMode != 'reset-valid'}"
               class="auth-editorial-tabs"
               id="authEditorialTabs"
               role="tablist"
               aria-label="Chế độ tài khoản"
-              th:attr="data-active-tab=${initialMode}"
+              th:attr="data-active-tab=${initialMode == 'register' ? 'register' : 'login'}"
+              th:hidden="${initialMode != 'login' and initialMode != 'register'}"
             >
               <a
                 th:if="${param.returnTo != null and !#strings.isEmpty(param.returnTo)}"
@@ -212,10 +220,25 @@
             </div>
 
             <div class="auth-card-body">
+              <!-- Recovery Editorial Header (Integrated inside Card Body — Prominent Hierarchy, Zero Detached Tab Bar) -->
+              <div
+                class="auth-recovery-header"
+                id="authRecoveryHeaderBar"
+                th:hidden="${initialMode == 'login' or initialMode == 'register'}"
+              >
+                <span class="recovery-accent-rule" aria-hidden="true"></span>
+                <h2
+                  class="auth-recovery-title"
+                  id="authRecoveryTitle"
+                  tabindex="-1"
+                  th:text="${initialMode == 'reset-valid' ? 'Đặt lại mật khẩu' : (initialMode == 'reset-invalid' ? 'Liên kết không hợp lệ' : 'Quên mật khẩu')}"
+                >Quên mật khẩu</h2>
+              </div>
               <!-- ============================================================
                    LOGIN PANEL (Real Spring Security POST /login + 11 Server Alerts)
                    ============================================================ -->
               <div
+                th:if="${initialMode != 'reset-valid'}"
                 id="loginFormPanel"
                 role="tabpanel"
                 aria-labelledby="tabLogin"
@@ -289,7 +312,7 @@
                   <div class="form-field">
                     <div class="field-label-row">
                       <label class="field-label" for="loginPassword">Mật khẩu</label>
-                      <a th:href="@{/forgot-password}" class="forgot-link" id="forgotPasswordLink">Quên mật khẩu?</a>
+                      <a th:href="@{/forgot-password}" class="forgot-link" id="forgotPasswordLink" data-auth-nav="forgot">Quên mật khẩu?</a>
                     </div>
                     <div class="input-wrap" id="loginPasswordWrap">
                       <svg class="input-leading-icon" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -379,6 +402,7 @@
                    REGISTER PANEL (Real JSON POST /api/auth/register + PasswordPolicy)
                    ============================================================ -->
               <div
+                th:if="${initialMode != 'reset-valid'}"
                 id="registerFormPanel"
                 role="tabpanel"
                 aria-labelledby="tabRegister"
@@ -512,6 +536,291 @@
                     <span>Tiếp tục bằng Google</span>
                   </a>
                 </form>
+              </div>
+
+              <!-- ============================================================
+                   FORGOT PASSWORD PANEL (In-Place Card Transition + Real POST /forgot-password)
+                   ============================================================ -->
+              <div
+                th:if="${initialMode != 'reset-valid'}"
+                id="forgotFormPanel"
+                class="auth-recovery-panel"
+                role="region"
+                aria-labelledby="authRecoveryTitle"
+                th:hidden="${initialMode != 'forgot'}"
+              >
+                <p class="auth-recovery-desc">
+                  Nhập email đã đăng ký để nhận liên kết đặt lại mật khẩu.
+                </p>
+
+                <div
+                  class="auth-alert-stack"
+                  id="forgotServerAlerts"
+                  th:if="${initialMode == 'forgot' and (errorMessage != null or successMessage != null)}"
+                >
+                  <div
+                    th:if="${errorMessage != null}"
+                    class="auth-feedback is-error"
+                    id="forgotServerError"
+                    role="alert"
+                    th:text="${errorMessage}"
+                  ></div>
+                  <div
+                    th:if="${successMessage != null}"
+                    class="auth-feedback is-success"
+                    id="forgotServerSuccess"
+                    role="status"
+                    aria-live="polite"
+                  >
+                    <p class="auth-feedback-main" th:text="${successMessage}"></p>
+                    <p class="auth-feedback-sub">
+                      Vui lòng kiểm tra Hộp thư đến và mục Thư rác (Spam). Liên kết có hiệu lực trong 15 phút.
+                    </p>
+                  </div>
+                </div>
+
+                <form id="forgotForm" class="auth-form" method="post" th:action="@{/forgot-password}" novalidate>
+                  <div class="form-field">
+                    <label class="field-label" for="forgotEmail">Email</label>
+                    <div class="input-wrap" id="forgotEmailWrap">
+                      <svg class="input-leading-icon" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                        <rect x="2" y="3.25" width="12" height="9.5" rx="1.6" stroke="currentColor" stroke-width="1.45"/>
+                        <path d="M2.6 4.4L8 8.4l5.4-4" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>
+                      </svg>
+                      <input
+                        type="email"
+                        id="forgotEmail"
+                        name="email"
+                        class="field-input"
+                        placeholder="ban@example.com"
+                        inputmode="email"
+                        autocomplete="email"
+                        spellcheck="false"
+                        required
+                        aria-describedby="forgotEmailHint"
+                      />
+                    </div>
+                    <p class="field-hint" id="forgotEmailHint" aria-live="polite"></p>
+                  </div>
+
+                  <button type="submit" class="primary-cta" id="forgotSubmitBtn">
+                    Gửi liên kết đặt lại mật khẩu
+                  </button>
+                </form>
+
+                <div class="auth-recovery-footer">
+                  <a
+                    th:if="${safeReturnTo != null and !#strings.isEmpty(safeReturnTo)}"
+                    th:href="@{/login(returnTo=${safeReturnTo})}"
+                    class="auth-recovery-back-link"
+                    id="forgotBackToLoginLink"
+                    data-auth-nav="login"
+                  >
+                    <svg class="icon-svg" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                      <path d="M10 3.25L5.25 8L10 12.75" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                      <path d="M5.75 8H13.25" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                    </svg>
+                    <span>Quay lại đăng nhập</span>
+                  </a>
+                  <a
+                    th:unless="${safeReturnTo != null and !#strings.isEmpty(safeReturnTo)}"
+                    th:href="@{/login}"
+                    class="auth-recovery-back-link"
+                    id="forgotBackToLoginLink"
+                    data-auth-nav="login"
+                  >
+                    <svg class="icon-svg" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                      <path d="M10 3.25L5.25 8L10 12.75" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                      <path d="M5.75 8H13.25" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                    </svg>
+                    <span>Quay lại đăng nhập</span>
+                  </a>
+                </div>
+              </div>
+
+              <!-- ============================================================
+                   RESET PASSWORD PANEL (Server-Validated Token Only -> POST /reset-password)
+                   ============================================================ -->
+              <div
+                th:if="${initialMode == 'reset-valid'}"
+                id="resetValidPanel"
+                class="auth-recovery-panel"
+                role="region"
+                aria-labelledby="authRecoveryTitle"
+              >
+                <p class="auth-recovery-desc">
+                  Nhập mật khẩu mới cho tài khoản của bạn.
+                </p>
+
+                <div class="auth-alert-stack" id="resetAlertStack" th:hidden="${errorMessage == null}">
+                  <div
+                    th:if="${errorMessage != null}"
+                    class="auth-feedback is-error"
+                    id="resetServerError"
+                    role="alert"
+                    th:text="${errorMessage}"
+                  ></div>
+                  <div
+                    class="auth-feedback is-error"
+                    id="resetClientFeedback"
+                    role="alert"
+                    aria-live="polite"
+                    hidden
+                  ></div>
+                </div>
+
+                <form id="resetPasswordForm" class="auth-form" method="post" th:action="@{/reset-password}" novalidate>
+                  <input type="hidden" name="token" th:value="${token}" />
+
+                  <div class="form-field">
+                    <label class="field-label" for="resetNewPassword">Mật khẩu mới</label>
+                    <div class="input-wrap" id="resetNewPasswordWrap">
+                      <svg class="input-leading-icon" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                        <rect x="3" y="7.25" width="10" height="6.25" rx="1.5" stroke="currentColor" stroke-width="1.45"/>
+                        <path d="M5.25 7.25V5.3a2.75 2.75 0 015.5 0v1.95" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/>
+                      </svg>
+                      <input
+                        type="password"
+                        id="resetNewPassword"
+                        name="newPassword"
+                        class="field-input has-trailing"
+                        placeholder="Nhập mật khẩu mới"
+                        minlength="8"
+                        maxlength="64"
+                        autocomplete="new-password"
+                        required
+                        aria-describedby="resetPasswordPolicyHint resetNewPasswordHint"
+                      />
+                      <button
+                        type="button"
+                        class="input-trailing-btn js-password-toggle"
+                        id="toggleResetNewPassword"
+                        data-target-input="resetNewPassword"
+                        aria-label="Hiện mật khẩu"
+                        aria-pressed="false"
+                      >
+                        <svg class="icon-svg icon-eye-open" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                          <path d="M1.8 8s2.2-4 6.2-4 6.2 4 6.2 4-2.2 4-6.2 4-6.2-4-6.2-4Z" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"/>
+                          <circle cx="8" cy="8" r="1.8" stroke="currentColor" stroke-width="1.45"/>
+                        </svg>
+                        <svg class="icon-svg icon-eye-off" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                          <path d="M2.2 2.2l11.6 11.6" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/>
+                          <path d="M6.4 4.2A6.5 6.5 0 018 4c4 0 6.2 4 6.2 4a11.3 11.3 0 01-2.1 2.5M9.7 11.7A6.4 6.4 0 018 12c-4 0-6.2-4-6.2-4a11.5 11.5 0 012.6-2.9" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>
+                        </svg>
+                      </button>
+                    </div>
+                    <p class="field-hint" id="resetPasswordPolicyHint">
+                      Từ 8 đến 64 ký tự, gồm ít nhất 1 chữ hoa, 1 chữ thường và 1 chữ số.
+                    </p>
+                    <p class="field-hint" id="resetNewPasswordHint" aria-live="polite"></p>
+                  </div>
+
+                  <div class="form-field">
+                    <label class="field-label" for="resetConfirmPassword">Xác nhận mật khẩu mới</label>
+                    <div class="input-wrap" id="resetConfirmPasswordWrap">
+                      <svg class="input-leading-icon" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                        <rect x="3" y="7.25" width="10" height="6.25" rx="1.5" stroke="currentColor" stroke-width="1.45"/>
+                        <path d="M5.25 7.25V5.3a2.75 2.75 0 015.5 0v1.95" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/>
+                      </svg>
+                      <input
+                        type="password"
+                        id="resetConfirmPassword"
+                        name="confirmPassword"
+                        class="field-input has-trailing"
+                        placeholder="Nhập lại mật khẩu mới"
+                        minlength="8"
+                        maxlength="64"
+                        autocomplete="new-password"
+                        required
+                        aria-describedby="resetConfirmPasswordHint"
+                      />
+                      <button
+                        type="button"
+                        class="input-trailing-btn js-password-toggle"
+                        id="toggleResetConfirmPassword"
+                        data-target-input="resetConfirmPassword"
+                        aria-label="Hiện mật khẩu"
+                        aria-pressed="false"
+                      >
+                        <svg class="icon-svg icon-eye-open" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                          <path d="M1.8 8s2.2-4 6.2-4 6.2 4 6.2 4-2.2 4-6.2 4-6.2-4-6.2-4Z" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"/>
+                          <circle cx="8" cy="8" r="1.8" stroke="currentColor" stroke-width="1.45"/>
+                        </svg>
+                        <svg class="icon-svg icon-eye-off" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                          <path d="M2.2 2.2l11.6 11.6" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/>
+                          <path d="M6.4 4.2A6.5 6.5 0 018 4c4 0 6.2 4 6.2 4a11.3 11.3 0 01-2.1 2.5M9.7 11.7A6.4 6.4 0 018 12c-4 0-6.2-4-6.2-4a11.5 11.5 0 012.6-2.9" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>
+                        </svg>
+                      </button>
+                    </div>
+                    <p class="field-hint" id="resetConfirmPasswordHint" aria-live="polite"></p>
+                  </div>
+
+                  <button type="submit" class="primary-cta" id="resetSubmitBtn">
+                    Đặt lại mật khẩu
+                  </button>
+                </form>
+
+                <div class="auth-recovery-footer">
+                  <a th:href="@{/login}" class="auth-recovery-back-link" id="resetBackToLoginLink">
+                    <svg class="icon-svg" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                      <path d="M10 3.25L5.25 8L10 12.75" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                      <path d="M5.75 8H13.25" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                    </svg>
+                    <span>Quay lại đăng nhập</span>
+                  </a>
+                </div>
+              </div>
+
+              <!-- ============================================================
+                   RESET INVALID / EXPIRED / USED / MISSING TOKEN PANEL
+                   ============================================================ -->
+              <div
+                th:if="${initialMode == 'reset-invalid'}"
+                id="resetInvalidPanel"
+                class="auth-recovery-panel"
+                role="region"
+                aria-labelledby="authRecoveryTitle"
+              >
+                <div class="auth-alert-stack">
+                  <div
+                    class="auth-feedback is-error"
+                    id="resetInvalidAlert"
+                    role="alert"
+                    th:text="${errorMessage != null ? errorMessage : 'Liên kết đặt lại mật khẩu không hợp lệ hoặc đã hết hạn.'}"
+                  >
+                    Liên kết đặt lại mật khẩu không hợp lệ hoặc đã hết hạn.
+                  </div>
+                </div>
+
+                <p class="auth-recovery-desc">
+                  Liên kết có thể đã hết hạn sau 15 phút, đã được sử dụng hoặc bị thay thế bởi yêu cầu mới hơn.
+                </p>
+
+                <div class="auth-form">
+                  <a
+                    th:href="@{/forgot-password}"
+                    class="primary-cta auth-cta-link"
+                    id="resetInvalidRequestNewLink"
+                    data-auth-nav="forgot"
+                  >
+                    Yêu cầu liên kết mới
+                  </a>
+                </div>
+
+                <div class="auth-recovery-footer">
+                  <a
+                    th:href="@{/login}"
+                    class="auth-recovery-back-link"
+                    id="resetInvalidBackToLoginLink"
+                    data-auth-nav="login"
+                  >
+                    <svg class="icon-svg" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                      <path d="M10 3.25L5.25 8L10 12.75" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                      <path d="M5.75 8H13.25" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                    </svg>
+                    <span>Quay lại đăng nhập</span>
+                  </a>
+                </div>
               </div>
             </div>
           </div>
