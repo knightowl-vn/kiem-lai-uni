@@ -125,6 +125,72 @@
     aspect: 0.335
   });
 
+  var TRANSITION_STATES = Object.freeze({
+    STABLE_DARK: "STABLE_DARK",
+    PREPARING_DARK_TO_LIGHT: "PREPARING_DARK_TO_LIGHT",
+    TRANSITION_DARK_TO_LIGHT: "TRANSITION_DARK_TO_LIGHT",
+    STABLE_LIGHT: "STABLE_LIGHT",
+    PREPARING_LIGHT_TO_DARK: "PREPARING_LIGHT_TO_DARK",
+    TRANSITION_LIGHT_TO_DARK: "TRANSITION_LIGHT_TO_DARK"
+  });
+
+  var TRANSITION_CONFIG = Object.freeze({
+    darkToLightDurationSec: 2.65,
+    lightToDarkDurationSec: 2.55,
+    minReversalDurationSec: 0.85,
+    prepareTimeoutMs: 4500,
+    leadLeafTriggerProgress: 0.34,
+    leadLeafFallDurationSec: 0.98
+  });
+
+  var WEIGHT_KEYS = Object.freeze([
+    "flameScale",
+    "wickEmber",
+    "emberSpawn",
+    "darkGlow",
+    "darkMist",
+    "lightPlates",
+    "morningDesk",
+    "sunShafts",
+    "morningDust",
+    "oilSurface",
+    "leadLeaf",
+    "ambientBamboo",
+    "surfaceLight"
+  ]);
+
+  var STABLE_DARK_WEIGHTS = Object.freeze({
+    flameScale: 1,
+    wickEmber: 1,
+    emberSpawn: 1,
+    darkGlow: 1,
+    darkMist: 1,
+    lightPlates: 0,
+    morningDesk: 0,
+    sunShafts: 0,
+    morningDust: 0,
+    oilSurface: 0,
+    leadLeaf: 0,
+    ambientBamboo: 0,
+    surfaceLight: 0
+  });
+
+  var STABLE_LIGHT_WEIGHTS = Object.freeze({
+    flameScale: 0,
+    wickEmber: 0,
+    emberSpawn: 0,
+    darkGlow: 0,
+    darkMist: 0,
+    lightPlates: 1,
+    morningDesk: 1,
+    sunShafts: 1,
+    morningDust: 1,
+    oilSurface: 1,
+    leadLeaf: 1,
+    ambientBamboo: 1,
+    surfaceLight: 1
+  });
+
   var BAMBOO_PALETTE = [
     [91, 119, 102],
     [110, 138, 120],
@@ -169,6 +235,106 @@
 
   function easeInOutSine(t) {
     return 0.5 - 0.5 * Math.cos(Math.PI * clamp(t, 0, 1));
+  }
+
+  function easeInOutCubic(t) {
+    var x = clamp(t, 0, 1);
+    return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+  }
+
+  function smoothstep(edge0, edge1, x) {
+    var t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+    return t * t * (3 - 2 * t);
+  }
+
+  function phaseRange(p, startP, endP) {
+    return clamp((p - startP) / (endP - startP), 0, 1);
+  }
+
+  function cloneWeights(src) {
+    var out = {};
+    for (var i = 0; i < WEIGHT_KEYS.length; i++) {
+      var k = WEIGHT_KEYS[i];
+      out[k] = src && typeof src[k] === "number" ? src[k] : 0;
+    }
+    return out;
+  }
+
+  function computeTransitionTargetWeights(direction, progress) {
+    var p = clamp(progress, 0, 1);
+    if (direction === "dark-to-light") {
+      return {
+        flameScale: 1 - easeInOutCubic(phaseRange(p, 0.0, 0.30)),
+        emberSpawn: 1 - smoothstep(0.0, 0.14, p),
+        wickEmber: 1 - easeInOutSine(phaseRange(p, 0.24, 0.42)),
+        darkGlow: 1 - easeInOutSine(phaseRange(p, 0.04, 0.40)),
+        darkMist: 1 - easeInOutSine(phaseRange(p, 0.18, 0.56)),
+        surfaceLight: easeInOutSine(phaseRange(p, 0.24, 0.62)),
+        lightPlates: easeInOutSine(phaseRange(p, 0.24, 0.62)),
+        morningDesk: easeOutCubic(phaseRange(p, 0.28, 0.66)),
+        sunShafts: easeOutCubic(phaseRange(p, 0.30, 0.72)),
+        oilSurface: easeOutCubic(phaseRange(p, 0.35, 0.56)),
+        leadLeaf: easeOutCubic(phaseRange(p, 0.34, 0.44)),
+        morningDust: easeOutCubic(phaseRange(p, 0.46, 0.88)),
+        ambientBamboo: easeOutCubic(phaseRange(p, 0.62, 0.94))
+      };
+    }
+    // light-to-dark: bamboo calms -> dust & sunbeams fade -> morning desk & plates darken WITH room -> wick ember awakens -> flame ignites
+    return {
+      ambientBamboo: 1 - easeInOutSine(phaseRange(p, 0.0, 0.34)),
+      leadLeaf: 1 - easeInOutSine(phaseRange(p, 0.0, 0.30)),
+      oilSurface: 1 - easeInOutSine(phaseRange(p, 0.06, 0.36)),
+      morningDust: 1 - easeInOutSine(phaseRange(p, 0.12, 0.38)),
+      sunShafts: 1 - easeInOutSine(phaseRange(p, 0.16, 0.48)),
+      morningDesk: 1 - easeInOutSine(phaseRange(p, 0.20, 0.52)),
+      lightPlates: 1 - easeInOutSine(phaseRange(p, 0.22, 0.56)),
+      surfaceLight: 1 - easeInOutSine(phaseRange(p, 0.22, 0.58)),
+      darkMist: easeInOutSine(phaseRange(p, 0.26, 0.60)),
+      wickEmber: easeOutCubic(phaseRange(p, 0.46, 0.68)),
+      flameScale: easeOutCubic(phaseRange(p, 0.58, 0.94)),
+      emberSpawn: smoothstep(0.66, 0.88, p),
+      darkGlow: easeInOutSine(phaseRange(p, 0.60, 0.96))
+    };
+  }
+
+  // Monotonic per-channel re-anchored interpolation:
+  // At p === 0, every channel equals startWeights[k] identically (zero snap on mid-flight reversal!).
+  // At p === 1, every channel equals the canonical destination endpoint.
+  // Because every channel follows its own choreographic curve monotonically from start -> dest,
+  // reversing at any progress never flashes already-faded elements back upward.
+  function blendTransitionWeights(startWeights, direction, progress) {
+    var p = clamp(progress, 0, 1);
+    var curve = computeTransitionTargetWeights(direction, p);
+    var srcCanon = direction === "dark-to-light" ? STABLE_DARK_WEIGHTS : STABLE_LIGHT_WEIGHTS;
+    var dstCanon = direction === "dark-to-light" ? STABLE_LIGHT_WEIGHTS : STABLE_DARK_WEIGHTS;
+    var out = {};
+    for (var i = 0; i < WEIGHT_KEYS.length; i++) {
+      var k = WEIGHT_KEYS[i];
+      var u = Math.abs(curve[k] - srcCanon[k]);
+      var fromVal = startWeights && typeof startWeights[k] === "number" ? startWeights[k] : srcCanon[k];
+      out[k] = clamp(lerp(fromVal, dstCanon[k], u), 0, 1);
+    }
+    return out;
+  }
+
+  function computeReversalDurationSec(startWeights, direction) {
+    var dstCanon = direction === "dark-to-light" ? STABLE_LIGHT_WEIGHTS : STABLE_DARK_WEIGHTS;
+    var baseDur =
+      direction === "dark-to-light"
+        ? TRANSITION_CONFIG.darkToLightDurationSec
+        : TRANSITION_CONFIG.lightToDarkDurationSec;
+    var sumDist = 0;
+    var maxDist = 0;
+    for (var i = 0; i < WEIGHT_KEYS.length; i++) {
+      var k = WEIGHT_KEYS[i];
+      var fromVal = startWeights && typeof startWeights[k] === "number" ? startWeights[k] : 1 - dstCanon[k];
+      var d = Math.abs(dstCanon[k] - fromVal);
+      sumDist += d;
+      if (d > maxDist) maxDist = d;
+    }
+    var avgDist = sumDist / WEIGHT_KEYS.length;
+    var distanceFactor = clamp(avgDist * 0.65 + maxDist * 0.35, 0, 1);
+    return clamp(lerp(TRANSITION_CONFIG.minReversalDurationSec, baseDur, distanceFactor), TRANSITION_CONFIG.minReversalDurationSec, baseDur);
   }
 
   function easePageTurn(t) {
@@ -345,7 +511,7 @@
   }
 
   function isPageTurnEligible(params) {
-    if (!params || params.reduced || params.paused || params.tabHidden) {
+    if (!params || params.reduced || params.paused || params.tabHidden || params.transitioning) {
       return false;
     }
     if (params.theme === "light") {
@@ -406,10 +572,15 @@
 
   var activeController = null;
 
-  function initAuthMotion(doc, win) {
+  function initAuthMotion(doc, win, options) {
     if (!doc || !win) {
       return null;
     }
+    var opts = options || {};
+    var prepareTimeoutMs =
+      typeof opts.prepareTimeoutMs === "number" && opts.prepareTimeoutMs > 0
+        ? opts.prepareTimeoutMs
+        : TRANSITION_CONFIG.prepareTimeoutMs;
     var shell = doc.getElementById("authShell");
     var stage = doc.getElementById("stillLifeStage");
     var lampStack = doc.getElementById("lampStack");
@@ -430,11 +601,15 @@
     var authBrandMark = doc.getElementById("authBrandMark");
     var authBrandName = doc.getElementById("authBrandName");
 
+    var layerMorningWash = stage.querySelector(".layer-morning-wash");
     var layerMorningSun = stage.querySelector(".layer-morning-sun");
+    var layerTabletopEmergence = stage.querySelector(".layer-tabletop-emergence");
+    var layerTabletopRear = stage.querySelector(".layer-tabletop-rear");
     var layerRadiance = stage.querySelector(".layer-radiance");
     var layerPoolOuter = stage.querySelector(".layer-pool-outer");
     var layerPoolBeam = stage.querySelector(".layer-pool-beam");
     var layerLampShadows = stage.querySelector(".layer-lamp-shadows");
+    var layerLampShadowsDay = stage.querySelector(".layer-lamp-shadows-day");
     var layerEdgeDissolve = stage.querySelector(".layer-edge-dissolve-mobile");
 
     // Mount shared lightweight decorative containers & canvases (NO inactive-theme <img> src mounted yet!)
@@ -553,6 +728,9 @@
     var darkDom = {
       mounted: false,
       baseLoaded: false,
+      baseDecoded: false,
+      mistBack: null,
+      mistFront: null,
       lampS0: null,
       lampS1: null,
       lampS2: null,
@@ -564,6 +742,7 @@
     var lightDom = {
       mounted: false,
       baseLoaded: false,
+      baseDecoded: false,
       lampAmbient: null,
       lampReveal: null,
       bookAmbient: null,
@@ -653,6 +832,7 @@
 
       pageIndex: 0,
       pageTurnState: "idle",
+      pageTurnTheme: initialTheme,
       pageTurnProgress: 0.0,
       pageTurnCycleElapsed: 0.0,
       pageTurnEligible: false,
@@ -676,8 +856,92 @@
       lastEmberGlow: 0,
       inputDebounceTimer: null,
       blurDecayTimer: null,
-      bookLayerTimer: null
+      bookLayerTimer: null,
+      prepareTimeoutId: null,
+      isInternalThemeCommit: false,
+      lastTransitionError: null,
+      prepareFailureCount: 0
     };
+
+    var transition = {
+      mode: initialTheme === "dark" ? TRANSITION_STATES.STABLE_DARK : TRANSITION_STATES.STABLE_LIGHT,
+      sourceTheme: initialTheme,
+      targetTheme: initialTheme,
+      direction: null,
+      elapsedSec: 0,
+      durationSec: 0,
+      progress: 1,
+      token: 0,
+      leadLeafLaunched: false,
+      surfaceCommitted: true,
+      cleanupComplete: true,
+      startWeights: cloneWeights(initialTheme === "dark" ? STABLE_DARK_WEIGHTS : STABLE_LIGHT_WEIGHTS),
+      currentWeights: cloneWeights(initialTheme === "dark" ? STABLE_DARK_WEIGHTS : STABLE_LIGHT_WEIGHTS)
+    };
+
+    function isTransitionPreparing() {
+      return (
+        transition.mode === TRANSITION_STATES.PREPARING_DARK_TO_LIGHT ||
+        transition.mode === TRANSITION_STATES.PREPARING_LIGHT_TO_DARK
+      );
+    }
+
+    function isTransitionPlaying() {
+      return (
+        transition.mode === TRANSITION_STATES.TRANSITION_DARK_TO_LIGHT ||
+        transition.mode === TRANSITION_STATES.TRANSITION_LIGHT_TO_DARK
+      );
+    }
+
+    function isTransitionActive() {
+      return isTransitionPreparing() || isTransitionPlaying();
+    }
+
+    function getActiveRenderWeights() {
+      if (isTransitionPlaying()) {
+        return transition.currentWeights;
+      }
+      return state.theme === "dark" ? STABLE_DARK_WEIGHTS : STABLE_LIGHT_WEIGHTS;
+    }
+
+    function clearPrepareTimeout() {
+      if (state.prepareTimeoutId !== null) {
+        win.clearTimeout(state.prepareTimeoutId);
+        state.prepareTimeoutId = null;
+      }
+    }
+
+    function dispatchThemeReconcile(theme, errorCode) {
+      if (typeof win.dispatchEvent === "function" && typeof win.CustomEvent === "function") {
+        win.dispatchEvent(
+          new win.CustomEvent("kl:auth-theme-reconcile", {
+            detail: { theme: theme, error: errorCode || null }
+          })
+        );
+      }
+    }
+
+    function commitAuthThemeAttr(nextTheme) {
+      state.isInternalThemeCommit = true;
+      try {
+        rootEl.setAttribute("data-auth-theme", nextTheme);
+      } finally {
+        state.isInternalThemeCommit = false;
+      }
+    }
+
+    function clearInlineTransitionLayerStyles() {
+      if (layerMorningWash && layerMorningWash.style) layerMorningWash.style.opacity = "";
+      if (layerLampShadows && layerLampShadows.style) layerLampShadows.style.opacity = "";
+      if (layerLampShadowsDay && layerLampShadowsDay.style) layerLampShadowsDay.style.opacity = "";
+      if (layerTabletopEmergence && layerTabletopEmergence.style) layerTabletopEmergence.style.opacity = "";
+      if (layerTabletopRear && layerTabletopRear.style) layerTabletopRear.style.opacity = "";
+      if (layerEdgeDissolve && layerEdgeDissolve.style) layerEdgeDissolve.style.opacity = "";
+      if (darkDom.lampS0 && darkDom.lampS0.style) darkDom.lampS0.style.opacity = "";
+      if (darkDom.bookS0 && darkDom.bookS0.style) darkDom.bookS0.style.opacity = "";
+      if (lightDom.lampAmbient && lightDom.lampAmbient.style) lightDom.lampAmbient.style.opacity = "";
+      if (lightDom.bookAmbient && lightDom.bookAmbient.style) lightDom.bookAmbient.style.opacity = "";
+    }
 
     var seed = 13379;
     function nextRand() {
@@ -762,18 +1026,14 @@
       }
     }
 
-    function ensureDarkAssetsLoaded() {
-      if (isReducedMotionActive()) {
-        // Reduced motion keeps already-loaded static S1 lamp & book plates cleanly without bulk fetches
-        return;
-      }
+    function mountDarkBasePlates(forceRetry) {
       if (!darkDom.mounted) {
         darkDom.mounted = true;
 
-        var mistBackImg = createArtImg("mist-tex-dark", null, ASSET_PATHS.dark.mistVeil);
-        layerMistBack.appendChild(mistBackImg);
-        var mistFrontImg = createArtImg("mist-tex-dark", null, ASSET_PATHS.dark.mistVeil);
-        layerMistFront.appendChild(mistFrontImg);
+        darkDom.mistBack = createArtImg("mist-tex-dark", null, ASSET_PATHS.dark.mistVeil);
+        layerMistBack.appendChild(darkDom.mistBack);
+        darkDom.mistFront = createArtImg("mist-tex-dark", null, ASSET_PATHS.dark.mistVeil);
+        layerMistFront.appendChild(darkDom.mistFront);
 
         darkDom.lampS0 = createArtImg("art-plate lamp-s0", "lampS0", ASSET_PATHS.dark.lampS0, 512, 362);
         darkDom.lampS1 = createArtImg("art-plate lamp-s1", "lampS1", ASSET_PATHS.dark.lampS1, 512, 362);
@@ -789,18 +1049,48 @@
         bookStack.insertBefore(darkDom.bookS1, bookPageCanvas);
         bookStack.insertBefore(darkDom.bookS2, bookPageCanvas);
 
+        var darkReq = [darkDom.lampS0, darkDom.lampS1, darkDom.lampS2, darkDom.bookS0, darkDom.bookS1, darkDom.bookS2, darkDom.mistBack];
         var checkBaseReady = function () {
           if (darkDom.lampS0.complete && darkDom.lampS0.naturalWidth > 0 && darkDom.bookS0.complete && darkDom.bookS0.naturalWidth > 0) {
             darkDom.baseLoaded = true;
             markHydratedForTheme("dark");
           }
+          if (darkReq.every(function (im) { return im && im.complete && im.naturalWidth > 0; })) {
+            darkDom.baseDecoded = true;
+          }
         };
-        darkDom.lampS0.addEventListener("load", checkBaseReady, { once: true });
-        darkDom.bookS0.addEventListener("load", checkBaseReady, { once: true });
+        for (var dr = 0; dr < darkReq.length; dr++) {
+          darkReq[dr].addEventListener("load", checkBaseReady, { once: true });
+        }
         checkBaseReady();
+      } else if (forceRetry) {
+        var retryDark = [
+          [darkDom.mistBack, ASSET_PATHS.dark.mistVeil],
+          [darkDom.mistFront, ASSET_PATHS.dark.mistVeil],
+          [darkDom.lampS0, ASSET_PATHS.dark.lampS0],
+          [darkDom.lampS1, ASSET_PATHS.dark.lampS1],
+          [darkDom.lampS2, ASSET_PATHS.dark.lampS2],
+          [darkDom.bookS0, ASSET_PATHS.dark.bookS0],
+          [darkDom.bookS1, ASSET_PATHS.dark.bookS1],
+          [darkDom.bookS2, ASSET_PATHS.dark.bookS2]
+        ];
+        for (var rd = 0; rd < retryDark.length; rd++) {
+          var imgD = retryDark[rd][0];
+          if (imgD && (!imgD.complete || imgD.naturalWidth === 0)) {
+            imgD.src = retryDark[rd][1];
+          }
+        }
       }
+    }
 
-      if (!bookLayers.darkRequested && !saveDataEnabled) {
+    function ensureDarkAssetsLoaded(includeBookLayers) {
+      if (isReducedMotionActive()) {
+        // Reduced motion keeps already-loaded static S1 lamp & book plates cleanly without bulk fetches
+        return;
+      }
+      mountDarkBasePlates(false);
+
+      if (includeBookLayers !== false && !bookLayers.darkRequested && !saveDataEnabled) {
         bookLayers.darkRequested = true;
         var tags = ["s0", "s1", "s2"];
         var total = PAGE_TURN_CONFIG.totalSpreads * (2 + 2 * tags.length);
@@ -856,11 +1146,7 @@
       }
     }
 
-    function ensureLightAssetsLoaded() {
-      if (isReducedMotionActive()) {
-        // Reduced motion keeps already-loaded static Variant B ambient plates cleanly without bulk fetches
-        return;
-      }
+    function mountLightBasePlates(forceRetry) {
       if (!lightDom.mounted) {
         lightDom.mounted = true;
 
@@ -874,6 +1160,7 @@
         bookStack.insertBefore(lightDom.bookAmbient, bookPageCanvas);
         bookStack.insertBefore(lightDom.bookReveal, bookPageCanvas);
 
+        var lightReq = [lightDom.lampAmbient, lightDom.lampReveal, lightDom.bookAmbient, lightDom.bookReveal];
         var checkLightReady = function () {
           if (
             lightDom.lampAmbient.complete &&
@@ -884,13 +1171,38 @@
             lightDom.baseLoaded = true;
             markHydratedForTheme("light");
           }
+          if (lightReq.every(function (im) { return im && im.complete && im.naturalWidth > 0; })) {
+            lightDom.baseDecoded = true;
+          }
         };
-        lightDom.lampAmbient.addEventListener("load", checkLightReady, { once: true });
-        lightDom.bookAmbient.addEventListener("load", checkLightReady, { once: true });
+        for (var lr = 0; lr < lightReq.length; lr++) {
+          lightReq[lr].addEventListener("load", checkLightReady, { once: true });
+        }
         checkLightReady();
+      } else if (forceRetry) {
+        var retryLight = [
+          [lightDom.lampAmbient, ASSET_PATHS.light.lampAmbient],
+          [lightDom.lampReveal, ASSET_PATHS.light.lampReveal],
+          [lightDom.bookAmbient, ASSET_PATHS.light.bookAmbient],
+          [lightDom.bookReveal, ASSET_PATHS.light.bookReveal]
+        ];
+        for (var rl = 0; rl < retryLight.length; rl++) {
+          var imgL = retryLight[rl][0];
+          if (imgL && (!imgL.complete || imgL.naturalWidth === 0)) {
+            imgL.src = retryLight[rl][1];
+          }
+        }
       }
+    }
 
-      if (!bookLayers.lightRequested && !saveDataEnabled) {
+    function ensureLightAssetsLoaded(includeBookLayers) {
+      if (isReducedMotionActive()) {
+        // Reduced motion keeps already-loaded static Variant B ambient plates cleanly without bulk fetches
+        return;
+      }
+      mountLightBasePlates(false);
+
+      if (includeBookLayers !== false && !bookLayers.lightRequested && !saveDataEnabled) {
         bookLayers.lightRequested = true;
         var dayTags = ["ambient", "reveal"];
         var dayTotal = PAGE_TURN_CONFIG.totalSpreads * (2 + 2 * dayTags.length);
@@ -946,11 +1258,196 @@
       }
     }
 
+    function hasSpreadPlatesReady(theme, spreadIdx) {
+      if (spreadIdx <= 0 || spreadIdx >= PAGE_TURN_CONFIG.totalSpreads) return true;
+      if (theme === "light") {
+        var dl = bookLayers.dayPlateLeft[spreadIdx];
+        var dr = bookLayers.dayPlateRight[spreadIdx];
+        return Boolean(dl && dl.ambient && dl.reveal && dr && dr.ambient && dr.reveal);
+      }
+      var kl = bookLayers.plateLeft[spreadIdx];
+      var kr = bookLayers.plateRight[spreadIdx];
+      return Boolean(kl && kl.s0 && kl.s1 && kl.s2 && kr && kr.s0 && kr.s1 && kr.s2);
+    }
+
+    function waitForImageReadyAndDecoded(img) {
+      if (typeof opts.imageDecodeWaiter === "function") {
+        return opts.imageDecodeWaiter(img);
+      }
+      if (!img) {
+        return Promise.reject(new Error("asset-missing"));
+      }
+      var decodeIfSupported = function () {
+        if (img.naturalWidth === 0) {
+          return Promise.reject(new Error("asset-load-error"));
+        }
+        if (typeof img.decode === "function") {
+          return Promise.resolve(img.decode()).catch(function () {
+            throw new Error("asset-decode-error");
+          });
+        }
+        return Promise.resolve();
+      };
+      if (img.complete) {
+        if (img.naturalWidth > 0) {
+          return decodeIfSupported();
+        }
+        return Promise.reject(new Error("asset-load-error"));
+      }
+      return new Promise(function (resolve, reject) {
+        var settled = false;
+        var onLoad = function () {
+          if (settled) return;
+          settled = true;
+          decodeIfSupported().then(resolve, reject);
+        };
+        var onError = function () {
+          if (settled) return;
+          settled = true;
+          reject(new Error("asset-load-error"));
+        };
+        img.addEventListener("load", onLoad, { once: true });
+        img.addEventListener("error", onError, { once: true });
+      });
+    }
+
+    function loadSingleSpreadPlates(theme, spreadIdx) {
+      if (spreadIdx <= 0 || spreadIdx >= PAGE_TURN_CONFIG.totalSpreads || hasSpreadPlatesReady(theme, spreadIdx)) {
+        return Promise.resolve();
+      }
+      var promises = [];
+      if (theme === "light") {
+        var dayTags = ["ambient", "reveal"];
+        for (var dtIdx = 0; dtIdx < dayTags.length; dtIdx++) {
+          (function (tag) {
+            var pr = new win.Image();
+            pr.decoding = "async";
+            pr.src = ASSET_PATHS.light.bookLayersPrefix + "plate-right-" + spreadIdx + "-" + tag + ".png";
+            promises.push(
+              waitForImageReadyAndDecoded(pr).then(function () {
+                bookLayers.dayPlateRight[spreadIdx][tag] = pr;
+              })
+            );
+            var pl = new win.Image();
+            pl.decoding = "async";
+            pl.src = ASSET_PATHS.light.bookLayersPrefix + "plate-left-" + spreadIdx + "-" + tag + ".png";
+            promises.push(
+              waitForImageReadyAndDecoded(pl).then(function () {
+                bookLayers.dayPlateLeft[spreadIdx][tag] = pl;
+              })
+            );
+          })(dayTags[dtIdx]);
+        }
+      } else {
+        var darkTags = ["s0", "s1", "s2"];
+        for (var ktIdx = 0; ktIdx < darkTags.length; ktIdx++) {
+          (function (tag) {
+            var pr = new win.Image();
+            pr.decoding = "async";
+            pr.src = ASSET_PATHS.dark.bookLayersPrefix + "plate-right-" + spreadIdx + "-" + tag + ".png";
+            promises.push(
+              waitForImageReadyAndDecoded(pr).then(function () {
+                bookLayers.plateRight[spreadIdx][tag] = pr;
+              })
+            );
+            var pl = new win.Image();
+            pl.decoding = "async";
+            pl.src = ASSET_PATHS.dark.bookLayersPrefix + "plate-left-" + spreadIdx + "-" + tag + ".png";
+            promises.push(
+              waitForImageReadyAndDecoded(pl).then(function () {
+                bookLayers.plateLeft[spreadIdx][tag] = pl;
+              })
+            );
+          })(darkTags[ktIdx]);
+        }
+      }
+      return Promise.all(promises).catch(function () {});
+    }
+
+    function prepareThemeBaseAssets(targetTheme, spreadIdxForContinuity, isReduced) {
+      var requiredImgs = [];
+      if (isReduced) {
+        var staticLamp = doc.getElementById("staticLampPlate");
+        var staticBook = doc.getElementById("staticBookPlate");
+        var attr = targetTheme === "dark" ? "data-dark-src" : "data-light-src";
+        var lampSrc = staticLamp ? staticLamp.getAttribute(attr) : targetTheme === "dark" ? ASSET_PATHS.dark.lampS1 : ASSET_PATHS.light.lampAmbient;
+        var bookSrc = staticBook ? staticBook.getAttribute(attr) : targetTheme === "dark" ? ASSET_PATHS.dark.bookS1 : ASSET_PATHS.light.bookAmbient;
+        var pLamp = new win.Image();
+        pLamp.decoding = "async";
+        pLamp.src = lampSrc;
+        var pBook = new win.Image();
+        pBook.decoding = "async";
+        pBook.src = bookSrc;
+        requiredImgs.push(pLamp, pBook);
+      } else if (targetTheme === "light") {
+        mountLightBasePlates(true);
+        requiredImgs.push(lightDom.lampAmbient, lightDom.lampReveal, lightDom.bookAmbient, lightDom.bookReveal);
+      } else {
+        mountDarkBasePlates(true);
+        requiredImgs.push(
+          darkDom.lampS0,
+          darkDom.lampS1,
+          darkDom.lampS2,
+          darkDom.bookS0,
+          darkDom.bookS1,
+          darkDom.bookS2,
+          darkDom.mistBack
+        );
+      }
+
+      var basePromise = Promise.all(requiredImgs.map(waitForImageReadyAndDecoded)).then(function () {
+        if (!isReduced) {
+          if (targetTheme === "light") {
+            lightDom.baseLoaded = true;
+            lightDom.baseDecoded = true;
+            // Pre-render procedural morning wooden desk during PREPARING so frame p=0.20 has zero hitch!
+            getMorningWoodDeskCanvas(isStackedViewport());
+            markHydratedForTheme("light");
+          } else {
+            darkDom.baseLoaded = true;
+            darkDom.baseDecoded = true;
+            markHydratedForTheme("dark");
+          }
+        }
+      });
+
+      var combined =
+        !isReduced && spreadIdxForContinuity > 0 && !saveDataEnabled
+          ? Promise.all([basePromise, loadSingleSpreadPlates(targetTheme, spreadIdxForContinuity)])
+          : basePromise;
+
+      return new Promise(function (resolve, reject) {
+        var done = false;
+        clearPrepareTimeout();
+        state.prepareTimeoutId = win.setTimeout(function () {
+          if (done) return;
+          done = true;
+          state.prepareTimeoutId = null;
+          reject(new Error("prepare-timeout"));
+        }, prepareTimeoutMs);
+
+        combined.then(
+          function () {
+            if (done) return;
+            done = true;
+            clearPrepareTimeout();
+            resolve();
+          },
+          function (err) {
+            if (done) return;
+            done = true;
+            clearPrepareTimeout();
+            reject(err || new Error("asset-load-error"));
+          }
+        );
+      });
+    }
+
     function ensureActiveThemeAssets() {
       if (state.theme === "dark") {
-        ensureDarkAssetsLoaded();
+        ensureDarkAssetsLoaded(true);
       } else {
-        ensureLightAssetsLoaded();
+        ensureLightAssetsLoaded(true);
       }
     }
 
@@ -976,7 +1473,7 @@
       var dayTargets = computeDaylightTargets(emailNonSpace, state.focusedField === "email", googlePreview);
       state.daylightTarget = dayTargets.daylightTarget;
       state.lifeResponseTarget = dayTargets.lifeResponseTarget;
-      state.heroResponseActive = Boolean(state.theme === "light" && googlePreview);
+      state.heroResponseActive = Boolean((state.theme === "light" || transition.targetTheme === "light") && googlePreview);
 
       var coarseBucket =
         emailNonSpace >= 10 ? 4 : emailNonSpace >= 8 ? 3 : emailNonSpace >= 5 ? 2 : emailNonSpace >= 2 ? 1 : 0;
@@ -1099,8 +1596,10 @@
     // Dark Theme: Subtle Rising Ember Particles + Living Oil Flame
     // =========================================================================
 
-    function updateEmberParticles(dt, lightLevel, flameBirth, wickX, wickY) {
-      if (state.theme === "light" || isReducedMotionActive()) {
+    function updateEmberParticles(dt, lightLevel, flameBirth, wickX, wickY, weights) {
+      var w = weights || getActiveRenderWeights();
+      var darkAlive = w.flameScale > 0.002 || w.wickEmber > 0.002 || particles.length > 0;
+      if (!darkAlive || isReducedMotionActive()) {
         particles.length = 0;
         return;
       }
@@ -1116,8 +1615,13 @@
         p.x += (p.vx + Math.sin(p.age * p.swayFreq + p.phase) * p.swayAmp) * dt;
       }
 
+      if (w.emberSpawn <= 0.05) {
+        return;
+      }
+
+      var effFlame = flameBirth * w.flameScale;
       var targetMax = 0;
-      if (flameBirth < 0.05) {
+      if (effFlame < 0.05) {
         targetMax = 1;
       } else if (lightLevel < 0.35) {
         targetMax = 2;
@@ -1126,10 +1630,11 @@
       } else {
         targetMax = FLAME_TUNING.maxEmberParticles;
       }
+      targetMax = Math.max(1, Math.round(targetMax * w.emberSpawn));
 
       particleSpawnCooldown -= dt;
       if (particles.length < targetMax && particleSpawnCooldown <= 0) {
-        var isEmberOnly = flameBirth < 0.1;
+        var isEmberOnly = effFlame < 0.1;
         var palette = isEmberOnly
           ? [
               [255, 134, 62],
@@ -1142,7 +1647,7 @@
               [218, 76, 30]
             ];
         var rgb = palette[Math.floor(nextRand() * palette.length)];
-        var spawnY = isEmberOnly ? wickY - 4 : wickY - lerp(36, 118, clamp(lightLevel, 0, 1)) * flameBirth;
+        var spawnY = isEmberOnly ? wickY - 4 : wickY - lerp(36, 118, clamp(lightLevel, 0, 1)) * effFlame;
         particles.push({
           x: wickX + (nextRand() - 0.5) * (isEmberOnly ? 10 : 28),
           y: spawnY + (nextRand() - 0.5) * 14,
@@ -1190,15 +1695,18 @@
       ctx.restore();
     }
 
-    function renderWickEmberAndFlame(lightLevel, flameBirth, ambientT, outcomeMod) {
+    function renderWickEmberAndFlame(lightLevel, flameBirth, ambientT, outcomeMod, weights) {
       if (!ctx) return;
       var w = flameCanvas.width;
       var h = flameCanvas.height;
       ctx.clearRect(0, 0, w, h);
 
-      // CRITICAL LIGHT-THEME INVARIANT: Oil lamp is 100% EXTINGUISHED
-      if (state.theme === "light") {
-        particles.length = 0;
+      var rw = weights || getActiveRenderWeights();
+      var emberWeight = clamp(rw.wickEmber, 0, 1);
+      var effFlameBirth = clamp(flameBirth * clamp(rw.flameScale, 0, 1), 0, 1);
+
+      // CRITICAL LIGHT-THEME INVARIANT: Oil lamp is 100% EXTINGUISHED once settled in STABLE_LIGHT
+      if (effFlameBirth <= 0.002 && emberWeight <= 0.002 && particles.length === 0) {
         state.lastFlameHeight = 0;
         state.lastEmberGlow = 0;
         state.lastTipOffsetX = 0;
@@ -1210,46 +1718,49 @@
       var reduced = isReducedMotionActive();
       var t = ambientT * FLAME_TUNING.flameFlickerSpeed;
 
-      // A. Living Breathing Red Wick Ember
+      // A. Living Breathing Red Wick Ember (independently weighted for dying & awakening phases)
       var emberBreath = reduced ? 0.65 : 0.74 + 0.26 * (Math.sin(t * 2.15) * 0.65 + Math.cos(t * 3.8 + 0.9) * 0.35);
-      var emberPresence = clamp(1 - flameBirth * 0.78, 0.22, 1.0);
-      var emberStrength = emberBreath * emberPresence;
+      var emberPresence = clamp(1 - effFlameBirth * 0.78, 0.22, 1.0);
+      var emberStrength = emberBreath * emberPresence * emberWeight;
       state.lastEmberGlow = emberStrength;
 
-      var emberHaloR = lerp(18, 30, emberBreath) * (flameBirth < 0.05 ? 1.1 : 0.75);
-      var emberAura = ctx.createRadialGradient(wickX, wickY - 1, 1, wickX, wickY - 1, emberHaloR);
-      emberAura.addColorStop(0.0, "rgba(255, 146, 62, " + (0.56 * emberStrength).toFixed(3) + ")");
-      emberAura.addColorStop(0.38, "rgba(218, 66, 22, " + (0.34 * emberStrength).toFixed(3) + ")");
-      emberAura.addColorStop(0.75, "rgba(142, 30, 10, " + (0.12 * emberStrength).toFixed(3) + ")");
-      emberAura.addColorStop(1.0, "rgba(120, 24, 8, 0)");
-      ctx.fillStyle = emberAura;
-      ctx.beginPath();
-      ctx.arc(wickX, wickY - 1, emberHaloR, 0, Math.PI * 2);
-      ctx.fill();
-
-      if (flameBirth < 0.65) {
-        var coalAlpha = clamp(1 - flameBirth * 1.4, 0, 1) * emberBreath;
-        var coalGrad = ctx.createRadialGradient(wickX, wickY - 1, 0.5, wickX, wickY - 1, 7.5);
-        coalGrad.addColorStop(0.0, "rgba(255, 222, 148, " + (0.95 * coalAlpha).toFixed(3) + ")");
-        coalGrad.addColorStop(0.35, "rgba(255, 112, 38, " + (0.92 * coalAlpha).toFixed(3) + ")");
-        coalGrad.addColorStop(0.72, "rgba(186, 40, 14, " + (0.68 * coalAlpha).toFixed(3) + ")");
-        coalGrad.addColorStop(1.0, "rgba(140, 22, 8, 0)");
-        ctx.fillStyle = coalGrad;
+      if (emberStrength > 0.005) {
+        var emberHaloR = lerp(18, 30, emberBreath) * (effFlameBirth < 0.05 ? 1.1 : 0.75);
+        var emberAura = ctx.createRadialGradient(wickX, wickY - 1, 1, wickX, wickY - 1, emberHaloR);
+        emberAura.addColorStop(0.0, "rgba(255, 146, 62, " + (0.56 * emberStrength).toFixed(3) + ")");
+        emberAura.addColorStop(0.38, "rgba(218, 66, 22, " + (0.34 * emberStrength).toFixed(3) + ")");
+        emberAura.addColorStop(0.75, "rgba(142, 30, 10, " + (0.12 * emberStrength).toFixed(3) + ")");
+        emberAura.addColorStop(1.0, "rgba(120, 24, 8, 0)");
+        ctx.fillStyle = emberAura;
         ctx.beginPath();
-        ctx.ellipse(wickX, wickY - 1, 7.2, 5.2, -0.18, 0, Math.PI * 2);
+        ctx.arc(wickX, wickY - 1, emberHaloR, 0, Math.PI * 2);
         ctx.fill();
+
+        if (effFlameBirth < 0.65) {
+          var coalAlpha = clamp(1 - effFlameBirth * 1.4, 0, 1) * emberBreath * emberWeight;
+          var coalGrad = ctx.createRadialGradient(wickX, wickY - 1, 0.5, wickX, wickY - 1, 7.5);
+          coalGrad.addColorStop(0.0, "rgba(255, 222, 148, " + (0.95 * coalAlpha).toFixed(3) + ")");
+          coalGrad.addColorStop(0.35, "rgba(255, 112, 38, " + (0.92 * coalAlpha).toFixed(3) + ")");
+          coalGrad.addColorStop(0.72, "rgba(186, 40, 14, " + (0.68 * coalAlpha).toFixed(3) + ")");
+          coalGrad.addColorStop(1.0, "rgba(140, 22, 8, 0)");
+          ctx.fillStyle = coalGrad;
+          ctx.beginPath();
+          ctx.ellipse(wickX, wickY - 1, 7.2, 5.2, -0.18, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
 
-      if (flameBirth <= 0.005) {
+      if (effFlameBirth <= 0.005) {
         state.lastTipOffsetX = 0;
         state.lastFlameHeight = 0;
         renderEmberParticles(ambientT);
         return;
       }
 
-      // B. Organic Living Oil Flame
-      var amp = FLAME_TUNING.flameMotionAmplitude;
-      var tipMult = FLAME_TUNING.flameTipDrift;
+      // B. Organic Living Oil Flame (diminishes flicker amplitude naturally as flameScale drops)
+      var flickerDamp = lerp(0.32, 1.0, Math.pow(effFlameBirth, 0.6));
+      var amp = FLAME_TUNING.flameMotionAmplitude * flickerDamp;
+      var tipMult = FLAME_TUNING.flameTipDrift * flickerDamp;
 
       var swayPrimary = 0;
       var swayTip = 0;
@@ -1266,23 +1777,25 @@
             Math.cos(t * 4.31 + 2.1) * 0.20 +
             slowDraft * 0.44) *
             amp +
-          outcomeMod.swayBoost * 3.4;
+          outcomeMod.swayBoost * 3.4 * flickerDamp;
 
         swayTip =
-          swayPrimary * (1.28 * (tipMult / amp)) +
+          swayPrimary * (1.28 * (tipMult / (amp || 1))) +
           (Math.sin(t * 5.71 + 0.45) * 0.34 + Math.cos(t * 7.19 + 1.65) * 0.19) * tipMult;
 
         breathH =
-          Math.sin(t * 2.11 + 0.3) * FLAME_TUNING.flameHeightVariance +
-          Math.sin(t * 3.53 + 1.85) * (FLAME_TUNING.flameHeightVariance * 0.62) +
-          Math.cos(t * 5.29 + 0.6) * (FLAME_TUNING.flameHeightVariance * 0.30);
+          (Math.sin(t * 2.11 + 0.3) * FLAME_TUNING.flameHeightVariance +
+            Math.sin(t * 3.53 + 1.85) * (FLAME_TUNING.flameHeightVariance * 0.62) +
+            Math.cos(t * 5.29 + 0.6) * (FLAME_TUNING.flameHeightVariance * 0.30)) *
+          flickerDamp;
 
         breathW =
           -breathH * 0.44 +
-          Math.cos(t * 2.69 + 1.2) * FLAME_TUNING.flameWidthVariance +
-          Math.sin(t * 4.17 + 0.4) * (FLAME_TUNING.flameWidthVariance * 0.45);
+          (Math.cos(t * 2.69 + 1.2) * FLAME_TUNING.flameWidthVariance +
+            Math.sin(t * 4.17 + 0.4) * (FLAME_TUNING.flameWidthVariance * 0.45)) *
+            flickerDamp;
 
-        corePulse = Math.sin(t * 3.17 + 0.7) * 0.048 + Math.cos(t * 5.47) * 0.028;
+        corePulse = (Math.sin(t * 3.17 + 0.7) * 0.048 + Math.cos(t * 5.47) * 0.028) * flickerDamp;
         asymFactor = Math.sin(t * 2.41 + 0.5) * 0.72 * amp + swayPrimary * 0.24;
       }
 
@@ -1291,32 +1804,32 @@
 
       var targetHeight = lerp(66, 172, L) * (1 + breathH + outcomeMod.heightBoost);
       var targetWidth = lerp(22, 52, L) * (1 + breathW);
-      var baseHeight = targetHeight * flameBirth;
-      var baseWidth = targetWidth * Math.pow(flameBirth, 0.78);
-      var tipX = wickX + swayTip * lerp(4.6, 8.8, L) * flameBirth;
+      var baseHeight = targetHeight * effFlameBirth;
+      var baseWidth = targetWidth * Math.pow(effFlameBirth, 0.78);
+      var tipX = wickX + swayTip * lerp(4.6, 8.8, L) * effFlameBirth;
       var tipY = wickY - baseHeight;
 
       state.lastTipOffsetX = tipX - wickX;
       state.lastFlameHeight = baseHeight;
 
-      var haloRadius = lerp(56, 186, L) * flameBirth * (1 + corePulse * 0.24);
+      var haloRadius = lerp(56, 186, L) * effFlameBirth * (1 + corePulse * 0.24);
       var haloCenterY = wickY - baseHeight * 0.44;
       var haloGrad = ctx.createRadialGradient(
-        wickX + swayPrimary * 2.4 * flameBirth,
+        wickX + swayPrimary * 2.4 * effFlameBirth,
         haloCenterY,
         2,
-        wickX + swayPrimary * 2.4 * flameBirth,
+        wickX + swayPrimary * 2.4 * effFlameBirth,
         haloCenterY,
         Math.max(8, haloRadius)
       );
-      var haloAlpha = clamp(lerp(0.28, 0.72, L) * flameBirth * (1 + corePulse * 0.16), 0, 0.78);
+      var haloAlpha = clamp(lerp(0.28, 0.72, L) * effFlameBirth * (1 + corePulse * 0.16), 0, 0.78);
       haloGrad.addColorStop(0.0, "rgba(255, 232, 160, " + haloAlpha.toFixed(3) + ")");
       haloGrad.addColorStop(0.35, "rgba(244, 164, 66, " + (haloAlpha * 0.48).toFixed(3) + ")");
       haloGrad.addColorStop(0.7, "rgba(192, 102, 32, " + (haloAlpha * 0.15).toFixed(3) + ")");
       haloGrad.addColorStop(1.0, "rgba(186, 98, 30, 0)");
       ctx.fillStyle = haloGrad;
       ctx.beginPath();
-      ctx.arc(wickX + swayPrimary * 2.4 * flameBirth, haloCenterY, Math.max(8, haloRadius), 0, Math.PI * 2);
+      ctx.arc(wickX + swayPrimary * 2.4 * effFlameBirth, haloCenterY, Math.max(8, haloRadius), 0, Math.PI * 2);
       ctx.fill();
 
       function traceFlamePath(hScale, wScale, leanScale, bellyBias, asym, midLag) {
@@ -1324,7 +1837,7 @@
         var fw = baseWidth * wScale;
         var tx = wickX + (tipX - wickX) * leanScale;
         var ty = wickY - fh;
-        var midSway = swayPrimary * lerp(2.5, 5.8, L) * leanScale * midLag * flameBirth;
+        var midSway = swayPrimary * lerp(2.5, 5.8, L) * leanScale * midLag * effFlameBirth;
 
         var leftW = fw * clamp(0.52 + asym * 0.075, 0.38, 0.68);
         var rightW = fw * clamp(0.52 - asym * 0.075, 0.38, 0.68);
@@ -1351,7 +1864,7 @@
       }
 
       ctx.save();
-      ctx.globalAlpha = clamp(flameBirth * 1.25, 0, 1);
+      ctx.globalAlpha = clamp(effFlameBirth * 1.25, 0, 1);
       ctx.shadowColor = "rgba(250, 170, 62, " + lerp(0.45, 0.84, L).toFixed(3) + ")";
       ctx.shadowBlur = lerp(10, 26, L);
       traceFlamePath(1.04, 1.08, 1.05, 0.28, asymFactor, 1.08);
@@ -1366,7 +1879,7 @@
       ctx.restore();
 
       ctx.save();
-      ctx.globalAlpha = clamp(flameBirth * 1.2, 0, 1);
+      ctx.globalAlpha = clamp(effFlameBirth * 1.2, 0, 1);
       ctx.shadowColor = "rgba(255, 228, 148, 0.58)";
       ctx.shadowBlur = lerp(5, 11, L);
       traceFlamePath(0.92, 0.80, 0.95, -0.14, asymFactor * 0.58, 0.96);
@@ -1382,7 +1895,7 @@
       var coreHScale = 0.60 * (1 + corePulse * 0.65);
       var coreWScale = 0.49 * (1 - corePulse * 0.35);
       ctx.save();
-      ctx.globalAlpha = clamp(flameBirth * 1.15, 0, 1);
+      ctx.globalAlpha = clamp(effFlameBirth * 1.15, 0, 1);
       ctx.shadowColor = "rgba(255, 252, 236, " + clamp(0.72 * FLAME_TUNING.flameCoreIntensity, 0, 0.92).toFixed(2) + ")";
       ctx.shadowBlur = lerp(4, 8, L);
       traceFlamePath(coreHScale, coreWScale, 0.56, 0.08, asymFactor * 0.32, 0.82);
@@ -1396,7 +1909,7 @@
       ctx.restore();
 
       ctx.save();
-      ctx.globalAlpha = clamp(flameBirth, 0, 1);
+      ctx.globalAlpha = clamp(effFlameBirth, 0, 1);
       var collarGrad = ctx.createRadialGradient(wickX, wickY + 1, 1, wickX, wickY + 1, lerp(9.5, 14, L));
       collarGrad.addColorStop(0.0, "rgba(38, 56, 88, 0.74)");
       collarGrad.addColorStop(0.6, "rgba(47, 65, 98, 0.36)");
@@ -1415,15 +1928,16 @@
     // =========================================================================
 
     function spawnOilRippleCluster(ox, oy, kind, strength, ringCount) {
-      if (state.theme !== "light" || isReducedMotionActive()) return;
+      var allowDuringTransition = transition.mode === TRANSITION_STATES.TRANSITION_DARK_TO_LIGHT;
+      if ((state.theme !== "light" && !allowDuringTransition) || isReducedMotionActive()) return;
       var safeOx = clamp(ox, OIL_POOL.cx - OIL_POOL.rx * 0.62, OIL_POOL.cx + OIL_POOL.rx * 0.62);
       var safeOy = clamp(oy, OIL_POOL.cy - OIL_POOL.ry * 0.54, OIL_POOL.cy + OIL_POOL.ry * 0.54);
       var count = clamp(ringCount || 3, 1, 3);
       var rippleKind = kind || "leaf";
       var rippleStr = typeof strength === "number" ? strength : 0.54;
-      var baseDelay = rippleKind === "hero" ? 0.30 : rippleKind === "email" ? 0.34 : 0.38;
-      var baseDur = rippleKind === "hero" ? 3.35 : rippleKind === "email" ? 2.75 : 3.15;
-      var baseRMax = rippleKind === "hero" ? 124 : rippleKind === "email" ? 88 : 108;
+      var baseDelay = rippleKind === "hero" || rippleKind === "transition" ? 0.30 : rippleKind === "email" ? 0.34 : 0.38;
+      var baseDur = rippleKind === "hero" || rippleKind === "transition" ? 3.35 : rippleKind === "email" ? 2.75 : 3.15;
+      var baseRMax = rippleKind === "hero" ? 124 : rippleKind === "transition" ? 114 : rippleKind === "email" ? 88 : 108;
 
       for (var i = 0; i < count; i++) {
         if (oilRipples.length >= 9) {
@@ -1451,35 +1965,45 @@
     }
 
     function launchOilFallingLeaf(sourceKind) {
-      if (state.theme !== "light" || isReducedMotionActive()) return false;
+      var isTransitionCue = sourceKind === "transition";
+      if (!isTransitionCue && (state.theme !== "light" || isTransitionPlaying())) {
+        return false;
+      }
+      if (isReducedMotionActive()) return false;
       var isHero = sourceKind === "hero";
       var stacked = isStackedViewport();
 
-      var targetOx = isHero
-        ? OIL_POOL.cx + lerp(-12, 22, nextRand())
-        : OIL_POOL.cx + lerp(-24, 28, nextRand());
-      var targetOy = OIL_POOL.cy + lerp(-9, 8, nextRand());
+      var targetOx = isTransitionCue
+        ? OIL_POOL.cx + 10
+        : isHero
+          ? OIL_POOL.cx + lerp(-12, 22, nextRand())
+          : OIL_POOL.cx + lerp(-24, 28, nextRand());
+      var targetOy = isTransitionCue ? OIL_POOL.cy + 1 : OIL_POOL.cy + lerp(-9, 8, nextRand());
       var landStage = oilToStageCoords(targetOx, targetOy, stacked);
 
       oilLeaf.phase = "falling";
       oilLeaf.elapsed = 0;
       oilLeaf.sourceKind = sourceKind || "ambient";
-      oilLeaf.fallDuration = isHero ? 1.05 : lerp(2.65, 3.15, nextRand());
+      oilLeaf.fallDuration = isTransitionCue
+        ? TRANSITION_CONFIG.leadLeafFallDurationSec
+        : isHero
+          ? 1.05
+          : lerp(2.65, 3.15, nextRand());
       oilLeaf.targetOx = targetOx;
       oilLeaf.targetOy = targetOy;
       oilLeaf.ox = targetOx;
       oilLeaf.oy = targetOy;
-      oilLeaf.startStageX = landStage.x + (isHero ? lerp(115, 165, nextRand()) : lerp(175, 250, nextRand()));
-      oilLeaf.startStageY = stacked ? lerp(95, 145, nextRand()) : lerp(110, 175, nextRand());
+      oilLeaf.startStageX = landStage.x + (isTransitionCue ? (stacked ? 158 : 192) : isHero ? lerp(115, 165, nextRand()) : lerp(175, 250, nextRand()));
+      oilLeaf.startStageY = isTransitionCue ? (stacked ? 102 : 120) : stacked ? lerp(95, 145, nextRand()) : lerp(110, 175, nextRand());
       oilLeaf.stageX = oilLeaf.startStageX;
       oilLeaf.stageY = oilLeaf.startStageY;
-      oilLeaf.rot = lerp(0.32, 0.64, nextRand());
-      oilLeaf.floatRot = lerp(-0.22, -0.06, nextRand());
-      oilLeaf.driftVx = -lerp(4.4, 6.8, nextRand());
-      oilLeaf.driftVy = lerp(0.9, 2.0, nextRand());
-      oilLeaf.len = isHero ? 36 : lerp(32, 38, nextRand());
+      oilLeaf.rot = isTransitionCue ? 0.52 : lerp(0.32, 0.64, nextRand());
+      oilLeaf.floatRot = isTransitionCue ? -0.14 : lerp(-0.22, -0.06, nextRand());
+      oilLeaf.driftVx = isTransitionCue ? -5.0 : -lerp(4.4, 6.8, nextRand());
+      oilLeaf.driftVy = isTransitionCue ? 1.35 : lerp(0.9, 2.0, nextRand());
+      oilLeaf.len = isTransitionCue ? 36 : isHero ? 36 : lerp(32, 38, nextRand());
       oilLeaf.wid = oilLeaf.len * 0.228;
-      oilLeaf.color = BAMBOO_PALETTE[isHero ? 0 : Math.floor(nextRand() * BAMBOO_PALETTE.length)];
+      oilLeaf.color = BAMBOO_PALETTE[isTransitionCue || isHero ? 0 : Math.floor(nextRand() * BAMBOO_PALETTE.length)];
       oilLeaf.alpha = 0.0;
       oilLeaf.nudgeElapsed = -1;
       return true;
@@ -1623,7 +2147,9 @@
       oilLeaf.elapsed += dt;
 
       if (oilLeaf.phase === "waiting") {
-        if (oilLeaf.elapsed >= oilLeaf.waitTarget) {
+        // Suppress automatic ambient leaf launches while transitioning (D->L launches its choreographed cue leaf explicitly;
+        // L->D calms the bamboo wind cleanly).
+        if (!isTransitionPlaying() && oilLeaf.elapsed >= oilLeaf.waitTarget) {
           launchOilFallingLeaf("ambient");
         }
         return;
@@ -1634,7 +2160,7 @@
         var easeY = 1 - Math.pow(1 - u, 2.05);
         var easeX = easeInOutSine(u);
         var landStage = oilToStageCoords(oilLeaf.targetOx, oilLeaf.targetOy, stacked);
-        var lateralWave = Math.sin(u * Math.PI * 2.1) * (1 - u) * (oilLeaf.sourceKind === "hero" ? 26 : 42);
+        var lateralWave = Math.sin(u * Math.PI * 2.1) * (1 - u) * (oilLeaf.sourceKind === "hero" ? 26 : oilLeaf.sourceKind === "transition" ? 30 : 42);
         oilLeaf.stageX = lerp(oilLeaf.startStageX, landStage.x, easeX) + lateralWave;
         oilLeaf.stageY = lerp(oilLeaf.startStageY, landStage.y, easeY);
         var airSwayRot = Math.cos(u * Math.PI * 2.1) * (1 - u) * 0.32;
@@ -1649,8 +2175,12 @@
           oilLeaf.alpha = 0.78;
           state.oilLeafTouchCount += 1;
           var isHero = oilLeaf.sourceKind === "hero" || isGooglePreviewActive();
-          var touchStrength = isHero ? 0.72 : lerp(0.50, 0.58, state.lifeResponse);
-          spawnOilRippleCluster(oilLeaf.ox, oilLeaf.oy, isHero ? "hero" : "leaf", touchStrength, 3);
+          var isTransitionLeaf = oilLeaf.sourceKind === "transition";
+          var touchKind = isHero ? "hero" : isTransitionLeaf ? "transition" : "leaf";
+          var touchStrength = isHero ? 0.72 : isTransitionLeaf ? 0.62 : lerp(0.50, 0.58, state.lifeResponse);
+          if (transition.mode !== TRANSITION_STATES.TRANSITION_LIGHT_TO_DARK) {
+            spawnOilRippleCluster(oilLeaf.ox, oilLeaf.oy, touchKind, touchStrength, 3);
+          }
         }
         return;
       }
@@ -1704,13 +2234,15 @@
       }
     }
 
-    function renderOilSurfaceCanvas(ambientT, reduced) {
+    function renderOilSurfaceCanvas(ambientT, reduced, weights) {
       if (!oilRippleCtx) return;
       var w = lampOilRippleCanvas.width;
       var h = lampOilRippleCanvas.height;
       oilRippleCtx.clearRect(0, 0, w, h);
 
-      if (state.theme !== "light" || reduced) {
+      var rw = weights || getActiveRenderWeights();
+      var oilW = clamp(rw.oilSurface, 0, 1);
+      if (oilW <= 0.002 || reduced) {
         return;
       }
 
@@ -1725,6 +2257,7 @@
       }
 
       oilRippleCtx.save();
+      oilRippleCtx.globalAlpha = oilW;
       oilRippleCtx.beginPath();
       oilRippleCtx.ellipse(OIL_POOL.cx, OIL_POOL.cy, OIL_POOL.rx, OIL_POOL.ry, 0, 0, Math.PI * 2);
       oilRippleCtx.clip();
@@ -2188,7 +2721,7 @@
       return c;
     }
 
-    function renderMorningSunRays(ambientT, reduced) {
+    function renderMorningSunRays(ambientT, reduced, weights) {
       if (morningAtmoCtx) {
         morningAtmoCtx.clearRect(0, 0, morningAtmoCanvas.width, morningAtmoCanvas.height);
       }
@@ -2196,7 +2729,12 @@
         morningRaysCtx.clearRect(0, 0, morningRaysCanvas.width, morningRaysCanvas.height);
       }
 
-      if (state.theme !== "light") {
+      var rw = weights || getActiveRenderWeights();
+      var deskW = clamp(rw.morningDesk, 0, 1);
+      var shaftW = clamp(rw.sunShafts, 0, 1);
+      var dustW = clamp(rw.morningDust, 0, 1);
+
+      if (deskW <= 0.002 && shaftW <= 0.002 && dustW <= 0.002) {
         state.morningRayStrength = 0;
         state.visibleDustMotes = 0;
         state.woodDeskRendered = false;
@@ -2204,7 +2742,7 @@
       }
 
       var targetRay = computeMorningRayStrength(state.daylightReveal, state.heroResponseActive);
-      state.morningRayStrength = targetRay;
+      state.morningRayStrength = targetRay * shaftW;
       var breath = reduced ? 1.0 : 0.975 + 0.025 * Math.sin(ambientT * 0.42 + 0.7);
       var S = clamp(targetRay * breath, 0.45, 1.05);
       var stacked = isStackedViewport();
@@ -2215,94 +2753,100 @@
       // - Aged Morning Wooden Writing Desk + Soft Study-Wall Depth (cached!)
       // - Dynamic Sunlit Wood Patches + Pure Ivory-White Morning Window Shafts
       // =====================================================================
-      if (morningAtmoCtx) {
+      if (morningAtmoCtx && (deskW > 0.002 || shaftW > 0.002)) {
         var aw = morningAtmoCanvas.width;
         var ah = morningAtmoCanvas.height;
         var horizonY = stacked ? 412 : 400;
 
-        // 1A. Whisper-soft cool morning room-air depth strictly behind upper study space
-        var coolShadeA = lerp(0.11, 0.17, S);
-        var roomAir = morningAtmoCtx.createRadialGradient(
-          stacked ? 330 : 320,
-          stacked ? 280 : 285,
-          40,
-          stacked ? 420 : 410,
-          stacked ? 360 : 365,
-          stacked ? 440 : 410
-        );
-        roomAir.addColorStop(0.0, "rgba(204, 212, 208, " + coolShadeA.toFixed(4) + ")");
-        roomAir.addColorStop(0.52, "rgba(216, 222, 218, " + (coolShadeA * 0.54).toFixed(4) + ")");
-        roomAir.addColorStop(0.84, "rgba(232, 234, 228, " + (coolShadeA * 0.16).toFixed(4) + ")");
-        roomAir.addColorStop(1.0, "rgba(246, 245, 242, 0)");
-        morningAtmoCtx.fillStyle = roomAir;
-        morningAtmoCtx.fillRect(0, 0, aw, ah);
+        if (deskW > 0.002) {
+          morningAtmoCtx.save();
+          morningAtmoCtx.globalAlpha = deskW;
+          var coolShadeA = lerp(0.11, 0.17, S);
+          var roomAir = morningAtmoCtx.createRadialGradient(
+            stacked ? 330 : 320,
+            stacked ? 280 : 285,
+            40,
+            stacked ? 420 : 410,
+            stacked ? 360 : 365,
+            stacked ? 440 : 410
+          );
+          roomAir.addColorStop(0.0, "rgba(204, 212, 208, " + coolShadeA.toFixed(4) + ")");
+          roomAir.addColorStop(0.52, "rgba(216, 222, 218, " + (coolShadeA * 0.54).toFixed(4) + ")");
+          roomAir.addColorStop(0.84, "rgba(232, 234, 228, " + (coolShadeA * 0.16).toFixed(4) + ")");
+          roomAir.addColorStop(1.0, "rgba(246, 245, 242, 0)");
+          morningAtmoCtx.fillStyle = roomAir;
+          morningAtmoCtx.fillRect(0, 0, aw, ah);
 
-        // 1B. Pre-rendered aged elm / pale walnut morning writing desk
-        var deskCanvas = getMorningWoodDeskCanvas(stacked);
-        if (deskCanvas) {
-          morningAtmoCtx.drawImage(deskCanvas, 0, 0);
-          state.woodDeskRendered = true;
+          var deskCanvas = getMorningWoodDeskCanvas(stacked);
+          if (deskCanvas) {
+            morningAtmoCtx.drawImage(deskCanvas, 0, 0);
+            state.woodDeskRendered = true;
+          }
+          morningAtmoCtx.restore();
+        } else {
+          state.woodDeskRendered = false;
         }
 
-        // 1C. Directional sunlit warmth pooling naturally across the wooden desk planks (preserves grain!)
-        morningAtmoCtx.save();
-        morningAtmoCtx.globalCompositeOperation = "screen";
-        var deskSun = morningAtmoCtx.createRadialGradient(
-          stacked ? 370 : 365,
-          stacked ? 595 : 535,
-          25,
-          stacked ? 415 : 410,
-          stacked ? 610 : 550,
-          stacked ? 320 : 305
-        );
-        deskSun.addColorStop(0.0, "rgba(255, 246, 222, " + lerp(0.22, 0.40, S).toFixed(3) + ")");
-        deskSun.addColorStop(0.54, "rgba(250, 236, 204, " + lerp(0.09, 0.19, S).toFixed(3) + ")");
-        deskSun.addColorStop(1.0, "rgba(250, 236, 204, 0)");
-        morningAtmoCtx.fillStyle = deskSun;
-        morningAtmoCtx.fillRect(0, horizonY - 12, aw, ah - horizonY + 12);
-        morningAtmoCtx.restore();
-
-        // 1D. Clean luminous morning window shafts (screen mode over wood preserves warm timber grain!)
-        for (var bi = 0; bi < shafts.length; bi++) {
-          var sh = shafts[bi];
-          var warmHaloA = lerp(0.20, 0.36, S) * sh.weight;
-          var ivoryCoreA = lerp(0.28, 0.50, S) * sh.weight;
-
-          drawSoftBeamCorridor(
-            morningAtmoCtx,
-            sh.x0,
-            sh.y0,
-            sh.x1,
-            sh.y1,
-            sh.w0 * 1.15,
-            sh.w1 * 1.15,
-            [
-              [0.0, "rgba(255, 249, 232, 0)"],
-              [0.24, "rgba(255, 248, 228, " + (warmHaloA * 0.52).toFixed(4) + ")"],
-              [0.50, "rgba(255, 250, 234, " + warmHaloA.toFixed(4) + ")"],
-              [0.76, "rgba(255, 248, 228, " + (warmHaloA * 0.52).toFixed(4) + ")"],
-              [1.0, "rgba(255, 249, 232, 0)"]
-            ],
-            "screen"
+        if (shaftW > 0.002) {
+          morningAtmoCtx.save();
+          morningAtmoCtx.globalAlpha = shaftW;
+          morningAtmoCtx.globalCompositeOperation = "screen";
+          var deskSun = morningAtmoCtx.createRadialGradient(
+            stacked ? 370 : 365,
+            stacked ? 595 : 535,
+            25,
+            stacked ? 415 : 410,
+            stacked ? 610 : 550,
+            stacked ? 320 : 305
           );
+          deskSun.addColorStop(0.0, "rgba(255, 246, 222, " + lerp(0.22, 0.40, S).toFixed(3) + ")");
+          deskSun.addColorStop(0.54, "rgba(250, 236, 204, " + lerp(0.09, 0.19, S).toFixed(3) + ")");
+          deskSun.addColorStop(1.0, "rgba(250, 236, 204, 0)");
+          morningAtmoCtx.fillStyle = deskSun;
+          morningAtmoCtx.fillRect(0, horizonY - 12, aw, ah - horizonY + 12);
+          morningAtmoCtx.restore();
 
-          drawSoftBeamCorridor(
-            morningAtmoCtx,
-            sh.x0,
-            sh.y0,
-            sh.x1,
-            sh.y1,
-            sh.w0 * 0.52,
-            sh.w1 * 0.52,
-            [
-              [0.0, "rgba(255, 253, 244, 0)"],
-              [0.28, "rgba(255, 253, 244, " + (ivoryCoreA * 0.62).toFixed(4) + ")"],
-              [0.50, "rgba(255, 254, 248, " + ivoryCoreA.toFixed(4) + ")"],
-              [0.72, "rgba(255, 253, 244, " + (ivoryCoreA * 0.62).toFixed(4) + ")"],
-              [1.0, "rgba(255, 253, 244, 0)"]
-            ],
-            "screen"
-          );
+          for (var bi = 0; bi < shafts.length; bi++) {
+            var sh = shafts[bi];
+            var warmHaloA = lerp(0.20, 0.36, S) * sh.weight * shaftW;
+            var ivoryCoreA = lerp(0.28, 0.50, S) * sh.weight * shaftW;
+
+            drawSoftBeamCorridor(
+              morningAtmoCtx,
+              sh.x0,
+              sh.y0,
+              sh.x1,
+              sh.y1,
+              sh.w0 * 1.15,
+              sh.w1 * 1.15,
+              [
+                [0.0, "rgba(255, 249, 232, 0)"],
+                [0.24, "rgba(255, 248, 228, " + (warmHaloA * 0.52).toFixed(4) + ")"],
+                [0.50, "rgba(255, 250, 234, " + warmHaloA.toFixed(4) + ")"],
+                [0.76, "rgba(255, 248, 228, " + (warmHaloA * 0.52).toFixed(4) + ")"],
+                [1.0, "rgba(255, 249, 232, 0)"]
+              ],
+              "screen"
+            );
+
+            drawSoftBeamCorridor(
+              morningAtmoCtx,
+              sh.x0,
+              sh.y0,
+              sh.x1,
+              sh.y1,
+              sh.w0 * 0.52,
+              sh.w1 * 0.52,
+              [
+                [0.0, "rgba(255, 253, 244, 0)"],
+                [0.28, "rgba(255, 253, 244, " + (ivoryCoreA * 0.62).toFixed(4) + ")"],
+                [0.50, "rgba(255, 254, 248, " + ivoryCoreA.toFixed(4) + ")"],
+                [0.72, "rgba(255, 253, 244, " + (ivoryCoreA * 0.62).toFixed(4) + ")"],
+                [1.0, "rgba(255, 253, 244, 0)"]
+              ],
+              "screen"
+            );
+          }
         }
 
         applySoftFourSideMask(morningAtmoCtx, aw, ah, stacked);
@@ -2312,175 +2856,175 @@
       // LAYER 2 (IN FRONT OF ARTWORK, z-index: 4):
       // - Localized Physical Surface Highlights (screen ONLY — 0% ink washout!)
       // - Whisper-Thin Foreground Sunlit Air Veil (pure warm-white screen ONLY)
-      // - 36 Fine Suspended Airborne Dust Motes Coupled to Local Sunbeam Field
+      // - Fine Suspended Airborne Dust Motes Coupled to Local Sunbeam Field
       // =====================================================================
-      if (!morningRaysCtx) return;
+      if (!morningRaysCtx || (shaftW <= 0.002 && dustW <= 0.002)) {
+        state.visibleDustMotes = 0;
+        return;
+      }
       var cw = morningRaysCanvas.width;
       var ch = morningRaysCanvas.height;
 
-      // 2A. Whisper-thin foreground luminous air continuity (strictly pure warm-white screen, 0 yellow/gray filter!)
-      for (var fi = 0; fi < shafts.length; fi++) {
-        var fsh = shafts[fi];
-        var veilA = lerp(0.045, 0.095, S) * fsh.weight;
-        drawSoftBeamCorridor(
-          morningRaysCtx,
-          fsh.x0,
-          fsh.y0,
-          fsh.x1,
-          fsh.y1,
-          fsh.w0 * 0.72,
-          fsh.w1 * 0.74,
-          [
-            [0.0, "rgba(255, 254, 248, 0)"],
-            [0.32, "rgba(255, 253, 245, " + (veilA * 0.55).toFixed(4) + ")"],
-            [0.50, "rgba(255, 255, 250, " + veilA.toFixed(4) + ")"],
-            [0.68, "rgba(255, 253, 245, " + (veilA * 0.55).toFixed(4) + ")"],
-            [1.0, "rgba(255, 254, 248, 0)"]
-          ],
-          "screen"
-        );
+      if (shaftW > 0.002) {
+        for (var fi = 0; fi < shafts.length; fi++) {
+          var fsh = shafts[fi];
+          var veilA = lerp(0.045, 0.095, S) * fsh.weight * shaftW;
+          drawSoftBeamCorridor(
+            morningRaysCtx,
+            fsh.x0,
+            fsh.y0,
+            fsh.x1,
+            fsh.y1,
+            fsh.w0 * 0.72,
+            fsh.w1 * 0.74,
+            [
+              [0.0, "rgba(255, 254, 248, 0)"],
+              [0.32, "rgba(255, 253, 245, " + (veilA * 0.55).toFixed(4) + ")"],
+              [0.50, "rgba(255, 255, 250, " + veilA.toFixed(4) + ")"],
+              [0.68, "rgba(255, 253, 245, " + (veilA * 0.55).toFixed(4) + ")"],
+              [1.0, "rgba(255, 254, 248, 0)"]
+            ],
+            "screen"
+          );
+        }
+
+        morningRaysCtx.save();
+        morningRaysCtx.globalAlpha = shaftW;
+        morningRaysCtx.globalCompositeOperation = "screen";
+
+        morningRaysCtx.save();
+        morningRaysCtx.translate(stacked ? 210 : 254, stacked ? 446 : 440);
+        morningRaysCtx.rotate(-0.24);
+        var lampRimG = morningRaysCtx.createRadialGradient(0, 0, 4, 0, 0, stacked ? 74 : 78);
+        lampRimG.addColorStop(0.0, "rgba(255, 253, 244, " + lerp(0.11, 0.22, S).toFixed(3) + ")");
+        lampRimG.addColorStop(0.52, "rgba(255, 248, 228, " + lerp(0.05, 0.10, S).toFixed(3) + ")");
+        lampRimG.addColorStop(1.0, "rgba(255, 248, 228, 0)");
+        morningRaysCtx.scale(1.32, 0.56);
+        morningRaysCtx.fillStyle = lampRimG;
+        morningRaysCtx.beginPath();
+        morningRaysCtx.arc(0, 0, stacked ? 74 : 78, 0, Math.PI * 2);
+        morningRaysCtx.fill();
+        morningRaysCtx.restore();
+
+        morningRaysCtx.save();
+        morningRaysCtx.translate(stacked ? 540 : 472, stacked ? 596 : 558);
+        morningRaysCtx.rotate(-0.30);
+        var bookLeftG = morningRaysCtx.createRadialGradient(0, 0, 8, 0, 0, stacked ? 115 : 118);
+        bookLeftG.addColorStop(0.0, "rgba(255, 253, 245, " + lerp(0.075, 0.155, S).toFixed(3) + ")");
+        bookLeftG.addColorStop(0.55, "rgba(255, 249, 232, " + lerp(0.032, 0.068, S).toFixed(3) + ")");
+        bookLeftG.addColorStop(1.0, "rgba(255, 249, 232, 0)");
+        morningRaysCtx.scale(1.22, 0.72);
+        morningRaysCtx.fillStyle = bookLeftG;
+        morningRaysCtx.beginPath();
+        morningRaysCtx.arc(0, 0, stacked ? 115 : 118, 0, Math.PI * 2);
+        morningRaysCtx.fill();
+        morningRaysCtx.restore();
+
+        morningRaysCtx.save();
+        morningRaysCtx.translate(stacked ? 685 : 596, stacked ? 645 : 592);
+        morningRaysCtx.rotate(0.22);
+        var bookRightG = morningRaysCtx.createRadialGradient(0, 0, 6, 0, 0, stacked ? 95 : 98);
+        bookRightG.addColorStop(0.0, "rgba(255, 253, 245, " + lerp(0.05, 0.115, S).toFixed(3) + ")");
+        bookRightG.addColorStop(0.55, "rgba(255, 249, 232, " + lerp(0.02, 0.05, S).toFixed(3) + ")");
+        bookRightG.addColorStop(1.0, "rgba(255, 249, 232, 0)");
+        morningRaysCtx.scale(1.18, 0.68);
+        morningRaysCtx.fillStyle = bookRightG;
+        morningRaysCtx.beginPath();
+        morningRaysCtx.arc(0, 0, stacked ? 95 : 98, 0, Math.PI * 2);
+        morningRaysCtx.fill();
+        morningRaysCtx.restore();
+        morningRaysCtx.restore();
+
+        applySoftFourSideMask(morningRaysCtx, cw, ch, stacked);
       }
 
-      // 2B. Sculpted Directional Surface Reflections on Sun-Facing Ceramic Rim & Book Curvature
-      morningRaysCtx.save();
-      morningRaysCtx.globalCompositeOperation = "screen";
-
-      // Sun-facing upper-left celadon lamp rim & inner bowl daylight kiss (keeps underside shadow deep)
-      morningRaysCtx.save();
-      morningRaysCtx.translate(stacked ? 210 : 254, stacked ? 446 : 440);
-      morningRaysCtx.rotate(-0.24);
-      var lampRimG = morningRaysCtx.createRadialGradient(0, 0, 4, 0, 0, stacked ? 74 : 78);
-      lampRimG.addColorStop(0.0, "rgba(255, 253, 244, " + lerp(0.11, 0.22, S).toFixed(3) + ")");
-      lampRimG.addColorStop(0.52, "rgba(255, 248, 228, " + lerp(0.05, 0.10, S).toFixed(3) + ")");
-      lampRimG.addColorStop(1.0, "rgba(255, 248, 228, 0)");
-      morningRaysCtx.scale(1.32, 0.56);
-      morningRaysCtx.fillStyle = lampRimG;
-      morningRaysCtx.beginPath();
-      morningRaysCtx.arc(0, 0, stacked ? 74 : 78, 0, Math.PI * 2);
-      morningRaysCtx.fill();
-      morningRaysCtx.restore();
-
-      // Gentle directional daylight catchlight following left open book page curvature (preserves crisp ink!)
-      morningRaysCtx.save();
-      morningRaysCtx.translate(stacked ? 540 : 472, stacked ? 596 : 558);
-      morningRaysCtx.rotate(-0.30);
-      var bookLeftG = morningRaysCtx.createRadialGradient(0, 0, 8, 0, 0, stacked ? 115 : 118);
-      bookLeftG.addColorStop(0.0, "rgba(255, 253, 245, " + lerp(0.075, 0.155, S).toFixed(3) + ")");
-      bookLeftG.addColorStop(0.55, "rgba(255, 249, 232, " + lerp(0.032, 0.068, S).toFixed(3) + ")");
-      bookLeftG.addColorStop(1.0, "rgba(255, 249, 232, 0)");
-      morningRaysCtx.scale(1.22, 0.72);
-      morningRaysCtx.fillStyle = bookLeftG;
-      morningRaysCtx.beginPath();
-      morningRaysCtx.arc(0, 0, stacked ? 115 : 118, 0, Math.PI * 2);
-      morningRaysCtx.fill();
-      morningRaysCtx.restore();
-
-      // Delicate sunlit rim kiss on right open page upper fold
-      morningRaysCtx.save();
-      morningRaysCtx.translate(stacked ? 685 : 596, stacked ? 645 : 592);
-      morningRaysCtx.rotate(0.22);
-      var bookRightG = morningRaysCtx.createRadialGradient(0, 0, 6, 0, 0, stacked ? 95 : 98);
-      bookRightG.addColorStop(0.0, "rgba(255, 253, 245, " + lerp(0.05, 0.115, S).toFixed(3) + ")");
-      bookRightG.addColorStop(0.55, "rgba(255, 249, 232, " + lerp(0.02, 0.05, S).toFixed(3) + ")");
-      bookRightG.addColorStop(1.0, "rgba(255, 249, 232, 0)");
-      morningRaysCtx.scale(1.18, 0.68);
-      morningRaysCtx.fillStyle = bookRightG;
-      morningRaysCtx.beginPath();
-      morningRaysCtx.arc(0, 0, stacked ? 95 : 98, 0, Math.PI * 2);
-      morningRaysCtx.fill();
-      morningRaysCtx.restore();
-      morningRaysCtx.restore();
-
-      // Feather foreground light veil softly BEFORE drawing crisp suspended dust motes
-      applySoftFourSideMask(morningRaysCtx, cw, ch, stacked);
-
-      // 2C. Fine Suspended Airborne Dust Motes (Brightness strictly coupled to local sunbeam field!)
       var visibleCount = 0;
-      var dustGain = lerp(0.76, 1.08, (S - 0.50) / 0.50);
-      dustGain = clamp(dustGain, 0.72, 1.12);
+      if (dustW > 0.02) {
+        var dustGain = lerp(0.76, 1.08, (S - 0.50) / 0.50);
+        dustGain = clamp(dustGain, 0.72, 1.12);
+        var mobileTrim = stacked && isTransitionPlaying();
 
-      morningRaysCtx.save();
-      for (var mi = 0; mi < dustMotes.length; mi++) {
-        var m = dustMotes[mi];
-        if (reduced && !m.staticVisible) continue;
+        morningRaysCtx.save();
+        for (var mi = 0; mi < dustMotes.length; mi++) {
+          if (mobileTrim && mi % 3 === 2) continue;
+          var m = dustMotes[mi];
+          if (reduced && !m.staticVisible) continue;
 
-        var mx = m.bx;
-        var my = m.by;
-        if (!reduced) {
-          mx += Math.sin(ambientT * m.fx1 + m.px) * m.ax + Math.cos(ambientT * m.fx2 + m.py) * (m.ax * 0.42);
-          my += Math.cos(ambientT * m.fy1 + m.py) * m.ay + Math.sin(ambientT * m.fy2 + m.px) * (m.ay * 0.38);
+          var mx = m.bx;
+          var my = m.by;
+          if (!reduced) {
+            mx += Math.sin(ambientT * m.fx1 + m.px) * m.ax + Math.cos(ambientT * m.fx2 + m.py) * (m.ax * 0.42);
+            my += Math.cos(ambientT * m.fy1 + m.py) * m.ay + Math.sin(ambientT * m.fy2 + m.px) * (m.ay * 0.38);
+          }
+
+          var beamVal = sampleSunbeamField(mx, my, stacked);
+          if (beamVal < 0.08) continue;
+
+          var edgeFade =
+            clamp((mx - 70) / 90, 0, 1) *
+            clamp((840 - mx) / 110, 0, 1) *
+            clamp((my - (stacked ? 70 : 120)) / 95, 0, 1) *
+            clamp((760 - my) / 110, 0, 1);
+          if (edgeFade <= 0.04) continue;
+
+          var beamFactor = Math.pow(beamVal, 0.92);
+          var shimmerWave = reduced ? 0.88 : 0.74 + 0.26 * Math.sin(ambientT * m.twinkleFreq + m.twinklePhase);
+          var alpha = clamp(m.baseAlpha * beamFactor * dustGain * shimmerWave * edgeFade * dustW, 0, 0.94);
+          if (alpha < 0.04) continue;
+
+          visibleCount += 1;
+
+          if (m.tier === 2) {
+            var nearR = m.radius * 2.5;
+            var nearG = morningRaysCtx.createRadialGradient(mx, my, 0.2, mx, my, nearR);
+            nearG.addColorStop(0.0, "rgba(255, 252, 236, " + (alpha * 0.92).toFixed(3) + ")");
+            nearG.addColorStop(0.35, "rgba(196, 168, 108, " + (alpha * 0.56).toFixed(3) + ")");
+            nearG.addColorStop(0.72, "rgba(218, 194, 142, " + (alpha * 0.22).toFixed(3) + ")");
+            nearG.addColorStop(1.0, "rgba(218, 194, 142, 0)");
+            morningRaysCtx.fillStyle = nearG;
+            morningRaysCtx.beginPath();
+            morningRaysCtx.arc(mx, my, nearR, 0, Math.PI * 2);
+            morningRaysCtx.fill();
+          } else {
+            var haloR = m.radius * 2.55;
+            var speckG = morningRaysCtx.createRadialGradient(mx, my, 0.15, mx, my, haloR);
+            speckG.addColorStop(0.0, "rgba(255, 253, 242, " + alpha.toFixed(3) + ")");
+            speckG.addColorStop(0.36, "rgba(186, 156, 94, " + (alpha * 0.78).toFixed(3) + ")");
+            speckG.addColorStop(0.72, "rgba(214, 188, 132, " + (alpha * 0.30).toFixed(3) + ")");
+            speckG.addColorStop(1.0, "rgba(214, 188, 132, 0)");
+            morningRaysCtx.fillStyle = speckG;
+            morningRaysCtx.beginPath();
+            morningRaysCtx.arc(mx, my, haloR, 0, Math.PI * 2);
+            morningRaysCtx.fill();
+
+            morningRaysCtx.fillStyle = "rgba(174, 142, 82, " + (alpha * 0.68).toFixed(3) + ")";
+            morningRaysCtx.beginPath();
+            morningRaysCtx.arc(mx + 0.3, my + 0.3, Math.max(0.65, m.radius * 0.74), 0, Math.PI * 2);
+            morningRaysCtx.fill();
+
+            morningRaysCtx.fillStyle = "rgba(255, 254, 248, " + (alpha * 0.96).toFixed(3) + ")";
+            morningRaysCtx.beginPath();
+            morningRaysCtx.arc(mx - 0.2, my - 0.2, Math.max(0.55, m.radius * 0.58), 0, Math.PI * 2);
+            morningRaysCtx.fill();
+          }
         }
-
-        // Query local sunbeam field: motes glow inside shafts and fade softly outside them!
-        var beamVal = sampleSunbeamField(mx, my, stacked);
-        if (beamVal < 0.08) continue;
-
-        // Soft margin fade so motes never pop at stage boundaries
-        var edgeFade =
-          clamp((mx - 70) / 90, 0, 1) *
-          clamp((840 - mx) / 110, 0, 1) *
-          clamp((my - (stacked ? 70 : 120)) / 95, 0, 1) *
-          clamp((760 - my) / 110, 0, 1);
-        if (edgeFade <= 0.04) continue;
-
-        var beamFactor = Math.pow(beamVal, 0.92);
-        // Very occasional gentle glint when drifting through peak sunlight
-        var shimmerWave = reduced ? 0.88 : 0.74 + 0.26 * Math.sin(ambientT * m.twinkleFreq + m.twinklePhase);
-        var alpha = clamp(m.baseAlpha * beamFactor * dustGain * shimmerWave * edgeFade, 0, 0.94);
-        if (alpha < 0.08) continue;
-
-        visibleCount += 1;
-
-        if (m.tier === 2) {
-          // Near out-of-focus softly diffused sunlit dust bokeh (warm pale-champagne glow + sunlit rim)
-          var nearR = m.radius * 2.5;
-          var nearG = morningRaysCtx.createRadialGradient(mx, my, 0.2, mx, my, nearR);
-          nearG.addColorStop(0.0, "rgba(255, 252, 236, " + (alpha * 0.92).toFixed(3) + ")");
-          nearG.addColorStop(0.35, "rgba(196, 168, 108, " + (alpha * 0.56).toFixed(3) + ")");
-          nearG.addColorStop(0.72, "rgba(218, 194, 142, " + (alpha * 0.22).toFixed(3) + ")");
-          nearG.addColorStop(1.0, "rgba(218, 194, 142, 0)");
-          morningRaysCtx.fillStyle = nearG;
-          morningRaysCtx.beginPath();
-          morningRaysCtx.arc(mx, my, nearR, 0, Math.PI * 2);
-          morningRaysCtx.fill();
-        } else {
-          // Far/mid ultra-fine suspended dust speck:
-          // Warm sunlit honey-champagne scatter (clearly legible on bright #FCFAF5 sunlight!) + crisp warm-white core
-          var haloR = m.radius * 2.55;
-          var speckG = morningRaysCtx.createRadialGradient(mx, my, 0.15, mx, my, haloR);
-          speckG.addColorStop(0.0, "rgba(255, 253, 242, " + alpha.toFixed(3) + ")");
-          speckG.addColorStop(0.36, "rgba(186, 156, 94, " + (alpha * 0.78).toFixed(3) + ")");
-          speckG.addColorStop(0.72, "rgba(214, 188, 132, " + (alpha * 0.30).toFixed(3) + ")");
-          speckG.addColorStop(1.0, "rgba(214, 188, 132, 0)");
-          morningRaysCtx.fillStyle = speckG;
-          morningRaysCtx.beginPath();
-          morningRaysCtx.arc(mx, my, haloR, 0, Math.PI * 2);
-          morningRaysCtx.fill();
-
-          // Warm golden-lit mote grain (gives crisp subpixel readability against bright paper air)
-          morningRaysCtx.fillStyle = "rgba(174, 142, 82, " + (alpha * 0.68).toFixed(3) + ")";
-          morningRaysCtx.beginPath();
-          morningRaysCtx.arc(mx + 0.3, my + 0.3, Math.max(0.65, m.radius * 0.74), 0, Math.PI * 2);
-          morningRaysCtx.fill();
-
-          // Luminous sunlit white-ivory highlight catchpoint (glints cleanly over darker ceramic & book cover!)
-          morningRaysCtx.fillStyle = "rgba(255, 254, 248, " + (alpha * 0.96).toFixed(3) + ")";
-          morningRaysCtx.beginPath();
-          morningRaysCtx.arc(mx - 0.2, my - 0.2, Math.max(0.55, m.radius * 0.58), 0, Math.PI * 2);
-          morningRaysCtx.fill();
-        }
+        morningRaysCtx.restore();
       }
-      morningRaysCtx.restore();
       state.visibleDustMotes = visibleCount;
     }
 
-    function stepAndRenderBambooLeaves(dt, ambientT, reduced) {
-      renderMorningSunRays(ambientT, reduced);
+    function stepAndRenderBambooLeaves(dt, ambientT, reduced, weights) {
+      var rw = weights || getActiveRenderWeights();
+      renderMorningSunRays(ambientT, reduced, rw);
 
       if (!bambooCtx) return;
       bambooCtx.clearRect(0, 0, bambooCanvas.width, bambooCanvas.height);
 
-      if (state.theme !== "light" || reduced) {
+      var ambW = clamp(rw.ambientBamboo, 0, 1);
+      var leadW = clamp(rw.leadLeaf, 0, 1);
+      var oilW = clamp(rw.oilSurface, 0, 1);
+
+      if ((ambW <= 0.002 && leadW <= 0.002 && oilW <= 0.002 && oilRipples.length === 0) || reduced) {
         state.activeBambooLeaves = 0;
         if (oilRippleCtx) {
           oilRippleCtx.clearRect(0, 0, lampOilRippleCanvas.width, lampOilRippleCanvas.height);
@@ -2491,49 +3035,53 @@
       var stacked = isStackedViewport();
       var lampCenterStage = oilToStageCoords(OIL_POOL.cx, OIL_POOL.cy, stacked);
 
-      stepOilLeafAndRipples(dt, ambientT, stacked);
-      renderOilSurfaceCanvas(ambientT, reduced);
+      if (leadW > 0.002 || oilW > 0.002 || oilRipples.length > 0) {
+        stepOilLeafAndRipples(dt, ambientT, stacked);
+      }
+      renderOilSurfaceCanvas(ambientT, reduced, rw);
 
       var life = clamp(state.lifeResponse, 0, 1);
       var breezeMul = 1.0 + state.breezeImpulse * 0.48 + life * 0.16;
       var visibleCount = 0;
 
-      for (var i = 0; i < bambooLeaves.length; i++) {
-        var leaf = bambooLeaves[i];
-        var distToLamp = Math.hypot(leaf.x - lampCenterStage.x, leaf.y - lampCenterStage.y);
-        var proximity = clamp(1 - distToLamp / 440, 0, 1);
-        var localLifeSway = 1.0 + life * (0.14 + proximity * 0.24);
+      if (ambW > 0.005) {
+        for (var i = 0; i < bambooLeaves.length; i++) {
+          var leaf = bambooLeaves[i];
+          var distToLamp = Math.hypot(leaf.x - lampCenterStage.x, leaf.y - lampCenterStage.y);
+          var proximity = clamp(1 - distToLamp / 440, 0, 1);
+          var localLifeSway = 1.0 + life * (0.14 + proximity * 0.24);
 
-        if (dt > 0) {
-          var swayX = Math.sin(ambientT * leaf.swayFreq * (1 + life * 0.12) + leaf.phase) * leaf.swayAmp * breezeMul * localLifeSway;
-          var swayY = Math.cos(ambientT * leaf.swayFreq * 0.72 + leaf.phase) * (3.6 * localLifeSway);
-          leaf.x += (leaf.vx * breezeMul + swayX * 0.42) * dt;
-          leaf.y += (leaf.vy * (0.92 + state.breezeImpulse * 0.14) + swayY) * dt;
-          leaf.rot += (leaf.rotSpd + Math.sin(ambientT * 0.85 + leaf.phase) * 0.08 * localLifeSway) * dt;
+          if (dt > 0) {
+            var swayX = Math.sin(ambientT * leaf.swayFreq * (1 + life * 0.12) + leaf.phase) * leaf.swayAmp * breezeMul * localLifeSway;
+            var swayY = Math.cos(ambientT * leaf.swayFreq * 0.72 + leaf.phase) * (3.6 * localLifeSway);
+            leaf.x += (leaf.vx * breezeMul + swayX * 0.42) * dt;
+            leaf.y += (leaf.vy * (0.92 + state.breezeImpulse * 0.14) + swayY) * dt;
+            leaf.rot += (leaf.rotSpd + Math.sin(ambientT * 0.85 + leaf.phase) * 0.08 * localLifeSway) * dt;
 
-          if (leaf.x < 45 || leaf.y > 760) {
-            respawnBambooLeaf(leaf);
+            if (leaf.x < 45 || leaf.y > 760) {
+              respawnBambooLeaf(leaf);
+            }
           }
+
+          var edgeL = clamp((leaf.x - 55) / 110, 0, 1);
+          var edgeR = clamp((895 - leaf.x) / 110, 0, 1);
+          var edgeT = clamp((leaf.y - (stacked ? 135 : 72)) / 92, 0, 1);
+          var edgeB = clamp((755 - leaf.y) / 120, 0, 1);
+          var overBook = leaf.x > 340 && leaf.x < 750 && leaf.y > 475 && leaf.y < 695 ? 0.52 : 1.0;
+          var wickCenterStage = oilToStageCoords(442, 68, stacked);
+          var distToWick = Math.hypot(leaf.x - wickCenterStage.x, leaf.y - wickCenterStage.y);
+          var wickClearance = clamp((distToWick - 44) / 42, 0, 1);
+
+          var finalAlpha = leaf.alpha * edgeL * edgeR * edgeT * edgeB * overBook * wickClearance * ambW;
+          if (finalAlpha <= 0.015) continue;
+          visibleCount += 1;
+
+          var tiltScale = 0.58 + 0.42 * Math.abs(Math.cos(ambientT * leaf.flipFreq + leaf.flipPhase));
+          drawPainterlyBambooLeaf(bambooCtx, leaf.x, leaf.y, leaf.len, leaf.wid, leaf.rot, tiltScale, leaf.color, finalAlpha, false);
         }
-
-        var edgeL = clamp((leaf.x - 55) / 110, 0, 1);
-        var edgeR = clamp((895 - leaf.x) / 110, 0, 1);
-        var edgeT = clamp((leaf.y - (stacked ? 135 : 72)) / 92, 0, 1);
-        var edgeB = clamp((755 - leaf.y) / 120, 0, 1);
-        var overBook = leaf.x > 340 && leaf.x < 750 && leaf.y > 475 && leaf.y < 695 ? 0.52 : 1.0;
-        var wickCenterStage = oilToStageCoords(442, 68, stacked);
-        var distToWick = Math.hypot(leaf.x - wickCenterStage.x, leaf.y - wickCenterStage.y);
-        var wickClearance = clamp((distToWick - 44) / 42, 0, 1);
-
-        var finalAlpha = leaf.alpha * edgeL * edgeR * edgeT * edgeB * overBook * wickClearance;
-        if (finalAlpha <= 0.02) continue;
-        visibleCount += 1;
-
-        var tiltScale = 0.58 + 0.42 * Math.abs(Math.cos(ambientT * leaf.flipFreq + leaf.flipPhase));
-        drawPainterlyBambooLeaf(bambooCtx, leaf.x, leaf.y, leaf.len, leaf.wid, leaf.rot, tiltScale, leaf.color, finalAlpha, false);
       }
 
-      if (oilLeaf.phase === "falling" && oilLeaf.alpha > 0.02) {
+      if (oilLeaf.phase === "falling" && oilLeaf.alpha * leadW > 0.015) {
         var uFall = clamp(oilLeaf.elapsed / oilLeaf.fallDuration, 0, 1);
         var flutterTilt = lerp(0.68 + 0.28 * Math.abs(Math.cos(uFall * Math.PI * 2.4)), 0.48, Math.pow(uFall, 1.5));
         drawPainterlyBambooLeaf(
@@ -2545,11 +3093,14 @@
           oilLeaf.rot,
           flutterTilt,
           oilLeaf.color,
-          oilLeaf.alpha,
+          oilLeaf.alpha * leadW,
           false
         );
         visibleCount += 1;
-      } else if (oilLeaf.phase === "touching" || oilLeaf.phase === "floating" || (oilLeaf.phase === "fading" && oilLeaf.alpha > 0.02)) {
+      } else if (
+        oilW > 0.015 &&
+        (oilLeaf.phase === "touching" || oilLeaf.phase === "floating" || (oilLeaf.phase === "fading" && oilLeaf.alpha > 0.02))
+      ) {
         visibleCount += 1;
       }
 
@@ -2655,14 +3206,18 @@
       ];
     }
 
-    function renderRestingBookPlate(targetCtx, side, spreadIdx, laggedL, revealVal) {
+    function renderRestingBookPlate(targetCtx, side, spreadIdx, laggedL, revealVal, forceTheme, alphaMul) {
       if (!scratchCtx) return;
+      var drawTheme = forceTheme || state.theme;
+      var drawAlpha = typeof alphaMul === "number" ? clamp(alphaMul, 0, 1) : 1.0;
+      if (drawAlpha <= 0.002) return;
+
       var yOff = PAGE_TURN_CONFIG.canvasYOffset;
       var w = pageScratch.width;
       var h = pageScratch.height;
       scratchCtx.clearRect(0, 0, w, h);
 
-      if (state.theme === "light") {
+      if (drawTheme === "light") {
         var dayPlates = side === "right" ? bookLayers.dayPlateRight[spreadIdx] : bookLayers.dayPlateLeft[spreadIdx];
         if (!dayPlates || !dayPlates.ambient || !dayPlates.reveal) return;
         var dRev = clamp(state.daylightReveal, 0, 1);
@@ -2676,7 +3231,10 @@
           scratchCtx.drawImage(dayPlates.reveal, 0, yOff);
         }
         scratchCtx.restore();
+        targetCtx.save();
+        targetCtx.globalAlpha = drawAlpha;
         targetCtx.drawImage(pageScratch, 0, 0);
+        targetCtx.restore();
         return;
       }
 
@@ -2705,7 +3263,10 @@
       }
       scratchCtx.restore();
 
+      targetCtx.save();
+      targetCtx.globalAlpha = drawAlpha;
       targetCtx.drawImage(pageScratch, 0, 0);
+      targetCtx.restore();
     }
 
     function evalTurningPoint(u, v, pEase) {
@@ -2747,19 +3308,49 @@
       };
     }
 
-    function renderBookComposite(laggedL, revealVal) {
+    function renderBookComposite(laggedL, revealVal, weights) {
       if (!bookCtx) return;
       var cw = bookPageCanvas.width;
       var ch = bookPageCanvas.height;
       bookCtx.clearRect(0, 0, cw, ch);
 
-      var isLight = state.theme === "light";
-      if (isLight ? !bookLayers.dayReady : !bookLayers.ready) return;
-
+      var rw = weights || getActiveRenderWeights();
       var curIdx = state.pageIndex;
       var isTurning = state.pageTurnState === "turning";
 
       if (!isTurning && curIdx === 0) {
+        return;
+      }
+
+      if (isTransitionPlaying() && !isTurning && curIdx > 0) {
+        var darkSpreadOk = hasSpreadPlatesReady("dark", curIdx);
+        var lightSpreadOk = hasSpreadPlatesReady("light", curIdx);
+        var darkL = clamp(laggedL * clamp(rw.darkGlow, 0, 1), 0, 1);
+        var darkR = clamp(revealVal * clamp(rw.darkGlow, 0, 1), 0, 1);
+        var lp = clamp(rw.lightPlates, 0, 1);
+
+        if (darkSpreadOk && lightSpreadOk) {
+          if (lp < 0.998) {
+            renderRestingBookPlate(bookCtx, "left", curIdx, darkL, darkR, "dark", 1.0);
+            renderRestingBookPlate(bookCtx, "right", curIdx, darkL, darkR, "dark", 1.0);
+          }
+          if (lp > 0.002) {
+            renderRestingBookPlate(bookCtx, "left", curIdx, darkL, darkR, "light", lp);
+            renderRestingBookPlate(bookCtx, "right", curIdx, darkL, darkR, "light", lp);
+          }
+        } else if (darkSpreadOk) {
+          renderRestingBookPlate(bookCtx, "left", curIdx, darkL, darkR, "dark", 1 - lp);
+          renderRestingBookPlate(bookCtx, "right", curIdx, darkL, darkR, "dark", 1 - lp);
+        } else if (lightSpreadOk) {
+          renderRestingBookPlate(bookCtx, "left", curIdx, darkL, darkR, "light", lp);
+          renderRestingBookPlate(bookCtx, "right", curIdx, darkL, darkR, "light", lp);
+        }
+        return;
+      }
+
+      var activeBookTheme = isTurning ? state.pageTurnTheme : state.theme;
+      var isLight = activeBookTheme === "light";
+      if (isLight ? !bookLayers.dayReady && !hasSpreadPlatesReady("light", curIdx) : !bookLayers.ready && !hasSpreadPlatesReady("dark", curIdx)) {
         return;
       }
 
@@ -2770,11 +3361,11 @@
       var leftLum = isLight ? lerp(0.88, 0.98, state.daylightReveal) : (leftRgb[0] + leftRgb[1] + leftRgb[2]) / 3;
 
       if (curIdx !== 0) {
-        renderRestingBookPlate(bookCtx, "left", curIdx, laggedL, revealVal);
+        renderRestingBookPlate(bookCtx, "left", curIdx, laggedL, revealVal, activeBookTheme, 1.0);
       }
 
       var rightPageToShow = isTurning ? nextIdx : curIdx;
-      renderRestingBookPlate(bookCtx, "right", rightPageToShow, laggedL, revealVal);
+      renderRestingBookPlate(bookCtx, "right", rightPageToShow, laggedL, revealVal, activeBookTheme, 1.0);
 
       if (!isTurning) {
         return;
@@ -2982,6 +3573,7 @@
         reduced: reduced,
         paused: false,
         tabHidden: state.tabHidden,
+        transitioning: isTransitionActive(),
         wickPhase: state.wickPhase,
         flameBirth: state.flameBirth,
         currentLight: state.currentLight,
@@ -2998,7 +3590,8 @@
           state.pageTurnCycleElapsed += dt;
         }
 
-        state.pageTurnProgress = Math.min(1.0, state.pageTurnProgress + dt / PAGE_TURN_CONFIG.durationSec);
+        var turnSpeed = isTransitionActive() ? 2.5 : 1.0;
+        state.pageTurnProgress = Math.min(1.0, state.pageTurnProgress + (dt * turnSpeed) / PAGE_TURN_CONFIG.durationSec);
         if (state.pageTurnProgress >= 1.0) {
           state.pageIndex = (state.pageIndex + 1) % PAGE_TURN_CONFIG.totalSpreads;
           state.pageTurnCount += 1;
@@ -3021,6 +3614,7 @@
       state.pageTurnCycleElapsed += dt;
       if (state.pageTurnCycleElapsed >= PAGE_TURN_CONFIG.intervalSec) {
         state.pageTurnState = "turning";
+        state.pageTurnTheme = state.theme;
         state.pageTurnProgress = 0.0;
         state.pageTurnCycleElapsed = 0.0;
         state.dippedBelowDuringTurn = false;
@@ -3036,7 +3630,8 @@
 
     function updateBrandWarmth(light01) {
       if (!authBrandHeader || !authBrandName || !authBrandMark) return;
-      if (state.theme === "light") {
+      if (isTransitionPlaying() || state.theme === "light") {
+        // Let CSS handle smooth paint-only color transition during active transition & clean Light tokens
         authBrandName.style.color = "";
         authBrandMark.style.backgroundColor = "";
         authBrandMark.style.color = "";
@@ -3054,14 +3649,23 @@
       authBrandMark.style.color = "#131418";
     }
 
-    function applySceneLighting(laggedL, revealVal, flameBirth, mistT) {
-      if (state.theme === "light") {
+    function applySceneLighting(laggedL, revealVal, flameBirth, mistT, weights) {
+      var rw = weights || getActiveRenderWeights();
+      var transitioning = isTransitionPlaying();
+
+      if (!transitioning && state.theme === "light") {
         var dRev = clamp(state.daylightReveal, 0, 1);
         if (layerMorningSun) {
           layerMorningSun.style.opacity = lerp(0.42, 0.92, dRev).toFixed(4);
         }
+        if (lightDom.lampAmbient) {
+          lightDom.lampAmbient.style.opacity = "1";
+        }
         if (lightDom.lampReveal) {
           lightDom.lampReveal.style.opacity = dRev.toFixed(4);
+        }
+        if (lightDom.bookAmbient) {
+          lightDom.bookAmbient.style.opacity = "1";
         }
         if (lightDom.bookReveal) {
           lightDom.bookReveal.style.opacity = dRev.toFixed(4);
@@ -3075,61 +3679,67 @@
         if (bookCastGroup) {
           bookCastGroup.setAttribute("opacity", lerp(0.42, 0.56, dRev).toFixed(3));
         }
-        renderBookComposite(1.0, dRev);
-        updateBrandWarmth(0);
+        renderBookComposite(1.0, dRev, rw);
+        updateBrandWarmth(0, rw);
         return;
       }
 
-      var L = clamp(laggedL, 0, 1.2);
+      var glowW = transitioning ? clamp(rw.darkGlow, 0, 1) : 1.0;
+      var mistW = transitioning ? clamp(rw.darkMist, 0, 1) : 1.0;
+      var effFlame = clamp(flameBirth * clamp(rw.flameScale, 0, 1), 0, 1);
+      var lp = transitioning ? clamp(rw.lightPlates, 0, 1) : 0.0;
+      var deskW = transitioning ? clamp(rw.morningDesk, 0, 1) : 0.0;
+      var shaftW = transitioning ? clamp(rw.sunShafts, 0, 1) : 0.0;
+
+      var L = clamp(laggedL * glowW, 0, 1.2);
       var L01 = clamp(L, 0, 1);
-      var R01 = clamp(revealVal, 0, 1);
+      var R01 = clamp(revealVal * glowW, 0, 1);
 
       var preIgniteFactor = clamp(1 - L01 * 3.8, 0, 1);
-      lampDarkVeil.style.opacity = (0.76 * preIgniteFactor).toFixed(4);
-      bookDarkVeil.style.opacity = (0.84 * clamp(1 - L01 * 2.2 - R01 * 0.45, 0, 1)).toFixed(4);
+      lampDarkVeil.style.opacity = (0.76 * preIgniteFactor * clamp(1 - lp * 0.85, 0, 1)).toFixed(4);
+      bookDarkVeil.style.opacity = (0.84 * clamp(1 - L01 * 2.2 - R01 * 0.45, 0, 1) * clamp(1 - lp, 0, 1)).toFixed(4);
 
+      if (darkDom.lampS0) {
+        darkDom.lampS0.style.opacity = lp >= 0.998 ? "0" : "1";
+      }
       if (darkDom.lampS1 && darkDom.lampS2) {
-        var lampW1 = clamp((L01 - 0.06) / 0.46, 0, 1);
-        var lampW2 = clamp((L01 - 0.46) / 0.54, 0, 1);
+        var lampW1 = clamp((L01 - 0.06) / 0.46, 0, 1) * glowW;
+        var lampW2 = clamp((L01 - 0.46) / 0.54, 0, 1) * glowW;
         darkDom.lampS1.style.opacity = lampW1.toFixed(4);
         darkDom.lampS2.style.opacity = lampW2.toFixed(4);
       }
 
+      if (darkDom.bookS0) {
+        darkDom.bookS0.style.opacity = lp >= 0.998 ? "0" : "1";
+      }
       if (darkDom.bookS1 && darkDom.bookS2) {
         var bookLevel = clamp(L01 * 0.86 + R01 * 0.14, 0, 1);
-        var bookW1 = clamp((bookLevel - 0.08) / 0.44, 0, 1);
-        var bookW2 = clamp((bookLevel - 0.46) / 0.54, 0, 1);
+        var bookW1 = clamp((bookLevel - 0.08) / 0.44, 0, 1) * glowW;
+        var bookW2 = clamp((bookLevel - 0.46) / 0.54, 0, 1) * glowW;
         darkDom.bookS1.style.opacity = bookW1.toFixed(4);
         darkDom.bookS2.style.opacity = bookW2.toFixed(4);
       }
 
       var boost = Math.max(0, L - 1.0);
-      layerOilReflection.style.opacity = clamp(lerp(0.02, 1.0, Math.pow(L01, 0.88)) * Math.max(0.15, flameBirth) + boost * 0.3, 0, 1).toFixed(4);
-      layerCeramicRim.style.opacity = clamp(lerp(0.0, 0.96, Math.pow(L01, 1.05)) * flameBirth + boost * 0.3, 0, 1).toFixed(4);
-      bookLeftCatchlight.style.opacity = clamp(lerp(0.0, 0.94, Math.pow(L01, 1.1)) * (0.72 + 0.28 * R01) + boost * 0.3, 0, 1).toFixed(4);
-      bookRightFill.style.opacity = clamp(lerp(0.0, 0.76, Math.pow(L01, 1.25)) * (0.65 + 0.35 * R01), 0, 0.85).toFixed(4);
+      layerOilReflection.style.opacity = (clamp(lerp(0.02, 1.0, Math.pow(L01, 0.88)) * Math.max(0.15, effFlame) + boost * 0.3, 0, 1) * glowW).toFixed(4);
+      layerCeramicRim.style.opacity = (clamp(lerp(0.0, 0.96, Math.pow(L01, 1.05)) * effFlame + boost * 0.3, 0, 1) * glowW).toFixed(4);
+      bookLeftCatchlight.style.opacity = (clamp(lerp(0.0, 0.94, Math.pow(L01, 1.1)) * (0.72 + 0.28 * R01) + boost * 0.3, 0, 1) * glowW).toFixed(4);
+      bookRightFill.style.opacity = (clamp(lerp(0.0, 0.76, Math.pow(L01, 1.25)) * (0.65 + 0.35 * R01), 0, 0.85) * glowW).toFixed(4);
 
       if (layerRadiance) {
-        layerRadiance.style.opacity = clamp(lerp(0.03, 1.0, Math.pow(L01, 0.9)) + boost * 0.25, 0, 1).toFixed(4);
+        layerRadiance.style.opacity = (clamp(lerp(0.03, 1.0, Math.pow(L01, 0.9)) + boost * 0.25, 0, 1) * glowW).toFixed(4);
       }
       if (layerPoolOuter) {
-        layerPoolOuter.style.opacity = clamp(lerp(0.03, 1.0, Math.pow(L01, 0.92)) + boost * 0.25, 0, 1).toFixed(4);
+        layerPoolOuter.style.opacity = (clamp(lerp(0.03, 1.0, Math.pow(L01, 0.92)) + boost * 0.25, 0, 1) * glowW).toFixed(4);
       }
       if (layerPoolBeam) {
-        layerPoolBeam.style.opacity = clamp(lerp(0.02, 1.0, Math.pow(L01, 0.95)) + boost * 0.25, 0, 1).toFixed(4);
+        layerPoolBeam.style.opacity = (clamp(lerp(0.02, 1.0, Math.pow(L01, 0.95)) + boost * 0.25, 0, 1) * glowW).toFixed(4);
       }
-      layerWoodGrain.style.opacity = clamp(lerp(0.03, 1.0, L01) + boost * 0.2, 0, 1).toFixed(4);
-
-      if (bookCastGroup) {
-        bookCastGroup.setAttribute("opacity", lerp(0.32, 0.86, L01).toFixed(3));
-      }
-      if (shellAtmosphere) {
-        shellAtmosphere.style.opacity = clamp(lerp(0.06, 0.92, L01), 0, 1).toFixed(4);
-      }
+      layerWoodGrain.style.opacity = (clamp(lerp(0.03, 1.0, L01) + boost * 0.2, 0, 1) * glowW).toFixed(4);
 
       var mistClearance = clamp(L01 * 0.70 + R01 * 0.30, 0, 1);
-      layerMistBack.style.opacity = lerp(0.95, 0.14, mistClearance).toFixed(4);
-      layerMistFront.style.opacity = lerp(0.96, 0.09, mistClearance).toFixed(4);
+      layerMistBack.style.opacity = (lerp(0.95, 0.14, mistClearance) * mistW).toFixed(4);
+      layerMistFront.style.opacity = (lerp(0.96, 0.09, mistClearance) * mistW).toFixed(4);
 
       var recedeX = lerp(0, 26, mistClearance);
       if (isReducedMotionActive()) {
@@ -3143,8 +3753,42 @@
         layerMistFront.style.transform = "translate3d(" + driftFrontX.toFixed(2) + "px, " + driftFrontY.toFixed(2) + "px, 0px)";
       }
 
-      renderBookComposite(L, R01);
-      updateBrandWarmth(clamp(state.laggedLight, 0, 1));
+      if (transitioning) {
+        var dRevT = clamp(state.daylightReveal, 0, 1);
+        var midDip = Math.abs(clamp(rw.surfaceLight, 0, 1) - 0.5) * 2;
+        if (layerLampShadows) layerLampShadows.style.opacity = mistW.toFixed(4);
+        if (layerTabletopEmergence) layerTabletopEmergence.style.opacity = midDip.toFixed(4);
+        if (layerTabletopRear) layerTabletopRear.style.opacity = midDip.toFixed(4);
+        if (layerEdgeDissolve) layerEdgeDissolve.style.opacity = midDip.toFixed(4);
+
+        if (layerMorningWash) layerMorningWash.style.opacity = deskW.toFixed(4);
+        if (layerLampShadowsDay) layerLampShadowsDay.style.opacity = deskW.toFixed(4);
+        if (layerMorningSun) layerMorningSun.style.opacity = (lerp(0.42, 0.92, dRevT) * shaftW).toFixed(4);
+        if (lightDom.lampAmbient) lightDom.lampAmbient.style.opacity = lp.toFixed(4);
+        if (lightDom.lampReveal) lightDom.lampReveal.style.opacity = (lp * dRevT).toFixed(4);
+        if (lightDom.bookAmbient) lightDom.bookAmbient.style.opacity = lp.toFixed(4);
+        if (lightDom.bookReveal) lightDom.bookReveal.style.opacity = (lp * dRevT).toFixed(4);
+        if (bookMorningSheen) bookMorningSheen.style.opacity = (lerp(0.16, 0.62, dRevT) * shaftW).toFixed(4);
+
+        if (bookCastGroup) {
+          var darkShadowOp = lerp(0.32, 0.86, L01);
+          var lightShadowOp = lerp(0.42, 0.56, dRevT);
+          bookCastGroup.setAttribute("opacity", lerp(darkShadowOp, lightShadowOp, deskW).toFixed(3));
+        }
+        if (shellAtmosphere) {
+          shellAtmosphere.style.opacity = lerp(clamp(lerp(0.06, 0.92, L01), 0, 1), lerp(0.58, 0.88, dRevT), rw.surfaceLight).toFixed(4);
+        }
+      } else {
+        if (bookCastGroup) {
+          bookCastGroup.setAttribute("opacity", lerp(0.32, 0.86, L01).toFixed(3));
+        }
+        if (shellAtmosphere) {
+          shellAtmosphere.style.opacity = clamp(lerp(0.06, 0.92, L01), 0, 1).toFixed(4);
+        }
+      }
+
+      renderBookComposite(L, R01, rw);
+      updateBrandWarmth(clamp(state.laggedLight * glowW, 0, 1), rw);
     }
 
     function syncDataAttributes() {
@@ -3155,6 +3799,244 @@
       bodyEl.dataset.authMotion = isReducedMotionActive() ? "reduced" : state.tabHidden ? "paused" : "live";
       bodyEl.dataset.authPageTurn = state.pageTurnState;
       bodyEl.dataset.authPageIndex = String(state.pageIndex);
+      bodyEl.dataset.authTransitionState = transition.mode;
+    }
+
+    function settleTransitionToStable(targetTheme) {
+      var safeTarget = targetTheme === "dark" ? "dark" : "light";
+      clearPrepareTimeout();
+      transition.mode = safeTarget === "dark" ? TRANSITION_STATES.STABLE_DARK : TRANSITION_STATES.STABLE_LIGHT;
+      transition.sourceTheme = safeTarget;
+      transition.targetTheme = safeTarget;
+      transition.direction = null;
+      transition.elapsedSec = transition.durationSec;
+      transition.progress = 1;
+      transition.surfaceCommitted = true;
+      transition.cleanupComplete = true;
+      transition.currentWeights = cloneWeights(safeTarget === "dark" ? STABLE_DARK_WEIGHTS : STABLE_LIGHT_WEIGHTS);
+      transition.startWeights = cloneWeights(transition.currentWeights);
+
+      state.theme = safeTarget;
+      commitAuthThemeAttr(safeTarget);
+      rootEl.removeAttribute("data-auth-transition");
+      rootEl.removeAttribute("data-auth-theme-target");
+      clearInlineTransitionLayerStyles();
+
+      if (isReducedMotionActive() && typeof doc.querySelectorAll === "function") {
+        var staticAttr = safeTarget === "dark" ? "data-dark-src" : "data-light-src";
+        var staticPlates = doc.querySelectorAll(".auth-static-plate");
+        for (var sp = 0; sp < staticPlates.length; sp++) {
+          var nextStaticSrc = staticPlates[sp].getAttribute(staticAttr);
+          if (nextStaticSrc && staticPlates[sp].getAttribute("src") !== nextStaticSrc) {
+            staticPlates[sp].setAttribute("src", nextStaticSrc);
+          }
+        }
+      }
+
+      if (safeTarget === "light") {
+        particles.length = 0;
+        if (ctx) ctx.clearRect(0, 0, flameCanvas.width, flameCanvas.height);
+        state.lastFlameHeight = 0;
+        state.lastEmberGlow = 0;
+        state.lastTipOffsetX = 0;
+        if (oilLeaf.phase === "waiting" && oilLeaf.waitTarget > 20) {
+          oilLeaf.waitTarget = 1.65;
+          oilLeaf.elapsed = 0;
+        }
+        if (!isReducedMotionActive()) {
+          ensureLightAssetsLoaded(true);
+        }
+        if (state.pageIndex > 0 && !hasSpreadPlatesReady("light", state.pageIndex) && !bookLayers.dayReady) {
+          state.pageIndex = 0;
+        }
+      } else {
+        if (morningAtmoCtx) morningAtmoCtx.clearRect(0, 0, morningAtmoCanvas.width, morningAtmoCanvas.height);
+        if (morningRaysCtx) morningRaysCtx.clearRect(0, 0, morningRaysCanvas.width, morningRaysCanvas.height);
+        if (bambooCtx) bambooCtx.clearRect(0, 0, bambooCanvas.width, bambooCanvas.height);
+        resetLightMotionState();
+        state.activeBambooLeaves = 0;
+        state.morningRayStrength = 0;
+        state.visibleDustMotes = 0;
+        state.woodDeskRendered = false;
+
+        state.ignitionElapsed = IGNITION_CONFIG.ambientSettleEndSec;
+        state.wickPhase = "lit";
+        state.flameBirth = 1.0;
+        state.ambientBrightness = IGNITION_CONFIG.restingBrightness;
+        if (!isReducedMotionActive()) {
+          ensureDarkAssetsLoaded(true);
+        }
+        if (state.pageIndex > 0 && !hasSpreadPlatesReady("dark", state.pageIndex) && !bookLayers.ready) {
+          state.pageIndex = 0;
+        }
+      }
+
+      if (state.pageTurnState === "idle") {
+        state.pageTurnCycleElapsed = Math.min(state.pageTurnCycleElapsed, PAGE_TURN_CONFIG.intervalSec - 0.5);
+      }
+
+      recomputeInteractiveTargets(true);
+      dispatchThemeReconcile(safeTarget, null);
+      syncDataAttributes();
+    }
+
+    function cancelPrepareAndPreserveSource(errorCode) {
+      var preservedTheme = transition.sourceTheme === "dark" ? "dark" : "light";
+      clearPrepareTimeout();
+      transition.token += 1;
+      transition.mode = preservedTheme === "dark" ? TRANSITION_STATES.STABLE_DARK : TRANSITION_STATES.STABLE_LIGHT;
+      transition.targetTheme = preservedTheme;
+      transition.direction = null;
+      transition.elapsedSec = 0;
+      transition.durationSec = 0;
+      transition.progress = 1;
+      transition.leadLeafLaunched = false;
+      transition.surfaceCommitted = true;
+      transition.cleanupComplete = true;
+      transition.currentWeights = cloneWeights(preservedTheme === "dark" ? STABLE_DARK_WEIGHTS : STABLE_LIGHT_WEIGHTS);
+      transition.startWeights = cloneWeights(transition.currentWeights);
+
+      state.theme = preservedTheme;
+      rootEl.removeAttribute("data-auth-transition");
+      rootEl.removeAttribute("data-auth-theme-target");
+      clearInlineTransitionLayerStyles();
+
+      if (errorCode) {
+        state.lastTransitionError = String(errorCode);
+        state.prepareFailureCount += 1;
+      }
+
+      recomputeInteractiveTargets(false);
+      dispatchThemeReconcile(preservedTheme, errorCode || null);
+      syncDataAttributes();
+    }
+
+    function beginCinematicPlayback(direction, fromWeights, isReversal) {
+      var isToLight = direction === "dark-to-light";
+      transition.mode = isToLight ? TRANSITION_STATES.TRANSITION_DARK_TO_LIGHT : TRANSITION_STATES.TRANSITION_LIGHT_TO_DARK;
+      transition.sourceTheme = isToLight ? "dark" : "light";
+      transition.targetTheme = isToLight ? "light" : "dark";
+      transition.direction = direction;
+      transition.startWeights = cloneWeights(fromWeights);
+      transition.currentWeights = cloneWeights(fromWeights);
+      transition.elapsedSec = 0;
+      transition.durationSec = isReversal
+        ? computeReversalDurationSec(fromWeights, direction)
+        : isToLight
+          ? TRANSITION_CONFIG.darkToLightDurationSec
+          : TRANSITION_CONFIG.lightToDarkDurationSec;
+      transition.progress = 0;
+      transition.leadLeafLaunched = false;
+      transition.surfaceCommitted = false;
+      transition.cleanupComplete = false;
+      state.pageTurnEligible = false;
+      state.lastTransitionError = null;
+
+      if (isToLight) {
+        if (isReversal && oilLeaf.phase !== "waiting" && oilLeaf.phase !== "fading") {
+          transition.leadLeafLaunched = true;
+        } else {
+          oilLeaf.phase = "waiting";
+          oilLeaf.elapsed = 0;
+          oilLeaf.waitTarget = 999;
+          oilLeaf.alpha = 0;
+        }
+      } else {
+        state.ignitionElapsed = IGNITION_CONFIG.ambientSettleEndSec;
+        state.wickPhase = "lit";
+        state.flameBirth = 1.0;
+        state.ambientBrightness = IGNITION_CONFIG.restingBrightness;
+        recomputeInteractiveTargets(true);
+        state.currentLight = Math.max(state.currentLight, state.effectiveTargetBrightness);
+        state.laggedLight = Math.max(state.laggedLight, state.currentLight);
+      }
+
+      rootEl.setAttribute("data-auth-transition", direction);
+      rootEl.setAttribute("data-auth-theme-target", transition.targetTheme);
+      syncDataAttributes();
+      ensureFrameScheduled();
+    }
+
+    function requestThemeTransition(nextTheme) {
+      var safeTarget = nextTheme === "dark" ? "dark" : "light";
+      if (state.destroyed) {
+        return transition.mode;
+      }
+
+      if (isTransitionPreparing()) {
+        if (safeTarget === transition.sourceTheme) {
+          cancelPrepareAndPreserveSource(null);
+          return transition.mode;
+        }
+        return transition.mode;
+      }
+
+      if (isTransitionPlaying()) {
+        if (safeTarget === transition.targetTheme) {
+          return transition.mode;
+        }
+        transition.token += 1;
+        var reverseDir = safeTarget === "light" ? "dark-to-light" : "light-to-dark";
+        beginCinematicPlayback(reverseDir, transition.currentWeights, true);
+        return transition.mode;
+      }
+
+      if (state.theme === safeTarget) {
+        return transition.mode;
+      }
+
+      var direction = safeTarget === "light" ? "dark-to-light" : "light-to-dark";
+      var reduced = isReducedMotionActive();
+      var reqToken = transition.token + 1;
+      transition.token = reqToken;
+      transition.sourceTheme = state.theme;
+      transition.targetTheme = safeTarget;
+      transition.direction = direction;
+      transition.cleanupComplete = false;
+      state.lastTransitionError = null;
+
+      var spreadNeeded = state.pageTurnState === "turning" ? (state.pageIndex + 1) % PAGE_TURN_CONFIG.totalSpreads : state.pageIndex;
+      var destBaseDecoded = safeTarget === "light" ? lightDom.baseDecoded : darkDom.baseDecoded;
+      var spreadReady = spreadNeeded === 0 || hasSpreadPlatesReady(safeTarget, spreadNeeded) || saveDataEnabled;
+
+      if (!reduced && destBaseDecoded && spreadReady) {
+        var fromStable = safeTarget === "light" ? STABLE_DARK_WEIGHTS : STABLE_LIGHT_WEIGHTS;
+        beginCinematicPlayback(direction, fromStable, false);
+        return transition.mode;
+      }
+
+      transition.mode =
+        safeTarget === "light" ? TRANSITION_STATES.PREPARING_DARK_TO_LIGHT : TRANSITION_STATES.PREPARING_LIGHT_TO_DARK;
+      state.pageTurnEligible = false;
+      rootEl.setAttribute("data-auth-theme-target", safeTarget);
+      syncDataAttributes();
+
+      prepareThemeBaseAssets(safeTarget, spreadNeeded, reduced).then(
+        function () {
+          if (state.destroyed || transition.token !== reqToken) {
+            return;
+          }
+          if (isReducedMotionActive()) {
+            settleTransitionToStable(safeTarget);
+            renderWickEmberAndFlame(state.currentLight, state.flameBirth, state.ambientTime, { lightDelta: 0, swayBoost: 0, heightBoost: 0 }, getActiveRenderWeights());
+            stepAndRenderBambooLeaves(0, state.ambientTime, true, getActiveRenderWeights());
+            applySceneLighting(state.laggedLight, state.currentReveal, state.flameBirth, state.mistTime, getActiveRenderWeights());
+            cancelScheduledFrame();
+            return;
+          }
+          var initialW = safeTarget === "light" ? STABLE_DARK_WEIGHTS : STABLE_LIGHT_WEIGHTS;
+          beginCinematicPlayback(direction, initialW, false);
+        },
+        function (err) {
+          if (state.destroyed || transition.token !== reqToken) {
+            return;
+          }
+          var code = err && err.message ? err.message : "asset-load-error";
+          cancelPrepareAndPreserveSource(code);
+        }
+      );
+
+      return transition.mode;
     }
 
     // =========================================================================
@@ -3180,7 +4062,43 @@
         state.mistTime += dt;
         state.frameCount += 1;
 
-        if (state.theme === "dark") {
+        if (isTransitionPlaying()) {
+          transition.elapsedSec = Math.min(transition.durationSec, transition.elapsedSec + dt);
+          transition.progress = transition.durationSec > 0 ? clamp(transition.elapsedSec / transition.durationSec, 0, 1) : 1;
+          transition.currentWeights = blendTransitionWeights(transition.startWeights, transition.direction, transition.progress);
+
+          // Trigger GPU-composited CSS paint-only surface transition in exact lockstep with dawn/dusk lighting
+          if (!transition.surfaceCommitted) {
+            var shouldCommit =
+              transition.direction === "dark-to-light"
+                ? transition.progress >= 0.26 || transition.currentWeights.surfaceLight >= 0.15
+                : transition.progress >= 0.24 || transition.currentWeights.surfaceLight <= 0.85;
+            if (shouldCommit) {
+              transition.surfaceCommitted = true;
+              commitAuthThemeAttr(transition.targetTheme);
+            }
+          }
+
+          if (
+            transition.mode === TRANSITION_STATES.TRANSITION_DARK_TO_LIGHT &&
+            !transition.leadLeafLaunched &&
+            transition.progress >= TRANSITION_CONFIG.leadLeafTriggerProgress
+          ) {
+            transition.leadLeafLaunched = true;
+            if (oilLeaf.phase === "waiting" || oilLeaf.phase === "fading") {
+              launchOilFallingLeaf("transition");
+            }
+          }
+
+          updateEmberParticles(dt, state.currentLight, state.flameBirth, flameCanvas.width * 0.5, flameCanvas.height * 0.858, transition.currentWeights);
+          if (state.breezeImpulse > 0) {
+            state.breezeImpulse = Math.max(0, state.breezeImpulse - dt * 0.62);
+          }
+
+          if (transition.progress >= 1.0) {
+            settleTransitionToStable(transition.targetTheme);
+          }
+        } else if (state.theme === "dark") {
           if (state.ignitionElapsed < IGNITION_CONFIG.ambientSettleEndSec) {
             var igStep = dt;
             if (isGooglePreviewActive() && state.ignitionElapsed < IGNITION_CONFIG.ignitionEndSec) {
@@ -3196,7 +4114,7 @@
             state.ambientBrightness = ig.ambientBrightness;
             recomputeInteractiveTargets(true);
           }
-          updateEmberParticles(dt, state.currentLight, state.flameBirth, flameCanvas.width * 0.5, flameCanvas.height * 0.858);
+          updateEmberParticles(dt, state.currentLight, state.flameBirth, flameCanvas.width * 0.5, flameCanvas.height * 0.858, STABLE_DARK_WEIGHTS);
         } else {
           particles.length = 0;
           if (state.breezeImpulse > 0) {
@@ -3281,10 +4199,11 @@
         state.laggedLight = lerp(state.laggedLight, desiredSecondary, lagAlpha);
       }
 
+      var activeWeights = getActiveRenderWeights();
       stepPageTurnScheduler(dt, reduced);
-      renderWickEmberAndFlame(state.currentLight, state.flameBirth, state.ambientTime, outcomeMod);
-      stepAndRenderBambooLeaves(ambientActive ? dt : 0, state.ambientTime, reduced);
-      applySceneLighting(state.laggedLight, state.currentReveal, state.flameBirth, state.mistTime);
+      renderWickEmberAndFlame(state.currentLight, state.flameBirth, state.ambientTime, outcomeMod, activeWeights);
+      stepAndRenderBambooLeaves(ambientActive ? dt : 0, state.ambientTime, reduced, activeWeights);
+      applySceneLighting(state.laggedLight, state.currentReveal, state.flameBirth, state.mistTime, activeWeights);
 
       state.inFrame = false;
 
@@ -3317,6 +4236,24 @@
     function syncTheme(nextTheme) {
       var safeTheme = nextTheme === "dark" ? "dark" : "light";
       var changed = state.theme !== safeTheme;
+      clearPrepareTimeout();
+      transition.token += 1;
+      transition.mode = safeTheme === "dark" ? TRANSITION_STATES.STABLE_DARK : TRANSITION_STATES.STABLE_LIGHT;
+      transition.sourceTheme = safeTheme;
+      transition.targetTheme = safeTheme;
+      transition.direction = null;
+      transition.elapsedSec = 0;
+      transition.durationSec = 0;
+      transition.progress = 1;
+      transition.leadLeafLaunched = false;
+      transition.surfaceCommitted = true;
+      transition.cleanupComplete = true;
+      transition.currentWeights = cloneWeights(safeTheme === "dark" ? STABLE_DARK_WEIGHTS : STABLE_LIGHT_WEIGHTS);
+      transition.startWeights = cloneWeights(transition.currentWeights);
+      rootEl.removeAttribute("data-auth-transition");
+      rootEl.removeAttribute("data-auth-theme-target");
+      clearInlineTransitionLayerStyles();
+
       state.theme = safeTheme;
 
       ensureActiveThemeAssets();
@@ -3471,10 +4408,14 @@
     });
 
     // Observe both page-scoped html[data-auth-theme] and authoritative html[data-theme] managed by theme.js
+    // Internal transition commits set state.isInternalThemeCommit so MutationObserver never re-enters!
     var themeObserver = null;
     var ObserverCtor = win.MutationObserver || (typeof MutationObserver === "function" ? MutationObserver : null);
     if (typeof ObserverCtor === "function") {
       themeObserver = new ObserverCtor(function () {
+        if (state.isInternalThemeCommit || isTransitionActive()) {
+          return;
+        }
         var nextTheme = resolveEffectiveTheme();
         if (nextTheme !== state.theme) {
           syncTheme(nextTheme);
@@ -3489,6 +4430,12 @@
         state.systemReducedMotion = Boolean(e.matches);
         if (state.systemReducedMotion) {
           cancelScheduledFrame();
+          if (isTransitionPreparing()) {
+            cancelPrepareAndPreserveSource(null);
+          } else if (isTransitionPlaying()) {
+            transition.token += 1;
+            settleTransitionToStable(transition.targetTheme);
+          }
           particles.length = 0;
           resetLightMotionState();
           state.ignitionElapsed = IGNITION_CONFIG.ambientSettleEndSec;
@@ -3508,9 +4455,10 @@
           ensureActiveThemeAssets();
         }
         recomputeInteractiveTargets(false);
-        renderWickEmberAndFlame(state.currentLight, state.flameBirth, state.ambientTime, computeOutcomeModulation());
-        stepAndRenderBambooLeaves(0, state.ambientTime, isReducedMotionActive());
-        applySceneLighting(state.laggedLight, state.currentReveal, state.flameBirth, state.mistTime);
+        var postW = getActiveRenderWeights();
+        renderWickEmberAndFlame(state.currentLight, state.flameBirth, state.ambientTime, computeOutcomeModulation(), postW);
+        stepAndRenderBambooLeaves(0, state.ambientTime, isReducedMotionActive(), postW);
+        applySceneLighting(state.laggedLight, state.currentReveal, state.flameBirth, state.mistTime, postW);
         syncDataAttributes();
         if (isAmbientRunning()) {
           ensureFrameScheduled();
@@ -3576,6 +4524,21 @@
         dayBookLayersReady: bookLayers.dayReady,
         darkDomMounted: darkDom.mounted,
         lightDomMounted: lightDom.mounted,
+        darkBaseDecoded: darkDom.baseDecoded,
+        lightBaseDecoded: lightDom.baseDecoded,
+        transitionState: transition.mode,
+        transitionSourceTheme: transition.sourceTheme,
+        transitionTargetTheme: transition.targetTheme,
+        transitionDirection: transition.direction,
+        transitionProgress: Number(transition.progress.toFixed(4)),
+        transitionElapsedSec: Number(transition.elapsedSec.toFixed(4)),
+        transitionDurationSec: Number(transition.durationSec.toFixed(4)),
+        transitionToken: transition.token,
+        leadLeafLaunched: transition.leadLeafLaunched,
+        transitionCleanupComplete: transition.cleanupComplete,
+        transitionWeights: cloneWeights(getActiveRenderWeights()),
+        lastTransitionError: state.lastTransitionError,
+        prepareFailureCount: state.prepareFailureCount,
         ambientTime: Number(state.ambientTime.toFixed(4)),
         frameCount: state.frameCount,
         activeRafCount: state.rafId !== null ? 1 : 0,
@@ -3592,7 +4555,12 @@
 
     function destroy() {
       state.destroyed = true;
+      transition.token += 1;
+      clearPrepareTimeout();
       cancelScheduledFrame();
+      rootEl.removeAttribute("data-auth-transition");
+      rootEl.removeAttribute("data-auth-theme-target");
+      clearInlineTransitionLayerStyles();
       if (state.inputDebounceTimer !== null) win.clearTimeout(state.inputDebounceTimer);
       if (state.blurDecayTimer !== null) win.clearTimeout(state.blurDecayTimer);
       if (state.bookLayerTimer !== null) win.clearTimeout(state.bookLayerTimer);
@@ -3615,6 +4583,7 @@
       _stage: stage,
       getSnapshot: getSnapshot,
       syncTheme: syncTheme,
+      requestThemeTransition: requestThemeTransition,
       recompute: function () { recomputeInteractiveTargets(false); },
       destroy: destroy
     };
@@ -3629,6 +4598,10 @@
     OIL_POOL: OIL_POOL,
     ASSET_PATHS: ASSET_PATHS,
     STACKED_BREAKPOINT_PX: STACKED_BREAKPOINT_PX,
+    TRANSITION_STATES: TRANSITION_STATES,
+    TRANSITION_CONFIG: TRANSITION_CONFIG,
+    STABLE_DARK_WEIGHTS: STABLE_DARK_WEIGHTS,
+    STABLE_LIGHT_WEIGHTS: STABLE_LIGHT_WEIGHTS,
     computeIgnitionState: computeIgnitionState,
     computeEmailBrightness: computeEmailBrightness,
     computeDaylightTargets: computeDaylightTargets,
@@ -3637,7 +4610,13 @@
     oilToStageCoords: oilToStageCoords,
     isPageTurnEligible: isPageTurnEligible,
     buildThemeAssetList: buildThemeAssetList,
+    computeTransitionTargetWeights: computeTransitionTargetWeights,
+    blendTransitionWeights: blendTransitionWeights,
+    computeReversalDurationSec: computeReversalDurationSec,
     initAuthMotion: initAuthMotion,
+    requestThemeTransition: function (nextTheme) {
+      return activeController ? activeController.requestThemeTransition(nextTheme) : null;
+    },
     getSnapshot: function () {
       return activeController ? activeController.getSnapshot() : null;
     }

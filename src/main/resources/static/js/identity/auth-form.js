@@ -124,9 +124,26 @@
     return nextTheme;
   }
 
-  function toggleLocalAuthTheme(doc) {
-    var current = resolveEffectiveAuthTheme(doc);
+  function resolveIntendedAuthTheme(doc) {
+    if (!doc || !doc.documentElement || typeof doc.documentElement.getAttribute !== "function") {
+      return "light";
+    }
+    var pendingTarget = doc.documentElement.getAttribute("data-auth-theme-target");
+    if (pendingTarget === "dark" || pendingTarget === "light") {
+      return pendingTarget;
+    }
+    return resolveEffectiveAuthTheme(doc);
+  }
+
+  function toggleLocalAuthTheme(doc, win) {
+    var current = resolveIntendedAuthTheme(doc);
     var next = current === "dark" ? "light" : "dark";
+    var motionApi = win && win.KiemLai && win.KiemLai.AuthMotion;
+    if (motionApi && typeof motionApi.requestThemeTransition === "function") {
+      syncThemeSwitcherUi(doc, next);
+      motionApi.requestThemeTransition(next);
+      return next;
+    }
     return setLocalAuthTheme(doc, next);
   }
 
@@ -259,14 +276,29 @@
     if (toggleEl && toggleEl.dataset.authThemeBound !== "true") {
       toggleEl.dataset.authThemeBound = "true";
       toggleEl.addEventListener("click", function () {
-        toggleLocalAuthTheme(doc);
+        toggleLocalAuthTheme(doc, win);
       });
     }
 
     syncStaticArtworkForTheme(doc);
+    if (typeof win.addEventListener === "function") {
+      win.addEventListener("kl:auth-theme-reconcile", function (event) {
+        var detail = event && event.detail ? event.detail : null;
+        var theme = detail && (detail.theme === "dark" || detail.theme === "light")
+          ? detail.theme
+          : resolveIntendedAuthTheme(doc);
+        syncThemeSwitcherUi(doc, theme);
+        if (!doc.documentElement || !doc.documentElement.getAttribute("data-auth-transition")) {
+          syncStaticArtworkForTheme(doc);
+        }
+      });
+    }
     var ObserverCtor = win.MutationObserver || (typeof MutationObserver === "function" ? MutationObserver : null);
     if (typeof ObserverCtor === "function") {
       var themeObserver = new ObserverCtor(function () {
+        if (doc.documentElement && doc.documentElement.getAttribute("data-auth-transition")) {
+          return;
+        }
         syncStaticArtworkForTheme(doc);
       });
       themeObserver.observe(doc.documentElement, {
@@ -565,7 +597,7 @@
       getMode: function () { return currentMode; },
       getEffectiveTheme: function () { return resolveEffectiveAuthTheme(doc); },
       setLocalAuthTheme: function (theme) { return setLocalAuthTheme(doc, theme); },
-      toggleLocalAuthTheme: function () { return toggleLocalAuthTheme(doc); },
+      toggleLocalAuthTheme: function () { return toggleLocalAuthTheme(doc, win); },
       applyAuthMode: applyAuthMode,
       syncStaticArtworkForTheme: function () { return syncStaticArtworkForTheme(doc); }
     };
@@ -574,6 +606,8 @@
   return {
     validateRegisterPayload: validateRegisterPayload,
     resolveEffectiveAuthTheme: resolveEffectiveAuthTheme,
+    resolveIntendedAuthTheme: resolveIntendedAuthTheme,
+    syncThemeSwitcherUi: syncThemeSwitcherUi,
     setLocalAuthTheme: setLocalAuthTheme,
     toggleLocalAuthTheme: toggleLocalAuthTheme,
     syncStaticArtworkForTheme: syncStaticArtworkForTheme,

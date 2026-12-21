@@ -132,6 +132,48 @@ describe('AUTH-PROD01 Production AuthForm Contract Tests', () => {
         assert.strictEqual(toggleBtn.getAttribute('data-auth-theme-current'), 'dark');
     });
 
+    test('4b. toggleLocalAuthTheme delegates to AuthMotion.requestThemeTransition when present, honors data-auth-theme-target on rapid clicks, and preserves global theme isolation', () => {
+        const htmlAttrs = { 'data-theme': 'dark', 'data-bs-theme': 'dark' };
+        const toggleAttrs = { 'data-auth-theme-toggle': '' };
+        const toggleBtn = {
+            getAttribute: (k) => (k in toggleAttrs ? toggleAttrs[k] : null),
+            setAttribute: (k, v) => { toggleAttrs[k] = String(v); }
+        };
+        const fakeDoc = {
+            documentElement: {
+                getAttribute: (k) => (k in htmlAttrs ? htmlAttrs[k] : null),
+                setAttribute: (k, v) => { htmlAttrs[k] = String(v); }
+            },
+            querySelectorAll: (sel) => (sel === '[data-auth-theme-toggle]' ? [toggleBtn] : [])
+        };
+        const delegatedCalls = [];
+        const fakeWin = {
+            KiemLai: {
+                AuthMotion: {
+                    requestThemeTransition(nextTheme) {
+                        delegatedCalls.push(nextTheme);
+                        htmlAttrs['data-auth-theme-target'] = nextTheme;
+                    }
+                }
+            }
+        };
+
+        // First click: Dark -> Light delegated to AuthMotion (global data-theme untouched)
+        assert.strictEqual(AuthForm.toggleLocalAuthTheme(fakeDoc, fakeWin), 'light');
+        assert.deepStrictEqual(delegatedCalls, ['light']);
+        assert.strictEqual(htmlAttrs['data-theme'], 'dark');
+        assert.strictEqual(htmlAttrs['data-bs-theme'], 'dark');
+        assert.strictEqual(htmlAttrs['data-auth-theme'], undefined, 'auth-form must let motion engine control data-auth-theme commit timing');
+        assert.strictEqual(toggleBtn.getAttribute('aria-pressed'), 'false');
+        assert.strictEqual(toggleBtn.getAttribute('data-auth-theme-current'), 'light');
+
+        // Rapid second click BEFORE data-auth-theme flips: reads data-auth-theme-target="light" and requests "dark"
+        assert.strictEqual(AuthForm.toggleLocalAuthTheme(fakeDoc, fakeWin), 'dark');
+        assert.deepStrictEqual(delegatedCalls, ['light', 'dark']);
+        assert.strictEqual(toggleBtn.getAttribute('aria-pressed'), 'true');
+        assert.strictEqual(toggleBtn.getAttribute('data-auth-theme-current'), 'dark');
+    });
+
     test('5. ensureBrandGroupedWithCard moves legacy header brand into .auth-brand-slot before .auth-workspace-inner and removes stale grid', () => {
         const makeNode = (id, className = '') => {
             const node = {
