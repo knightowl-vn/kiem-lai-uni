@@ -1,0 +1,525 @@
+<!DOCTYPE html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org">
+<head></head>
+<body>
+
+<th:block th:fragment="authShell(initialMode)">
+  <div class="auth-shell" id="authShell" th:attr="data-initial-mode=${initialMode}">
+    <!-- Subtle Atmospheric Continuity Layer (Dark Nocturnal / Light Morning) -->
+    <div class="shell-atmosphere" id="shellAtmosphere" aria-hidden="true"></div>
+
+    <!-- Layer A: Independent Corner Controls ONLY (Top-Left Back, Top-Right Page-Scoped Theme Toggle) -->
+    <header class="auth-topbar" id="authTopbar" aria-label="Điều hướng và giao diện">
+      <div class="auth-topbar-inner">
+        <div class="topbar-left">
+          <a
+            th:href="${backUrl != null ? backUrl : '/home'}"
+            class="kl-shell-btn kl-back-btn"
+            id="headerBackBtn"
+            aria-label="Quay lại"
+            title="Quay lại"
+          >
+            <span class="kl-shell-btn-visual">
+              <svg class="icon-svg" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M10 3.25L5.25 8L10 12.75" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/>
+                <path d="M5.75 8H13.25" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/>
+              </svg>
+            </span>
+          </a>
+        </div>
+
+        <div class="topbar-right">
+          <button
+            type="button"
+            class="kl-shell-btn kl-shell-theme-btn"
+            id="authThemeToggle"
+            data-auth-theme-toggle
+            aria-label="Chuyển sang chế độ tối"
+            aria-pressed="false"
+            title="Chuyển sang chế độ tối"
+          >
+            <span class="kl-shell-btn-visual">
+              <svg class="kl-theme-icon-moon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
+              </svg>
+              <svg class="kl-theme-icon-sun" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="4"></circle>
+                <path d="M12 2v2"></path>
+                <path d="M12 20v2"></path>
+                <path d="m4.93 4.93 1.41 1.41"></path>
+                <path d="m17.66 17.66 1.41 1.41"></path>
+                <path d="M2 12h2"></path>
+                <path d="M20 12h2"></path>
+                <path d="m6.34 17.66-1.41 1.41"></path>
+                <path d="m19.07 4.93-1.41 1.41"></path>
+              </svg>
+            </span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Layout: Static Active-Theme-Only Still-Life Stage + Unified Ink Editorial Auth Card -->
+    <main class="auth-layout" id="authMain">
+      <section class="still-life-pane" aria-hidden="true">
+        <div class="still-life-stage" id="stillLifeStage">
+          <div class="layer-backdrop"></div>
+          <div class="layer-morning-wash"></div>
+          <div class="layer-morning-sun"></div>
+          <div class="layer-tabletop-emergence"></div>
+          <div class="layer-tabletop-rear"></div>
+          <div class="layer-radiance"></div>
+          <div class="layer-pool-outer"></div>
+          <div class="layer-pool-beam"></div>
+
+          <div class="layer-lamp-shadows">
+            <div class="lamp-cast-shadow"></div>
+            <div class="lamp-penumbra"></div>
+            <div class="lamp-ao-shadow"></div>
+          </div>
+
+          <div class="layer-lamp-shadows-day">
+            <div class="lamp-day-cast-shadow"></div>
+            <div class="lamp-day-ao-shadow"></div>
+          </div>
+
+          <div class="layer-lamp-stack" id="lampStack">
+            <img
+              class="art-plate auth-static-plate"
+              id="authLampPlate"
+              width="512"
+              height="362"
+              alt=""
+              decoding="async"
+              draggable="false"
+              th:attr="data-dark-src=@{/images/auth/dark/light01r1-lamp-s1-awakening.png},data-light-src=@{/images/auth/light/daylight-lamp-relight-b-ambient.png}"
+            />
+          </div>
+
+          <div class="layer-book-stack" id="bookStack">
+            <svg class="book-shadow-svg" id="bookShadowSvg" viewBox="0 0 836 450" fill="none" aria-hidden="true">
+              <defs>
+                <filter id="bookCastBlur" x="-25%" y="-25%" width="165%" height="165%">
+                  <feGaussianBlur stdDeviation="15" />
+                </filter>
+                <filter id="bookAmbientBlur" x="-15%" y="-15%" width="140%" height="145%">
+                  <feGaussianBlur stdDeviation="7.5" />
+                </filter>
+                <filter id="bookContactBlur" x="-10%" y="-10%" width="125%" height="125%">
+                  <feGaussianBlur stdDeviation="2.4" />
+                </filter>
+                <linearGradient id="castShadowGrad" x1="12%" y1="36%" x2="96%" y2="96%">
+                  <stop offset="0%" stop-color="#050405" stop-opacity="0.72" />
+                  <stop offset="56%" stop-color="#060507" stop-opacity="0.46" />
+                  <stop offset="100%" stop-color="#090a0d" stop-opacity="0" />
+                </linearGradient>
+              </defs>
+              <g id="bookCastGroup" opacity="0.54">
+                <path d="M 54 294 L 382 362 L 676 430 L 800 226 L 866 274 L 748 470 L 420 404 L 94 322 Z" fill="url(#castShadowGrad)" filter="url(#bookCastBlur)" />
+              </g>
+              <path d="M 38 286 L 378 358 L 418 353 L 448 364 L 678 428 L 792 232 L 774 224 L 664 402 L 426 338 L 62 272 Z" fill="rgba(3, 3, 4, 0.84)" filter="url(#bookAmbientBlur)" />
+              <path d="M 40 286 L 378 356 Q 416 352 446 363 L 674 426 L 786 238" stroke="rgba(2, 2, 3, 0.96)" stroke-width="11" stroke-linecap="round" stroke-linejoin="round" filter="url(#bookContactBlur)" />
+              <ellipse cx="420" cy="356" rx="38" ry="11" transform="rotate(9 420 356)" fill="rgba(1, 1, 2, 0.96)" filter="url(#bookContactBlur)" />
+            </svg>
+
+            <img
+              class="art-plate auth-static-plate"
+              id="authBookPlate"
+              width="836"
+              height="450"
+              alt=""
+              decoding="async"
+              draggable="false"
+              th:attr="data-dark-src=@{/images/auth/dark/light01r1-book-s1-awakening.png},data-light-src=@{/images/auth/light/daylight-book-ambient.png}"
+            />
+          </div>
+
+          <div class="layer-edge-dissolve-mobile"></div>
+        </div>
+      </section>
+
+      <!-- Active-Theme-Only Static Image Hydration (Zero Inactive-Theme Downloads) -->
+      <script>(function(){var t=document.documentElement.getAttribute("data-theme")==="dark"?"dark":"light";var k=t==="dark"?"data-dark-src":"data-light-src";var imgs=document.querySelectorAll(".auth-static-plate");for(var i=0;i<imgs.length;i++){var u=imgs[i].getAttribute(k);if(u){imgs[i].setAttribute("src",u);}}})();</script>
+
+      <!-- Layer C: Right Auth Region — Companion [K] KiemLaiUni Brand + Vertically Centered Unified Auth Card -->
+      <section class="auth-workspace-pane" aria-labelledby="auth-page-heading">
+        <h1 id="auth-page-heading" class="sr-only">Đăng nhập hoặc tạo tài khoản KiemLaiUni</h1>
+
+        <div class="auth-brand-slot">
+          <div class="auth-brand-header" id="authBrandHeader" data-brand="KiemLaiUni" translate="no">
+            <span class="auth-brand-mark" id="authBrandMark" aria-hidden="true">K</span>
+            <span class="auth-brand-name" id="authBrandName">KiemLaiUni</span>
+          </div>
+        </div>
+
+        <div class="auth-workspace-inner">
+          <div class="auth-card-unified" id="authCardUnified">
+            <!-- Canonical Route Tabs (Accessible Links + Zero-Jump Client Toggle Preserving returnTo) -->
+            <div
+              class="auth-editorial-tabs"
+              id="authEditorialTabs"
+              role="tablist"
+              aria-label="Chế độ tài khoản"
+              th:attr="data-active-tab=${initialMode}"
+            >
+              <a
+                th:if="${param.returnTo != null and !#strings.isEmpty(param.returnTo)}"
+                th:href="@{/login(returnTo=${param.returnTo})}"
+                role="tab"
+                id="tabLogin"
+                data-auth-tab="login"
+                class="editorial-tab"
+                th:classappend="${initialMode == 'login'} ? ' is-active' : ''"
+                th:attr="aria-selected=${initialMode == 'login'},tabindex=${initialMode == 'login' ? 0 : -1}"
+                aria-controls="loginFormPanel"
+              >Đăng nhập</a>
+              <a
+                th:unless="${param.returnTo != null and !#strings.isEmpty(param.returnTo)}"
+                th:href="@{/login}"
+                role="tab"
+                id="tabLogin"
+                data-auth-tab="login"
+                class="editorial-tab"
+                th:classappend="${initialMode == 'login'} ? ' is-active' : ''"
+                th:attr="aria-selected=${initialMode == 'login'},tabindex=${initialMode == 'login' ? 0 : -1}"
+                aria-controls="loginFormPanel"
+              >Đăng nhập</a>
+
+              <a
+                th:if="${param.returnTo != null and !#strings.isEmpty(param.returnTo)}"
+                th:href="@{/register(returnTo=${param.returnTo})}"
+                role="tab"
+                id="tabRegister"
+                data-auth-tab="register"
+                class="editorial-tab"
+                th:classappend="${initialMode == 'register'} ? ' is-active' : ''"
+                th:attr="aria-selected=${initialMode == 'register'},tabindex=${initialMode == 'register' ? 0 : -1}"
+                aria-controls="registerFormPanel"
+              >Tạo tài khoản</a>
+              <a
+                th:unless="${param.returnTo != null and !#strings.isEmpty(param.returnTo)}"
+                th:href="@{/register}"
+                role="tab"
+                id="tabRegister"
+                data-auth-tab="register"
+                class="editorial-tab"
+                th:classappend="${initialMode == 'register'} ? ' is-active' : ''"
+                th:attr="aria-selected=${initialMode == 'register'},tabindex=${initialMode == 'register' ? 0 : -1}"
+                aria-controls="registerFormPanel"
+              >Tạo tài khoản</a>
+
+              <span class="editorial-tab-indicator" aria-hidden="true"></span>
+            </div>
+
+            <div class="auth-card-body">
+              <!-- ============================================================
+                   LOGIN PANEL (Real Spring Security POST /login + 11 Server Alerts)
+                   ============================================================ -->
+              <div
+                id="loginFormPanel"
+                role="tabpanel"
+                aria-labelledby="tabLogin"
+                th:hidden="${initialMode != 'login'}"
+              >
+                <!-- All 11 Production Server Alert States (Accessible, Persistent — Never Auto-Dismissed) -->
+                <div
+                  class="auth-alert-stack"
+                  id="loginServerAlerts"
+                  th:if="${param.error != null or param.passwordChanged != null or param.logout != null or param.registered != null or param.resetSuccess != null or param.passwordCreated != null or param.blocked != null or param.disabled != null or param.permissionsChanged != null or param.accountNotFound != null or param.oauthError != null}"
+                >
+                  <div th:if="${param.error}" class="auth-feedback is-error" role="alert">
+                    Email hoặc mật khẩu không đúng.
+                  </div>
+                  <div th:if="${param.passwordChanged}" class="auth-feedback is-success" role="status">
+                    Đổi mật khẩu thành công. Vui lòng đăng nhập lại.
+                  </div>
+                  <div th:if="${param.logout}" class="auth-feedback is-success" role="status">
+                    Bạn đã đăng xuất thành công.
+                  </div>
+                  <div th:if="${param.registered}" class="auth-feedback is-success" role="status">
+                    Đăng ký thành công. Bạn có thể đăng nhập ngay bây giờ.
+                  </div>
+                  <div th:if="${param.resetSuccess}" class="auth-feedback is-success" role="status">
+                    Đặt lại mật khẩu thành công. Bạn có thể đăng nhập bằng mật khẩu mới.
+                  </div>
+                  <div th:if="${param.passwordCreated}" class="auth-feedback is-success" role="status">
+                    Tạo mật khẩu thành công. Bạn có thể đăng nhập bằng email và mật khẩu.
+                  </div>
+                  <div th:if="${param.blocked}" class="auth-feedback is-error" role="alert">
+                    Tài khoản của bạn đã bị khóa. Vui lòng liên hệ quản trị viên.
+                  </div>
+                  <div th:if="${param.disabled}" class="auth-feedback is-warn" role="alert">
+                    Tài khoản chưa được kích hoạt hoặc hiện không khả dụng.
+                  </div>
+                  <div th:if="${param.permissionsChanged}" class="auth-feedback is-warn" role="alert">
+                    Quyền tài khoản đã thay đổi. Vui lòng đăng nhập lại.
+                  </div>
+                  <div th:if="${param.accountNotFound}" class="auth-feedback is-error" role="alert">
+                    Tài khoản không còn tồn tại.
+                  </div>
+                  <div th:if="${param.oauthError}" class="auth-feedback is-error" role="alert">
+                    Đăng nhập Google không thành công. Vui lòng thử lại.
+                  </div>
+                </div>
+
+                <form id="loginForm" class="auth-form" method="post" th:action="@{/login}">
+                  <input th:if="${param.returnTo != null and !#strings.isEmpty(param.returnTo)}" type="hidden" name="returnTo" th:value="${param.returnTo}">
+
+                  <div class="form-field">
+                    <label class="field-label" for="username">Email</label>
+                    <div class="input-wrap" id="loginEmailWrap">
+                      <svg class="input-leading-icon" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                        <rect x="2" y="3.25" width="12" height="9.5" rx="1.6" stroke="currentColor" stroke-width="1.45"/>
+                        <path d="M2.6 4.4L8 8.4l5.4-4" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>
+                      </svg>
+                      <input
+                        type="email"
+                        id="username"
+                        name="username"
+                        class="field-input"
+                        placeholder="ban@example.com"
+                        inputmode="email"
+                        autocomplete="email"
+                        spellcheck="false"
+                        required
+                      />
+                    </div>
+                  </div>
+
+                  <div class="form-field">
+                    <div class="field-label-row">
+                      <label class="field-label" for="loginPassword">Mật khẩu</label>
+                      <a th:href="@{/forgot-password}" class="forgot-link" id="forgotPasswordLink">Quên mật khẩu?</a>
+                    </div>
+                    <div class="input-wrap" id="loginPasswordWrap">
+                      <svg class="input-leading-icon" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                        <rect x="3" y="7.25" width="10" height="6.25" rx="1.5" stroke="currentColor" stroke-width="1.45"/>
+                        <path d="M5.25 7.25V5.3a2.75 2.75 0 015.5 0v1.95" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/>
+                      </svg>
+                      <input
+                        type="password"
+                        id="loginPassword"
+                        name="password"
+                        class="field-input has-trailing"
+                        placeholder="Nhập mật khẩu"
+                        autocomplete="current-password"
+                        required
+                      />
+                      <button
+                        type="button"
+                        class="input-trailing-btn js-password-toggle"
+                        id="toggleLoginPassword"
+                        data-target-input="loginPassword"
+                        aria-label="Hiện mật khẩu"
+                        aria-pressed="false"
+                      >
+                        <svg class="icon-svg icon-eye-open" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                          <path d="M1.8 8s2.2-4 6.2-4 6.2 4 6.2 4-2.2 4-6.2 4-6.2-4-6.2-4Z" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"/>
+                          <circle cx="8" cy="8" r="1.8" stroke="currentColor" stroke-width="1.45"/>
+                        </svg>
+                        <svg class="icon-svg icon-eye-off" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                          <path d="M2.2 2.2l11.6 11.6" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/>
+                          <path d="M6.4 4.2A6.5 6.5 0 018 4c4 0 6.2 4 6.2 4a11.3 11.3 0 01-2.1 2.5M9.7 11.7A6.4 6.4 0 018 12c-4 0-6.2-4-6.2-4a11.5 11.5 0 012.6-2.9" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>
+                        </svg>
+                      </button>
+                    </div>
+                  </div>
+
+                  <label class="checkbox-row" for="rememberMe">
+                    <input type="checkbox" id="rememberMe" name="remember-me" class="checkbox-input" />
+                    <span class="checkbox-box" aria-hidden="true">
+                      <svg width="10" height="10" viewBox="0 0 12 12" fill="none">
+                        <path d="M2.5 6.2L5 8.6L9.6 3.5" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+                      </svg>
+                    </span>
+                    <span class="checkbox-label">Ghi nhớ đăng nhập</span>
+                  </label>
+
+                  <button type="submit" class="primary-cta" id="loginSubmitBtn">Đăng nhập</button>
+
+                  <div class="auth-divider" aria-hidden="true">
+                    <span class="divider-line"></span>
+                    <span class="divider-text">hoặc</span>
+                    <span class="divider-line"></span>
+                  </div>
+
+                  <!-- Native Real Google OAuth Anchor (Zero Artificial Delay, Preserves returnTo) -->
+                  <a
+                    th:if="${param.returnTo != null and !#strings.isEmpty(param.returnTo)}"
+                    th:href="@{/oauth2/authorization/google(returnTo=${param.returnTo})}"
+                    class="oauth-btn"
+                    id="googleLoginLink"
+                  >
+                    <svg class="google-icon" width="17" height="17" viewBox="0 0 18 18" aria-hidden="true">
+                      <path fill="#4285F4" d="M17.64 9.2c0-.64-.06-1.25-.16-1.84H9v3.48h4.84a4.14 4.14 0 01-1.8 2.72v2.26h2.92c1.7-1.57 2.68-3.88 2.68-6.62z"/>
+                      <path fill="#34A853" d="M9 18c2.43 0 4.47-.8 5.96-2.18l-2.92-2.26c-.8.54-1.84.86-3.04.86-2.34 0-4.32-1.58-5.03-3.71H.96v2.33A9 9 0 009 18z"/>
+                      <path fill="#FBBC05" d="M3.97 10.71a5.41 5.41 0 010-3.42V4.96H.96a9 9 0 000 8.08l3.01-2.33z"/>
+                      <path fill="#EA4335" d="M9 3.58c1.32 0 2.51.45 3.44 1.35l2.58-2.58C13.46.89 11.43 0 9 0A9 9 0 00.96 4.96l3.01 2.33C4.68 5.16 6.66 3.58 9 3.58z"/>
+                    </svg>
+                    <span>Đăng nhập bằng Google</span>
+                  </a>
+                  <a
+                    th:unless="${param.returnTo != null and !#strings.isEmpty(param.returnTo)}"
+                    th:href="@{/oauth2/authorization/google}"
+                    class="oauth-btn"
+                    id="googleLoginLink"
+                  >
+                    <svg class="google-icon" width="17" height="17" viewBox="0 0 18 18" aria-hidden="true">
+                      <path fill="#4285F4" d="M17.64 9.2c0-.64-.06-1.25-.16-1.84H9v3.48h4.84a4.14 4.14 0 01-1.8 2.72v2.26h2.92c1.7-1.57 2.68-3.88 2.68-6.62z"/>
+                      <path fill="#34A853" d="M9 18c2.43 0 4.47-.8 5.96-2.18l-2.92-2.26c-.8.54-1.84.86-3.04.86-2.34 0-4.32-1.58-5.03-3.71H.96v2.33A9 9 0 009 18z"/>
+                      <path fill="#FBBC05" d="M3.97 10.71a5.41 5.41 0 010-3.42V4.96H.96a9 9 0 000 8.08l3.01-2.33z"/>
+                      <path fill="#EA4335" d="M9 3.58c1.32 0 2.51.45 3.44 1.35l2.58-2.58C13.46.89 11.43 0 9 0A9 9 0 00.96 4.96l3.01 2.33C4.68 5.16 6.66 3.58 9 3.58z"/>
+                    </svg>
+                    <span>Đăng nhập bằng Google</span>
+                  </a>
+                </form>
+              </div>
+
+              <!-- ============================================================
+                   REGISTER PANEL (Real JSON POST /api/auth/register + PasswordPolicy)
+                   ============================================================ -->
+              <div
+                id="registerFormPanel"
+                role="tabpanel"
+                aria-labelledby="tabRegister"
+                th:hidden="${initialMode != 'register'}"
+              >
+                <form id="registerForm" class="auth-form" novalidate>
+                  <div class="form-field">
+                    <label class="field-label" for="displayName">Tên hiển thị</label>
+                    <div class="input-wrap" id="registerDisplayNameWrap">
+                      <svg class="input-leading-icon" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                        <circle cx="8" cy="5.2" r="2.6" stroke="currentColor" stroke-width="1.45"/>
+                        <path d="M3.2 13.2c.6-2.4 2.4-3.6 4.8-3.6s4.2 1.2 4.8 3.6" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/>
+                      </svg>
+                      <input
+                        type="text"
+                        id="displayName"
+                        name="displayName"
+                        class="field-input"
+                        placeholder="Trần Bình An"
+                        autocomplete="name"
+                        minlength="3"
+                        maxlength="50"
+                        spellcheck="false"
+                        required
+                        aria-describedby="displayNameHint"
+                      />
+                    </div>
+                    <p class="field-hint" id="displayNameHint" aria-live="polite"></p>
+                  </div>
+
+                  <div class="form-field">
+                    <label class="field-label" for="registerEmail">Email</label>
+                    <div class="input-wrap" id="registerEmailWrap">
+                      <svg class="input-leading-icon" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                        <rect x="2" y="3.25" width="12" height="9.5" rx="1.6" stroke="currentColor" stroke-width="1.45"/>
+                        <path d="M2.6 4.4L8 8.4l5.4-4" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>
+                      </svg>
+                      <input
+                        type="email"
+                        id="registerEmail"
+                        name="email"
+                        class="field-input"
+                        placeholder="ban@example.com"
+                        inputmode="email"
+                        autocomplete="email"
+                        spellcheck="false"
+                        required
+                        aria-describedby="registerEmailHint"
+                      />
+                    </div>
+                    <p class="field-hint" id="registerEmailHint" aria-live="polite"></p>
+                  </div>
+
+                  <div class="form-field">
+                    <label class="field-label" for="registerPassword">Mật khẩu</label>
+                    <div class="input-wrap" id="registerPasswordWrap">
+                      <svg class="input-leading-icon" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                        <rect x="3" y="7.25" width="10" height="6.25" rx="1.5" stroke="currentColor" stroke-width="1.45"/>
+                        <path d="M5.25 7.25V5.3a2.75 2.75 0 015.5 0v1.95" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/>
+                      </svg>
+                      <input
+                        type="password"
+                        id="registerPassword"
+                        name="password"
+                        class="field-input has-trailing"
+                        placeholder="8–64 ký tự, chữ hoa, thường &amp; số"
+                        minlength="8"
+                        maxlength="64"
+                        autocomplete="new-password"
+                        required
+                        aria-describedby="registerPasswordHint"
+                      />
+                      <button
+                        type="button"
+                        class="input-trailing-btn js-password-toggle"
+                        id="toggleRegisterPassword"
+                        data-target-input="registerPassword"
+                        aria-label="Hiện mật khẩu"
+                        aria-pressed="false"
+                      >
+                        <svg class="icon-svg icon-eye-open" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                          <path d="M1.8 8s2.2-4 6.2-4 6.2 4 6.2 4-2.2 4-6.2 4-6.2-4-6.2-4Z" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"/>
+                          <circle cx="8" cy="8" r="1.8" stroke="currentColor" stroke-width="1.45"/>
+                        </svg>
+                        <svg class="icon-svg icon-eye-off" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                          <path d="M2.2 2.2l11.6 11.6" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/>
+                          <path d="M6.4 4.2A6.5 6.5 0 018 4c4 0 6.2 4 6.2 4a11.3 11.3 0 01-2.1 2.5M9.7 11.7A6.4 6.4 0 018 12c-4 0-6.2-4-6.2-4a11.5 11.5 0 012.6-2.9" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>
+                        </svg>
+                      </button>
+                    </div>
+                    <p class="field-hint" id="registerPasswordHint" aria-live="polite"></p>
+                  </div>
+
+                  <div class="auth-feedback" id="registerFeedback" role="alert" aria-live="polite" hidden></div>
+
+                  <button type="submit" class="primary-cta" id="registerSubmitBtn">Tạo tài khoản</button>
+
+                  <div class="auth-divider" aria-hidden="true">
+                    <span class="divider-line"></span>
+                    <span class="divider-text">hoặc</span>
+                    <span class="divider-line"></span>
+                  </div>
+
+                  <!-- Native Real Google OAuth Anchor (Zero Artificial Delay, Preserves returnTo) -->
+                  <a
+                    th:if="${param.returnTo != null and !#strings.isEmpty(param.returnTo)}"
+                    th:href="@{/oauth2/authorization/google(returnTo=${param.returnTo})}"
+                    class="oauth-btn"
+                    id="googleRegisterLink"
+                  >
+                    <svg class="google-icon" width="17" height="17" viewBox="0 0 18 18" aria-hidden="true">
+                      <path fill="#4285F4" d="M17.64 9.2c0-.64-.06-1.25-.16-1.84H9v3.48h4.84a4.14 4.14 0 01-1.8 2.72v2.26h2.92c1.7-1.57 2.68-3.88 2.68-6.62z"/>
+                      <path fill="#34A853" d="M9 18c2.43 0 4.47-.8 5.96-2.18l-2.92-2.26c-.8.54-1.84.86-3.04.86-2.34 0-4.32-1.58-5.03-3.71H.96v2.33A9 9 0 009 18z"/>
+                      <path fill="#FBBC05" d="M3.97 10.71a5.41 5.41 0 010-3.42V4.96H.96a9 9 0 000 8.08l3.01-2.33z"/>
+                      <path fill="#EA4335" d="M9 3.58c1.32 0 2.51.45 3.44 1.35l2.58-2.58C13.46.89 11.43 0 9 0A9 9 0 00.96 4.96l3.01 2.33C4.68 5.16 6.66 3.58 9 3.58z"/>
+                    </svg>
+                    <span>Tiếp tục bằng Google</span>
+                  </a>
+                  <a
+                    th:unless="${param.returnTo != null and !#strings.isEmpty(param.returnTo)}"
+                    th:href="@{/oauth2/authorization/google}"
+                    class="oauth-btn"
+                    id="googleRegisterLink"
+                  >
+                    <svg class="google-icon" width="17" height="17" viewBox="0 0 18 18" aria-hidden="true">
+                      <path fill="#4285F4" d="M17.64 9.2c0-.64-.06-1.25-.16-1.84H9v3.48h4.84a4.14 4.14 0 01-1.8 2.72v2.26h2.92c1.7-1.57 2.68-3.88 2.68-6.62z"/>
+                      <path fill="#34A853" d="M9 18c2.43 0 4.47-.8 5.96-2.18l-2.92-2.26c-.8.54-1.84.86-3.04.86-2.34 0-4.32-1.58-5.03-3.71H.96v2.33A9 9 0 009 18z"/>
+                      <path fill="#FBBC05" d="M3.97 10.71a5.41 5.41 0 010-3.42V4.96H.96a9 9 0 000 8.08l3.01-2.33z"/>
+                      <path fill="#EA4335" d="M9 3.58c1.32 0 2.51.45 3.44 1.35l2.58-2.58C13.46.89 11.43 0 9 0A9 9 0 00.96 4.96l3.01 2.33C4.68 5.16 6.66 3.58 9 3.58z"/>
+                    </svg>
+                    <span>Tiếp tục bằng Google</span>
+                  </a>
+                </form>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</th:block>
+
+</body>
+</html>

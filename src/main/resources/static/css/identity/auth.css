@@ -1,0 +1,2052 @@
+/**
+ * KiemLaiUni — Stage 5 Authentication UI Stylesheet (Checkpoint 1: AUTH-PROD01)
+ * ============================================================================
+ * Preserves locked FINAL-R1 Dark (Thanh Đăng Dạ Độc) & LIGHT03 Light Variant B
+ * (Trúc Ảnh Thần Quang) composition, typography, spacing, and responsive rules.
+ * Relies on production kl-ds-fonts.css + kl-ds-tokens.css loaded via head-theme.html.
+ * Zero external CDN dependencies; zero prototype review-panel or motion-loop rules.
+ */
+
+:root {
+  --auth-bg-canvas: #0d1014;
+  --auth-bg-card: rgba(17, 19, 24, 0.86);
+  --auth-bg-input: rgba(11, 13, 17, 0.78);
+  --auth-bg-oauth: rgba(24, 26, 31, 0.88);
+  --auth-bg-chrome: var(--kl-color-obsidian-850, #181a1f);
+  --auth-bg-chrome-hover: var(--kl-color-obsidian-775, #22252c);
+  --auth-border-chrome: var(--kl-color-obsidian-725, #282b33);
+  --auth-border-chrome-hover: var(--kl-color-obsidian-650, #3c404b);
+  --auth-fg-chrome: var(--kl-color-slate-300, #a6a9b1);
+
+  --auth-fg-primary: var(--kl-color-slate-100, #efece6);
+  --auth-fg-secondary: #cbc7be;
+  --auth-fg-muted: #989ca6;
+  --auth-fg-subtle: var(--kl-color-slate-400, #8b8f99);
+
+  --auth-border-subtle: rgba(239, 236, 230, 0.085);
+  --auth-border-input: rgba(239, 236, 230, 0.11);
+  --auth-border-strong: rgba(239, 236, 230, 0.18);
+  --auth-border-focus: var(--kl-color-gold-300, #d6b98c);
+
+  --auth-accent-gold: var(--kl-color-gold-300, #d6b98c);
+  --auth-accent-gold-hover: var(--kl-color-gold-200, #e4cca6);
+  --auth-accent-gold-active: var(--kl-color-gold-400, #c7a777);
+  --auth-accent-gold-ink: var(--kl-color-ink-950, #14120f);
+
+  --auth-brand-bg: #e6e3dc;
+  --auth-brand-fg: var(--kl-color-obsidian-875, #131418);
+
+  --auth-status-success-bg: rgba(16, 185, 129, 0.12);
+  --auth-status-success-border: rgba(110, 231, 183, 0.26);
+  --auth-status-success-fg: #a7e4cb;
+
+  --auth-status-error-bg: rgba(206, 108, 92, 0.12);
+  --auth-status-error-border: rgba(219, 125, 109, 0.30);
+  --auth-status-error-fg: #f0c2ba;
+
+  --auth-status-warn-bg: rgba(214, 185, 140, 0.12);
+  --auth-status-warn-border: rgba(214, 185, 140, 0.34);
+  --auth-status-warn-fg: #eed8b2;
+
+  --auth-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --auth-font-sans: "Be Vietnam Pro", system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body.kl-auth-body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background-color: var(--auth-bg-canvas);
+  color: var(--auth-fg-primary);
+  font-family: var(--auth-font-sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  overflow-x: clip;
+}
+
+body.kl-auth-body {
+  color-scheme: dark;
+}
+
+html {
+  scrollbar-gutter: stable;
+}
+
+body.kl-auth-body ::selection {
+  background: rgba(214, 185, 140, 0.28);
+  color: var(--auth-fg-primary);
+}
+
+body.kl-auth-body button,
+body.kl-auth-body input {
+  font-family: inherit;
+}
+
+body.kl-auth-body input {
+  caret-color: var(--auth-accent-gold);
+}
+
+body.kl-auth-body :focus-visible {
+  outline: 2px solid var(--auth-border-focus);
+  outline-offset: 2px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ==========================================================================
+   Shell, Backdrop & Atmospheric Bridge (Dark Default)
+   ========================================================================== */
+
+.auth-shell {
+  /* Three-Anchor Architecture (R5):
+     - Layer A: Independent corner controls (#headerBackBtn upper-left, #authThemeToggle upper-right)
+     - Layer B: Left artwork optical center anchored to 50dvh (zero zoom/tab/alert drift, R3 scale preserved)
+     - Layer C: Right Auth Card centered at 50dvh with companion [K] KiemLaiUni directly above it */
+  --auth-gutter-x: clamp(24px, 3.8vw, 96px);
+  --auth-col-gap: clamp(20px, 3vw, 84px);
+  --auth-col-left: minmax(0, 1.24fr);
+  --auth-col-right: minmax(clamp(416px, 33vw, 800px), 0.96fr);
+  --auth-corner-y: clamp(16px, 2.2dvh, 32px);
+  --auth-brand-to-card: clamp(16px, 0.85vw + 4px, 24px);
+  position: relative;
+  min-height: 100dvh;
+  width: 100%;
+  background: linear-gradient(
+    180deg,
+    #080c11 0%,
+    #0b1016 42%,
+    #111214 68%,
+    #0d1014 100%
+  );
+}
+
+.shell-atmosphere {
+  display: none;
+}
+
+/* ==========================================================================
+   Layer A — Independent Top Corner Controls ONLY (Back Upper-Left, Theme Upper-Right)
+   Decoupled from artwork, Card centering, brand position, and form height.
+   ========================================================================== */
+
+.auth-topbar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 30;
+  width: 100%;
+  padding: var(--auth-corner-y) var(--auth-gutter-x) 0;
+  pointer-events: none;
+}
+
+.auth-topbar-inner {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: none;
+}
+
+.topbar-left,
+.topbar-right {
+  display: flex;
+  align-items: center;
+  pointer-events: auto;
+}
+
+/* Companion Brand Group ([K] KiemLaiUni — travels directly above #authCardUnified) */
+.auth-brand-slot {
+  grid-row: 1;
+  align-self: end;
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  padding-top: var(--auth-corner-y);
+  padding-bottom: var(--auth-brand-to-card);
+}
+
+.auth-brand-header {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(9px, 0.65vw + 2px, 14px);
+  margin: 0;
+  user-select: none;
+}
+
+.auth-brand-mark {
+  width: clamp(28px, 18px + 0.72vw, 44px);
+  height: clamp(28px, 18px + 0.72vw, 44px);
+  border-radius: clamp(7px, 5px + 0.16vw, 11px);
+  background-color: var(--auth-brand-bg);
+  color: var(--auth-brand-fg);
+  display: inline-grid;
+  place-items: center;
+  font-size: clamp(0.9375rem, 0.68rem + 0.24vw, 1.45rem);
+  font-weight: 700;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.auth-brand-name {
+  font-family: var(--auth-font-sans);
+  font-size: clamp(1.25rem, 0.88rem + 0.38vw, 1.95rem);
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.2;
+  color: #eae6de;
+  white-space: nowrap;
+}
+
+/* Navbar-Consistent Corner Shell Buttons (44x44 hit target, 36x36 visual square, natural zoom scaling) */
+.kl-shell-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--kl-radius-sm, 8px);
+  background: transparent;
+  color: var(--auth-fg-chrome);
+  text-decoration: none;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.kl-shell-btn:focus-visible {
+  outline: none;
+}
+
+.kl-shell-btn:focus-visible .kl-shell-btn-visual {
+  outline: var(--kl-border-w-focus, 2px) solid var(--auth-border-focus);
+  outline-offset: var(--kl-focus-offset, 2px);
+}
+
+.kl-shell-btn-visual {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--kl-radius-sm, 8px);
+  border: var(--kl-border-w-hairline, 1px) solid var(--auth-border-chrome);
+  background-color: var(--auth-bg-chrome);
+  color: var(--auth-fg-chrome);
+  transition:
+    background-color var(--kl-dur-fast, 140ms) var(--auth-ease),
+    border-color var(--kl-dur-fast, 140ms) var(--auth-ease),
+    color var(--kl-dur-fast, 140ms) var(--auth-ease),
+    transform 100ms var(--auth-ease);
+}
+
+.kl-shell-btn .icon-svg,
+.kl-shell-theme-btn svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+.kl-shell-btn:hover .kl-shell-btn-visual,
+.kl-shell-btn:focus-visible .kl-shell-btn-visual {
+  background-color: var(--auth-bg-chrome-hover);
+  border-color: var(--auth-border-chrome-hover);
+  color: var(--auth-fg-primary);
+}
+
+.kl-shell-btn:active .kl-shell-btn-visual {
+  transform: scale(0.96);
+}
+
+/* Navbar Theme Toggle Next-Action Polarity (Dark Auth shows Sun -> switch to Light; Light Auth shows Moon -> switch to Dark) */
+.kl-shell-theme-btn .kl-theme-icon-moon {
+  display: none;
+}
+
+.kl-shell-theme-btn .kl-theme-icon-sun {
+  display: inline-block;
+}
+
+/* ==========================================================================
+   Layers B & C — Full-Viewport Two-Column Composition (Stable 50dvh Screen-Space Midline)
+   ========================================================================== */
+
+.auth-layout {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  min-height: 100dvh;
+  padding: 0 var(--auth-gutter-x);
+  display: grid;
+  grid-template-columns: var(--auth-col-left) var(--auth-col-right);
+  align-items: start;
+  column-gap: var(--auth-col-gap);
+  overflow: visible;
+}
+
+/* Layer B: Left Artwork Region — Dedicated 100dvh Optical-Center Stage (Zero Tab/Alert/Zoom Drift) */
+.still-life-pane {
+  position: relative;
+  width: 100%;
+  height: 100dvh;
+  align-self: start;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow-x: visible;
+  overflow-y: clip;
+  pointer-events: none;
+  user-select: none;
+}
+
+.still-life-stage {
+  /* Scale and vertical position are strictly decoupled:
+     1) --stage-w preserves accepted R3/HOTFIX01 visual prominence.
+     2) Visible lamp+book union spans [42.444%, 78.489%] of the 960x900 stage
+        (exact optical center = 60.4665% of stage height, +10.4665% below 50%).
+     3) translateY(-10.467%) aligns the visible lamp+book optical center onto
+        the pane's exact 50dvh midline independently of stage scale or cap. */
+  --stage-w: min(129%, calc(133dvh * 960 / 900), 2680px);
+  position: relative;
+  flex-shrink: 0;
+  width: var(--stage-w);
+  aspect-ratio: 960 / 900;
+  transform: translateY(-10.467%);
+  overflow: visible;
+  pointer-events: none;
+}
+
+.layer-backdrop {
+  position: absolute;
+  inset: 0;
+  background: transparent;
+}
+
+.layer-morning-wash,
+.layer-morning-sun,
+.layer-lamp-shadows-day {
+  display: none;
+}
+
+.layer-tabletop-emergence {
+  position: absolute;
+  left: -10%;
+  top: 43%;
+  width: 120%;
+  height: 52%;
+  background: radial-gradient(
+    ellipse closest-side at 46% 50%,
+    rgba(48, 35, 24, 0.9) 0%,
+    rgba(28, 22, 18, 0.66) 44%,
+    rgba(16, 17, 20, 0.2) 74%,
+    rgba(13, 16, 20, 0) 96%
+  );
+}
+
+.layer-tabletop-rear {
+  position: absolute;
+  left: 7%;
+  top: 45%;
+  width: 82%;
+  height: 11%;
+  background: radial-gradient(
+    ellipse closest-side at center,
+    rgba(150, 106, 54, 0.15) 0%,
+    rgba(73, 53, 32, 0.05) 52%,
+    rgba(13, 16, 20, 0) 95%
+  );
+}
+
+/* Calm static S1 Dark warmth (upgraded to S2-capable reactive pools when auth-motion.js hydrates) */
+.layer-radiance {
+  position: absolute;
+  left: -2%;
+  top: 0%;
+  width: 96%;
+  height: 86%;
+  background: radial-gradient(
+    ellipse closest-side at 46% 48%,
+    rgba(255, 198, 104, 0.34) 0%,
+    rgba(224, 142, 52, 0.16) 32%,
+    rgba(128, 76, 28, 0.05) 62%,
+    rgba(13, 16, 20, 0) 93%
+  );
+  opacity: 0.62;
+  will-change: opacity;
+}
+
+.layer-pool-outer {
+  position: absolute;
+  left: -4%;
+  top: 44%;
+  width: 100%;
+  height: 55%;
+  background: radial-gradient(
+    ellipse closest-side at 47% 48%,
+    rgba(255, 196, 98, 0.32) 0%,
+    rgba(214, 134, 50, 0.16) 38%,
+    rgba(108, 66, 28, 0.05) 68%,
+    rgba(13, 16, 20, 0) 94%
+  );
+  opacity: 0.62;
+  will-change: opacity;
+}
+
+.layer-pool-beam {
+  position: absolute;
+  left: 9%;
+  top: 46%;
+  width: 66%;
+  height: 38%;
+  background: radial-gradient(
+    ellipse closest-side at 48% 50%,
+    rgba(255, 214, 128, 0.28) 0%,
+    rgba(222, 142, 54, 0.12) 46%,
+    rgba(13, 16, 20, 0) 93%
+  );
+  opacity: 0.54;
+  will-change: opacity;
+}
+
+html.kl-auth-motion-ready:is([data-auth-theme="dark"], :not([data-auth-theme]):not([data-theme="light"])) .layer-radiance {
+  background: radial-gradient(
+    ellipse closest-side at 46% 48%,
+    rgba(255, 198, 104, 0.48) 0%,
+    rgba(224, 142, 52, 0.24) 30%,
+    rgba(128, 76, 28, 0.08) 60%,
+    rgba(13, 16, 20, 0) 93%
+  );
+}
+
+html.kl-auth-motion-ready:is([data-auth-theme="dark"], :not([data-auth-theme]):not([data-theme="light"])) .layer-pool-outer {
+  background: radial-gradient(
+    ellipse closest-side at 47% 48%,
+    rgba(255, 196, 98, 0.48) 0%,
+    rgba(214, 134, 50, 0.25) 37%,
+    rgba(108, 66, 28, 0.085) 68%,
+    rgba(13, 16, 20, 0) 94%
+  );
+}
+
+html.kl-auth-motion-ready:is([data-auth-theme="dark"], :not([data-auth-theme]):not([data-theme="light"])) .layer-pool-beam {
+  background: radial-gradient(
+    ellipse closest-side at 48% 50%,
+    rgba(255, 214, 128, 0.42) 0%,
+    rgba(222, 142, 54, 0.2) 46%,
+    rgba(13, 16, 20, 0) 93%
+  );
+}
+
+.layer-wood-grain {
+  position: absolute;
+  inset: 0;
+  opacity: 0.04;
+  will-change: opacity;
+}
+
+.grain-line {
+  position: absolute;
+  height: 1.5px;
+  background: linear-gradient(
+    90deg,
+    rgba(218, 158, 84, 0) 0%,
+    rgba(218, 158, 84, 0.13) 46%,
+    rgba(218, 158, 84, 0) 100%
+  );
+}
+
+.grain-line.g1 { left: 15.625%; top: 54.667%; width: 50%; }
+.grain-line.g2 { left: 19.271%; top: 60%; width: 54.167%; }
+.grain-line.g3 { left: 16.667%; top: 66%; width: 56.25%; }
+.grain-line.g4 { left: 21.875%; top: 72%; width: 47.917%; }
+.grain-line.g5 { left: 25%; top: 77.333%; width: 39.583%; }
+
+/* Dark Nocturnal Ink Mist (Thủy mặc mực đêm — blue-black ink haze, NOT pale smoke) */
+.layer-mist-back {
+  position: absolute;
+  left: 10%;
+  top: 22%;
+  width: 92%;
+  height: 60%;
+  opacity: 0.94;
+  will-change: transform, opacity;
+}
+
+.mist-ink-wash-back {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    ellipse closest-side at 56% 52%,
+    rgba(4, 7, 13, 0.72) 0%,
+    rgba(7, 11, 19, 0.5) 45%,
+    rgba(9, 13, 21, 0.18) 76%,
+    rgba(13, 16, 20, 0) 95%
+  );
+}
+
+.mist-tex-dark {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  filter: brightness(0.14) contrast(1.45) saturate(1.25);
+  opacity: 0.88;
+}
+
+.layer-lamp-shadows {
+  position: absolute;
+  inset: 0;
+}
+
+.lamp-cast-shadow {
+  position: absolute;
+  left: 8.438%;
+  top: 56.178%;
+  width: 29.531%;
+  height: 8.467%;
+  background: radial-gradient(
+    ellipse closest-side at center,
+    rgba(3, 4, 5, 0.8) 0%,
+    rgba(5, 6, 8, 0.46) 45%,
+    rgba(7, 8, 10, 0.12) 78%,
+    rgba(7, 8, 10, 0) 98%
+  );
+}
+
+.lamp-penumbra {
+  position: absolute;
+  left: 20.208%;
+  top: 59.667%;
+  width: 17.083%;
+  height: 4%;
+  background: radial-gradient(
+    ellipse closest-side at center,
+    rgba(2, 2, 3, 0.9) 0%,
+    rgba(4, 5, 7, 0.5) 62%,
+    rgba(4, 5, 7, 0) 98%
+  );
+}
+
+.lamp-ao-shadow {
+  position: absolute;
+  left: 22.396%;
+  top: 60.778%;
+  width: 12.604%;
+  height: 2.333%;
+  background: radial-gradient(
+    ellipse closest-side at center,
+    rgba(1, 1, 2, 0.97) 0%,
+    rgba(2, 3, 4, 0.82) 68%,
+    rgba(2, 3, 4, 0) 98%
+  );
+}
+
+.layer-lamp-stack {
+  position: absolute;
+  left: 16.667%;
+  top: 42.444%;
+  width: 27.5%;
+  height: 20.778%;
+}
+
+.layer-book-stack {
+  position: absolute;
+  left: 34.4%;
+  top: 53.6%;
+  width: 43.333%;
+  height: 24.889%;
+}
+
+.art-plate {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  display: block;
+  z-index: 1;
+}
+
+/* Hide static fallback plate once active theme's multi-plate motion stack is hydrated (zero flash) */
+html:is([data-auth-theme="dark"], :not([data-auth-theme]):not([data-theme="light"])) .still-life-stage.is-dark-motion-hydrated .auth-static-plate,
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .still-life-stage.is-light-motion-hydrated .auth-static-plate {
+  display: none !important;
+}
+
+.lamp-day-ambient,
+.lamp-day-reveal,
+.lamp-oil-ripple-canvas,
+.book-day-ambient,
+.book-day-reveal,
+.book-morning-sheen,
+.layer-morning-atmo-canvas,
+.layer-morning-rays-canvas,
+.layer-bamboo-canvas {
+  display: none;
+}
+
+.lamp-s0,
+.book-s0 {
+  opacity: 1;
+}
+
+.lamp-s1,
+.lamp-s2,
+.book-s1,
+.book-s2 {
+  opacity: 0;
+  will-change: opacity;
+}
+
+.lamp-s2 {
+  filter: brightness(1.09) contrast(1.03);
+}
+
+.book-s2 {
+  filter: brightness(1.13) contrast(1.05);
+}
+
+.lamp-dark-veil {
+  position: absolute;
+  inset: -6%;
+  z-index: 2;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse closest-side at 48% 52%,
+    rgba(6, 9, 14, 0.72) 0%,
+    rgba(6, 9, 14, 0.45) 68%,
+    rgba(6, 9, 14, 0) 96%
+  );
+  opacity: 0.76;
+  will-change: opacity;
+}
+
+.book-dark-veil {
+  position: absolute;
+  inset: -6%;
+  z-index: 3;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse closest-side at 52% 52%,
+    rgba(5, 8, 14, 0.82) 0%,
+    rgba(6, 9, 15, 0.62) 62%,
+    rgba(6, 9, 15, 0) 96%
+  );
+  opacity: 0.84;
+  will-change: opacity;
+}
+
+.layer-oil-reflection {
+  position: absolute;
+  left: 23.2%;
+  top: 47.6%;
+  width: 14.4%;
+  height: 3.9%;
+  z-index: 3;
+  background: radial-gradient(
+    ellipse closest-side at 56% 50%,
+    rgba(255, 238, 174, 0.76) 0%,
+    rgba(244, 174, 74, 0.34) 55%,
+    rgba(232, 155, 60, 0) 96%
+  );
+  opacity: 0.02;
+  will-change: opacity;
+}
+
+.layer-ceramic-rim {
+  position: absolute;
+  left: 34.4%;
+  top: 44.8%;
+  width: 10.2%;
+  height: 6.2%;
+  z-index: 3;
+  background: radial-gradient(
+    ellipse closest-side at 62% 45%,
+    rgba(255, 228, 152, 0.48) 0%,
+    rgba(238, 162, 64, 0.2) 55%,
+    rgba(232, 154, 60, 0) 95%
+  );
+  mix-blend-mode: screen;
+  opacity: 0;
+  will-change: opacity;
+}
+
+.book-shadow-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.book-page-canvas {
+  position: absolute;
+  left: 0;
+  top: -26%;
+  width: 100%;
+  height: 126%;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.book-left-page-catchlight {
+  position: absolute;
+  left: 10%;
+  top: 13%;
+  width: 46%;
+  height: 58%;
+  z-index: 3;
+  transform: rotate(-16deg);
+  background: radial-gradient(
+    ellipse closest-side at 42% 48%,
+    rgba(255, 232, 168, 0.34) 0%,
+    rgba(246, 184, 88, 0.16) 52%,
+    rgba(240, 174, 82, 0) 94%
+  );
+  mix-blend-mode: screen;
+  opacity: 0;
+  will-change: opacity;
+  pointer-events: none;
+}
+
+.book-right-page-fill {
+  position: absolute;
+  left: 51%;
+  top: 24%;
+  width: 36%;
+  height: 48%;
+  z-index: 3;
+  transform: rotate(12deg);
+  background: radial-gradient(
+    ellipse closest-side at 40% 50%,
+    rgba(248, 206, 134, 0.14) 0%,
+    rgba(220, 158, 78, 0.06) 56%,
+    rgba(220, 158, 78, 0) 94%
+  );
+  mix-blend-mode: screen;
+  opacity: 0;
+  will-change: opacity;
+  pointer-events: none;
+}
+
+.layer-flame-canvas {
+  position: absolute;
+  left: 31.8%;
+  top: 14.5%;
+  width: 22.4%;
+  height: 34.5%;
+  z-index: 4;
+  pointer-events: none;
+}
+
+.layer-mist-front {
+  position: absolute;
+  left: 36%;
+  top: 42%;
+  width: 68%;
+  height: 46%;
+  z-index: 5;
+  opacity: 0.94;
+  will-change: transform, opacity;
+}
+
+.mist-ink-wash-front {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    ellipse closest-side at 60% 52%,
+    rgba(4, 7, 13, 0.78) 0%,
+    rgba(6, 10, 18, 0.56) 46%,
+    rgba(9, 13, 21, 0.22) 76%,
+    rgba(13, 16, 20, 0) 95%
+  );
+}
+
+.layer-edge-dissolve-mobile {
+  display: none;
+  pointer-events: none;
+}
+
+/* ==========================================================================
+   Layer C — Right Auth Region (Centered Card at 50dvh + Companion Brand Above)
+   Symmetric 3-row grid (1fr auto minmax(24px, 1fr)) centers #authCardUnified
+   exactly at 50dvh without Brand height biasing Card vertical center.
+   ========================================================================== */
+
+.auth-workspace-pane {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  min-height: 100dvh;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 1fr auto minmax(24px, 1fr);
+  justify-items: center;
+  padding: 0;
+}
+
+.auth-workspace-inner {
+  grid-row: 2;
+  align-self: center;
+  width: 100%;
+  max-width: clamp(416px, 23vw + 85px, 780px);
+}
+
+.auth-card-unified {
+  width: 100%;
+  background: var(--auth-bg-card);
+  border: 1px solid var(--auth-border-subtle);
+  border-radius: clamp(12px, 8px + 0.35vw, 18px);
+  box-shadow: 0 24px 54px rgba(0, 0, 0, 0.44);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  overflow: hidden;
+}
+
+.auth-editorial-tabs {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  height: clamp(48px, 34px + 0.95vw, 68px);
+  border-bottom: 1px solid var(--auth-border-subtle);
+}
+
+.editorial-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  color: var(--auth-fg-subtle);
+  font-size: clamp(0.9375rem, 0.72rem + 0.24vw, 1.32rem);
+  font-weight: 500;
+  letter-spacing: -0.005em;
+  text-decoration: none;
+  cursor: pointer;
+  padding: 0 12px;
+  transition: color 160ms var(--auth-ease);
+}
+
+.editorial-tab:hover {
+  color: var(--auth-fg-secondary);
+}
+
+.editorial-tab.is-active {
+  color: var(--auth-fg-primary);
+  font-weight: 600;
+}
+
+.editorial-tab:focus-visible {
+  outline: 2px solid var(--auth-border-focus);
+  outline-offset: -4px;
+  border-radius: 4px;
+}
+
+.editorial-tab-indicator {
+  position: absolute;
+  left: 0;
+  bottom: -1px;
+  width: 50%;
+  height: 2px;
+  background-color: var(--auth-accent-gold);
+  transform: translate3d(0, 0, 0);
+  transition: transform 200ms var(--auth-ease);
+  pointer-events: none;
+}
+
+.auth-editorial-tabs[data-active-tab="register"] .editorial-tab-indicator {
+  transform: translate3d(100%, 0, 0);
+}
+
+.auth-card-body {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: clamp(440px, 296px + 10vw, 624px);
+  padding: clamp(20px, 12px + 0.72vw, 38px) clamp(24px, 14px + 0.85vw, 44px) clamp(22px, 12px + 0.82vw, 40px);
+}
+
+.auth-alert-stack {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(8px, 6px + 0.2vw, 14px);
+  margin-bottom: clamp(14px, 10px + 0.35vw, 22px);
+}
+
+.auth-alert-stack:empty {
+  display: none;
+}
+
+.auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(13px, 8px + 0.42vw, 22px);
+}
+
+.form-field {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(5px, 3px + 0.18vw, 10px);
+}
+
+.field-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.field-label {
+  font-size: clamp(0.875rem, 0.68rem + 0.21vw, 1.2rem);
+  font-weight: 500;
+  color: var(--auth-fg-secondary);
+}
+
+.forgot-link {
+  border: 0;
+  background: transparent;
+  padding: 2px 4px;
+  color: var(--auth-accent-gold);
+  font-size: clamp(0.875rem, 0.68rem + 0.21vw, 1.2rem);
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+  border-radius: 5px;
+  transition: color 140ms var(--auth-ease);
+}
+
+.forgot-link:hover {
+  color: var(--auth-accent-gold-hover);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.input-leading-icon {
+  position: absolute;
+  left: clamp(13px, 9px + 0.3vw, 20px);
+  width: clamp(15px, 11px + 0.28vw, 21px);
+  height: clamp(15px, 11px + 0.28vw, 21px);
+  color: #7d838e;
+  pointer-events: none;
+}
+
+.field-input {
+  width: 100%;
+  height: clamp(44px, 30px + 0.98vw, 64px);
+  padding: 0 clamp(14px, 10px + 0.35vw, 22px) 0 clamp(38px, 28px + 0.72vw, 54px);
+  border-radius: clamp(8px, 6px + 0.2vw, 12px);
+  border: 1px solid var(--auth-border-input);
+  background: var(--auth-bg-input);
+  color: var(--auth-fg-primary);
+  font-size: clamp(1rem, 0.76rem + 0.26vw, 1.35rem);
+  transition:
+    border-color 160ms var(--auth-ease),
+    box-shadow 160ms var(--auth-ease),
+    background-color 160ms var(--auth-ease);
+}
+
+.field-input.has-trailing {
+  padding-right: clamp(44px, 34px + 0.75vw, 60px);
+}
+
+.field-input::placeholder {
+  color: #79808c;
+}
+
+.field-input:hover {
+  border-color: var(--auth-border-strong);
+}
+
+.field-input:focus {
+  outline: none;
+  border-color: rgba(214, 185, 140, 0.62);
+  box-shadow: 0 0 0 2px rgba(214, 185, 140, 0.16);
+  background: rgba(13, 15, 20, 0.92);
+}
+
+.input-wrap.is-invalid .field-input {
+  border-color: rgba(219, 125, 109, 0.62);
+}
+
+.input-trailing-btn {
+  position: absolute;
+  right: clamp(2px, 0.25vw, 6px);
+  width: clamp(40px, 30px + 0.7vw, 54px);
+  height: clamp(40px, 30px + 0.7vw, 54px);
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #939ca9;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: color 160ms ease;
+}
+
+.input-trailing-btn .icon-svg {
+  width: clamp(15px, 11px + 0.28vw, 21px);
+  height: clamp(15px, 11px + 0.28vw, 21px);
+}
+
+.input-trailing-btn:hover {
+  color: var(--auth-fg-primary);
+}
+
+.icon-eye-off {
+  display: none;
+}
+
+.input-trailing-btn[aria-pressed="true"] .icon-eye-open {
+  display: none;
+}
+
+.input-trailing-btn[aria-pressed="true"] .icon-eye-off {
+  display: block;
+}
+
+.field-hint {
+  margin: 0;
+  font-size: clamp(0.78125rem, 0.64rem + 0.16vw, 1.05rem);
+  line-height: 1.4;
+  color: var(--auth-fg-subtle);
+}
+
+.field-hint.is-error {
+  color: var(--auth-status-error-fg);
+}
+
+.field-hint:empty {
+  display: none;
+}
+
+.checkbox-row {
+  display: inline-flex;
+  align-items: center;
+  gap: clamp(10px, 7px + 0.24vw, 14px);
+  min-height: 24px;
+  cursor: pointer;
+  user-select: none;
+  width: fit-content;
+}
+
+.checkbox-input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+
+.checkbox-box {
+  width: clamp(18px, 14px + 0.3vw, 24px);
+  height: clamp(18px, 14px + 0.3vw, 24px);
+  border-radius: clamp(5px, 4px + 0.1vw, 7px);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: var(--auth-bg-input);
+  color: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+
+.checkbox-input:checked + .checkbox-box {
+  background: var(--auth-accent-gold);
+  border-color: var(--auth-accent-gold);
+  color: var(--auth-accent-gold-ink);
+}
+
+.checkbox-input:focus-visible + .checkbox-box {
+  outline: 2px solid var(--auth-border-focus);
+  outline-offset: 2px;
+}
+
+.checkbox-label {
+  font-size: clamp(0.875rem, 0.68rem + 0.21vw, 1.2rem);
+  color: #b7b3ac;
+}
+
+.auth-feedback {
+  padding: clamp(10px, 7px + 0.26vw, 16px) clamp(12px, 9px + 0.3vw, 18px);
+  border-radius: 9px;
+  font-size: clamp(0.84375rem, 0.66rem + 0.2vw, 1.15rem);
+  line-height: 1.45;
+  border: 1px solid transparent;
+}
+
+.auth-feedback.is-success {
+  background: var(--auth-status-success-bg);
+  border-color: var(--auth-status-success-border);
+  color: var(--auth-status-success-fg);
+}
+
+.auth-feedback.is-error {
+  background: var(--auth-status-error-bg);
+  border-color: var(--auth-status-error-border);
+  color: var(--auth-status-error-fg);
+}
+
+.auth-feedback.is-warn {
+  background: var(--auth-status-warn-bg);
+  border-color: var(--auth-status-warn-border);
+  color: var(--auth-status-warn-fg);
+}
+
+.primary-cta {
+  width: 100%;
+  height: clamp(44px, 30px + 0.98vw, 64px);
+  border: 0;
+  border-radius: clamp(8px, 6px + 0.2vw, 12px);
+  background: var(--auth-accent-gold);
+  color: var(--auth-accent-gold-ink);
+  font-size: clamp(0.9375rem, 0.72rem + 0.24vw, 1.32rem);
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  cursor: pointer;
+  transition: background-color 150ms var(--auth-ease), transform 110ms var(--auth-ease);
+}
+
+.primary-cta:hover {
+  background: var(--auth-accent-gold-hover);
+}
+
+.primary-cta:active {
+  background: var(--auth-accent-gold-active);
+  transform: scale(0.992);
+}
+
+.primary-cta:disabled {
+  opacity: 0.72;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--auth-fg-subtle);
+  font-size: clamp(0.8125rem, 0.64rem + 0.18vw, 1.1rem);
+}
+
+.divider-line {
+  flex: 1 1 auto;
+  height: 1px;
+  background: var(--auth-border-subtle);
+}
+
+.oauth-btn {
+  width: 100%;
+  height: clamp(44px, 30px + 0.98vw, 64px);
+  border-radius: clamp(8px, 6px + 0.2vw, 12px);
+  border: 1px solid var(--auth-border-input);
+  background: var(--auth-bg-oauth);
+  color: var(--auth-fg-primary);
+  font-size: clamp(0.90625rem, 0.7rem + 0.23vw, 1.28rem);
+  font-weight: 500;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(10px, 7px + 0.24vw, 14px);
+  cursor: pointer;
+  transition:
+    background-color 150ms var(--auth-ease),
+    border-color 150ms var(--auth-ease),
+    transform 110ms var(--auth-ease);
+}
+
+.oauth-btn .google-icon {
+  width: clamp(17px, 13px + 0.3vw, 24px);
+  height: clamp(17px, 13px + 0.3vw, 24px);
+  flex-shrink: 0;
+}
+
+.oauth-btn:hover {
+  background: var(--auth-bg-chrome-hover);
+  border-color: rgba(214, 185, 140, 0.34);
+  color: var(--auth-fg-primary);
+}
+
+.oauth-btn:focus-visible {
+  outline: 2px solid var(--auth-border-focus);
+  outline-offset: 2px;
+  border-color: rgba(214, 185, 140, 0.52);
+}
+
+.oauth-btn:active {
+  transform: scale(0.992);
+}
+
+/* ==========================================================================
+   Short Desktop Height Guard (Preserves Vertical Comfort Without Clipping)
+   ========================================================================== */
+
+@media (min-width: 1024px) and (max-height: 680px) {
+  .auth-card-body {
+    min-height: 404px;
+    padding: 16px 20px 18px;
+  }
+
+  .auth-form {
+    gap: 10px;
+  }
+}
+
+/* ==========================================================================
+   Stacked Responsive Layout (< 1024px — 150%-400% Zoom, Tablet & Mobile)
+   Single canonical lg transition; natural vertical scrolling when constrained
+   ========================================================================== */
+
+@media (max-width: 1023px) {
+  .shell-atmosphere {
+    display: none;
+  }
+
+  .auth-topbar {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    max-width: none;
+    padding: 0;
+    height: auto;
+  }
+
+  .auth-topbar-inner {
+    height: auto;
+    padding: max(8px, env(safe-area-inset-top)) 10px 6px;
+  }
+
+  .auth-brand-slot {
+    grid-row: auto;
+    align-self: stretch;
+    padding: 2px 0 12px;
+  }
+
+  .auth-brand-header {
+    margin: 0;
+    gap: 8px;
+  }
+
+  .auth-brand-mark {
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    font-size: 0.8125rem;
+  }
+
+  .auth-brand-name {
+    font-size: 1.0625rem;
+    letter-spacing: -0.015em;
+  }
+
+  .kl-shell-btn {
+    width: 44px;
+    height: 44px;
+  }
+
+  .kl-shell-btn-visual {
+    width: 36px;
+    height: 36px;
+    border-radius: 8px;
+    background-color: rgba(24, 26, 31, 0.82);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+  }
+
+  .kl-shell-btn .icon-svg,
+  .kl-shell-theme-btn svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  .auth-layout {
+    max-width: none;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-start;
+    align-items: stretch;
+    min-height: 100dvh;
+    overflow: visible;
+  }
+
+  .still-life-pane {
+    position: relative;
+    width: 100%;
+    height: auto;
+    max-width: none;
+    justify-self: auto;
+    align-self: stretch;
+    flex: 0 0 auto;
+    overflow: hidden;
+    display: flex;
+    justify-content: center;
+  }
+
+  .still-life-stage {
+    position: relative;
+    width: min(100%, 390px);
+    min-width: 0;
+    margin-top: 0;
+    transform: none;
+    aspect-ratio: 390 / 252;
+    overflow: hidden;
+  }
+
+  .layer-backdrop {
+    background: transparent;
+  }
+
+  .layer-tabletop-emergence {
+    left: -6.41%;
+    top: 46.032%;
+    width: 112.821%;
+    height: 67.46%;
+  }
+
+  .layer-tabletop-rear,
+  .layer-wood-grain {
+    display: none;
+  }
+
+  .layer-radiance {
+    left: 0%;
+    top: -6%;
+    width: 86%;
+    height: 104%;
+  }
+
+  .layer-pool-outer {
+    left: -4%;
+    top: 42%;
+    width: 92%;
+    height: 68%;
+  }
+
+  .layer-pool-beam {
+    left: 8%;
+    top: 46%;
+    width: 66%;
+    height: 50%;
+  }
+
+  .layer-mist-back {
+    left: 10%;
+    top: 14%;
+    width: 96%;
+    height: 84%;
+  }
+
+  .lamp-cast-shadow {
+    left: -3.59%;
+    top: 64.524%;
+    width: 36.872%;
+    height: 15.595%;
+  }
+
+  .lamp-penumbra {
+    left: 11.026%;
+    top: 71.032%;
+    width: 21.282%;
+    height: 7.143%;
+  }
+
+  .lamp-ao-shadow {
+    left: 13.846%;
+    top: 73.016%;
+    width: 15.897%;
+    height: 3.968%;
+  }
+
+  .layer-lamp-stack {
+    left: 6.667%;
+    top: 39.683%;
+    width: 34.359%;
+    height: 37.698%;
+  }
+
+  .layer-oil-reflection {
+    left: 15.1%;
+    top: 49.4%;
+    width: 17.6%;
+    height: 6.8%;
+  }
+
+  .layer-ceramic-rim {
+    left: 29.0%;
+    top: 44.6%;
+    width: 12%;
+    height: 10%;
+  }
+
+  .layer-book-stack {
+    left: 37.949%;
+    top: 50%;
+    width: 55.385%;
+    height: 46.032%;
+  }
+
+  .layer-flame-canvas {
+    left: 25.4%;
+    top: -9.8%;
+    width: 28%;
+    height: 63.4%;
+  }
+
+  .layer-mist-front {
+    left: 40%;
+    top: 34%;
+    width: 74%;
+    height: 70%;
+  }
+
+  .layer-edge-dissolve-mobile {
+    display: block;
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 16.667%;
+    z-index: 6;
+    background: linear-gradient(
+      180deg,
+      rgba(13, 16, 20, 0) 0%,
+      rgba(13, 16, 20, 0.78) 62%,
+      rgba(13, 16, 20, 1) 100%
+    );
+  }
+
+  .auth-workspace-pane {
+    position: static;
+    display: flex;
+    flex-direction: column;
+    background: var(--auth-bg-canvas);
+    flex: 1 0 auto;
+    min-height: 0;
+    padding: 0 16px max(24px, env(safe-area-inset-bottom));
+    justify-content: flex-start;
+    align-items: center;
+    width: 100%;
+  }
+
+  .auth-workspace-inner {
+    grid-row: auto;
+    align-self: center;
+    max-width: 400px;
+    gap: 0;
+  }
+
+  .auth-card-unified {
+    border-radius: 12px;
+  }
+
+  .auth-editorial-tabs {
+    height: 48px;
+  }
+
+  .editorial-tab {
+    font-size: 0.9375rem;
+  }
+
+  .auth-card-body {
+    min-height: 0;
+    justify-content: flex-start;
+    padding: 20px 20px 22px;
+  }
+
+  .auth-form {
+    gap: 13px;
+  }
+
+  .field-label,
+  .forgot-link,
+  .checkbox-label {
+    font-size: 0.875rem;
+  }
+
+  .field-input,
+  .primary-cta,
+  .oauth-btn {
+    height: 44px;
+    border-radius: 8px;
+  }
+
+  .field-input {
+    font-size: 1rem;
+    padding: 0 14px 0 38px;
+  }
+
+  .field-input.has-trailing {
+    padding-right: 44px;
+  }
+
+  .primary-cta {
+    font-size: 0.9375rem;
+  }
+
+  .oauth-btn {
+    font-size: 0.90625rem;
+  }
+
+  .checkbox-row {
+    min-height: 44px;
+  }
+
+  .input-trailing-btn {
+    width: 44px;
+    height: 44px;
+    right: 0;
+  }
+}
+
+@media (max-width: 1023px) and (max-height: 620px) {
+  .still-life-stage {
+    /* Maintain exact 390:252 aspect ratio by scaling width alongside height so PNG plates never squash */
+    width: min(100%, 260px);
+  }
+
+  .auth-workspace-pane {
+    padding-top: 4px;
+    padding-bottom: 18px;
+  }
+
+  .auth-editorial-tabs {
+    height: 44px;
+  }
+
+  .auth-card-body {
+    padding: 16px 18px 18px;
+  }
+}
+
+@media (max-width: 1023px) and (max-height: 420px) {
+  .still-life-stage {
+    width: min(100%, 190px);
+  }
+
+  .auth-brand-header {
+    height: 40px;
+    gap: 6px;
+  }
+
+  .auth-brand-mark {
+    width: 22px;
+    height: 22px;
+    font-size: 0.75rem;
+  }
+
+  .auth-brand-name {
+    font-size: 0.95rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .primary-cta,
+  .field-input,
+  .editorial-tab,
+  .editorial-tab-indicator,
+  .oauth-btn,
+  .kl-shell-btn-visual {
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ==========================================================================
+   TRÚC ẢNH THẦN QUANG — LIGHT THEME (Page-Scoped or Inherited Site Light)
+   Uses Level 1 Invariant Primitives (--kl-color-*) so Auth Light renders
+   identically even when Global Site Theme is html[data-theme="dark"].
+   ========================================================================== */
+
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) {
+  --auth-bg-canvas: var(--kl-color-paper-100, #f6f5f2);
+  --auth-bg-card: rgba(255, 255, 255, 0.97);
+  --auth-bg-input: var(--kl-color-paper-50, #faf9f6);
+  --auth-bg-oauth: var(--kl-color-white, #ffffff);
+  --auth-bg-chrome: var(--kl-color-paper-50, #faf9f6);
+  --auth-bg-chrome-hover: var(--kl-color-paper-150, #efece7);
+  --auth-border-chrome: var(--kl-color-paper-300, #e3e0d8);
+  --auth-border-chrome-hover: var(--kl-color-paper-400, #ccc8bd);
+  --auth-fg-chrome: var(--kl-color-ink-600, #5a5853);
+
+  --auth-fg-primary: var(--kl-color-ink-900, #1d1c1a);
+  --auth-fg-secondary: var(--kl-color-ink-600, #5a5853);
+  --auth-fg-muted: var(--kl-color-ink-500, #6b6861);
+  --auth-fg-subtle: var(--kl-color-ink-500, #6b6861);
+
+  --auth-border-subtle: var(--kl-color-paper-300, #e3e0d8);
+  --auth-border-input: #d9d5cc;
+  --auth-border-strong: var(--kl-color-paper-400, #ccc8bd);
+  --auth-border-focus: var(--kl-color-screen-gold-600, #8e6319);
+
+  --auth-accent-gold: var(--kl-color-gold-300, #d6b98c);
+  --auth-accent-gold-hover: #caa876;
+  --auth-accent-gold-active: #bc9864;
+  --auth-accent-gold-ink: var(--kl-color-ink-950, #14120f);
+
+  --auth-brand-bg: var(--kl-color-ink-875, #1f1e1c);
+  --auth-brand-fg: var(--kl-color-paper-50, #faf9f6);
+
+  --auth-status-success-bg: var(--kl-color-success-light-bg, #eaf4ef);
+  --auth-status-success-border: var(--kl-color-success-light-bd, #b7dec9);
+  --auth-status-success-fg: var(--kl-color-success-light-fg, #2d6a4f);
+
+  --auth-status-error-bg: var(--kl-color-danger-light-bg, #fef2f2);
+  --auth-status-error-border: var(--kl-color-danger-light-bd, #f9c6c2);
+  --auth-status-error-fg: var(--kl-color-danger-light-fg, #b42318);
+
+  --auth-status-warn-bg: var(--kl-color-warning-light-bg, #fbf3e2);
+  --auth-status-warn-border: var(--kl-color-warning-light-bd, #edd299);
+  --auth-status-warn-fg: var(--kl-color-warning-light-fg, #8a5a10);
+}
+
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) body.kl-auth-body {
+  background-color: var(--auth-bg-canvas);
+  color: var(--auth-fg-primary);
+  color-scheme: light;
+}
+
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .auth-shell {
+  background: var(--auth-bg-canvas);
+}
+
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .shell-atmosphere {
+  background: radial-gradient(
+    ellipse 46% 48% at 32% 40%,
+    rgba(255, 248, 228, 0.34) 0%,
+    rgba(248, 242, 226, 0.14) 44%,
+    rgba(246, 245, 242, 0) 78%
+  );
+  opacity: 0.7;
+}
+
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .kl-shell-btn {
+  color: var(--auth-fg-chrome);
+}
+
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .kl-shell-btn-visual {
+  background-color: var(--auth-bg-chrome);
+  border-color: var(--auth-border-chrome);
+  color: var(--auth-fg-chrome);
+}
+
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .kl-shell-btn:hover .kl-shell-btn-visual,
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .kl-shell-btn:focus-visible .kl-shell-btn-visual {
+  background-color: var(--auth-bg-chrome-hover);
+  border-color: var(--auth-border-chrome-hover);
+  color: var(--auth-fg-primary);
+}
+
+/* Light Auth Theme Toggle shows Moon (click -> Dark), matching Navbar polarity */
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .kl-shell-theme-btn .kl-theme-icon-moon {
+  display: inline-block;
+}
+
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .kl-shell-theme-btn .kl-theme-icon-sun {
+  display: none;
+}
+
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .auth-brand-name {
+  color: var(--auth-fg-primary);
+}
+
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .layer-radiance,
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .layer-pool-outer,
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .layer-pool-beam,
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .layer-wood-grain,
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .layer-mist-back,
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .layer-mist-front,
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .layer-lamp-shadows,
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .layer-oil-reflection,
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .layer-ceramic-rim,
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .layer-flame-canvas,
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .lamp-s0,
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .lamp-s1,
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .lamp-s2,
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .lamp-dark-veil,
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .book-s0,
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .book-s1,
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .book-s2,
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .book-left-page-catchlight,
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .book-right-page-fill,
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .book-dark-veil {
+  display: none !important;
+}
+
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .layer-morning-wash,
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .layer-morning-sun,
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .layer-morning-atmo-canvas,
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .layer-lamp-shadows-day,
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .lamp-day-ambient,
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .lamp-day-reveal,
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .lamp-oil-ripple-canvas,
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .book-day-ambient,
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .book-day-reveal,
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .book-morning-sheen,
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .layer-morning-rays-canvas,
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .layer-bamboo-canvas {
+  display: block;
+}
+
+/* Localized morning rice-paper study wall aura fading seamlessly into #F6F5F2 */
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .layer-morning-wash {
+  position: absolute;
+  left: -12%;
+  top: -6%;
+  width: 118%;
+  height: 108%;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(
+      ellipse closest-side at 24% 26%,
+      rgba(130, 146, 134, 0.08) 0%,
+      rgba(148, 152, 140, 0.03) 48%,
+      rgba(246, 245, 242, 0) 86%
+    ),
+    radial-gradient(
+      ellipse closest-side at 54% 58%,
+      rgba(196, 180, 154, 0.14) 0%,
+      rgba(210, 198, 178, 0.05) 52%,
+      rgba(246, 245, 242, 0) 88%
+    );
+}
+
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .layer-morning-sun {
+  position: absolute;
+  left: -10%;
+  top: -10%;
+  width: 112%;
+  height: 98%;
+  z-index: 1;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse closest-side at 30% 26%,
+    rgba(255, 248, 228, 0.64) 0%,
+    rgba(250, 240, 212, 0.28) 38%,
+    rgba(246, 241, 226, 0.08) 66%,
+    rgba(246, 245, 242, 0) 92%
+  );
+  opacity: 0.42;
+}
+
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .layer-tabletop-emergence {
+  background: radial-gradient(
+    ellipse closest-side at 46% 56%,
+    rgba(176, 158, 134, 0.22) 0%,
+    rgba(202, 188, 168, 0.1) 46%,
+    rgba(232, 226, 216, 0.03) 74%,
+    rgba(246, 245, 242, 0) 94%
+  );
+}
+
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .layer-tabletop-rear {
+  background: radial-gradient(
+    ellipse closest-side at center,
+    rgba(148, 132, 112, 0.08) 0%,
+    rgba(176, 164, 146, 0.03) 54%,
+    rgba(246, 245, 242, 0) 94%
+  );
+}
+
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .layer-lamp-shadows-day {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .lamp-day-cast-shadow {
+  position: absolute;
+  left: 19.2%;
+  top: 58.6%;
+  width: 25.2%;
+  height: 7.6%;
+  background: radial-gradient(
+    ellipse closest-side at 42% 50%,
+    rgba(52, 38, 25, 0.30) 0%,
+    rgba(68, 50, 33, 0.14) 48%,
+    rgba(92, 72, 52, 0.035) 78%,
+    rgba(246, 245, 242, 0) 98%
+  );
+}
+
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .lamp-day-ao-shadow {
+  position: absolute;
+  left: 22.1%;
+  top: 60.6%;
+  width: 13.4%;
+  height: 2.6%;
+  background: radial-gradient(
+    ellipse closest-side at center,
+    rgba(32, 22, 14, 0.50) 0%,
+    rgba(48, 35, 23, 0.24) 64%,
+    rgba(246, 245, 242, 0) 98%
+  );
+}
+
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .lamp-day-ambient,
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .book-day-ambient {
+  opacity: 1;
+  z-index: 1;
+}
+
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .lamp-day-reveal,
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .book-day-reveal {
+  opacity: 0;
+  z-index: 1;
+  will-change: opacity;
+}
+
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .book-day-reveal {
+  filter: contrast(1.045) saturate(1.03);
+}
+
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .lamp-oil-ripple-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 2;
+  pointer-events: none;
+}
+
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .book-morning-sheen {
+  position: absolute;
+  left: 8%;
+  top: 10%;
+  width: 52%;
+  height: 58%;
+  z-index: 3;
+  transform: rotate(-14deg);
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse closest-side at 36% 42%,
+    rgba(255, 248, 224, 0.34) 0%,
+    rgba(250, 238, 204, 0.14) 52%,
+    rgba(246, 245, 242, 0) 94%
+  );
+  mix-blend-mode: soft-light;
+  opacity: 0.2;
+  will-change: opacity;
+}
+
+/* Background Wooden Writing Desk + Atmospheric Morning Sunlight Shafts (STRICTLY BEHIND Lamp & Book) */
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .layer-morning-atmo-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 1;
+  pointer-events: none;
+}
+
+/* Localized Surface Highlights, Whisper Foreground Sunlit Air & Suspended Airborne Dust (Behind Bamboo Leaves) */
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .layer-morning-rays-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 4;
+  pointer-events: none;
+}
+
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .layer-bamboo-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 5;
+  pointer-events: none;
+}
+
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .book-shadow-svg {
+  opacity: 0.42;
+  filter: sepia(0.32) brightness(1.18);
+}
+
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .auth-card-unified {
+  background: var(--auth-bg-card);
+  border: 1px solid var(--auth-border-subtle);
+  box-shadow: 0 14px 38px rgba(29, 28, 26, 0.07), 0 2px 8px rgba(29, 28, 26, 0.035);
+}
+
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .auth-editorial-tabs {
+  border-bottom-color: var(--auth-border-subtle);
+}
+
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .editorial-tab {
+  color: var(--auth-fg-muted);
+}
+
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .editorial-tab:hover {
+  color: #363430;
+}
+
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .editorial-tab.is-active {
+  color: var(--auth-fg-primary);
+}
+
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .editorial-tab-indicator {
+  background-color: #8e6319;
+}
+
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .forgot-link {
+  color: #845c17;
+}
+
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .forgot-link:hover {
+  color: #65440d;
+}
+
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .input-leading-icon {
+  color: #7c7870;
+}
+
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .field-input {
+  background: var(--auth-bg-input);
+  border-color: var(--auth-border-input);
+  color: var(--auth-fg-primary);
+}
+
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .field-input::placeholder {
+  color: #858179;
+}
+
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .field-input:hover {
+  border-color: var(--auth-border-strong);
+}
+
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .field-input:focus {
+  background: #ffffff;
+  border-color: #8e6319;
+  box-shadow: 0 0 0 2px rgba(142, 99, 25, 0.16);
+}
+
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .input-trailing-btn {
+  color: #6f6c65;
+}
+
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .input-trailing-btn:hover {
+  color: var(--auth-fg-primary);
+}
+
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .checkbox-box {
+  border-color: var(--auth-border-strong);
+  background: #ffffff;
+}
+
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .checkbox-input:checked + .checkbox-box {
+  background: #8e6319;
+  border-color: #8e6319;
+  color: #faf9f6;
+}
+
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .checkbox-label {
+  color: var(--auth-fg-secondary);
+}
+
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .primary-cta {
+  background: var(--auth-accent-gold);
+  color: var(--auth-accent-gold-ink);
+  border: 1px solid rgba(118, 86, 36, 0.26);
+}
+
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .primary-cta:hover {
+  background: var(--auth-accent-gold-hover);
+  border-color: rgba(118, 86, 36, 0.38);
+}
+
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .primary-cta:active {
+  background: var(--auth-accent-gold-active);
+}
+
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .auth-divider {
+  color: var(--auth-fg-muted);
+}
+
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .divider-line {
+  background: var(--auth-border-subtle);
+}
+
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .oauth-btn {
+  background: var(--auth-bg-oauth);
+  border-color: var(--auth-border-input);
+  color: var(--auth-fg-primary);
+}
+
+html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .oauth-btn:hover {
+  background: var(--kl-color-paper-150, #efece7);
+  border-color: var(--auth-border-strong);
+  color: var(--auth-fg-primary);
+}
+
+@media (max-width: 1023px) {
+  html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .auth-shell {
+    background: var(--auth-bg-canvas);
+  }
+
+  html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .kl-shell-btn-visual {
+    background-color: rgba(250, 249, 246, 0.92);
+  }
+
+  html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .layer-backdrop {
+    background: transparent;
+  }
+
+  html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .lamp-day-cast-shadow {
+    left: 11.2%;
+    top: 68.8%;
+    width: 30.8%;
+    height: 12.8%;
+  }
+
+  html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .lamp-day-ao-shadow {
+    left: 13.8%;
+    top: 72.5%;
+    width: 17%;
+    height: 4.6%;
+  }
+
+  html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .layer-edge-dissolve-mobile {
+    height: 11%;
+    background: linear-gradient(
+      180deg,
+      rgba(246, 245, 242, 0) 0%,
+      rgba(246, 245, 242, 0.56) 62%,
+      rgba(246, 245, 242, 1) 100%
+    );
+  }
+}

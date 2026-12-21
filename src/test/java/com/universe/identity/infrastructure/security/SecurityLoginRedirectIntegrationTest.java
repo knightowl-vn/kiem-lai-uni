@@ -13,9 +13,15 @@ import com.universe.novel.contracts.dto.reader.ReaderVolumeSummaryDTO;
 import com.universe.novel.entry.admin.AdminNovelVolumePageController;
 import com.universe.novel.entry.reader.PublicNovelExceptionHandler;
 import com.universe.novel.entry.reader.ReaderChapterPageController;
+import jakarta.servlet.Filter;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletRequest;
 import jakarta.servlet.ServletResponse;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletRequestWrapper;
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpServletResponseWrapper;
+import jakarta.servlet.http.HttpSession;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -30,9 +36,16 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
 
+import java.io.IOException;
+import java.io.PrintWriter;
+import java.io.Writer;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
@@ -65,6 +78,9 @@ class SecurityLoginRedirectIntegrationTest {
 
     @Autowired
     private PasswordEncoder passwordEncoder;
+
+    @Autowired
+    private WebApplicationContext webApplicationContext;
 
     @Autowired
     private org.springframework.context.ApplicationContext applicationContext;
@@ -343,5 +359,137 @@ class SecurityLoginRedirectIntegrationTest {
         mockMvc.perform(get("/register"))
                 .andExpect(status().isOk())
                 .andExpect(content().string(containsString("href=\"/oauth2/authorization/google\"")));
+    }
+
+    @Test
+    @DisplayName("GET /login and /register resolve server-validated Contextual Back URL and reject unsafe destinations")
+    void authPagesResolveSafeContextualBackUrl() throws Exception {
+        mockMvc.perform(get("/login").param("returnTo", "/novel/chapters/quyen-1-chuong-1"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("id=\"headerBackBtn\"")))
+                .andExpect(content().string(containsString("href=\"/novel/chapters/quyen-1-chuong-1\"")));
+
+        mockMvc.perform(get("/login").param("returnTo", "https://evil.example/phishing"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("href=\"/home\"")));
+
+        mockMvc.perform(get("/register").param("returnTo", "javascript:alert(1)"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("href=\"/home\"")));
+
+        mockMvc.perform(get("/login"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("href=\"/home\"")))
+                .andExpect(content().string(containsString("data-dark-src=\"/images/auth/dark/light01r1-lamp-s1-awakening.png\"")))
+                .andExpect(content().string(containsString("data-light-src=\"/images/auth/light/daylight-lamp-relight-b-ambient.png\"")));
+    }
+
+    @Test
+    @DisplayName("GET /login preserves all 11 server alert query states in the unified Auth Card")
+    void loginPageRendersAllElevenServerAlerts() throws Exception {
+        String[][] cases = {
+                {"error", "Email hoặc mật khẩu không đúng."},
+                {"passwordChanged", "Đổi mật khẩu thành công."},
+                {"logout", "Bạn đã đăng xuất thành công."},
+                {"registered", "Đăng ký thành công."},
+                {"resetSuccess", "Đặt lại mật khẩu thành công."},
+                {"passwordCreated", "Tạo mật khẩu thành công."},
+                {"blocked", "Tài khoản của bạn đã bị khóa."},
+                {"disabled", "Tài khoản chưa được kích hoạt"},
+                {"permissionsChanged", "Quyền tài khoản đã thay đổi."},
+                {"accountNotFound", "Tài khoản không còn tồn tại."},
+                {"oauthError", "Đăng nhập Google không thành công."}
+        };
+        for (String[] c : cases) {
+            mockMvc.perform(get("/login?" + c[0]))
+                    .andExpect(status().isOk())
+                    .andExpect(content().string(containsString(c[1])));
+        }
+    }
+
+    @Test
+    @DisplayName("GET /register renders unified Auth Card with Register tab active and canonical form fields")
+    void registerPageRendersUnifiedCardWithRegisterActive() throws Exception {
+        mockMvc.perform(get("/register"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("data-active-tab=\"register\"")))
+                .andExpect(content().string(containsString("id=\"registerForm\"")))
+                .andExpect(content().string(containsString("name=\"displayName\"")))
+                .andExpect(content().string(containsString("name=\"username\"")))
+                .andExpect(content().string(containsString("name=\"remember-me\"")))
+                .andExpect(content().string(containsString("href=\"/forgot-password\"")));
+    }
+
+    @Test
+    @DisplayName("Anonymous GET /login and /register materialize CSRF before Tomcat 8KB response buffer commits")
+    void anonymousAuthRoutesMaterializeCsrfBeforeEightKilobyteResponseCommit() throws Exception {
+        final int tomcatDefaultBufferBytes = 8192;
+        Filter tomcat8KbCommitGuard = (ServletRequest req, ServletResponse res, FilterChain chain) -> {
+            AtomicBoolean committed = new AtomicBoolean(false);
+            AtomicInteger writtenChars = new AtomicInteger(0);
+            HttpServletResponseWrapper committingResponse = new HttpServletResponseWrapper((HttpServletResponse) res) {
+                private PrintWriter guardedWriter;
+
+                @Override
+                public boolean isCommitted() {
+                    return committed.get() || super.isCommitted();
+                }
+
+                @Override
+                public PrintWriter getWriter() throws IOException {
+                    if (guardedWriter == null) {
+                        PrintWriter delegate = super.getWriter();
+                        guardedWriter = new PrintWriter(new Writer() {
+                            @Override
+                            public void write(char[] cbuf, int off, int len) throws IOException {
+                                delegate.write(cbuf, off, len);
+                                if (writtenChars.addAndGet(len) >= tomcatDefaultBufferBytes) {
+                                    committed.set(true);
+                                }
+                            }
+
+                            @Override
+                            public void flush() throws IOException {
+                                delegate.flush();
+                                committed.set(true);
+                            }
+
+                            @Override
+                            public void close() throws IOException {
+                                delegate.close();
+                            }
+                        });
+                    }
+                    return guardedWriter;
+                }
+            };
+            HttpServletRequestWrapper guardedRequest = new HttpServletRequestWrapper((HttpServletRequest) req) {
+                @Override
+                public HttpSession getSession(boolean create) {
+                    if (create && super.getSession(false) == null && committingResponse.isCommitted()) {
+                        throw new IllegalStateException("Cannot create a session after the response has been committed");
+                    }
+                    return super.getSession(create);
+                }
+
+                @Override
+                public HttpSession getSession() {
+                    return getSession(true);
+                }
+            };
+            chain.doFilter(guardedRequest, committingResponse);
+        };
+
+        MockMvc tomcatSimulatedMvc = MockMvcBuilders.webAppContextSetup(webApplicationContext)
+                .addFilters(tomcat8KbCommitGuard)
+                .apply(org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity())
+                .build();
+
+        for (String route : List.of("/login", "/login?returnTo=%2F", "/login?error", "/register", "/register?returnTo=%2F")) {
+            tomcatSimulatedMvc.perform(get(route))
+                    .andExpect(status().isOk())
+                    .andExpect(content().string(containsString("name=\"_csrf\"")))
+                    .andExpect(content().string(containsString("</html>")));
+        }
     }
 }

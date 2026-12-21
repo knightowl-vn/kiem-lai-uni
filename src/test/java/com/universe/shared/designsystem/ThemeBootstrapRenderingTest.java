@@ -241,19 +241,49 @@ class ThemeBootstrapRenderingTest {
 
     @Test
     @WithAnonymousUser
-    @DisplayName("Rendered /login HTML remains deliberately excluded from pre-paint dark bootstrap and kl-ds-tokens.css")
-    void renderedLoginRemainsExcludedFromThemeBootstrap() throws Exception {
-        MvcResult result = mockMvc.perform(get("/login"))
-                .andExpect(status().isOk())
-                .andReturn();
+    @DisplayName("Rendered /login and /register HTML place pre-paint theme bootstrap once in <head> before auth.css with zero CDN links")
+    void renderedAuthRoutesPlaceBootstrapBeforeAuthStylesheet() throws Exception {
+        for (String route : List.of("/login", "/register")) {
+            MvcResult result = mockMvc.perform(get(route))
+                    .andExpect(status().isOk())
+                    .andReturn();
 
-        String html = result.getResponse().getContentAsString();
-        assertThat(html)
-                .doesNotContain("kiemlai-theme")
-                .doesNotContain("kl-ds-fonts.css")
-                .doesNotContain("kl-ds-tokens.css")
-                .doesNotContain("kl-ds-foundation.css")
-                .doesNotContain("kl-ds-components.css");
+            String html = result.getResponse().getContentAsString();
+            String lower = html.toLowerCase();
+            int headStart = lower.indexOf("<head");
+            int headEnd = lower.indexOf("</head>");
+            assertThat(headStart).as("%s must render <head>", route).isGreaterThan(-1);
+            assertThat(headEnd).as("%s must render </head>", route).isGreaterThan(headStart);
+
+            String head = html.substring(headStart, headEnd);
+            int firstBootstrap = head.indexOf("kiemlai-theme");
+            int lastBootstrap = head.lastIndexOf("kiemlai-theme");
+            int fontsCssIdx = head.indexOf("/css/kl-ds-fonts.css");
+            int tokensCssIdx = head.indexOf("/css/kl-ds-tokens.css");
+            int foundationCssIdx = head.indexOf("/css/kl-ds-foundation.css");
+            int componentsCssIdx = head.indexOf("/css/kl-ds-components.css");
+            int authCssIdx = head.indexOf("/css/identity/auth.css");
+
+            assertThat(firstBootstrap)
+                    .as("%s <head> must render pre-paint theme bootstrap exactly once", route)
+                    .isGreaterThan(-1)
+                    .isEqualTo(lastBootstrap);
+            assertThat(firstBootstrap).isLessThan(fontsCssIdx);
+            assertThat(fontsCssIdx).isLessThan(tokensCssIdx);
+            assertThat(tokensCssIdx).isLessThan(foundationCssIdx);
+            assertThat(foundationCssIdx).isLessThan(componentsCssIdx);
+            assertThat(componentsCssIdx).isLessThan(authCssIdx);
+
+            assertThat(html)
+                    .contains("dataset.theme")
+                    .contains("dataset.bsTheme")
+                    .contains("/js/theme.js")
+                    .doesNotContain("bootstrap@5.3.2")
+                    .doesNotContain("font-awesome")
+                    .doesNotContain("images.unsplash.com")
+                    .doesNotContain("gstatic.com")
+                    .doesNotContain(".woff2");
+        }
     }
 
     private static void assertRenderedThemeAwareDocument(String html, String route, boolean expectsLegacyBootstrapAndTheme) {
