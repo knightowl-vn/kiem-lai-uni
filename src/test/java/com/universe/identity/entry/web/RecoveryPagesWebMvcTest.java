@@ -13,6 +13,7 @@ import com.universe.identity.domain.exceptions.InvalidEmailException;
 import com.universe.identity.infrastructure.security.AccountStatusFilter;
 import com.universe.identity.infrastructure.security.CustomAuthenticationFailureHandler;
 import com.universe.identity.infrastructure.security.GoogleOAuthSuccessHandler;
+import com.universe.identity.infrastructure.security.TrustedClientIpResolver;
 import com.universe.shared.security.AuthenticatedEmailResolver;
 import jakarta.servlet.Filter;
 import jakarta.servlet.FilterChain;
@@ -75,7 +76,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 })
 @Import({
         SecurityBeanConfig.class,
-        CustomAuthenticationFailureHandler.class
+        CustomAuthenticationFailureHandler.class,
+        TrustedClientIpResolver.class
 })
 @TestPropertySource(properties = {
         "security.remember-me.key=test-remember-me-key-for-recovery-webmvc-12345",

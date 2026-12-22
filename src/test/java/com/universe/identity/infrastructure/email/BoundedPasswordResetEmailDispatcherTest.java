@@ -8,6 +8,7 @@ import com.universe.identity.application.ports.PasswordResetDeliveryOutcome;
 import com.universe.identity.application.ports.PasswordResetDispatchSubmission;
 import com.universe.identity.application.ports.PasswordResetDispatchTask;
 import com.universe.identity.application.ports.PasswordResetEmailDeliveryException;
+import com.universe.identity.application.ports.PasswordResetEmailDispatcherPort;
 import com.universe.identity.application.ports.PasswordResetEmailFailureCategory;
 import com.universe.identity.application.ports.PasswordResetEmailPort;
 import com.universe.identity.application.ports.PasswordResetMailHealthPort;
@@ -18,11 +19,17 @@ import org.slf4j.LoggerFactory;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -30,6 +37,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
@@ -228,5 +236,135 @@ class BoundedPasswordResetEmailDispatcherTest {
         assertThat(dispatcher.dispatch(sampleTask())).isEqualTo(PasswordResetDispatchSubmission.QUEUE_SATURATED);
         assertThat(outcomes).containsExactly(PasswordResetDeliveryOutcome.SHUTDOWN_DROPPED);
         verify(emailPort, times(0)).sendPasswordResetEmail(any(), any());
+    }
+
+    @Test
+    @DisplayName("DEF-03: Concurrent atomic tryReserve enforces hard maxCapacity, prevents double-use, and never leaks slots on release or worker completion")
+    void concurrentAtomicReservationsEnforceCapacityWithZeroLeaks() throws Exception {
+        CountDownLatch workerEntered = new CountDownLatch(1);
+        CountDownLatch releaseWorkers = new CountDownLatch(1);
+        PasswordResetEmailPort emailPort = mock(PasswordResetEmailPort.class);
+        doAnswer(inv -> {
+            workerEntered.countDown();
+            releaseWorkers.await(5, TimeUnit.SECONDS);
+            return null;
+        }).when(emailPort).sendPasswordResetEmail(any(), any());
+
+        PasswordResetMailHealthGate healthGate = new PasswordResetMailHealthGate(2, Duration.ofSeconds(60), Duration.ofSeconds(30));
+        PasswordResetTokenIssuer tokenIssuer = mock(PasswordResetTokenIssuer.class);
+        when(tokenIssuer.isTokenStillActive(any(), any())).thenReturn(true);
+        List<PasswordResetDeliveryOutcome> outcomes = new CopyOnWriteArrayList<>();
+
+        ThreadPoolExecutor pool = new ThreadPoolExecutor(
+                1, 1, 0L, TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<>(3),
+                new ThreadPoolExecutor.AbortPolicy()
+        );
+        BoundedPasswordResetEmailDispatcher dispatcher = new BoundedPasswordResetEmailDispatcher(
+                emailPort, healthGate, tokenIssuer, () -> T0, pool, 2, 0, 0L, outcomes::add
+        );
+
+        int contenders = 12;
+        CyclicBarrier barrier = new CyclicBarrier(contenders);
+        ExecutorService callers = Executors.newFixedThreadPool(contenders);
+        List<PasswordResetEmailDispatcherPort.DispatchReservation> won = new CopyOnWriteArrayList<>();
+        try {
+            List<Future<?>> fs = new ArrayList<>();
+            for (int i = 0; i < contenders; i++) {
+                fs.add(callers.submit(() -> {
+                    barrier.await(5, TimeUnit.SECONDS);
+                    dispatcher.tryReserve().ifPresent(won::add);
+                    return null;
+                }));
+            }
+            for (Future<?> f : fs) {
+                f.get(5, TimeUnit.SECONDS);
+            }
+
+            // Exactly maxCapacity (2) won; all others rejected
+            assertThat(won).hasSize(2);
+            assertThat(dispatcher.isSaturated()).isTrue();
+            assertThat(dispatcher.getInFlightSlots()).isEqualTo(2);
+            assertThat(dispatcher.getPendingReservations()).isEqualTo(2);
+            assertThat(dispatcher.tryReserve()).isEmpty();
+
+            // Release slot 1 idempotently (calling release twice must NOT underflow or free slot 2!)
+            won.get(0).release();
+            won.get(0).release();
+            assertThat(dispatcher.getInFlightSlots()).isEqualTo(1);
+            assertThat(dispatcher.getPendingReservations()).isEqualTo(1);
+            assertThatThrownBy(() -> dispatcher.dispatch(won.get(0), sampleTask()))
+                    .isInstanceOf(IllegalStateException.class);
+
+            // Submit slot 2 -> accepted cleanly, double-submit rejected
+            assertThat(dispatcher.dispatch(won.get(1), sampleTask())).isEqualTo(PasswordResetDispatchSubmission.QUEUED);
+            assertThat(workerEntered.await(3, TimeUnit.SECONDS)).isTrue();
+            assertThat(dispatcher.getInFlightSlots()).isEqualTo(1);
+            assertThat(dispatcher.getPendingReservations()).isZero();
+            assertThatThrownBy(() -> dispatcher.dispatch(won.get(1), sampleTask()))
+                    .isInstanceOf(IllegalStateException.class);
+
+            // Calling release() on an already-submitted reservation is a safe no-op!
+            won.get(1).release();
+            assertThat(dispatcher.getInFlightSlots()).isEqualTo(1);
+
+            releaseWorkers.countDown();
+            pool.shutdown();
+            assertThat(pool.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+
+            assertThat(dispatcher.getInFlightSlots()).isZero();
+            assertThat(dispatcher.getPendingReservations()).isZero();
+            assertThat(outcomes).containsExactly(PasswordResetDeliveryOutcome.DELIVERED);
+        } finally {
+            releaseWorkers.countDown();
+            callers.shutdownNow();
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("DEF-01: Stale-token drop or recipient rejection of a non-probe task NEVER releases another worker's active probe")
+    void nonProbeStaleOrRejectedTaskCannotClobberActiveProbe() {
+        PasswordResetMailHealthGate healthGate = new PasswordResetMailHealthGate(
+                2, Duration.ofSeconds(60), Duration.ofSeconds(30), Duration.ofSeconds(300), false
+        );
+        healthGate.recordProviderFailure(PasswordResetEmailFailureCategory.AUTHENTICATION_FAILED, T0);
+        PasswordResetMailHealthPort.AvailabilityPermit activeProbe = healthGate.tryAcquireAvailability(T0.plusSeconds(60));
+        assertThat(activeProbe.probeClaimed()).isTrue();
+        assertThat(activeProbe.probeGeneration()).isEqualTo(1L);
+
+        PasswordResetEmailPort emailPort = mock(PasswordResetEmailPort.class);
+        doThrow(new PasswordResetEmailDeliveryException(PasswordResetEmailFailureCategory.RECIPIENT_REJECTED, "SMTPAddressFailedException"))
+                .when(emailPort).sendPasswordResetEmail(any(), any());
+        PasswordResetTokenIssuer tokenIssuer = mock(PasswordResetTokenIssuer.class);
+        when(tokenIssuer.isTokenStillActive(any(), any())).thenReturn(false);
+
+        List<PasswordResetDeliveryOutcome> outcomes = new CopyOnWriteArrayList<>();
+        BoundedPasswordResetEmailDispatcher dispatcher = new BoundedPasswordResetEmailDispatcher(
+                emailPort, healthGate, tokenIssuer, () -> T0.plusSeconds(61), Runnable::run, 0, 0L, outcomes::add
+        );
+
+        // Non-probe (probeGeneration=0) expired task -> dropped as stale, active probe Gen 1 MUST remain untouched!
+        PasswordResetDispatchTask expiredNonProbe = new PasswordResetDispatchTask(
+                UUID.randomUUID(), UUID.randomUUID(), SENSITIVE_EMAIL, RESET_LINK, T0, T0.plusSeconds(10)
+        );
+        dispatcher.dispatch(expiredNonProbe);
+        assertThat(healthGate.getSnapshot().state()).isEqualTo(PasswordResetMailHealthPort.State.PROBING);
+        assertThat(healthGate.getSnapshot().activeProbeGeneration()).isEqualTo(1L);
+
+        // Non-probe recipient-rejected task -> active probe Gen 1 MUST remain untouched!
+        PasswordResetDispatchTask rejectedNonProbe = new PasswordResetDispatchTask(
+                UUID.randomUUID(), UUID.randomUUID(), SENSITIVE_EMAIL, RESET_LINK, T0.plusSeconds(60), T0.plusSeconds(900)
+        );
+        dispatcher.dispatch(rejectedNonProbe);
+        assertThat(healthGate.getSnapshot().state()).isEqualTo(PasswordResetMailHealthPort.State.PROBING);
+        assertThat(healthGate.getSnapshot().activeProbeGeneration()).isEqualTo(1L);
+
+        // Probe-owning task (probeGeneration=1) recipient rejection DOES release Gen 1 cleanly so next candidate can probe!
+        PasswordResetDispatchTask probeOwnerRejected = rejectedNonProbe.withProbeGeneration(activeProbe.probeGeneration());
+        dispatcher.dispatch(probeOwnerRejected);
+        assertThat(healthGate.getSnapshot().state()).isEqualTo(PasswordResetMailHealthPort.State.UNAVAILABLE);
+        assertThat(healthGate.getSnapshot().activeProbeGeneration()).isZero();
+        assertThat(healthGate.tryAcquireAvailability(T0.plusSeconds(61)).probeClaimed()).isTrue();
     }
 }

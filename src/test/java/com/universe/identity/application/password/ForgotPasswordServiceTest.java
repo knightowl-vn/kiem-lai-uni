@@ -6,6 +6,7 @@ import ch.qos.logback.core.read.ListAppender;
 import com.universe.identity.application.ports.PasswordResetDeliveryOutcome;
 import com.universe.identity.application.ports.PasswordResetDispatchSubmission;
 import com.universe.identity.application.ports.PasswordResetEmailDispatcherPort;
+import com.universe.identity.application.ports.PasswordResetEmailFailureCategory;
 import com.universe.identity.application.ports.PasswordResetMailHealthPort;
 import com.universe.identity.application.ports.PasswordResetTokenRepositoryPort;
 import com.universe.identity.application.ports.UserRepositoryPort;
@@ -35,16 +36,27 @@ import java.net.ConnectException;
 import java.net.SocketTimeoutException;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -248,30 +260,182 @@ class ForgotPasswordServiceTest {
     }
 
     @Test
-    @DisplayName("Pre-lookup queue saturation blocks existing & nonexistent identically; post-commit race saturation returns neutral acceptance")
-    void queueSaturationHandledWithoutAccountOracle() {
+    @DisplayName("DEF-03: Queue saturation rejects BEFORE lookup, email cooldown, and token revocation (existing token stays valid)")
+    void queueSaturationRejectsBeforeTokenRevocationAndCooldown() {
         TestHarness h = new TestHarness();
         PasswordResetEmailDispatcherPort saturatedDispatcher = mock(PasswordResetEmailDispatcherPort.class);
-        when(saturatedDispatcher.isSaturated()).thenReturn(true);
+        when(saturatedDispatcher.tryReserve()).thenReturn(Optional.empty());
 
-        ForgotPasswordService preCheckService = new ForgotPasswordService(
+        ForgotPasswordService service = new ForgotPasswordService(
                 h.tokenIssuer, saturatedDispatcher, h.healthGate, h.throttle, h.clock
         );
-        assertThatThrownBy(() -> preCheckService.requestPasswordReset(EXISTING_EMAIL, "198.51.100.1", "UA"))
-                .isInstanceOf(PasswordResetDeliveryUnavailableException.class);
-        assertThatThrownBy(() -> preCheckService.requestPasswordReset(MISSING_EMAIL, "198.51.100.2", "UA"))
-                .isInstanceOf(PasswordResetDeliveryUnavailableException.class);
-        verify(h.userRepo, never()).findByEmail(any());
 
-        // Race saturation (passes pre-check, queue fills right before dispatch) -> neutral outcome, no HTTP 500
-        PasswordResetEmailDispatcherPort raceDispatcher = mock(PasswordResetEmailDispatcherPort.class);
-        when(raceDispatcher.isSaturated()).thenReturn(false);
-        when(raceDispatcher.dispatch(any())).thenReturn(PasswordResetDispatchSubmission.QUEUE_SATURATED);
-        ForgotPasswordService raceService = new ForgotPasswordService(
-                h.tokenIssuer, raceDispatcher, h.healthGate, h.throttle, h.clock
+        assertThatThrownBy(() -> service.requestPasswordReset(EXISTING_EMAIL, "198.51.100.1", "UA"))
+                .isInstanceOf(PasswordResetDeliveryUnavailableException.class);
+        assertThatThrownBy(() -> service.requestPasswordReset(MISSING_EMAIL, "198.51.100.2", "UA"))
+                .isInstanceOf(PasswordResetDeliveryUnavailableException.class);
+
+        // Zero DB reads, zero token revocations, zero new tokens, AND email cooldown was NOT burned!
+        verify(h.userRepo, never()).findByEmail(any());
+        verify(h.tokenRepo, never()).revokeAllActiveByUserId(any(), any());
+        verify(h.tokenRepo, never()).create(any());
+
+        // Immediately afterwards when capacity frees up, the user is NOT blocked by a burned 60s cooldown!
+        assertThat(h.service.requestPasswordReset(EXISTING_EMAIL, "198.51.100.3", "UA"))
+                .isEqualTo(ForgotPasswordRequestOutcome.ACCEPTED_QUEUED);
+        verify(h.tokenRepo, times(1)).create(any());
+    }
+
+    @Test
+    @DisplayName("DEF-03: Concurrent requests racing for the last dispatch slot admit strictly one; losers never revoke existing tokens and zero slots leak")
+    void concurrentQueueFillProtectsExistingTokensAndReleasesReservations() throws Exception {
+        TestHarness h = new TestHarness();
+        User secondUser = User.createLocal(
+                UUID.randomUUID(),
+                new Email("second.reader@kiemlai.test"),
+                "$2a$10$hashedPasswordForTestOnly12345678901234567890123456",
+                "Second Reader",
+                "secondreader",
+                T0.minusSeconds(3600)
         );
-        assertThat(raceService.requestPasswordReset(EXISTING_EMAIL, "198.51.100.3", "UA"))
-                .isEqualTo(ForgotPasswordRequestOutcome.ACCEPTED_QUEUE_SATURATED);
+        when(h.userRepo.findByEmail(new Email("second.reader@kiemlai.test"))).thenReturn(Optional.of(secondUser));
+
+        CountDownLatch workerEntered = new CountDownLatch(1);
+        CountDownLatch releaseWorker = new CountDownLatch(1);
+        doAnswer(inv -> {
+            workerEntered.countDown();
+            releaseWorker.await(5, TimeUnit.SECONDS);
+            return null;
+        }).when(h.mailSender).send(any(SimpleMailMessage.class));
+
+        ThreadPoolExecutor pool = new ThreadPoolExecutor(
+                1, 1, 0L, TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<>(2),
+                new ThreadPoolExecutor.AbortPolicy()
+        );
+        BoundedPasswordResetEmailDispatcher bounded = new BoundedPasswordResetEmailDispatcher(
+                h.mailAdapter, h.healthGate, h.tokenIssuer, h.clock, pool, 1, 0, 0L, h.deliveryOutcomes::add
+        );
+        ForgotPasswordService service = new ForgotPasswordService(
+                h.tokenIssuer, bounded, h.healthGate, h.throttle, h.clock
+        );
+
+        CyclicBarrier barrier = new CyclicBarrier(2);
+        ExecutorService callers = Executors.newFixedThreadPool(2);
+        AtomicInteger acceptedCount = new AtomicInteger();
+        AtomicInteger unavailableCount = new AtomicInteger();
+        try {
+            Future<?> f1 = callers.submit(() -> {
+                barrier.await(5, TimeUnit.SECONDS);
+                try {
+                    if (service.requestPasswordReset(EXISTING_EMAIL, "198.51.100.1", "UA") == ForgotPasswordRequestOutcome.ACCEPTED_QUEUED) {
+                        acceptedCount.incrementAndGet();
+                    }
+                } catch (PasswordResetDeliveryUnavailableException ex) {
+                    unavailableCount.incrementAndGet();
+                }
+                return null;
+            });
+            Future<?> f2 = callers.submit(() -> {
+                barrier.await(5, TimeUnit.SECONDS);
+                try {
+                    if (service.requestPasswordReset("second.reader@kiemlai.test", "198.51.100.2", "UA") == ForgotPasswordRequestOutcome.ACCEPTED_QUEUED) {
+                        acceptedCount.incrementAndGet();
+                    }
+                } catch (PasswordResetDeliveryUnavailableException ex) {
+                    unavailableCount.incrementAndGet();
+                }
+                return null;
+            });
+
+            f1.get(5, TimeUnit.SECONDS);
+            f2.get(5, TimeUnit.SECONDS);
+
+            assertThat(acceptedCount.get()).isEqualTo(1);
+            assertThat(unavailableCount.get()).isEqualTo(1);
+            // Strictly 1 revocation + 1 token created; the rejected user's existing token was NEVER revoked!
+            verify(h.tokenRepo, times(1)).revokeAllActiveByUserId(any(), any());
+            verify(h.tokenRepo, times(1)).create(any());
+
+            assertThat(workerEntered.await(3, TimeUnit.SECONDS)).isTrue();
+            releaseWorker.countDown();
+            pool.shutdown();
+            assertThat(pool.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+
+            assertThat(bounded.getInFlightSlots()).isZero();
+            assertThat(bounded.getPendingReservations()).isZero();
+        } finally {
+            releaseWorker.countDown();
+            callers.shutdownNow();
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("DEF-03: Token issuance DB failure, duplicate concurrent requests, and shutdown cleanly release reservations and probes")
+    void dbFailureDuplicateRequestsAndShutdownNeverLeakCapacityOrRevokeTokens() throws Exception {
+        TestHarness h = new TestHarness();
+        BoundedPasswordResetEmailDispatcher bounded = new BoundedPasswordResetEmailDispatcher(
+                h.mailAdapter, h.healthGate, h.tokenIssuer, h.clock, Runnable::run, 2, 0, 0L, h.deliveryOutcomes::add
+        );
+        ForgotPasswordService service = new ForgotPasswordService(
+                h.tokenIssuer, bounded, h.healthGate, h.throttle, h.clock
+        );
+
+        // 1. DB failure inside issueResetToken -> reservation & probe released cleanly (inFlightSlots == 0)
+        h.healthGate.recordProviderFailure(PasswordResetEmailFailureCategory.AUTHENTICATION_FAILED, T0);
+        h.clockRef.set(T0.plusSeconds(60));
+        doThrow(new RuntimeException("Simulated DB write failure"))
+                .when(h.tokenRepo).create(any());
+
+        assertThatThrownBy(() -> service.requestPasswordReset(EXISTING_EMAIL, "198.51.100.1", "UA"))
+                .isInstanceOf(RuntimeException.class);
+        assertThat(bounded.getInFlightSlots()).isZero();
+        assertThat(bounded.getPendingReservations()).isZero();
+        // Probe released cleanly -> next request can probe immediately!
+        assertThat(h.healthGate.getSnapshot().state()).isEqualTo(PasswordResetMailHealthPort.State.UNAVAILABLE);
+        assertThat(h.healthGate.getSnapshot().activeProbeGeneration()).isZero();
+
+        // 2. Duplicate concurrent requests for same email (after cooldown clears & DB healthy) -> 1 queued, 1 throttled, 0 leaks
+        org.mockito.Mockito.reset(h.tokenRepo);
+        when(h.tokenRepo.isTokenActive(any(), any())).thenReturn(true);
+        h.clockRef.set(T0.plusSeconds(125));
+        int dupes = 4;
+        CyclicBarrier barrier = new CyclicBarrier(dupes);
+        ExecutorService pool = Executors.newFixedThreadPool(dupes);
+        List<ForgotPasswordRequestOutcome> results = new CopyOnWriteArrayList<>();
+        try {
+            List<Future<?>> fs = new ArrayList<>();
+            for (int i = 0; i < dupes; i++) {
+                final String ip = "198.51.100." + (10 + i);
+                fs.add(pool.submit(() -> {
+                    barrier.await(5, TimeUnit.SECONDS);
+                    try {
+                        results.add(service.requestPasswordReset(EXISTING_EMAIL, ip, "UA"));
+                    } catch (PasswordResetDeliveryUnavailableException ignored) {
+                        // Acceptable for non-probe contenders while single-flight probe is in progress
+                    }
+                    return null;
+                }));
+            }
+            for (Future<?> f : fs) {
+                f.get(5, TimeUnit.SECONDS);
+            }
+            assertThat(results.stream().filter(o -> o == ForgotPasswordRequestOutcome.ACCEPTED_QUEUED).count()).isEqualTo(1L);
+            verify(h.tokenRepo, times(1)).create(any());
+            assertThat(bounded.getInFlightSlots()).isZero();
+            assertThat(bounded.getPendingReservations()).isZero();
+        } finally {
+            pool.shutdownNow();
+            pool.awaitTermination(3, TimeUnit.SECONDS);
+        }
+
+        // 3. Executor shutdown -> fails closed BEFORE token revocation
+        bounded.destroy();
+        h.clockRef.set(T0.plusSeconds(300));
+        assertThatThrownBy(() -> service.requestPasswordReset(EXISTING_EMAIL, "198.51.100.99", "UA"))
+                .isInstanceOf(PasswordResetDeliveryUnavailableException.class);
+        verify(h.tokenRepo, times(1)).create(any()); // still 1 — zero revocations after shutdown!
     }
 
     @Test

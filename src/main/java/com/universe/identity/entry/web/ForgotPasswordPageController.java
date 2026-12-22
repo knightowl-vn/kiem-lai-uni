@@ -5,9 +5,11 @@ import com.universe.identity.application.password.PasswordResetDeliveryUnavailab
 import com.universe.identity.application.password.PasswordResetRateLimitedException;
 import com.universe.identity.domain.exceptions.InvalidEmailException;
 import com.universe.identity.infrastructure.security.SafeReturnToValidator;
+import com.universe.identity.infrastructure.security.TrustedClientIpResolver;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -36,10 +38,13 @@ public class ForgotPasswordPageController {
 
     private final ForgotPasswordService forgotPasswordService;
     private final SafeReturnToValidator safeReturnToValidator;
+    private final TrustedClientIpResolver clientIpResolver;
 
+    @Autowired
     public ForgotPasswordPageController(
             ForgotPasswordService forgotPasswordService,
-            SafeReturnToValidator safeReturnToValidator
+            SafeReturnToValidator safeReturnToValidator,
+            TrustedClientIpResolver clientIpResolver
     ) {
         this.forgotPasswordService = Objects.requireNonNull(
                 forgotPasswordService,
@@ -49,6 +54,17 @@ public class ForgotPasswordPageController {
                 safeReturnToValidator,
                 "safeReturnToValidator must not be null"
         );
+        this.clientIpResolver = Objects.requireNonNull(
+                clientIpResolver,
+                "clientIpResolver must not be null"
+        );
+    }
+
+    public ForgotPasswordPageController(
+            ForgotPasswordService forgotPasswordService,
+            SafeReturnToValidator safeReturnToValidator
+    ) {
+        this(forgotPasswordService, safeReturnToValidator, TrustedClientIpResolver.directOnly());
     }
 
     @GetMapping("/forgot-password")
@@ -89,9 +105,9 @@ public class ForgotPasswordPageController {
             return "redirect:/forgot-password";
         }
 
-        // Rely strictly on Servlet request.getRemoteAddr() governed by server.forward-headers-strategy;
-        // never blindly trust arbitrary X-Forwarded-For headers.
-        String trustedClientIp = request.getRemoteAddr();
+        // Resolve client IP strictly through TrustedClientIpResolver (fail-closed to request.getRemoteAddr()
+        // unless proxy forwarding is explicitly enabled AND peer matches configured trusted proxy CIDRs).
+        String trustedClientIp = clientIpResolver.resolveClientIp(request);
 
         try {
             forgotPasswordService.requestPasswordReset(

@@ -41,6 +41,10 @@ class ApplicationRuntimeDefaultsTest {
         assertThat(env.getProperty("spring.mail.properties.mail.smtp.ssl.checkserveridentity")).isEqualTo("true");
         assertThat(env.getProperty("spring.mail.properties.mail.smtp.ssl.protocols")).isEqualTo("TLSv1.2 TLSv1.3");
         assertThat(env.getProperty("spring.mail.properties.mail.smtp.ssl.trust")).isNull();
+        assertThat(env.getProperty("identity.password-reset.mail.health.failure-window-seconds")).isEqualTo("300");
+        assertThat(env.getProperty("identity.password-reset.proxy.trust-forwarded-headers")).isEqualTo("false");
+        assertThat(env.getProperty("identity.password-reset.proxy.trusted-proxies")).isEqualTo("");
+        assertThat(env.getProperty("server.forward-headers-strategy")).isEqualTo("none");
         assertThat(env.getProperty("spring.mail.properties.mail.smtp.connectiontimeout")).isEqualTo("5000");
         assertThat(env.getProperty("spring.mail.properties.mail.smtp.timeout")).isEqualTo("10000");
         assertThat(env.getProperty("spring.mail.properties.mail.smtp.writetimeout")).isEqualTo("10000");

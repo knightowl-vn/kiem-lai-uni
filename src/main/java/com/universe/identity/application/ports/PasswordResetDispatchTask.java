@@ -16,7 +16,8 @@ public record PasswordResetDispatchTask(
         String recipientEmail,
         String resetLink,
         Instant issuedAt,
-        Instant expiresAt
+        Instant expiresAt,
+        long probeGeneration
 ) {
 
     public PasswordResetDispatchTask {
@@ -30,6 +31,40 @@ public record PasswordResetDispatchTask(
         }
         Objects.requireNonNull(issuedAt, "issuedAt must not be null");
         Objects.requireNonNull(expiresAt, "expiresAt must not be null");
+        if (probeGeneration < PasswordResetMailHealthPort.NO_PROBE_GENERATION) {
+            throw new IllegalArgumentException("probeGeneration must not be negative");
+        }
+    }
+
+    public PasswordResetDispatchTask(
+            UUID tokenId,
+            UUID userId,
+            String recipientEmail,
+            String resetLink,
+            Instant issuedAt,
+            Instant expiresAt
+    ) {
+        this(
+                tokenId,
+                userId,
+                recipientEmail,
+                resetLink,
+                issuedAt,
+                expiresAt,
+                PasswordResetMailHealthPort.NO_PROBE_GENERATION
+        );
+    }
+
+    public PasswordResetDispatchTask withProbeGeneration(long generation) {
+        return new PasswordResetDispatchTask(
+                tokenId,
+                userId,
+                recipientEmail,
+                resetLink,
+                issuedAt,
+                expiresAt,
+                generation
+        );
     }
 
     @Override
@@ -38,6 +73,7 @@ public record PasswordResetDispatchTask(
                 + ", userId=" + userId
                 + ", issuedAt=" + issuedAt
                 + ", expiresAt=" + expiresAt
+                + ", probeGeneration=" + probeGeneration
                 + "]";
     }
 }
