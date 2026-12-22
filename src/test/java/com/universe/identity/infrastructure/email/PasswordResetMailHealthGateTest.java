@@ -112,5 +112,13 @@ class PasswordResetMailHealthGateTest {
                 .isEqualTo(PasswordResetEmailFailureCategory.CONFIGURATION_ERROR);
         assertThat(blankPasswordGate.tryAcquireAvailability(T0).available()).isFalse();
         assertThat(blankPasswordGate.tryAcquireAvailability(T0.plusSeconds(3600)).available()).isFalse();
+
+        PasswordResetMailHealthGate bareSenderGate = new PasswordResetMailHealthGate(
+                2, 60, 30,
+                "smtp.resend.com", "resend", "synthetic-key", "resend", true
+        );
+        assertThat(bareSenderGate.getSnapshot().state()).isEqualTo(PasswordResetMailHealthPort.State.UNAVAILABLE);
+        assertThat(bareSenderGate.getSnapshot().lastFailureCategory())
+                .isEqualTo(PasswordResetEmailFailureCategory.CONFIGURATION_ERROR);
     }
 }

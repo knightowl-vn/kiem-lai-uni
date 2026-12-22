@@ -37,6 +37,10 @@ class ApplicationRuntimeDefaultsTest {
         assertThat(env.getProperty("logging.level.org.springframework.mail")).isEqualTo("INFO");
         assertThat(env.getProperty("logging.level.com.sun.mail")).isEqualTo("INFO");
         assertThat(env.getProperty("logging.level.org.eclipse.angus.mail")).isEqualTo("INFO");
+        assertThat(env.getProperty("spring.mail.properties.mail.smtp.ssl.enable")).isEqualTo("false");
+        assertThat(env.getProperty("spring.mail.properties.mail.smtp.ssl.checkserveridentity")).isEqualTo("true");
+        assertThat(env.getProperty("spring.mail.properties.mail.smtp.ssl.protocols")).isEqualTo("TLSv1.2 TLSv1.3");
+        assertThat(env.getProperty("spring.mail.properties.mail.smtp.ssl.trust")).isNull();
         assertThat(env.getProperty("spring.mail.properties.mail.smtp.connectiontimeout")).isEqualTo("5000");
         assertThat(env.getProperty("spring.mail.properties.mail.smtp.timeout")).isEqualTo("10000");
         assertThat(env.getProperty("spring.mail.properties.mail.smtp.writetimeout")).isEqualTo("10000");

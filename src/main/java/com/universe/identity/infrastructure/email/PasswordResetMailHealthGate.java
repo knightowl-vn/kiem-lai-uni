@@ -209,7 +209,7 @@ public class PasswordResetMailHealthGate implements PasswordResetMailHealthPort 
         if (mailHost == null || mailHost.isBlank()) {
             return true;
         }
-        if (senderEmail == null || senderEmail.isBlank()) {
+        if (!SpringMailPasswordResetAdapter.isValidSenderAddress(senderEmail)) {
             return true;
         }
         if (smtpAuthEnabled && (mailUsername == null || mailUsername.isBlank()

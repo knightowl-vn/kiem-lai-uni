@@ -6,6 +6,8 @@ import com.universe.identity.application.ports.PasswordResetEmailPort;
 import jakarta.mail.AuthenticationFailedException;
 import jakarta.mail.MessagingException;
 import jakarta.mail.SendFailedException;
+import jakarta.mail.internet.AddressException;
+import jakarta.mail.internet.InternetAddress;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.mail.MailAuthenticationException;
@@ -23,10 +25,14 @@ import java.net.ConnectException;
 import java.net.NoRouteToHostException;
 import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
+import java.security.cert.CertPathBuilderException;
+import java.security.cert.CertPathValidatorException;
+import java.security.cert.CertificateException;
 import java.util.ArrayDeque;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -37,6 +43,7 @@ public class SpringMailPasswordResetAdapter
         implements PasswordResetEmailPort {
 
     private static final int MAX_CAUSE_NODES = 32;
+    private static final int MAX_SOURCE_TYPE_CHAIN = 4;
 
     private final JavaMailSender mailSender;
     private final String senderEmail;
@@ -56,10 +63,10 @@ public class SpringMailPasswordResetAdapter
             String recipientEmail,
             String resetLink
     ) {
-        if (senderEmail.isBlank()) {
+        if (!isValidSenderAddress(senderEmail)) {
             throw new PasswordResetEmailDeliveryException(
                     PasswordResetEmailFailureCategory.CONFIGURATION_ERROR,
-                    "BlankSenderConfiguration"
+                    "InvalidSenderConfiguration"
             );
         }
 
@@ -110,13 +117,63 @@ public class SpringMailPasswordResetAdapter
         }
     }
 
+    static boolean isValidSenderAddress(String candidate) {
+        if (candidate == null || candidate.isBlank()) {
+            return false;
+        }
+        try {
+            InternetAddress[] parsed = InternetAddress.parse(candidate.trim(), true);
+            if (parsed.length != 1) {
+                return false;
+            }
+            String addr = parsed[0].getAddress();
+            if (addr == null) {
+                return false;
+            }
+            int atIdx = addr.indexOf('@');
+            if (atIdx <= 0 || atIdx != addr.lastIndexOf('@') || atIdx >= addr.length() - 1) {
+                return false;
+            }
+            String domain = addr.substring(atIdx + 1);
+            return domain.contains(".") && !domain.startsWith(".") && !domain.endsWith(".");
+        } catch (AddressException exception) {
+            return false;
+        }
+    }
+
     static PasswordResetEmailDeliveryException translateMailException(MailException exception) {
         PasswordResetEmailFailureCategory category = classifyMailException(exception);
         return new PasswordResetEmailDeliveryException(
                 category,
-                exception.getClass().getSimpleName(),
+                summarizeSanitizedCauseTypes(exception),
                 exception
         );
+    }
+
+    static String summarizeSanitizedCauseTypes(Throwable root) {
+        if (root == null) {
+            return "UnknownMailException";
+        }
+        Set<Throwable> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+        Deque<Throwable> queue = new ArrayDeque<>();
+        queue.add(root);
+        Set<String> typeNames = new LinkedHashSet<>();
+
+        int inspected = 0;
+        while (!queue.isEmpty() && inspected < MAX_CAUSE_NODES && typeNames.size() < MAX_SOURCE_TYPE_CHAIN) {
+            Throwable current = queue.poll();
+            if (current == null || !visited.add(current)) {
+                continue;
+            }
+            inspected++;
+
+            String simpleName = current.getClass().getSimpleName();
+            if (simpleName != null && !simpleName.isBlank()) {
+                typeNames.add(simpleName);
+            }
+            enqueueNestedCauses(current, queue);
+        }
+        return typeNames.isEmpty() ? "UnknownMailException" : String.join("->", typeNames);
     }
 
     static PasswordResetEmailFailureCategory classifyMailException(Throwable root) {
@@ -130,7 +187,8 @@ public class SpringMailPasswordResetAdapter
 
         boolean sawAuthFailure = false;
         boolean sawTimeout = false;
-        boolean sawConnectionFailure = false;
+        boolean sawTlsFailure = false;
+        boolean sawPreConnectFailure = false;
         boolean sawRecipientRejected = false;
         boolean sawConfigFailure = false;
 
@@ -150,12 +208,17 @@ public class SpringMailPasswordResetAdapter
             } else if (current instanceof SocketTimeoutException
                     || current instanceof TimeoutException) {
                 sawTimeout = true;
+            } else if (current instanceof SSLException
+                    || current instanceof CertificateException
+                    || current instanceof CertPathValidatorException
+                    || current instanceof CertPathBuilderException
+                    || isAngusTlsTrustIoException(current)) {
+                sawTlsFailure = true;
             } else if (current instanceof ConnectException
                     || current instanceof UnknownHostException
                     || current instanceof NoRouteToHostException
-                    || current instanceof SSLException
                     || "MailConnectException".equals(simpleName)) {
-                sawConnectionFailure = true;
+                sawPreConnectFailure = true;
             } else if ("SMTPAddressFailedException".equals(simpleName)) {
                 sawRecipientRejected = true;
             } else if (current instanceof SendFailedException sendFailed) {
@@ -166,35 +229,9 @@ public class SpringMailPasswordResetAdapter
             } else if (current instanceof MailPreparationException
                     || current instanceof MailParseException) {
                 sawConfigFailure = true;
-            } else if (current instanceof IOException) {
-                sawConnectionFailure = true;
             }
 
-            if (current.getCause() != null) {
-                queue.add(current.getCause());
-            }
-            if (current instanceof MessagingException messagingException
-                    && messagingException.getNextException() != null) {
-                queue.add(messagingException.getNextException());
-            }
-            if (current instanceof MailSendException mailSendException) {
-                Map<Object, Exception> failedMessages = mailSendException.getFailedMessages();
-                if (failedMessages != null) {
-                    for (Exception nested : failedMessages.values()) {
-                        if (nested != null) {
-                            queue.add(nested);
-                        }
-                    }
-                }
-                Exception[] messageExceptions = mailSendException.getMessageExceptions();
-                if (messageExceptions != null) {
-                    for (Exception nested : messageExceptions) {
-                        if (nested != null) {
-                            queue.add(nested);
-                        }
-                    }
-                }
-            }
+            enqueueNestedCauses(current, queue);
         }
 
         if (sawAuthFailure) {
@@ -203,7 +240,10 @@ public class SpringMailPasswordResetAdapter
         if (sawTimeout) {
             return PasswordResetEmailFailureCategory.TIMEOUT;
         }
-        if (sawConnectionFailure) {
+        if (sawTlsFailure) {
+            return PasswordResetEmailFailureCategory.TLS_HANDSHAKE_FAILED;
+        }
+        if (sawPreConnectFailure) {
             return PasswordResetEmailFailureCategory.CONNECTION_FAILED;
         }
         if (sawRecipientRejected) {
@@ -213,5 +253,45 @@ public class SpringMailPasswordResetAdapter
             return PasswordResetEmailFailureCategory.CONFIGURATION_ERROR;
         }
         return PasswordResetEmailFailureCategory.UNEXPECTED_TRANSPORT_ERROR;
+    }
+
+    private static boolean isAngusTlsTrustIoException(Throwable candidate) {
+        if (!(candidate instanceof IOException)) {
+            return false;
+        }
+        String message = candidate.getMessage();
+        if (message == null || message.isBlank()) {
+            return false;
+        }
+        return message.startsWith("Server is not trusted")
+                || message.startsWith("Can't verify identity of server");
+    }
+
+    private static void enqueueNestedCauses(Throwable current, Deque<Throwable> queue) {
+        if (current.getCause() != null) {
+            queue.add(current.getCause());
+        }
+        if (current instanceof MessagingException messagingException
+                && messagingException.getNextException() != null) {
+            queue.add(messagingException.getNextException());
+        }
+        if (current instanceof MailSendException mailSendException) {
+            Map<Object, Exception> failedMessages = mailSendException.getFailedMessages();
+            if (failedMessages != null) {
+                for (Exception nested : failedMessages.values()) {
+                    if (nested != null) {
+                        queue.add(nested);
+                    }
+                }
+            }
+            Exception[] messageExceptions = mailSendException.getMessageExceptions();
+            if (messageExceptions != null) {
+                for (Exception nested : messageExceptions) {
+                    if (nested != null) {
+                        queue.add(nested);
+                    }
+                }
+            }
+        }
     }
 }

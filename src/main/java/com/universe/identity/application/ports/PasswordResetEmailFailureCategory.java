@@ -9,7 +9,8 @@ public enum PasswordResetEmailFailureCategory {
 
     AUTHENTICATION_FAILED(true, true, false, "SMTP authentication failed"),
     CONFIGURATION_ERROR(true, true, false, "SMTP mail configuration is invalid or incomplete"),
-    CONNECTION_FAILED(true, false, true, "SMTP connection or TLS handshake failed"),
+    CONNECTION_FAILED(true, false, true, "SMTP connection failed before DATA"),
+    TLS_HANDSHAKE_FAILED(true, false, false, "SMTP TLS handshake or trust verification failed"),
     TIMEOUT(true, false, false, "SMTP operation timed out"),
     RECIPIENT_REJECTED(false, false, false, "SMTP server rejected recipient"),
     UNEXPECTED_TRANSPORT_ERROR(true, false, false, "Unexpected SMTP transport failure");

@@ -167,7 +167,9 @@ class BoundedPasswordResetEmailDispatcherTest {
         try {
             for (PasswordResetEmailFailureCategory category : List.of(
                     PasswordResetEmailFailureCategory.AUTHENTICATION_FAILED,
+                    PasswordResetEmailFailureCategory.TLS_HANDSHAKE_FAILED,
                     PasswordResetEmailFailureCategory.TIMEOUT,
+                    PasswordResetEmailFailureCategory.UNEXPECTED_TRANSPORT_ERROR,
                     PasswordResetEmailFailureCategory.RECIPIENT_REJECTED
             )) {
                 PasswordResetEmailPort emailPort = mock(PasswordResetEmailPort.class);

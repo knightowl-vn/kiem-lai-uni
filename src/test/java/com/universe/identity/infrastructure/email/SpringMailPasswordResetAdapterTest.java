@@ -18,8 +18,12 @@ import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 
 import javax.net.ssl.SSLHandshakeException;
+import java.io.EOFException;
+import java.io.IOException;
 import java.net.ConnectException;
+import java.net.SocketException;
 import java.net.SocketTimeoutException;
+import java.security.cert.CertificateException;
 import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
@@ -62,6 +66,23 @@ class SpringMailPasswordResetAdapterTest {
     void blankSenderFailsWithConfigurationError() {
         JavaMailSender mailSender = mock(JavaMailSender.class);
         SpringMailPasswordResetAdapter adapter = new SpringMailPasswordResetAdapter(mailSender, "   ");
+
+        assertThatThrownBy(() -> adapter.sendPasswordResetEmail(RECIPIENT, RESET_LINK))
+                .isInstanceOf(PasswordResetEmailDeliveryException.class)
+                .satisfies(ex -> {
+                    PasswordResetEmailDeliveryException deliveryEx = (PasswordResetEmailDeliveryException) ex;
+                    assertThat(deliveryEx.getCategory()).isEqualTo(PasswordResetEmailFailureCategory.CONFIGURATION_ERROR);
+                    assertThat(deliveryEx.getMessage()).doesNotContain(RECIPIENT).doesNotContain(RAW_TOKEN);
+                });
+
+        verify(mailSender, never()).send(any(SimpleMailMessage.class));
+    }
+
+    @Test
+    @DisplayName("Bare non-email sender such as SMTP username 'resend' fails fast with CONFIGURATION_ERROR")
+    void bareUsernameSenderFailsWithConfigurationError() {
+        JavaMailSender mailSender = mock(JavaMailSender.class);
+        SpringMailPasswordResetAdapter adapter = new SpringMailPasswordResetAdapter(mailSender, "resend");
 
         assertThatThrownBy(() -> adapter.sendPasswordResetEmail(RECIPIENT, RESET_LINK))
                 .isInstanceOf(PasswordResetEmailDeliveryException.class)
@@ -122,8 +143,8 @@ class SpringMailPasswordResetAdapterTest {
     }
 
     @Test
-    @DisplayName("ConnectException and SSLHandshakeException inside MailSendException map to CONNECTION_FAILED")
-    void classifiesConnectionAndTlsFailures() {
+    @DisplayName("Strictly pre-connect ConnectException maps to retryable CONNECTION_FAILED with sanitized nested cause type")
+    void classifiesPreConnectFailureAsRetryableConnectionFailed() {
         JavaMailSender mailSender = mock(JavaMailSender.class);
         doThrow(new MailSendException("Mail server connection failed", new ConnectException("Connection refused")))
                 .when(mailSender).send(any(SimpleMailMessage.class));
@@ -136,15 +157,91 @@ class SpringMailPasswordResetAdapterTest {
                     PasswordResetEmailDeliveryException deliveryEx = (PasswordResetEmailDeliveryException) ex;
                     assertThat(deliveryEx.getCategory()).isEqualTo(PasswordResetEmailFailureCategory.CONNECTION_FAILED);
                     assertThat(deliveryEx.getCategory().isSafeToRetryBeforeData()).isTrue();
+                    assertThat(deliveryEx.getSourceExceptionType())
+                            .contains("MailSendException")
+                            .contains("ConnectException")
+                            .doesNotContain("Connection refused");
                 });
+    }
+
+    @Test
+    @DisplayName("TLS/STARTTLS handshake, certificate, and Angus trust errors map to non-retryable TLS_HANDSHAKE_FAILED")
+    void classifiesTlsHandshakeAndTrustFailuresWithoutAutoRetry() {
+        JavaMailSender mailSender = mock(JavaMailSender.class);
+        SpringMailPasswordResetAdapter adapter = new SpringMailPasswordResetAdapter(mailSender, SENDER);
 
         doThrow(new MailSendException(Map.of("msg", new MessagingException("TLS failed", new SSLHandshakeException("bad cert")))))
                 .when(mailSender).send(any(SimpleMailMessage.class));
 
         assertThatThrownBy(() -> adapter.sendPasswordResetEmail(RECIPIENT, RESET_LINK))
                 .isInstanceOf(PasswordResetEmailDeliveryException.class)
-                .satisfies(ex -> assertThat(((PasswordResetEmailDeliveryException) ex).getCategory())
-                        .isEqualTo(PasswordResetEmailFailureCategory.CONNECTION_FAILED));
+                .satisfies(ex -> {
+                    PasswordResetEmailDeliveryException deliveryEx = (PasswordResetEmailDeliveryException) ex;
+                    assertThat(deliveryEx.getCategory()).isEqualTo(PasswordResetEmailFailureCategory.TLS_HANDSHAKE_FAILED);
+                    assertThat(deliveryEx.getCategory().isProviderWide()).isTrue();
+                    assertThat(deliveryEx.getCategory().isSafeToRetryBeforeData()).isFalse();
+                    assertThat(deliveryEx.getSourceExceptionType())
+                            .contains("MailSendException")
+                            .contains("SSLHandshakeException")
+                            .doesNotContain("bad cert");
+                });
+
+        doThrow(new MailSendException(Map.of("msg", new MessagingException("Could not convert socket to TLS",
+                new IOException("Server is not trusted: smtp.resend.com")))))
+                .when(mailSender).send(any(SimpleMailMessage.class));
+
+        assertThatThrownBy(() -> adapter.sendPasswordResetEmail(RECIPIENT, RESET_LINK))
+                .isInstanceOf(PasswordResetEmailDeliveryException.class)
+                .satisfies(ex -> {
+                    PasswordResetEmailDeliveryException deliveryEx = (PasswordResetEmailDeliveryException) ex;
+                    assertThat(deliveryEx.getCategory()).isEqualTo(PasswordResetEmailFailureCategory.TLS_HANDSHAKE_FAILED);
+                    assertThat(deliveryEx.getCategory().isSafeToRetryBeforeData()).isFalse();
+                    assertThat(deliveryEx.getMessage()).doesNotContain("smtp.resend.com").doesNotContain(RECIPIENT);
+                    assertThat(deliveryEx.getSourceExceptionType())
+                            .contains("MailSendException")
+                            .contains("IOException")
+                            .doesNotContain("smtp.resend.com");
+                });
+
+        doThrow(new MailSendException(Map.of("msg", new MessagingException("cert", new CertificateException("untrusted")))))
+                .when(mailSender).send(any(SimpleMailMessage.class));
+
+        assertThatThrownBy(() -> adapter.sendPasswordResetEmail(RECIPIENT, RESET_LINK))
+                .isInstanceOf(PasswordResetEmailDeliveryException.class)
+                .satisfies(ex -> {
+                    PasswordResetEmailDeliveryException deliveryEx = (PasswordResetEmailDeliveryException) ex;
+                    assertThat(deliveryEx.getCategory()).isEqualTo(PasswordResetEmailFailureCategory.TLS_HANDSHAKE_FAILED);
+                    assertThat(deliveryEx.getCategory().isSafeToRetryBeforeData()).isFalse();
+                });
+    }
+
+    @Test
+    @DisplayName("Ambiguous generic IOException (SocketException / EOFException after DATA) maps to non-retryable UNEXPECTED_TRANSPORT_ERROR")
+    void classifiesAmbiguousPostDataIoFailureWithoutRetry() {
+        JavaMailSender mailSender = mock(JavaMailSender.class);
+        SpringMailPasswordResetAdapter adapter = new SpringMailPasswordResetAdapter(mailSender, SENDER);
+
+        for (IOException ambiguousIo : new IOException[]{
+                new SocketException("Connection reset while reading post-DATA 250 OK"),
+                new EOFException("Unexpected EOF after DATA")
+        }) {
+            doThrow(new MailSendException(Map.of("msg", new MessagingException("I/O error", ambiguousIo))))
+                    .when(mailSender).send(any(SimpleMailMessage.class));
+
+            assertThatThrownBy(() -> adapter.sendPasswordResetEmail(RECIPIENT, RESET_LINK))
+                    .isInstanceOf(PasswordResetEmailDeliveryException.class)
+                    .satisfies(ex -> {
+                        PasswordResetEmailDeliveryException deliveryEx = (PasswordResetEmailDeliveryException) ex;
+                        assertThat(deliveryEx.getCategory())
+                                .isEqualTo(PasswordResetEmailFailureCategory.UNEXPECTED_TRANSPORT_ERROR);
+                        assertThat(deliveryEx.getCategory().isProviderWide()).isTrue();
+                        assertThat(deliveryEx.getCategory().isSafeToRetryBeforeData()).isFalse();
+                        assertThat(deliveryEx.getSourceExceptionType())
+                                .contains("MailSendException")
+                                .contains(ambiguousIo.getClass().getSimpleName())
+                                .doesNotContain("post-DATA");
+                    });
+        }
     }
 
     @Test
