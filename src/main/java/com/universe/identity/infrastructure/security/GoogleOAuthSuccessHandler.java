@@ -2,6 +2,7 @@ package com.universe.identity.infrastructure.security;
 
 import com.universe.identity.application.oauth.GoogleOAuthUserService;
 import com.universe.identity.application.oauth.GoogleUserInfo;
+import com.universe.identity.application.security.SessionCredentialFingerprint;
 import com.universe.identity.domain.User;
 import com.universe.identity.domain.UserRole;
 import com.universe.identity.domain.UserStatus;
@@ -145,7 +146,12 @@ public class GoogleOAuthSuccessHandler implements AuthenticationSuccessHandler {
 
 		securityContextRepository.saveContext(securityContext, request, response);
 
-		request.getSession().setAttribute("currentUserId", user.getId().toString());
+		HttpSession session = request.getSession();
+		session.setAttribute("currentUserId", user.getId().toString());
+		session.setAttribute(
+				SessionCredentialFingerprint.SESSION_ATTRIBUTE_NAME,
+				SessionCredentialFingerprint.compute(user.getId(), user.getPasswordHash())
+		);
 
 		if (isReturnToValid) {
 			requestCache.removeRequest(request, response);

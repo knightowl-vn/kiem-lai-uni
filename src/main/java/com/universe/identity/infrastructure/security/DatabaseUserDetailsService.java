@@ -1,15 +1,18 @@
 package com.universe.identity.infrastructure.security;
 
-import org.springframework.security.core.userdetails.User;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.stereotype.Service;
 
+import com.universe.identity.application.security.SessionCredentialFingerprint;
 import com.universe.identity.infrastructure.persistence.SpringDataUserJpaRepository;
 import com.universe.identity.infrastructure.persistence.UserJpaEntity;
 
+import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
 
 @Service
 public class DatabaseUserDetailsService implements UserDetailsService {
@@ -51,13 +54,22 @@ public class DatabaseUserDetailsService implements UserDetailsService {
 
 		String roleName = entity.getRole() == null ? "USER" : entity.getRole().name();
 
-		return User.builder().username(entity.getEmail()).password(passwordHash).authorities("ROLE_" + roleName)
+		UUID userId = UUID.fromString(entity.getId());
+		String credentialFingerprint = SessionCredentialFingerprint.compute(userId, passwordHash);
 
+		return new IdentityUserDetails(
+				userId,
+				entity.getEmail(),
+				passwordHash,
 				/*
 				 * BLOCKED không bị disabled, mà bị accountLocked để Spring ném LockedException.
 				 */
-				.disabled(!active && !blocked).accountLocked(blocked)
-
-				.build();
+				active || blocked,
+				true,
+				true,
+				!blocked,
+				List.of(new SimpleGrantedAuthority("ROLE_" + roleName)),
+				credentialFingerprint
+		);
 	}
 }

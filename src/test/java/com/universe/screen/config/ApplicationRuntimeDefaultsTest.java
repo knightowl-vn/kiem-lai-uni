@@ -44,6 +44,12 @@ class ApplicationRuntimeDefaultsTest {
         assertThat(env.getProperty("identity.password-reset.mail.health.failure-window-seconds")).isEqualTo("300");
         assertThat(env.getProperty("identity.password-reset.proxy.trust-forwarded-headers")).isEqualTo("false");
         assertThat(env.getProperty("identity.password-reset.proxy.trusted-proxies")).isEqualTo("");
+        assertThat(env.getProperty("identity.password-reset.token-cleanup.schedule.enabled")).isEqualTo("false");
+        assertThat(env.getProperty("identity.password-reset.token-cleanup.schedule.cron")).isEqualTo("0 15 4 * * *");
+        assertThat(env.getProperty("identity.password-reset.token-cleanup.schedule.zone")).isEqualTo("Asia/Ho_Chi_Minh");
+        assertThat(env.getProperty("identity.password-reset.token-cleanup.retention-hours")).isEqualTo("24");
+        assertThat(env.getProperty("identity.password-reset.token-cleanup.batch-size")).isEqualTo("100");
+        assertThat(env.getProperty("identity.password-reset.token-cleanup.max-batches-per-run")).isEqualTo("10");
         assertThat(env.getProperty("server.forward-headers-strategy")).isEqualTo("none");
         assertThat(env.getProperty("spring.mail.properties.mail.smtp.connectiontimeout")).isEqualTo("5000");
         assertThat(env.getProperty("spring.mail.properties.mail.smtp.timeout")).isEqualTo("10000");
@@ -75,7 +81,11 @@ class ApplicationRuntimeDefaultsTest {
                 Map.entry("SERVER_ERROR_INCLUDE_EXCEPTION", "true"),
                 Map.entry("SPRING_JPA_SHOW_SQL", "true"),
                 Map.entry("SPRING_JPA_FORMAT_SQL", "true"),
-                Map.entry("SPRING_THYMELEAF_CACHE", "false")
+                Map.entry("SPRING_THYMELEAF_CACHE", "false"),
+                Map.entry("IDENTITY_PASSWORD_RESET_TOKEN_CLEANUP_ENABLED", "true"),
+                Map.entry("IDENTITY_PASSWORD_RESET_TOKEN_CLEANUP_RETENTION_HOURS", "48"),
+                Map.entry("IDENTITY_PASSWORD_RESET_TOKEN_CLEANUP_BATCH_SIZE", "50"),
+                Map.entry("IDENTITY_PASSWORD_RESET_TOKEN_CLEANUP_MAX_BATCHES_PER_RUN", "5")
         )));
         env.getPropertySources().addLast(new ResourcePropertySource(new ClassPathResource("application.properties")));
 
@@ -93,6 +103,10 @@ class ApplicationRuntimeDefaultsTest {
         assertThat(env.getProperty("spring.jpa.show-sql")).isEqualTo("true");
         assertThat(env.getProperty("spring.jpa.properties.hibernate.format_sql")).isEqualTo("true");
         assertThat(env.getProperty("spring.thymeleaf.cache")).isEqualTo("false");
+        assertThat(env.getProperty("identity.password-reset.token-cleanup.schedule.enabled")).isEqualTo("true");
+        assertThat(env.getProperty("identity.password-reset.token-cleanup.retention-hours")).isEqualTo("48");
+        assertThat(env.getProperty("identity.password-reset.token-cleanup.batch-size")).isEqualTo("50");
+        assertThat(env.getProperty("identity.password-reset.token-cleanup.max-batches-per-run")).isEqualTo("5");
     }
 
     private static StandardEnvironment isolatedEnvironment() {

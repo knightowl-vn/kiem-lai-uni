@@ -13,6 +13,7 @@ import com.universe.identity.entry.web.ResetPasswordPageController;
 import com.universe.identity.infrastructure.security.AccountStatusFilter;
 import com.universe.identity.infrastructure.security.CustomAuthenticationFailureHandler;
 import com.universe.identity.infrastructure.security.GoogleOAuthSuccessHandler;
+import com.universe.identity.infrastructure.security.TrustedClientIpResolver;
 import com.universe.novel.application.reader.GetContinueReadingUseCase;
 import com.universe.novel.application.reader.GetReaderNovelLandingUseCase;
 import com.universe.novel.contracts.dto.reader.ReaderNovelLandingDTO;
@@ -71,7 +72,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 })
 @Import({
         SecurityBeanConfig.class,
-        AuthenticatedEmailResolver.class
+        AuthenticatedEmailResolver.class,
+        TrustedClientIpResolver.class
 })
 @TestPropertySource(properties = {
         "security.remember-me.key=test-remember-me-key-for-theme-bootstrap-12345",

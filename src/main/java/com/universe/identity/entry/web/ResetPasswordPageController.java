@@ -1,9 +1,11 @@
 package com.universe.identity.entry.web;
 
 import com.universe.identity.application.password.ResetPasswordService;
+import com.universe.identity.infrastructure.security.AuthenticationSessionInvalidator;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import jakarta.servlet.http.HttpSession;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
@@ -24,11 +26,35 @@ public class ResetPasswordPageController {
             "Liên kết đặt lại mật khẩu không hợp lệ hoặc đã hết hạn.";
 
     private final ResetPasswordService resetPasswordService;
+    private final AuthenticationSessionInvalidator sessionInvalidator;
+
+    @Autowired
+    public ResetPasswordPageController(
+            ResetPasswordService resetPasswordService,
+            ObjectProvider<AuthenticationSessionInvalidator> sessionInvalidatorProvider
+    ) {
+        this(
+                resetPasswordService,
+                sessionInvalidatorProvider != null
+                        ? sessionInvalidatorProvider.getIfAvailable(AuthenticationSessionInvalidator::new)
+                        : new AuthenticationSessionInvalidator()
+        );
+    }
 
     public ResetPasswordPageController(
             ResetPasswordService resetPasswordService
     ) {
+        this(resetPasswordService, new AuthenticationSessionInvalidator());
+    }
+
+    ResetPasswordPageController(
+            ResetPasswordService resetPasswordService,
+            AuthenticationSessionInvalidator sessionInvalidator
+    ) {
         this.resetPasswordService = resetPasswordService;
+        this.sessionInvalidator = sessionInvalidator != null
+                ? sessionInvalidator
+                : new AuthenticationSessionInvalidator();
     }
 
     @GetMapping("/reset-password")
@@ -102,16 +128,11 @@ public class ResetPasswordPageController {
         if (effectiveAuth == null
                 || !effectiveAuth.isAuthenticated()
                 || effectiveAuth instanceof AnonymousAuthenticationToken) {
+            sessionInvalidator.expireRememberMeCookieIfPresent(request, response);
             return;
         }
 
         new SecurityContextLogoutHandler().logout(request, response, effectiveAuth);
-
-        HttpSession session = request.getSession(false);
-        if (session != null) {
-            session.invalidate();
-        }
-
-        SecurityContextHolder.clearContext();
+        sessionInvalidator.invalidateCurrentSessionAndCookies(request, response);
     }
 }

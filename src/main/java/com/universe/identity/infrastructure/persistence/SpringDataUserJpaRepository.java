@@ -43,6 +43,23 @@ public interface SpringDataUserJpaRepository
     @Query("""
             SELECT
                 user.id AS userId,
+                user.email AS normalizedEmail,
+                user.displayName AS displayName,
+                user.avatarUrl AS avatarUrl,
+                user.publicHandle AS publicHandle,
+                user.status AS status,
+                user.role AS role,
+                user.passwordHash AS passwordHash
+            FROM UserJpaEntity user
+            WHERE user.email = :normalizedEmail
+            """)
+    Optional<AuthenticatedRequestSessionProjection> findRequestSessionByEmail(
+            @Param("normalizedEmail") String normalizedEmail
+    );
+
+    @Query("""
+            SELECT
+                user.id AS userId,
                 user.displayName AS displayName,
                 user.avatarUrl AS avatarUrl,
                 user.publicHandle AS publicHandle

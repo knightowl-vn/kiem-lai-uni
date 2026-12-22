@@ -1,10 +1,18 @@
 package com.universe.identity.infrastructure.persistence;
 
+import com.universe.identity.application.ports.PasswordResetTokenCleanupBatchResult;
 import com.universe.identity.application.ports.PasswordResetTokenRepositoryPort;
 import com.universe.identity.domain.PasswordResetToken;
+import com.universe.shared.time.ClockPort;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -18,15 +26,29 @@ public class PasswordResetTokenRepositoryAdapter
     private final PasswordResetTokenPersistenceMapper
             mapper;
 
+    private final ClockPort clockPort;
+
+    @Autowired
+    public PasswordResetTokenRepositoryAdapter(
+            SpringDataPasswordResetTokenJpaRepository jpaRepository,
+            PasswordResetTokenPersistenceMapper mapper,
+            ClockPort clockPort
+    ) {
+        this.jpaRepository =
+                Objects.requireNonNull(jpaRepository, "jpaRepository must not be null");
+
+        this.mapper =
+                Objects.requireNonNull(mapper, "mapper must not be null");
+
+        this.clockPort =
+                Objects.requireNonNull(clockPort, "clockPort must not be null");
+    }
+
     public PasswordResetTokenRepositoryAdapter(
             SpringDataPasswordResetTokenJpaRepository jpaRepository,
             PasswordResetTokenPersistenceMapper mapper
     ) {
-        this.jpaRepository =
-                jpaRepository;
-
-        this.mapper =
-                mapper;
+        this(jpaRepository, mapper, Instant::now);
     }
 
     @Override
@@ -41,7 +63,7 @@ public class PasswordResetTokenRepositoryAdapter
         }
 
         Instant now =
-                Instant.now();
+                clockPort.now();
 
         return jpaRepository
                 .findByTokenHash(
@@ -139,5 +161,46 @@ public class PasswordResetTokenRepositoryAdapter
                 userId.toString(),
                 revokedAt
         );
+    }
+
+    @Override
+    public boolean markUsedIfActive(
+            UUID tokenId,
+            Instant usedAt
+    ) {
+        if (tokenId == null) {
+            throw new IllegalArgumentException("Token ID không được để trống.");
+        }
+        if (usedAt == null) {
+            throw new IllegalArgumentException("Thời điểm sử dụng token không được để trống.");
+        }
+
+        int updatedRows = jpaRepository.markUsedIfActive(tokenId.toString(), usedAt);
+        return updatedRows == 1;
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public PasswordResetTokenCleanupBatchResult deleteExpiredOrInactiveBatch(
+            Instant cutoff,
+            int batchSize
+    ) {
+        if (cutoff == null) {
+            throw new IllegalArgumentException("Cutoff timestamp must not be null.");
+        }
+        if (batchSize <= 0) {
+            throw new IllegalArgumentException("Batch size must be greater than 0, given: " + batchSize);
+        }
+
+        List<String> eligibleIds = jpaRepository.findExpiredOrInactiveTokenIds(
+                cutoff,
+                PageRequest.of(0, batchSize)
+        );
+        if (eligibleIds.isEmpty()) {
+            return new PasswordResetTokenCleanupBatchResult(0, 0);
+        }
+
+        int deleted = jpaRepository.deleteExpiredOrInactiveByIds(eligibleIds, cutoff);
+        return new PasswordResetTokenCleanupBatchResult(eligibleIds.size(), deleted);
     }
 }

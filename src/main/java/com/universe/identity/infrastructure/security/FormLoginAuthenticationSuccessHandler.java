@@ -1,5 +1,6 @@
 package com.universe.identity.infrastructure.security;
 
+import com.universe.identity.application.security.SessionCredentialFingerprint;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -37,6 +38,8 @@ public class FormLoginAuthenticationSuccessHandler
             HttpServletResponse response,
             Authentication authentication
     ) throws IOException, ServletException {
+        bindSessionCredentialFingerprint(request, authentication);
+
         String returnTo = request.getParameter("returnTo");
         if (returnTo != null && returnToValidator.isValid(returnTo)) {
             requestCache.removeRequest(request, response);
@@ -46,5 +49,20 @@ public class FormLoginAuthenticationSuccessHandler
         }
 
         super.onAuthenticationSuccess(request, response, authentication);
+    }
+
+    private void bindSessionCredentialFingerprint(
+            HttpServletRequest request,
+            Authentication authentication
+    ) {
+        if (request == null || authentication == null) {
+            return;
+        }
+        if (authentication.getPrincipal() instanceof IdentityUserDetails userDetails) {
+            request.getSession(true).setAttribute(
+                    SessionCredentialFingerprint.SESSION_ATTRIBUTE_NAME,
+                    userDetails.getCredentialFingerprint()
+            );
+        }
     }
 }

@@ -1,14 +1,15 @@
 package com.universe.identity.entry.web;
 
 import com.universe.identity.application.password.ChangePasswordService;
+import com.universe.identity.infrastructure.security.AuthenticationSessionInvalidator;
 import com.universe.shared.security.AuthenticatedEmailResolver;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import jakarta.servlet.http.HttpSession;
 
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.core.Authentication;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.authentication.logout.SecurityContextLogoutHandler;
 import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -24,15 +25,46 @@ public class ChangePasswordController {
     private final AuthenticatedEmailResolver
             authenticatedEmailResolver;
 
+    private final AuthenticationSessionInvalidator
+            sessionInvalidator;
+
+    @Autowired
+    public ChangePasswordController(
+            ChangePasswordService changePasswordService,
+            AuthenticatedEmailResolver authenticatedEmailResolver,
+            ObjectProvider<AuthenticationSessionInvalidator> sessionInvalidatorProvider
+    ) {
+        this(
+                changePasswordService,
+                authenticatedEmailResolver,
+                sessionInvalidatorProvider != null
+                        ? sessionInvalidatorProvider.getIfAvailable(AuthenticationSessionInvalidator::new)
+                        : new AuthenticationSessionInvalidator()
+        );
+    }
+
     public ChangePasswordController(
             ChangePasswordService changePasswordService,
             AuthenticatedEmailResolver authenticatedEmailResolver
+    ) {
+        this(changePasswordService, authenticatedEmailResolver, new AuthenticationSessionInvalidator());
+    }
+
+    ChangePasswordController(
+            ChangePasswordService changePasswordService,
+            AuthenticatedEmailResolver authenticatedEmailResolver,
+            AuthenticationSessionInvalidator sessionInvalidator
     ) {
         this.changePasswordService =
                 changePasswordService;
 
         this.authenticatedEmailResolver =
                 authenticatedEmailResolver;
+
+        this.sessionInvalidator =
+                sessionInvalidator != null
+                        ? sessionInvalidator
+                        : new AuthenticationSessionInvalidator();
     }
 
     @PostMapping("/profile/password")
@@ -101,13 +133,9 @@ public class ChangePasswordController {
                         authentication
                 );
 
-        HttpSession session =
-                request.getSession(false);
-
-        if (session != null) {
-            session.invalidate();
-        }
-
-        SecurityContextHolder.clearContext();
+        sessionInvalidator.invalidateCurrentSessionAndCookies(
+                request,
+                response
+        );
     }
 }

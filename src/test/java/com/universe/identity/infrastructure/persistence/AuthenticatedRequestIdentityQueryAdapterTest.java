@@ -1,6 +1,8 @@
 package com.universe.identity.infrastructure.persistence;
 
 import com.universe.identity.application.security.AuthenticatedRequestIdentity;
+import com.universe.identity.application.security.AuthenticatedRequestSessionSnapshot;
+import com.universe.identity.application.security.SessionCredentialFingerprint;
 import com.universe.identity.domain.UserRole;
 import com.universe.identity.domain.UserStatus;
 
@@ -85,5 +87,35 @@ class AuthenticatedRequestIdentityQueryAdapterTest {
                         "getStatus",
                         "getRole"
                 );
+    }
+
+    @Test
+    void sessionSnapshotQueryComputesOpaqueFingerprintInSingleReadWithoutExposingRawPasswordHash() {
+        UUID userId = UUID.fromString("11111111-1111-1111-1111-111111111111");
+        String rawPasswordHash = "$2a$10$syntheticHashForAdapterTest1234567890";
+        AuthenticatedRequestSessionProjection projection =
+                mock(AuthenticatedRequestSessionProjection.class);
+
+        when(projection.getUserId()).thenReturn(userId.toString());
+        when(projection.getNormalizedEmail()).thenReturn("reader@universe.local");
+        when(projection.getDisplayName()).thenReturn("Reader");
+        when(projection.getAvatarUrl()).thenReturn("/media/avatar");
+        when(projection.getPublicHandle()).thenReturn("reader_handle");
+        when(projection.getStatus()).thenReturn("ACTIVE");
+        when(projection.getRole()).thenReturn(UserRole.USER);
+        when(projection.getPasswordHash()).thenReturn(rawPasswordHash);
+        when(repository.findRequestSessionByEmail("reader@universe.local"))
+                .thenReturn(Optional.of(projection));
+
+        AuthenticatedRequestSessionSnapshot snapshot = adapter
+                .findSessionSnapshotByEmail("  READER@UNIVERSE.LOCAL ")
+                .orElseThrow();
+
+        assertThat(snapshot.identity().userId()).isEqualTo(userId);
+        assertThat(snapshot.credentialFingerprint())
+                .isEqualTo(SessionCredentialFingerprint.compute(userId, rawPasswordHash))
+                .doesNotContain(rawPasswordHash);
+        verify(repository).findRequestSessionByEmail("reader@universe.local");
+        verify(repository, never()).findRequestIdentityByEmail("reader@universe.local");
     }
 }
