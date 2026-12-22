@@ -1,9 +1,13 @@
 package com.universe.identity.entry.web;
 
 import com.universe.identity.application.password.ForgotPasswordService;
+import com.universe.identity.application.password.PasswordResetDeliveryUnavailableException;
+import com.universe.identity.application.password.PasswordResetRateLimitedException;
 import com.universe.identity.domain.exceptions.InvalidEmailException;
 import com.universe.identity.infrastructure.security.SafeReturnToValidator;
 import jakarta.servlet.http.HttpServletRequest;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -17,7 +21,18 @@ import java.util.Objects;
 @Controller
 public class ForgotPasswordPageController {
 
+    private static final Logger log = LoggerFactory.getLogger(ForgotPasswordPageController.class);
+
     private static final String DEFAULT_BACK_URL = "/home";
+
+    static final String MESSAGE_REQUEST_ACCEPTED =
+            "Đã tiếp nhận yêu cầu. Nếu email được đăng ký, vui lòng kiểm tra hộp thư trong ít phút tới.";
+    static final String MESSAGE_DELIVERY_UNAVAILABLE =
+            "Hệ thống gửi email khôi phục mật khẩu hiện tạm thời gián đoạn. Vui lòng thử lại sau ít phút.";
+    static final String MESSAGE_RATE_LIMITED =
+            "Bạn đã gửi quá nhiều yêu cầu trong thời gian ngắn. Vui lòng thử lại sau ít phút.";
+    static final String MESSAGE_UNEXPECTED_ERROR =
+            "Không thể xử lý yêu cầu đặt lại mật khẩu lúc này. Vui lòng thử lại sau ít phút.";
 
     private final ForgotPasswordService forgotPasswordService;
     private final SafeReturnToValidator safeReturnToValidator;
@@ -74,10 +89,14 @@ public class ForgotPasswordPageController {
             return "redirect:/forgot-password";
         }
 
+        // Rely strictly on Servlet request.getRemoteAddr() governed by server.forward-headers-strategy;
+        // never blindly trust arbitrary X-Forwarded-For headers.
+        String trustedClientIp = request.getRemoteAddr();
+
         try {
             forgotPasswordService.requestPasswordReset(
                     normalizedEmail,
-                    request.getRemoteAddr(),
+                    trustedClientIp,
                     request.getHeader("User-Agent")
             );
 
@@ -88,12 +107,41 @@ public class ForgotPasswordPageController {
             );
 
             return "redirect:/forgot-password";
+        } catch (PasswordResetDeliveryUnavailableException exception) {
+            redirectAttributes.addFlashAttribute(
+                    "errorMessage",
+                    MESSAGE_DELIVERY_UNAVAILABLE
+            );
+
+            return "redirect:/forgot-password";
+        } catch (PasswordResetRateLimitedException exception) {
+            redirectAttributes.addFlashAttribute(
+                    "errorMessage",
+                    MESSAGE_RATE_LIMITED
+            );
+
+            return "redirect:/forgot-password";
+        } catch (RuntimeException exception) {
+            Throwable rootCause = exception;
+            while (rootCause.getCause() != null && rootCause.getCause() != rootCause) {
+                rootCause = rootCause.getCause();
+            }
+            log.error(
+                    "Unexpected failure processing password reset request: exceptionType={} rootCauseType={}",
+                    exception.getClass().getSimpleName(),
+                    rootCause.getClass().getSimpleName()
+            );
+            redirectAttributes.addFlashAttribute(
+                    "errorMessage",
+                    MESSAGE_UNEXPECTED_ERROR
+            );
+
+            return "redirect:/forgot-password";
         }
 
         redirectAttributes.addFlashAttribute(
                 "successMessage",
-                "Nếu email tồn tại trong hệ thống, "
-                + "liên kết đặt lại mật khẩu sẽ được gửi."
+                MESSAGE_REQUEST_ACCEPTED
         );
         redirectAttributes.addFlashAttribute("forgotSubmitted", true);
 

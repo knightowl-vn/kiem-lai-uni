@@ -86,6 +86,39 @@ public class PasswordResetTokenRepositoryAdapter
     }
 
     @Override
+    public void create(
+            PasswordResetToken token
+    ) {
+        if (token == null) {
+            throw new IllegalArgumentException(
+                    "PasswordResetToken không được null."
+            );
+        }
+
+        // New entity has persistenceVersion == null, so Spring Data JPA calls em.persist
+        // directly without an extra findById round trip over WAN.
+        PasswordResetTokenJpaEntity entity =
+                mapper.toJpaEntity(token);
+
+        jpaRepository.save(entity);
+    }
+
+    @Override
+    public boolean isTokenActive(
+            UUID tokenId,
+            Instant now
+    ) {
+        if (tokenId == null || now == null) {
+            return false;
+        }
+
+        return jpaRepository
+                .findById(tokenId.toString())
+                .map(entity -> entity.isUsable(now))
+                .orElse(false);
+    }
+
+    @Override
     public void revokeAllActiveByUserId(
             UUID userId,
             Instant revokedAt

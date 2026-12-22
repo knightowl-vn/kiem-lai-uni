@@ -1,191 +1,148 @@
 package com.universe.identity.application.password;
 
-import com.universe.identity.application.ports.PasswordResetEmailPort;
-import com.universe.identity.application.ports.PasswordResetTokenRepositoryPort;
-import com.universe.identity.application.ports.UserRepositoryPort;
+import com.universe.identity.application.ports.PasswordResetDispatchSubmission;
+import com.universe.identity.application.ports.PasswordResetDispatchTask;
+import com.universe.identity.application.ports.PasswordResetEmailDispatcherPort;
+import com.universe.identity.application.ports.PasswordResetMailHealthPort;
+import com.universe.identity.application.ports.PasswordResetThrottleDecision;
+import com.universe.identity.application.ports.PasswordResetThrottlePort;
 import com.universe.identity.domain.Email;
-import com.universe.identity.domain.PasswordResetToken;
-import com.universe.identity.domain.User;
-
+import com.universe.shared.time.ClockPort;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
-import java.security.SecureRandom;
 import java.time.Instant;
-import java.time.temporal.ChronoUnit;
-import java.util.Base64;
 import java.util.Locale;
-import java.util.UUID;
+import java.util.Objects;
+import java.util.Optional;
 
+/**
+ * Non-transactional orchestration service for Password Recovery requests.
+ *
+ * <p>Execution order preserves strict non-enumeration and transaction boundaries:
+ * <ol>
+ *   <li>Account-agnostic per-IP burst check (before user lookup).</li>
+ *   <li>Email normalization and syntax validation.</li>
+ *   <li>Account-agnostic provider health gate and queue saturation check (before user lookup).</li>
+ *   <li>Account-agnostic per-email cooldown and rolling window check (before user lookup).</li>
+ *   <li>Short isolated {@code REQUIRES_NEW} transaction via {@link PasswordResetTokenIssuer}
+ *       that commits and releases DB resources strictly before any mail dispatch.</li>
+ *   <li>Post-commit submission to bounded asynchronous {@link PasswordResetEmailDispatcherPort}.</li>
+ * </ol>
+ */
 @Service
 public class ForgotPasswordService {
 
 	private static final Logger log = LoggerFactory.getLogger(ForgotPasswordService.class);
 
-	private static final int TOKEN_SIZE_BYTES = 32;
-	private static final int TOKEN_EXPIRATION_MINUTES = 15;
-	private static final int MAX_USER_AGENT_LENGTH = 500;
-	private static final int MAX_IP_ADDRESS_LENGTH = 45;
+	private final PasswordResetTokenIssuer tokenIssuer;
+	private final PasswordResetEmailDispatcherPort emailDispatcher;
+	private final PasswordResetMailHealthPort mailHealthPort;
+	private final PasswordResetThrottlePort throttlePort;
+	private final ClockPort clockPort;
 
-	private final UserRepositoryPort userRepository;
-
-	private final PasswordResetTokenRepositoryPort tokenRepository;
-
-	private final PasswordResetEmailPort emailPort;
-	private final PasswordResetTokenHasher tokenHasher;
-	private final String baseUrl;
-
-	private final SecureRandom secureRandom = new SecureRandom();
-
-	public ForgotPasswordService(UserRepositoryPort userRepository, PasswordResetTokenRepositoryPort tokenRepository,
-			PasswordResetEmailPort emailPort, PasswordResetTokenHasher tokenHasher,
-			@Value("${app.base-url}") String baseUrl) {
-		this.userRepository = userRepository;
-
-		this.tokenRepository = tokenRepository;
-
-		this.emailPort = emailPort;
-
-		this.tokenHasher = tokenHasher;
-
-		this.baseUrl = normalizeBaseUrl(baseUrl);
+	public ForgotPasswordService(
+			PasswordResetTokenIssuer tokenIssuer,
+			PasswordResetEmailDispatcherPort emailDispatcher,
+			PasswordResetMailHealthPort mailHealthPort,
+			PasswordResetThrottlePort throttlePort,
+			ClockPort clockPort
+	) {
+		this.tokenIssuer = Objects.requireNonNull(tokenIssuer, "tokenIssuer must not be null");
+		this.emailDispatcher = Objects.requireNonNull(emailDispatcher, "emailDispatcher must not be null");
+		this.mailHealthPort = Objects.requireNonNull(mailHealthPort, "mailHealthPort must not be null");
+		this.throttlePort = Objects.requireNonNull(throttlePort, "throttlePort must not be null");
+		this.clockPort = Objects.requireNonNull(clockPort, "clockPort must not be null");
 	}
 
-	@Transactional
-	public void requestPasswordReset(String email, String requestedIp, String userAgent) {
+	public ForgotPasswordRequestOutcome requestPasswordReset(String email, String requestedIp, String userAgent) {
+		Instant now = clockPort.now();
+
+		// 1. Account-agnostic per-IP burst cap (strictly BEFORE user lookup)
+		PasswordResetThrottleDecision ipDecision = throttlePort.checkClientIp(requestedIp, now);
+		if (!ipDecision.allowed()) {
+			log.warn(
+					"Password reset request rejected by client IP burst limit: reason={} retryAfterSec={}",
+					ipDecision.reason(),
+					ipDecision.retryAfterSeconds()
+			);
+			throw new PasswordResetRateLimitedException(
+					"Bạn đã gửi quá nhiều yêu cầu trong thời gian ngắn. Vui lòng thử lại sau ít phút.",
+					ipDecision.retryAfterSeconds()
+			);
+		}
+
+		// 2. Normalize and validate email syntax
 		String normalizedEmail = normalizeEmail(email);
-
-		/*
-		 * Không để lộ email có tồn tại trong hệ thống hay không.
-		 */
 		if (normalizedEmail.isEmpty()) {
-			log.info("Yêu cầu đặt lại mật khẩu bị bỏ qua " + "vì email không hợp lệ.");
+			log.info("Password reset request ignored because normalized email is empty.");
+			return ForgotPasswordRequestOutcome.ACCEPTED_NO_ACCOUNT;
+		}
+		Email validEmail = new Email(normalizedEmail);
 
-			return;
+		// 3. Account-agnostic queue saturation & provider health gate (strictly BEFORE user lookup)
+		if (emailDispatcher.isSaturated()) {
+			log.warn("Password reset request deferred pre-lookup because bounded dispatch queue is saturated.");
+			throw new PasswordResetDeliveryUnavailableException(
+					"Hệ thống gửi email khôi phục mật khẩu hiện tạm thời gián đoạn. Vui lòng thử lại sau ít phút."
+			);
 		}
 
-		User user = userRepository.findByEmail(new Email(normalizedEmail)).orElse(null);
-
-		if (user == null) {
-			/*
-			 * Không ghi trực tiếp địa chỉ email vào log để hạn chế làm lộ dữ liệu cá nhân.
-			 */
-			log.info("Nhận được yêu cầu đặt lại mật khẩu " + "cho email không tồn tại.");
-
-			return;
+		PasswordResetMailHealthPort.AvailabilityPermit availability = mailHealthPort.tryAcquireAvailability(now);
+		if (!availability.available()) {
+			log.warn("Password reset request deferred pre-lookup because SMTP provider health gate is UNAVAILABLE.");
+			throw new PasswordResetDeliveryUnavailableException(
+					"Hệ thống gửi email khôi phục mật khẩu hiện tạm thời gián đoạn. Vui lòng thử lại sau ít phút."
+			);
 		}
 
-		Instant now = Instant.now();
+		boolean dispatchSubmitted = false;
+		try {
+			// 4. Account-agnostic per-email cooldown & rolling window (strictly BEFORE user lookup;
+			// suppressed requests never revoke active tokens or enqueue mail, and return neutral acceptance)
+			PasswordResetThrottleDecision emailDecision = throttlePort.checkAndRecordEmail(validEmail.value(), now);
+			if (!emailDecision.allowed()) {
+				log.info(
+						"Password reset request suppressed by per-email throttle: reason={} retryAfterSec={}",
+						emailDecision.reason(),
+						emailDecision.retryAfterSeconds()
+				);
+				return ForgotPasswordRequestOutcome.ACCEPTED_EMAIL_THROTTLED;
+			}
 
-		/*
-		 * Thu hồi toàn bộ token cũ chưa sử dụng và vẫn còn hiệu lực của người dùng.
-		 */
-		tokenRepository.revokeAllActiveByUserId(user.getId(), now);
+			// 5. Short isolated REQUIRES_NEW DB transaction — commits & releases DB connection BEFORE dispatch
+			Optional<PasswordResetDispatchTask> maybeTask = tokenIssuer.issueResetToken(
+					validEmail,
+					requestedIp,
+					userAgent,
+					now
+			);
 
-		String rawToken = generateSecureToken();
+			if (maybeTask.isEmpty()) {
+				return ForgotPasswordRequestOutcome.ACCEPTED_NO_ACCOUNT;
+			}
 
-		String tokenHash = tokenHasher.hash(rawToken);
+			// 6. Post-commit bounded async mail submission (never runs SMTP inside an active DB transaction)
+			PasswordResetDispatchTask task = maybeTask.get();
+			PasswordResetDispatchSubmission submission = emailDispatcher.dispatch(task);
+			if (submission == PasswordResetDispatchSubmission.QUEUED) {
+				dispatchSubmitted = true;
+				return ForgotPasswordRequestOutcome.ACCEPTED_QUEUED;
+			}
 
-		Instant expiresAt = now.plus(TOKEN_EXPIRATION_MINUTES, ChronoUnit.MINUTES);
-
-		PasswordResetToken token = new PasswordResetToken(UUID.randomUUID(), user.getId(), tokenHash, expiresAt, now,
-				normalizeIpAddress(requestedIp), normalizeUserAgent(userAgent), null, null);
-
-		/*
-		 * Repository adapter sẽ chuyển domain object thành PasswordResetTokenJpaEntity
-		 * và lưu xuống database.
-		 */
-		tokenRepository.save(token);
-
-		String resetLink = baseUrl + "/reset-password?token=" + rawToken;
-
-		log.info("Đã tạo token đặt lại mật khẩu " + "cho người dùng có ID: {}", user.getId());
-
-		emailPort.sendPasswordResetEmail(user.getEmail().value(), resetLink);
-
-		log.info("Đã hoàn tất gửi email đặt lại mật khẩu " + "cho người dùng có ID: {}", user.getId());
+			return ForgotPasswordRequestOutcome.ACCEPTED_QUEUE_SATURATED;
+		} finally {
+			if (availability.probeClaimed() && !dispatchSubmitted) {
+				mailHealthPort.releaseUnusedProbe(clockPort.now());
+			}
+		}
 	}
 
-	/**
-	 * Tạo token ngẫu nhiên an toàn dùng cho liên kết đặt lại mật khẩu.
-	 */
-	private String generateSecureToken() {
-		byte[] bytes = new byte[TOKEN_SIZE_BYTES];
-
-		secureRandom.nextBytes(bytes);
-
-		return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-	}
-
-	/**
-	 * Chuẩn hóa email trước khi truy vấn database.
-	 */
 	private String normalizeEmail(String email) {
 		if (email == null || email.isBlank()) {
-
 			return "";
 		}
-
 		return email.trim().toLowerCase(Locale.ROOT);
-	}
-
-	/**
-	 * Chuẩn hóa địa chỉ gốc của ứng dụng và loại bỏ dấu / ở cuối.
-	 */
-	private String normalizeBaseUrl(String value) {
-		if (value == null || value.isBlank()) {
-
-			throw new IllegalStateException("Thiếu cấu hình app.base-url.");
-		}
-
-		String normalized = value.trim();
-
-		while (normalized.endsWith("/")) {
-			normalized = normalized.substring(0, normalized.length() - 1);
-		}
-
-		return normalized;
-	}
-
-	/**
-	 * Chuẩn hóa địa chỉ IP và giới hạn tối đa 45 ký tự, phù hợp với cả IPv4 và
-	 * IPv6.
-	 */
-	private String normalizeIpAddress(String ipAddress) {
-		if (ipAddress == null || ipAddress.isBlank()) {
-
-			return null;
-		}
-
-		String normalized = ipAddress.trim();
-
-		if (normalized.length() <= MAX_IP_ADDRESS_LENGTH) {
-
-			return normalized;
-		}
-
-		return normalized.substring(0, MAX_IP_ADDRESS_LENGTH);
-	}
-
-	/**
-	 * Chuẩn hóa User-Agent và giới hạn theo độ dài cột database.
-	 */
-	private String normalizeUserAgent(String userAgent) {
-		if (userAgent == null || userAgent.isBlank()) {
-
-			return null;
-		}
-
-		String normalized = userAgent.trim();
-
-		if (normalized.length() <= MAX_USER_AGENT_LENGTH) {
-
-			return normalized;
-		}
-
-		return normalized.substring(0, MAX_USER_AGENT_LENGTH);
 	}
 }

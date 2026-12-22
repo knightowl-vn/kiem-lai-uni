@@ -3,7 +3,10 @@ package com.universe.identity.entry.web;
 import com.universe.configuration.SecurityBeanConfig;
 import com.universe.homepage.application.PublicHomepageSnapshotMapper;
 import com.universe.homepage.contracts.interfaces.PublicHomepageReadContract;
+import com.universe.identity.application.password.ForgotPasswordRequestOutcome;
 import com.universe.identity.application.password.ForgotPasswordService;
+import com.universe.identity.application.password.PasswordResetDeliveryUnavailableException;
+import com.universe.identity.application.password.PasswordResetRateLimitedException;
 import com.universe.identity.application.password.ResetPasswordService;
 import com.universe.identity.application.ports.CurrentUserQueryPort;
 import com.universe.identity.domain.exceptions.InvalidEmailException;
@@ -42,6 +45,7 @@ import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.Writer;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -306,14 +310,115 @@ class RecoveryPagesWebMvcTest {
                 .andExpect(redirectedUrl("/forgot-password"))
                 .andExpect(flash().attribute("errorMessage", "Email không đúng định dạng."));
 
-        // Valid email -> generic non-enumerating flash
-        mockMvc.perform(post("/forgot-password").with(csrf()).param("email", "  User@Example.COM  "))
+        // Valid email -> generic non-enumerating acceptance flash (distinguishes acceptance from delivery)
+        mockMvc.perform(post("/forgot-password")
+                        .with(csrf())
+                        .header("X-Forwarded-For", "203.0.113.99")
+                        .param("email", "  User@Example.COM  "))
                 .andExpect(status().is3xxRedirection())
                 .andExpect(redirectedUrl("/forgot-password"))
-                .andExpect(flash().attributeExists("successMessage"))
+                .andExpect(flash().attribute("successMessage", ForgotPasswordPageController.MESSAGE_REQUEST_ACCEPTED))
                 .andExpect(flash().attribute("forgotSubmitted", true));
 
-        verify(forgotPasswordService).requestPasswordReset(eq("user@example.com"), any(), any());
+        // Untrusted X-Forwarded-For header must be ignored; controller passes Servlet remoteAddr (127.0.0.1)
+        verify(forgotPasswordService).requestPasswordReset(eq("user@example.com"), eq("127.0.0.1"), any());
+    }
+
+    @Test
+    @DisplayName("POST /forgot-password renders safe in-Card feedback (never Whitelabel 500 or stack trace) on provider outage, rate limit, and unexpected DB fault")
+    void forgotPasswordPostHandlesOutageRateLimitAndUnexpectedFailureWithoutWhitelabel() throws Exception {
+        // 1. Provider-wide outage -> identical 302 + safe in-Card outage error for BOTH existing and nonexistent emails
+        doThrow(new PasswordResetDeliveryUnavailableException("Provider unavailable"))
+                .when(forgotPasswordService).requestPasswordReset(any(), any(), any());
+
+        MvcResult outageExisting = mockMvc.perform(post("/forgot-password").with(csrf()).param("email", "existing@example.test"))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(redirectedUrl("/forgot-password"))
+                .andExpect(flash().attribute("errorMessage", ForgotPasswordPageController.MESSAGE_DELIVERY_UNAVAILABLE))
+                .andReturn();
+        MvcResult outageMissing = mockMvc.perform(post("/forgot-password").with(csrf()).param("email", "missing@example.test"))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(redirectedUrl("/forgot-password"))
+                .andExpect(flash().attribute("errorMessage", ForgotPasswordPageController.MESSAGE_DELIVERY_UNAVAILABLE))
+                .andReturn();
+        assertThat((Map<String, Object>) outageExisting.getFlashMap()).isEqualTo(outageMissing.getFlashMap());
+
+        // Follow redirect to GET /forgot-password -> renders inside approved Recovery Card with zero stack trace / Whitelabel
+        mockMvc.perform(get("/forgot-password").flashAttrs(outageExisting.getFlashMap()))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("id=\"authCardUnified\"")))
+                .andExpect(content().string(containsString("id=\"forgotServerError\"")))
+                .andExpect(content().string(containsString(ForgotPasswordPageController.MESSAGE_DELIVERY_UNAVAILABLE)))
+                .andExpect(content().string(not(containsString("Whitelabel Error Page"))))
+                .andExpect(content().string(not(containsString("MailAuthenticationException"))));
+
+        // 2. Account-agnostic IP rate limit -> safe in-Card error
+        doThrow(new PasswordResetRateLimitedException("Rate limited", 120L))
+                .when(forgotPasswordService).requestPasswordReset(any(), any(), any());
+        mockMvc.perform(post("/forgot-password").with(csrf()).param("email", "existing@example.test"))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(redirectedUrl("/forgot-password"))
+                .andExpect(flash().attribute("errorMessage", ForgotPasswordPageController.MESSAGE_RATE_LIMITED));
+
+        // 3. Unexpected DB/runtime failure -> honest error banner (NEVER pretends green success, NEVER HTTP 500 Whitelabel)
+        doThrow(new RuntimeException("Simulated database commit error with secret internal details"))
+                .when(forgotPasswordService).requestPasswordReset(any(), any(), any());
+        MvcResult unexpected = mockMvc.perform(post("/forgot-password").with(csrf()).param("email", "existing@example.test"))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(redirectedUrl("/forgot-password"))
+                .andExpect(flash().attribute("errorMessage", ForgotPasswordPageController.MESSAGE_UNEXPECTED_ERROR))
+                .andReturn();
+        assertThat((Map<String, Object>) unexpected.getFlashMap()).doesNotContainKey("successMessage");
+        assertThat(unexpected.getFlashMap().get("errorMessage").toString())
+                .doesNotContain("secret internal details")
+                .doesNotContain("RuntimeException");
+
+        // 4. Existing vs nonexistent acceptance parity when healthy
+        org.mockito.Mockito.reset(forgotPasswordService);
+        when(forgotPasswordService.requestPasswordReset(eq("existing@example.test"), any(), any()))
+                .thenReturn(ForgotPasswordRequestOutcome.ACCEPTED_QUEUED);
+        when(forgotPasswordService.requestPasswordReset(eq("missing@example.test"), any(), any()))
+                .thenReturn(ForgotPasswordRequestOutcome.ACCEPTED_NO_ACCOUNT);
+
+        MvcResult okExisting = mockMvc.perform(post("/forgot-password").with(csrf()).param("email", "existing@example.test"))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(redirectedUrl("/forgot-password"))
+                .andReturn();
+        MvcResult okMissing = mockMvc.perform(post("/forgot-password").with(csrf()).param("email", "missing@example.test"))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(redirectedUrl("/forgot-password"))
+                .andReturn();
+        assertThat((Map<String, Object>) okExisting.getFlashMap()).isEqualTo(okMissing.getFlashMap());
+
+        // 5. UX03: Following PRG redirect renders confirmation-only accepted state (hides #forgotForm, keeps _csrf, shows Về trang đăng nhập CTA)
+        MvcResult acceptedRender = mockMvc.perform(get("/forgot-password").flashAttrs(okExisting.getFlashMap()))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("data-forgot-state=\"accepted\"")))
+                .andExpect(content().string(containsString("id=\"forgotConfirmationState\"")))
+                .andExpect(content().string(containsString("id=\"forgotServerSuccess\"")))
+                .andExpect(content().string(containsString("Kiểm tra hộp thư của bạn")))
+                .andExpect(content().string(containsString(ForgotPasswordPageController.MESSAGE_REQUEST_ACCEPTED)))
+                .andExpect(content().string(containsString("id=\"forgotAcceptedBackToLoginBtn\"")))
+                .andExpect(content().string(containsString("Về trang đăng nhập")))
+                .andExpect(content().string(containsString("name=\"_csrf\"")))
+                .andReturn();
+        String acceptedHtml = acceptedRender.getResponse().getContentAsString();
+        int forgotFormIdx = acceptedHtml.indexOf("id=\"forgotForm\"");
+        assertThat(forgotFormIdx).isGreaterThan(0);
+        String forgotFormTag = acceptedHtml.substring(forgotFormIdx, acceptedHtml.indexOf('>', forgotFormIdx) + 1);
+        assertThat(forgotFormTag).contains("hidden");
+
+        // Error state remains in editable form mode (never renders #forgotConfirmationState or hides #forgotForm)
+        MvcResult errorRender = mockMvc.perform(get("/forgot-password").flashAttrs(outageExisting.getFlashMap()))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("data-forgot-state=\"form\"")))
+                .andExpect(content().string(not(containsString("id=\"forgotConfirmationState\""))))
+                .andReturn();
+        String errorHtml = errorRender.getResponse().getContentAsString();
+        int errFormIdx = errorHtml.indexOf("id=\"forgotForm\"");
+        assertThat(errFormIdx).isGreaterThan(0);
+        String errFormTag = errorHtml.substring(errFormIdx, errorHtml.indexOf('>', errFormIdx) + 1);
+        assertThat(errFormTag).doesNotContain("hidden");
     }
 
     @Test
