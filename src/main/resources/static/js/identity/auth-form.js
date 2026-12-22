@@ -432,6 +432,35 @@
     var forgotEmailInput = doc.getElementById("forgotEmail");
     var forgotPasswordLink = doc.getElementById("forgotPasswordLink");
     var forgotBackToLoginLink = doc.getElementById("forgotBackToLoginLink");
+    var forgotConfirmationState = doc.getElementById("forgotConfirmationState");
+    var forgotFormDesc = doc.getElementById("forgotFormDesc");
+    var forgotFormFooter = doc.getElementById("forgotFormFooter");
+    var forgotAcceptedBackToLoginBtn = doc.getElementById("forgotAcceptedBackToLoginBtn");
+    var forgotFormEl = doc.getElementById("forgotForm");
+
+    function resetForgotConfirmationState() {
+      if (!forgotPanel) {
+        return;
+      }
+      var wasAccepted = forgotPanel.getAttribute("data-forgot-state") === "accepted"
+        || Boolean(forgotConfirmationState && !forgotConfirmationState.hidden);
+      if (!wasAccepted) {
+        return;
+      }
+      forgotPanel.setAttribute("data-forgot-state", "form");
+      if (forgotConfirmationState) {
+        forgotConfirmationState.hidden = true;
+      }
+      if (forgotFormDesc) {
+        forgotFormDesc.hidden = false;
+      }
+      if (forgotFormEl) {
+        forgotFormEl.hidden = false;
+      }
+      if (forgotFormFooter) {
+        forgotFormFooter.hidden = false;
+      }
+    }
 
     var rawInitialMode = shell.getAttribute("data-initial-mode") || "login";
     var currentMode = MODE_META[rawInitialMode] ? rawInitialMode : "login";
@@ -551,7 +580,12 @@
         sourceVal = loginEmailInput.value.trim();
       } else if (prevMode === "register" && registerEmailInput && typeof registerEmailInput.value === "string") {
         sourceVal = registerEmailInput.value.trim();
-      } else if (prevMode === "forgot" && forgotEmailInput && typeof forgotEmailInput.value === "string") {
+      } else if (
+        prevMode === "forgot"
+        && (!forgotPanel || forgotPanel.getAttribute("data-forgot-state") !== "accepted")
+        && forgotEmailInput
+        && typeof forgotEmailInput.value === "string"
+      ) {
         sourceVal = forgotEmailInput.value.trim();
       }
       if (!sourceVal) {
@@ -575,6 +609,7 @@
       }
       if (mode === "login") {
         return (tabLogin && tabLogin.getAttribute("href"))
+          || (forgotAcceptedBackToLoginBtn && forgotAcceptedBackToLoginBtn.getAttribute("href"))
           || (forgotBackToLoginLink && forgotBackToLoginLink.getAttribute("href"))
           || "/login";
       }
@@ -595,6 +630,9 @@
       clearCardHeightTransition();
 
       carryNonSecretEmail(prevMode, mode);
+      if (prevMode !== mode && (prevMode === "forgot" || mode === "forgot")) {
+        resetForgotConfirmationState();
+      }
 
       var isLogin = mode === "login";
       var isRegister = mode === "register";

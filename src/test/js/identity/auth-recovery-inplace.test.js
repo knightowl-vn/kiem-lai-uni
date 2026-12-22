@@ -270,6 +270,7 @@ function createIntegratedAuthEnv(opts = {}) {
     let loginEmail = null, registerEmail = null, forgotEmail = null;
     let forgotLink = null, forgotBackLink = null, googleLoginLink = null;
     let forgotForm = null, forgotSubmitBtn = null, forgotEmailWrap = null, forgotEmailHint = null;
+    let forgotConfirmationState = null, forgotFormDesc = null, forgotFormFooter = null, forgotAcceptedBackToLoginBtn = null;
     let resetValidPanel = null, resetInvalidPanel = null;
     let resetForm = null, resetNewInput = null, resetConfirmInput = null, resetSubmitBtn = null;
     let resetNewWrap = null, resetConfirmWrap = null, resetNewHint = null, resetConfirmHint = null;
@@ -318,8 +319,23 @@ function createIntegratedAuthEnv(opts = {}) {
         registerPanel.appendChild(registerPw);
 
         forgotPanel = makeElement('div', 'forgotFormPanel', 'auth-recovery-panel');
+        const forgotAccepted = Boolean(initialMode === 'forgot' && opts.forgotAccepted);
+        forgotPanel.setAttribute('data-forgot-state', forgotAccepted ? 'accepted' : 'form');
         forgotPanel.hidden = initialMode !== 'forgot';
+        if (forgotAccepted) {
+            recoveryTitle.textContent = 'Kiểm tra hộp thư của bạn';
+            forgotConfirmationState = makeElement('div', 'forgotConfirmationState', 'auth-recovery-confirmation');
+            forgotAcceptedBackToLoginBtn = makeElement('a', 'forgotAcceptedBackToLoginBtn', 'primary-cta auth-cta-link');
+            forgotAcceptedBackToLoginBtn.setAttribute('href', '/login' + returnToQuery);
+            forgotAcceptedBackToLoginBtn.setAttribute('data-auth-nav', 'login');
+            forgotAcceptedBackToLoginBtn.textContent = 'Về trang đăng nhập';
+            forgotConfirmationState.appendChild(forgotAcceptedBackToLoginBtn);
+            forgotPanel.appendChild(forgotConfirmationState);
+        }
+        forgotFormDesc = makeElement('p', 'forgotFormDesc', 'auth-recovery-desc');
+        forgotFormDesc.hidden = forgotAccepted;
         forgotForm = makeElement('form', 'forgotForm', 'auth-form');
+        forgotForm.hidden = forgotAccepted;
         forgotEmailWrap = makeElement('div', 'forgotEmailWrap', 'input-wrap');
         forgotEmail = makeElement('input', 'forgotEmail', 'field-input');
         forgotEmailWrap.appendChild(forgotEmail);
@@ -329,11 +345,15 @@ function createIntegratedAuthEnv(opts = {}) {
         forgotForm.appendChild(forgotEmailWrap);
         forgotForm.appendChild(forgotEmailHint);
         forgotForm.appendChild(forgotSubmitBtn);
+        forgotFormFooter = makeElement('div', 'forgotFormFooter', 'auth-recovery-footer');
+        forgotFormFooter.hidden = forgotAccepted;
         forgotBackLink = makeElement('a', 'forgotBackToLoginLink', 'auth-recovery-back-link');
         forgotBackLink.setAttribute('href', '/login' + returnToQuery);
         forgotBackLink.setAttribute('data-auth-nav', 'login');
+        forgotFormFooter.appendChild(forgotBackLink);
+        forgotPanel.appendChild(forgotFormDesc);
         forgotPanel.appendChild(forgotForm);
-        forgotPanel.appendChild(forgotBackLink);
+        forgotPanel.appendChild(forgotFormFooter);
 
         card.appendChild(loginPanel);
         card.appendChild(registerPanel);
@@ -525,6 +545,7 @@ function createIntegratedAuthEnv(opts = {}) {
         loginPanel, registerPanel, forgotPanel, resetValidPanel, resetInvalidPanel,
         loginEmail, registerEmail, forgotEmail, forgotLink, forgotBackLink, googleLoginLink,
         forgotForm, forgotSubmitBtn, forgotEmailHint,
+        forgotConfirmationState, forgotFormDesc, forgotFormFooter, forgotAcceptedBackToLoginBtn,
         resetForm, resetNewInput, resetConfirmInput, resetSubmitBtn, resetNewHint, resetConfirmHint, resetClientFeedback,
         resetInvalidRequestNewLink, resetInvalidBackToLoginLink,
         motionCtrl, formCtrl,
@@ -860,5 +881,63 @@ describe('AUTH-RECOVERY-INPLACE01 In-Place Recovery Navigation, Continuity & Val
         trEnv.forgotLink.dispatch('click');
         assert.strictEqual(trEnv.card.style.transition, '', 'Must not override cinematic 900ms card surface transition');
         trEnv.motionCtrl.destroy();
+    });
+
+    test('7. UX03 Forgot Password accepted confirmation-only state hides form, navigates in-place via Về trang đăng nhập, and restores editable form on re-entry', () => {
+        const shellHtml = fs.readFileSync(
+            path.join(REPO_ROOT, 'src/main/resources/templates/identity/fragments/auth-shell.html'),
+            'utf8'
+        );
+        const authCss = fs.readFileSync(
+            path.join(REPO_ROOT, 'src/main/resources/static/css/identity/auth.css'),
+            'utf8'
+        );
+
+        assert.ok(shellHtml.includes('id="forgotConfirmationState"'), 'Template must render confirmation-only container');
+        assert.ok(shellHtml.includes('id="forgotAcceptedBackToLoginBtn"'), 'Template must render primary CTA back to Login');
+        assert.ok(shellHtml.includes('Về trang đăng nhập'), 'Primary confirmation CTA must use Vietnamese label Về trang đăng nhập');
+        assert.ok(shellHtml.includes('Kiểm tra hộp thư của bạn'), 'Accepted heading must present clear check-inbox guidance');
+        assert.ok(authCss.includes('#forgotForm[hidden]') && authCss.includes('.auth-recovery-confirmation[hidden]'),
+            'CSS must explicitly hide hidden confirmation and form blocks with display: none');
+
+        const env = createIntegratedAuthEnv({
+            initialMode: 'forgot',
+            initialTheme: 'dark',
+            forgotAccepted: true,
+            returnTo: '/novel/chuong-1'
+        });
+        env.stepFrames(60, 40);
+
+        // Initial accepted state: confirmation visible, editable form & form footer hidden
+        assert.strictEqual(env.forgotPanel.getAttribute('data-forgot-state'), 'accepted');
+        assert.strictEqual(env.forgotConfirmationState.hidden, false);
+        assert.strictEqual(env.forgotForm.hidden, true);
+        assert.strictEqual(env.forgotFormDesc.hidden, true);
+        assert.strictEqual(env.forgotFormFooter.hidden, true);
+        assert.strictEqual(env.recoveryTitle.textContent, 'Kiểm tra hộp thư của bạn');
+
+        // Click primary CTA "Về trang đăng nhập" -> in-place switch to /login preserving returnTo
+        const toLogin = env.forgotAcceptedBackToLoginBtn.dispatch('click');
+        assert.strictEqual(toLogin.defaultPrevented, true, 'Primary confirmation CTA must navigate in-place on unmodified left-click');
+        assert.strictEqual(env.formCtrl.getMode(), 'login');
+        assert.strictEqual(env.win.location.pathname, '/login');
+        assert.strictEqual(env.win.location.search, '?returnTo=%2Fnovel%2Fchuong-1');
+        assert.strictEqual(env.doc.activeElement, env.loginEmail);
+        assert.strictEqual(env.forgotPanel.getAttribute('data-forgot-state'), 'form', 'Leaving accepted state must reset Forgot panel back to form state');
+        assert.strictEqual(env.forgotConfirmationState.hidden, true);
+        assert.strictEqual(env.forgotForm.hidden, false);
+
+        // Clicking "Quên mật khẩu?" again from Login shows clean editable Forgot form (NOT stale confirmation)
+        env.forgotLink.dispatch('click');
+        assert.strictEqual(env.formCtrl.getMode(), 'forgot');
+        assert.strictEqual(env.win.location.pathname, '/forgot-password');
+        assert.strictEqual(env.recoveryTitle.textContent, 'Quên mật khẩu');
+        assert.strictEqual(env.forgotConfirmationState.hidden, true);
+        assert.strictEqual(env.forgotForm.hidden, false);
+        assert.strictEqual(env.forgotFormDesc.hidden, false);
+        assert.strictEqual(env.forgotFormFooter.hidden, false);
+        assert.strictEqual(env.doc.activeElement, env.forgotEmail);
+
+        env.motionCtrl.destroy();
     });
 });

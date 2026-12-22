@@ -159,7 +159,12 @@
         </div>
 
         <div class="auth-workspace-inner">
-          <div class="auth-card-unified" id="authCardUnified" th:attr="data-card-mode=${initialMode}">
+          <div
+            class="auth-card-unified"
+            id="authCardUnified"
+            th:with="isForgotAccepted=${initialMode == 'forgot' and (forgotSubmitted == true or successMessage != null)}"
+            th:attr="data-card-mode=${initialMode}"
+          >
             <!-- Canonical Route Tabs (Login / Register modes; hidden when Recovery mode is active) -->
             <div
               th:if="${initialMode != 'reset-valid'}"
@@ -231,7 +236,7 @@
                   class="auth-recovery-title"
                   id="authRecoveryTitle"
                   tabindex="-1"
-                  th:text="${initialMode == 'reset-valid' ? 'Đặt lại mật khẩu' : (initialMode == 'reset-invalid' ? 'Liên kết không hợp lệ' : 'Quên mật khẩu')}"
+                  th:text="${initialMode == 'reset-valid' ? 'Đặt lại mật khẩu' : (initialMode == 'reset-invalid' ? 'Liên kết không hợp lệ' : (isForgotAccepted ? 'Kiểm tra hộp thư của bạn' : 'Quên mật khẩu'))}"
                 >Quên mật khẩu</h2>
               </div>
               <!-- ============================================================
@@ -547,39 +552,85 @@
                 class="auth-recovery-panel"
                 role="region"
                 aria-labelledby="authRecoveryTitle"
+                th:attr="data-forgot-state=${isForgotAccepted ? 'accepted' : 'form'}"
                 th:hidden="${initialMode != 'forgot'}"
               >
-                <p class="auth-recovery-desc">
+                <!-- Confirmation-Only Accepted State (After Accepted PRG POST /forgot-password) -->
+                <div
+                  th:if="${isForgotAccepted}"
+                  class="auth-recovery-confirmation"
+                  id="forgotConfirmationState"
+                >
+                  <div
+                    class="auth-feedback is-success auth-confirm-card"
+                    id="forgotServerSuccess"
+                    role="status"
+                    aria-live="polite"
+                  >
+                    <span class="auth-confirm-icon" aria-hidden="true">
+                      <svg class="icon-svg" width="18" height="18" viewBox="0 0 20 20" fill="none">
+                        <circle cx="10" cy="10" r="8.25" stroke="currentColor" stroke-width="1.6"/>
+                        <path d="M6.6 10.25L8.95 12.6L13.6 7.8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+                      </svg>
+                    </span>
+                    <div class="auth-confirm-copy">
+                      <p
+                        class="auth-feedback-main"
+                        th:text="${successMessage != null ? successMessage : 'Đã tiếp nhận yêu cầu. Nếu email được đăng ký, vui lòng kiểm tra hộp thư trong ít phút tới.'}"
+                      >Đã tiếp nhận yêu cầu. Nếu email được đăng ký, vui lòng kiểm tra hộp thư trong ít phút tới.</p>
+                      <p class="auth-feedback-sub">
+                        Vui lòng kiểm tra Hộp thư đến và mục Thư rác (Spam). Liên kết có hiệu lực trong 15 phút.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div class="auth-confirm-actions">
+                    <a
+                      th:if="${safeReturnTo != null and !#strings.isEmpty(safeReturnTo)}"
+                      th:href="@{/login(returnTo=${safeReturnTo})}"
+                      class="primary-cta auth-cta-link"
+                      id="forgotAcceptedBackToLoginBtn"
+                      data-auth-nav="login"
+                    >Về trang đăng nhập</a>
+                    <a
+                      th:unless="${safeReturnTo != null and !#strings.isEmpty(safeReturnTo)}"
+                      th:href="@{/login}"
+                      class="primary-cta auth-cta-link"
+                      id="forgotAcceptedBackToLoginBtn"
+                      data-auth-nav="login"
+                    >Về trang đăng nhập</a>
+                  </div>
+
+                  <p class="auth-confirm-note">
+                    Chưa thấy email? Vui lòng đợi ít phút trước khi thử lại.
+                  </p>
+                </div>
+
+                <p class="auth-recovery-desc" id="forgotFormDesc" th:hidden="${isForgotAccepted}">
                   Nhập email đã đăng ký để nhận liên kết đặt lại mật khẩu.
                 </p>
 
                 <div
                   class="auth-alert-stack"
                   id="forgotServerAlerts"
-                  th:if="${initialMode == 'forgot' and (errorMessage != null or successMessage != null)}"
+                  th:if="${initialMode == 'forgot' and errorMessage != null}"
                 >
                   <div
-                    th:if="${errorMessage != null}"
                     class="auth-feedback is-error"
                     id="forgotServerError"
                     role="alert"
                     th:text="${errorMessage}"
                   ></div>
-                  <div
-                    th:if="${successMessage != null}"
-                    class="auth-feedback is-success"
-                    id="forgotServerSuccess"
-                    role="status"
-                    aria-live="polite"
-                  >
-                    <p class="auth-feedback-main" th:text="${successMessage}"></p>
-                    <p class="auth-feedback-sub">
-                      Vui lòng kiểm tra Hộp thư đến và mục Thư rác (Spam). Liên kết có hiệu lực trong 15 phút.
-                    </p>
-                  </div>
                 </div>
 
-                <form id="forgotForm" class="auth-form" method="post" th:action="@{/forgot-password}" novalidate>
+                <form
+                  id="forgotForm"
+                  class="auth-form"
+                  method="post"
+                  th:action="@{/forgot-password}"
+                  th:hidden="${isForgotAccepted}"
+                  novalidate
+                >
                   <div class="form-field">
                     <label class="field-label" for="forgotEmail">Email</label>
                     <div class="input-wrap" id="forgotEmailWrap">
@@ -608,7 +659,7 @@
                   </button>
                 </form>
 
-                <div class="auth-recovery-footer">
+                <div class="auth-recovery-footer" id="forgotFormFooter" th:hidden="${isForgotAccepted}">
                   <a
                     th:if="${safeReturnTo != null and !#strings.isEmpty(safeReturnTo)}"
                     th:href="@{/login(returnTo=${safeReturnTo})}"

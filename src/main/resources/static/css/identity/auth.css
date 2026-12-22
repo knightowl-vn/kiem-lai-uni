@@ -19,9 +19,9 @@
   --auth-fg-chrome: var(--kl-color-slate-300, #a6a9b1);
 
   --auth-fg-primary: var(--kl-color-slate-100, #efece6);
-  --auth-fg-secondary: #cbc7be;
-  --auth-fg-muted: #989ca6;
-  --auth-fg-subtle: var(--kl-color-slate-400, #8b8f99);
+  --auth-fg-secondary: #dad6cd;
+  --auth-fg-muted: #b9b5ac;
+  --auth-fg-subtle: #aea9a0;
 
   --auth-border-subtle: rgba(239, 236, 230, 0.085);
   --auth-border-input: rgba(239, 236, 230, 0.11);
@@ -36,13 +36,15 @@
   --auth-brand-bg: #e6e3dc;
   --auth-brand-fg: var(--kl-color-obsidian-875, #131418);
 
-  --auth-status-success-bg: rgba(16, 185, 129, 0.12);
-  --auth-status-success-border: rgba(110, 231, 183, 0.26);
-  --auth-status-success-fg: #a7e4cb;
+  --auth-status-success-bg: rgba(22, 163, 114, 0.15);
+  --auth-status-success-border: rgba(110, 231, 183, 0.34);
+  --auth-status-success-fg: #d6f5e6;
+  --auth-status-success-sub: #b5e3cf;
+  --auth-status-success-icon: #86e5bd;
 
-  --auth-status-error-bg: rgba(206, 108, 92, 0.12);
-  --auth-status-error-border: rgba(219, 125, 109, 0.30);
-  --auth-status-error-fg: #f0c2ba;
+  --auth-status-error-bg: rgba(206, 108, 92, 0.15);
+  --auth-status-error-border: rgba(219, 125, 109, 0.36);
+  --auth-status-error-fg: #f7d2cb;
 
   --auth-status-warn-bg: rgba(214, 185, 140, 0.12);
   --auth-status-warn-border: rgba(214, 185, 140, 0.34);
@@ -898,7 +900,11 @@ html[data-auth-transition] .still-life-stage.is-dark-motion-hydrated.is-light-mo
 .auth-recovery-header[hidden],
 #loginFormPanel[hidden],
 #registerFormPanel[hidden],
-.auth-recovery-panel[hidden] {
+.auth-recovery-panel[hidden],
+.auth-recovery-confirmation[hidden],
+.auth-recovery-desc[hidden],
+.auth-recovery-footer[hidden],
+#forgotForm[hidden] {
   display: none;
 }
 
@@ -985,10 +991,65 @@ html[data-auth-transition] .still-life-stage.is-dark-motion-hydrated.is-light-mo
 }
 
 .auth-feedback-sub {
-  margin: 6px 0 0;
-  font-size: 0.92em;
-  opacity: 0.92;
-  line-height: 1.45;
+  margin: 7px 0 0;
+  font-size: 0.94em;
+  color: var(--auth-status-success-sub);
+  line-height: 1.5;
+}
+
+.auth-recovery-confirmation {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(18px, 12px + 0.42vw, 24px);
+  margin-top: clamp(6px, 4px + 0.14vw, 10px);
+}
+
+.auth-feedback.auth-confirm-card {
+  display: flex;
+  align-items: flex-start;
+  gap: clamp(11px, 8px + 0.22vw, 14px);
+  padding: clamp(15px, 11px + 0.28vw, 20px) clamp(16px, 12px + 0.3vw, 22px);
+  border-radius: 10px;
+  font-size: clamp(0.90625rem, 0.72rem + 0.21vw, 1.18rem);
+  line-height: 1.52;
+}
+
+.auth-confirm-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--auth-status-success-icon);
+}
+
+.auth-confirm-icon .icon-svg {
+  width: clamp(18px, 14px + 0.28vw, 22px);
+  height: clamp(18px, 14px + 0.28vw, 22px);
+}
+
+.auth-confirm-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.auth-feedback.auth-confirm-card .auth-feedback-sub {
+  margin-top: 8px;
+  font-size: clamp(0.84375rem, 0.67rem + 0.19vw, 1.12rem);
+}
+
+.auth-confirm-actions {
+  display: flex;
+  flex-direction: column;
+}
+
+.auth-confirm-note {
+  margin: -6px 0 0;
+  text-align: center;
+  color: var(--auth-fg-muted);
+  font-size: clamp(0.8125rem, 0.65rem + 0.17vw, 1.06rem);
+  line-height: 1.5;
+  text-wrap: balance;
 }
 
 .auth-cta-link {
@@ -1112,7 +1173,7 @@ html[data-auth-transition] .still-life-stage.is-dark-motion-hydrated.is-light-mo
   left: clamp(13px, 9px + 0.3vw, 20px);
   width: clamp(15px, 11px + 0.28vw, 21px);
   height: clamp(15px, 11px + 0.28vw, 21px);
-  color: #7d838e;
+  color: #959ba6;
   pointer-events: none;
 }
 
@@ -1136,7 +1197,7 @@ html[data-auth-transition] .still-life-stage.is-dark-motion-hydrated.is-light-mo
 }
 
 .field-input::placeholder {
-  color: #79808c;
+  color: #9499a3;
 }
 
 .field-input:hover {
@@ -1249,7 +1310,7 @@ html[data-auth-transition] .still-life-stage.is-dark-motion-hydrated.is-light-mo
 
 .checkbox-label {
   font-size: clamp(0.875rem, 0.68rem + 0.21vw, 1.2rem);
-  color: #b7b3ac;
+  color: #ccc8bf;
 }
 
 .auth-feedback {
@@ -1667,6 +1728,25 @@ html[data-auth-transition] .still-life-stage.is-dark-motion-hydrated.is-light-mo
     margin-top: 14px;
   }
 
+  .auth-recovery-confirmation {
+    gap: 16px;
+    margin-top: 6px;
+  }
+
+  .auth-feedback.auth-confirm-card {
+    padding: 14px 15px;
+    font-size: 0.90625rem;
+  }
+
+  .auth-feedback.auth-confirm-card .auth-feedback-sub {
+    font-size: 0.84375rem;
+  }
+
+  .auth-confirm-note {
+    margin-top: -4px;
+    font-size: 0.8125rem;
+  }
+
   .auth-recovery-back-link {
     min-height: 44px;
   }
@@ -1805,9 +1885,9 @@ html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) 
   --auth-fg-chrome: var(--kl-color-ink-600, #5a5853);
 
   --auth-fg-primary: var(--kl-color-ink-900, #1d1c1a);
-  --auth-fg-secondary: var(--kl-color-ink-600, #5a5853);
-  --auth-fg-muted: var(--kl-color-ink-500, #6b6861);
-  --auth-fg-subtle: var(--kl-color-ink-500, #6b6861);
+  --auth-fg-secondary: #3f3d38;
+  --auth-fg-muted: #524f49;
+  --auth-fg-subtle: #57544d;
 
   --auth-border-subtle: var(--kl-color-paper-300, #e3e0d8);
   --auth-border-input: #d9d5cc;
@@ -1822,13 +1902,15 @@ html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) 
   --auth-brand-bg: var(--kl-color-ink-875, #1f1e1c);
   --auth-brand-fg: var(--kl-color-paper-50, #faf9f6);
 
-  --auth-status-success-bg: var(--kl-color-success-light-bg, #eaf4ef);
-  --auth-status-success-border: var(--kl-color-success-light-bd, #b7dec9);
-  --auth-status-success-fg: var(--kl-color-success-light-fg, #2d6a4f);
+  --auth-status-success-bg: #e6f4ec;
+  --auth-status-success-border: #9fd0b7;
+  --auth-status-success-fg: #164e36;
+  --auth-status-success-sub: #1f5c42;
+  --auth-status-success-icon: #1d6b4a;
 
   --auth-status-error-bg: var(--kl-color-danger-light-bg, #fef2f2);
-  --auth-status-error-border: var(--kl-color-danger-light-bd, #f9c6c2);
-  --auth-status-error-fg: var(--kl-color-danger-light-fg, #b42318);
+  --auth-status-error-border: #f2b5b0;
+  --auth-status-error-fg: #9b1c14;
 
   --auth-status-warn-bg: var(--kl-color-warning-light-bg, #fbf3e2);
   --auth-status-warn-border: var(--kl-color-warning-light-bd, #edd299);
@@ -2164,15 +2246,15 @@ html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) 
 }
 
 html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .forgot-link {
-  color: #845c17;
+  color: #765010;
 }
 
 html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .forgot-link:hover {
-  color: #65440d;
+  color: #5a3c09;
 }
 
 html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .input-leading-icon {
-  color: #7c7870;
+  color: #625f58;
 }
 
 html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .field-input {
@@ -2182,7 +2264,7 @@ html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) 
 }
 
 html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .field-input::placeholder {
-  color: #858179;
+  color: #6b675f;
 }
 
 html:is([data-auth-theme="light"], :not([data-auth-theme])[data-theme="light"]) .field-input:hover {
@@ -2366,6 +2448,10 @@ html:is([data-auth-transition="dark-to-light"], [data-auth-transition="light-to-
 html:is([data-auth-transition="dark-to-light"], [data-auth-transition="light-to-dark"]) .auth-recovery-desc,
 html:is([data-auth-transition="dark-to-light"], [data-auth-transition="light-to-dark"]) .auth-recovery-back-link,
 html:is([data-auth-transition="dark-to-light"], [data-auth-transition="light-to-dark"]) .auth-feedback,
+html:is([data-auth-transition="dark-to-light"], [data-auth-transition="light-to-dark"]) .auth-feedback-sub,
+html:is([data-auth-transition="dark-to-light"], [data-auth-transition="light-to-dark"]) .auth-confirm-icon,
+html:is([data-auth-transition="dark-to-light"], [data-auth-transition="light-to-dark"]) .auth-confirm-note,
+html:is([data-auth-transition="dark-to-light"], [data-auth-transition="light-to-dark"]) .field-hint,
 html:is([data-auth-transition="dark-to-light"], [data-auth-transition="light-to-dark"]) .field-label,
 html:is([data-auth-transition="dark-to-light"], [data-auth-transition="light-to-dark"]) .forgot-link,
 html:is([data-auth-transition="dark-to-light"], [data-auth-transition="light-to-dark"]) .input-leading-icon,
@@ -2403,6 +2489,10 @@ html:is([data-auth-transition="dark-to-light"], [data-auth-transition="light-to-
   html:is([data-auth-transition="dark-to-light"], [data-auth-transition="light-to-dark"]) .auth-recovery-desc,
   html:is([data-auth-transition="dark-to-light"], [data-auth-transition="light-to-dark"]) .auth-recovery-back-link,
   html:is([data-auth-transition="dark-to-light"], [data-auth-transition="light-to-dark"]) .auth-feedback,
+  html:is([data-auth-transition="dark-to-light"], [data-auth-transition="light-to-dark"]) .auth-feedback-sub,
+  html:is([data-auth-transition="dark-to-light"], [data-auth-transition="light-to-dark"]) .auth-confirm-icon,
+  html:is([data-auth-transition="dark-to-light"], [data-auth-transition="light-to-dark"]) .auth-confirm-note,
+  html:is([data-auth-transition="dark-to-light"], [data-auth-transition="light-to-dark"]) .field-hint,
   html:is([data-auth-transition="dark-to-light"], [data-auth-transition="light-to-dark"]) .field-label,
   html:is([data-auth-transition="dark-to-light"], [data-auth-transition="light-to-dark"]) .forgot-link,
   html:is([data-auth-transition="dark-to-light"], [data-auth-transition="light-to-dark"]) .input-leading-icon,
