@@ -43,6 +43,7 @@ html[data-theme="dark"] {
     width: min(calc(100% - 40px), 860px);
     margin: 0 auto;
     padding: 44px 0 90px;
+    font-family: var(--kl-font-ui, "Be Vietnam Pro", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
 }
 
 .kl-my-comments-container {
@@ -102,8 +103,9 @@ html[data-theme="dark"] {
     align-items: center;
     gap: 8px;
     padding: 10px 18px;
-    font-size: 15px;
+    font-size: 14px;
     font-weight: 500;
+    line-height: 1.35;
     color: var(--kl-mc-text-secondary);
     text-decoration: none;
     border-radius: var(--kl-mc-radius-sm) var(--kl-mc-radius-sm) 0 0;
@@ -140,8 +142,10 @@ html[data-theme="dark"] {
     display: flex;
     align-items: center;
     gap: 12px;
-    font-size: 28px;
+    font-size: 24px;
     font-weight: 700;
+    line-height: 1.3;
+    letter-spacing: -0.015em;
     color: var(--kl-mc-text);
     margin: 0 0 8px 0;
 }
@@ -198,6 +202,7 @@ html[data-theme="dark"] {
     flex-wrap: wrap;
     gap: 8px;
     font-size: 12px;
+    line-height: 1.4;
     color: var(--kl-mc-text-secondary);
 }
 
@@ -205,10 +210,10 @@ html[data-theme="dark"] {
     display: inline-flex;
     align-items: center;
     padding: 2px 8px;
-    font-size: 11px;
-    font-weight: 700;
+    font-size: 12px;
+    font-weight: 600;
     text-transform: uppercase;
-    letter-spacing: 0.5px;
+    letter-spacing: 0.03em;
     border-radius: 4px;
     background-color: var(--kl-mc-surface-secondary);
     color: var(--kl-mc-primary);
@@ -224,7 +229,7 @@ html[data-theme="dark"] .kl-my-comment-context-badge.is-wiki {
 }
 
 .kl-my-comment-type-badge {
-    font-weight: 600;
+    font-weight: 500;
     color: var(--kl-mc-text-secondary);
 }
 
@@ -254,8 +259,10 @@ html[data-theme="dark"] .kl-my-comment-context-badge.is-wiki {
     align-items: center;
     gap: 6px;
     font-size: 13px;
+    font-weight: 500;
+    line-height: 1.45;
     color: var(--kl-mc-text-muted);
-    font-style: italic;
+    font-style: normal;
 }
 
 .kl-my-comment-target-unavailable svg {
@@ -266,7 +273,7 @@ html[data-theme="dark"] .kl-my-comment-context-badge.is-wiki {
 /* Body */
 .kl-my-comment-body {
     font-size: 14px;
-    line-height: 1.6;
+    line-height: 1.58;
     color: var(--kl-mc-text);
     margin: 0;
     white-space: pre-wrap;
@@ -340,8 +347,9 @@ html[data-theme="dark"] .kl-my-comment-context-badge.is-wiki {
 }
 
 .kl-my-comments-empty-title {
-    font-size: 20px;
-    font-weight: 700;
+    font-size: 17px;
+    font-weight: 600;
+    line-height: 1.35;
     color: var(--kl-mc-text);
     margin: 0 0 8px 0;
 }
@@ -455,7 +463,12 @@ html[data-theme="dark"] .kl-my-comment-context-badge.is-wiki {
     }
 
     .kl-my-comments-title {
-        font-size: 22px;
+        font-size: 20px;
+    }
+
+    .kl-my-comment-target-title {
+        font-size: 15px;
+        line-height: 1.38;
     }
 
     .kl-my-comment-card {
@@ -470,7 +483,7 @@ html[data-theme="dark"] .kl-my-comment-context-badge.is-wiki {
         flex: 1;
         justify-content: center;
         padding: 8px 10px;
-        font-size: 14px;
+        font-size: 13.5px;
     }
 
     .kl-my-comment-footer {

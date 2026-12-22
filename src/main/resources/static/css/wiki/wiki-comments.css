@@ -43,9 +43,9 @@
 .wiki-discussion-title {
     margin: 0;
     font-family: var(--kl-font-ui, "Be Vietnam Pro", system-ui, sans-serif);
-    font-size: 19px;
-    font-weight: 700;
-    line-height: 1.3;
+    font-size: 18px;
+    font-weight: 600;
+    line-height: 1.32;
     letter-spacing: -0.015em;
     color: var(--kl-fg-primary, var(--text-primary, #1d1c1a));
 }
@@ -87,7 +87,7 @@
     color: var(--kl-fg-secondary, #5a5853);
     font-family: inherit;
     font-size: 12.5px;
-    font-weight: 600;
+    font-weight: 500;
     cursor: pointer;
     transition: background-color 0.15s ease, color 0.15s ease;
 }
@@ -103,6 +103,7 @@
 .wiki-discussion-section .wiki-comment-sort-btn[aria-pressed="true"] {
     background: var(--kl-interaction-accent, var(--kl-accent, #456b5b));
     color: var(--kl-interaction-accent-fg, var(--kl-accent-fg, #ffffff));
+    font-weight: 600;
 }
 
 .wiki-discussion-section .kl-comment-sort-btn:focus-visible,
@@ -152,8 +153,8 @@
     background: transparent !important;
     color: var(--kl-fg-primary, var(--text-primary, #1d1c1a));
     font-family: inherit;
-    font-size: 13.5px;
-    line-height: 1.5;
+    font-size: 14px;
+    line-height: 1.55;
     resize: none;
     box-sizing: border-box;
     box-shadow: none !important;
@@ -220,8 +221,8 @@
     padding: 7px 16px;
     border-radius: 8px;
     font-family: inherit;
-    font-size: 12.5px;
-    font-weight: 700;
+    font-size: 13px;
+    font-weight: 600;
     line-height: 1.25;
     cursor: pointer;
     text-decoration: none;
@@ -362,7 +363,8 @@
 .wiki-discussion-section .kl-comment__header {
     display: flex;
     align-items: center;
-    gap: 8px;
+    flex-wrap: wrap;
+    gap: 4px 8px;
 }
 
 .wiki-discussion-section .kl-comment--root .kl-comment__avatar,
@@ -370,7 +372,7 @@
     width: 28px;
     height: 28px;
     font-size: 11px;
-    font-weight: 700;
+    font-weight: 600;
     border-radius: 50%;
     flex-shrink: 0;
 }
@@ -379,27 +381,38 @@
 .wiki-discussion-section .kl-comment--reply .kl-comment__avatar--fallback {
     width: 24px;
     height: 24px;
-    font-size: 10px;
-    font-weight: 700;
+    font-size: 10.5px;
+    font-weight: 600;
     border-radius: 50%;
     flex-shrink: 0;
 }
 
 .wiki-discussion-section .kl-comment__author {
-    font-size: 13px;
-    font-weight: 700;
+    font-size: 13.5px;
+    font-weight: 600;
+    line-height: 1.35;
     color: var(--kl-fg-primary, #1d1c1a);
 }
 
 .wiki-discussion-section .kl-comment__time {
     font-size: 12px;
+    font-weight: 400;
     color: var(--kl-fg-muted, #6b6861);
+    opacity: 0.9;
+}
+
+.wiki-discussion-section .kl-comment__edited {
+    font-size: 12px;
+    font-weight: 400;
+    font-style: normal;
+    color: var(--kl-fg-muted, #6b6861);
+    opacity: 0.8;
 }
 
 .wiki-discussion-section .kl-comment__body {
     margin-top: 6px;
-    font-size: 13.5px;
-    line-height: 1.55;
+    font-size: 14px;
+    line-height: 1.58;
     color: var(--kl-fg-primary, #1d1c1a);
     text-align: left;
 }
@@ -420,7 +433,7 @@
     background: var(--kl-bg-surface, #ffffff);
     color: var(--kl-fg-secondary, #5a5853);
     font-size: 12.5px;
-    font-weight: 600;
+    font-weight: 500;
     transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
@@ -435,12 +448,14 @@
     background: var(--kl-interaction-accent-subtle, #edf3f0);
     border-color: var(--kl-interaction-accent, #456b5b);
     color: var(--kl-interaction-accent, #456b5b);
+    font-weight: 600;
 }
 
 .wiki-discussion-section .kl-comment__primary-action {
     color: var(--kl-fg-secondary, #5a5853);
     font-size: 12.5px;
-    font-weight: 600;
+    font-weight: 500;
+    opacity: 1;
 }
 
 .wiki-discussion-section .kl-comment__primary-action:hover {
@@ -567,6 +582,10 @@
         min-width: 44px;
         min-height: 44px;
     }
+
+    .wiki-comment-textarea {
+        font-size: 16px;
+    }
 }
 
 /* =========================================================
@@ -633,7 +652,8 @@
 
 .wiki-comment-history-title {
     font-size: 16px;
-    font-weight: 700;
+    font-weight: 600;
+    line-height: 1.35;
     margin: 0;
     color: var(--kl-fg-primary, #1d1c1a);
 }
@@ -691,7 +711,9 @@
 .wiki-comment-history-status--empty,
 .wiki-comment-history-status--unavailable {
     color: var(--kl-fg-muted, #6b6861);
-    font-style: italic;
+    font-weight: 400;
+    line-height: 1.5;
+    font-style: normal;
 }
 
 .wiki-comment-history-list {
@@ -718,8 +740,8 @@
 }
 
 .wiki-comment-history-badge {
-    font-size: 11.5px;
-    font-weight: 700;
+    font-size: 12px;
+    font-weight: 600;
     background-color: var(--kl-bg-surface, #ffffff);
     color: var(--kl-fg-primary, #1d1c1a);
     border: 1px solid var(--kl-border, #e3e0d8);
@@ -733,8 +755,8 @@
 }
 
 .wiki-comment-history-entry-body {
-    font-size: 13.5px;
-    line-height: 1.55;
+    font-size: 14px;
+    line-height: 1.58;
     color: var(--kl-fg-primary, #1d1c1a);
     white-space: pre-wrap;
     word-break: break-word;

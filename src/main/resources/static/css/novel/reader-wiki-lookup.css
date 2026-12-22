@@ -321,8 +321,9 @@
     display: inline-flex;
     align-items: center;
     padding: 3px 10px;
-    font-size: 11.5px;
+    font-size: 12px;
     font-weight: 600;
+    line-height: 1.3;
     border-radius: var(--kl-radius-pill, 999px);
     background-color: var(--kl-accent-subtle, var(--reader-primary-light, #f0ebe6));
     color: var(--kl-accent, var(--reader-primary, #6c584c));
@@ -333,8 +334,9 @@
     display: inline-flex;
     align-items: center;
     padding: 3px 10px;
-    font-size: 11.5px;
+    font-size: 12px;
     font-weight: 500;
+    line-height: 1.3;
     border-radius: var(--kl-radius-pill, 999px);
     background-color: var(--kl-bg-surface-alt, var(--reader-surface-soft, #faf9f6));
     color: var(--kl-fg-secondary, var(--reader-text-secondary, #5e5953));
@@ -407,7 +409,8 @@
 
 .novel-wiki-lookup-secondary-heading {
     font-size: 12px;
-    font-weight: 700;
+    font-weight: 600;
+    line-height: 1.35;
     color: var(--kl-fg-secondary, var(--reader-text-secondary, #5e5953));
     margin: 0 0 10px 0;
 }
@@ -463,9 +466,10 @@
 }
 
 .novel-wiki-lookup-secondary-alias {
-    font-size: 11.5px;
-    color: var(--kl-fg-secondary, var(--reader-text-secondary, #5e5953));
-    font-style: italic;
+    font-size: 12px;
+    line-height: 1.4;
+    color: var(--kl-fg-muted, var(--reader-text-muted, #6b6861));
+    font-style: normal;
 }
 
 .novel-wiki-lookup-secondary-meta {

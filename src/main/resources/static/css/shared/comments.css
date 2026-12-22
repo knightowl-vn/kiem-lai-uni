@@ -14,8 +14,8 @@
     display: flex;
     flex-direction: column;
     gap: 0.375rem;
-    font-family: var(--font-ui, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
-    color: var(--reader-text, var(--theme-text, inherit));
+    font-family: var(--kl-font-ui, var(--font-ui, "Be Vietnam Pro", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif));
+    color: var(--kl-fg-primary, var(--reader-text, var(--theme-text, inherit)));
     box-sizing: border-box;
 }
 
@@ -34,7 +34,8 @@
 .kl-comment__header {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.5rem;
     position: relative;
     line-height: 1.4;
 }
@@ -68,12 +69,15 @@
 
 /* Author Display Name */
 .kl-comment__author {
-    font-size: 0.8125rem;
+    font-size: var(--kl-text-caption, 0.8125rem);
     font-weight: 600;
-    color: var(--reader-text, var(--theme-text, inherit));
+    line-height: 1.35;
+    color: var(--kl-fg-primary, var(--reader-text, var(--theme-text, inherit)));
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    max-width: 100%;
+    min-width: 0;
     text-decoration: none;
 }
 
@@ -91,18 +95,20 @@ a.kl-comment__author:hover {
 
 /* Created Timestamp */
 .kl-comment__time {
-    font-size: 0.75rem;
-    color: var(--reader-text-muted, var(--theme-text-muted, currentColor));
-    opacity: 0.75;
+    font-size: var(--kl-text-micro, 0.75rem);
+    font-weight: 400;
+    color: var(--kl-fg-muted, var(--reader-text-muted, var(--theme-text-muted, currentColor)));
+    opacity: 0.9;
     white-space: nowrap;
 }
 
-/* Edited Badge */
+/* Edited Badge — upright muted presentation (no synthetic italic on Be Vietnam Pro) */
 .kl-comment__edited {
-    font-size: 0.75rem;
-    color: var(--reader-text-muted, var(--theme-text-muted, currentColor));
-    opacity: 0.65;
-    font-style: italic;
+    font-size: var(--kl-text-micro, 0.75rem);
+    font-weight: 400;
+    color: var(--kl-fg-muted, var(--reader-text-muted, var(--theme-text-muted, currentColor)));
+    opacity: 0.8;
+    font-style: normal;
     cursor: default;
     pointer-events: none;
     user-select: none;
@@ -186,8 +192,8 @@ a.kl-comment__author:hover {
     background: transparent;
     color: var(--reader-text, var(--theme-text, inherit));
     font: inherit;
-    font-size: 0.85rem;
-    font-weight: 400;
+    font-size: var(--kl-text-caption, 0.8125rem);
+    font-weight: 500;
     line-height: 1.4;
     text-align: left;
     cursor: pointer;
@@ -226,20 +232,21 @@ a.kl-comment__author:hover {
    ========================================================= */
 
 .kl-comment__body {
-    font-size: 0.875rem;
-    line-height: 1.5;
-    color: var(--reader-text, var(--theme-text, inherit));
+    font-size: var(--kl-text-sm, 0.875rem);
+    line-height: 1.58;
+    color: var(--kl-fg-primary, var(--reader-text, var(--theme-text, inherit)));
     word-break: break-word;
     white-space: pre-wrap;
 }
 
-/* Tombstone states */
+/* Tombstone states — upright muted differentiation (no synthetic italic on Be Vietnam Pro) */
 .kl-comment--tombstone .kl-comment__body,
 .kl-comment__body--tombstone {
-    font-style: italic;
-    color: var(--reader-text-muted, var(--theme-text-muted, inherit));
-    opacity: 0.7;
-    font-size: 0.8125rem;
+    font-style: normal;
+    color: var(--kl-fg-muted, var(--reader-text-muted, var(--theme-text-muted, inherit)));
+    opacity: 0.85;
+    font-size: var(--kl-text-caption, 0.8125rem);
+    line-height: 1.5;
 }
 
 /* =========================================================
@@ -258,10 +265,11 @@ a.kl-comment__author:hover {
     border: none;
     padding: 0.25rem 0.5rem;
     font-family: inherit;
-    font-size: 0.8125rem;
+    font-size: var(--kl-text-caption, 0.8125rem);
     font-weight: 500;
-    color: var(--reader-text-muted, var(--theme-text-muted, inherit));
-    opacity: 0.85;
+    line-height: 1.35;
+    color: var(--kl-fg-secondary, var(--reader-text-muted, var(--theme-text-muted, inherit)));
+    opacity: 1;
     cursor: pointer;
     border-radius: 4px;
     transition: color 0.15s ease, background-color 0.15s ease;
@@ -283,7 +291,7 @@ a.kl-comment__author:hover {
 
 .kl-comment-composer {
     box-sizing: border-box;
-    font-family: var(--font-ui, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
+    font-family: var(--kl-font-ui, var(--font-ui, "Be Vietnam Pro", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif));
 }
 
 .kl-comment-composer__form {
@@ -294,9 +302,10 @@ a.kl-comment__author:hover {
 }
 
 .kl-comment-composer__label {
-    font-size: 0.9375rem;
+    font-size: var(--kl-text-sm, 0.875rem);
     font-weight: 600;
-    color: var(--reader-text, var(--theme-text, #111827));
+    line-height: 1.4;
+    color: var(--kl-fg-primary, var(--reader-text, var(--theme-text, #111827)));
     margin: 0;
 }
 
@@ -306,8 +315,8 @@ a.kl-comment__author:hover {
     min-height: 5rem;
     padding: 0.75rem 0.875rem;
     font-family: inherit;
-    font-size: 0.9375rem;
-    line-height: 1.5;
+    font-size: var(--kl-text-sm, 0.875rem);
+    line-height: 1.55;
     color: var(--reader-text, var(--theme-text, #111827));
     background: var(--reader-surface, var(--theme-surface, #ffffff));
     border: 1px solid var(--reader-border, var(--theme-border, #d1d5db));
@@ -564,4 +573,11 @@ a.kl-comment__author:hover {
 
 .kl-sort-dropdown__text {
     flex: 1;
+}
+
+@media (max-width: 640px) {
+    .kl-comment-composer__input,
+    .kl-comment-composer__textarea {
+        font-size: 1rem;
+    }
 }

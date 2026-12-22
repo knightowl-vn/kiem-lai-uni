@@ -26,9 +26,9 @@
 
 .novel-chapter-comments-title {
     margin: 0;
-    font-size: 19px;
-    font-weight: 700;
-    line-height: 24px;
+    font-size: 18px;
+    font-weight: 600;
+    line-height: 1.35;
     color: var(--kl-fg-primary, var(--reader-text, #24221f));
 }
 
@@ -53,21 +53,23 @@
     border: 1px solid var(--kl-border, var(--reader-border, #e7e3dd));
     background: var(--kl-bg-surface-alt, var(--reader-surface-soft, #faf9f6));
     font-size: 11.5px;
-    font-weight: 700;
+    font-weight: 600;
 }
 
 .novel-chapter-comments .kl-comment__author {
-    font-size: 13px;
-    font-weight: 700;
+    font-size: 13.5px;
+    font-weight: 600;
+    line-height: 1.35;
 }
 
 .novel-chapter-comments .kl-comment__time {
-    font-size: 11.5px;
+    font-size: 12px;
+    font-weight: 400;
 }
 
 .novel-chapter-comments .kl-comment__body {
-    font-size: 13.5px;
-    line-height: 1.52;
+    font-size: 14px;
+    line-height: 1.58;
 }
 
 .novel-chapter-comments-count:empty {
@@ -97,7 +99,8 @@ html[data-module="novel"] .novel-block-discussion-drawer .kl-reaction-trigger {
     border-radius: var(--kl-radius-pill, 999px);
     background-color: var(--kl-bg-surface, var(--reader-surface, #ffffff));
     color: var(--kl-fg-secondary, var(--reader-text-secondary, #5e5953));
-    font-weight: 600;
+    font-size: 12.5px;
+    font-weight: 500;
 }
 
 html[data-module="novel"] .novel-chapter-comments .kl-reaction-trigger:hover,
@@ -112,6 +115,7 @@ html[data-module="novel"] .novel-block-discussion-drawer .kl-reaction-trigger.ha
     border: 1px solid var(--kl-interaction-accent, var(--kl-accent, #6c584c));
     background-color: var(--kl-interaction-accent-subtle, var(--kl-accent-subtle, #f0ebe6));
     color: var(--kl-interaction-accent, var(--kl-accent, #6c584c));
+    font-weight: 600;
 }
 
 /* Status announcements: loading, errors */
@@ -127,7 +131,8 @@ html[data-module="novel"] .novel-block-discussion-drawer .kl-reaction-trigger.ha
     gap: 10px;
     padding: 32px 16px;
     color: var(--kl-fg-secondary, var(--reader-text-secondary, #5e5953));
-    font-size: 0.9375rem;
+    font-size: 0.875rem;
+    line-height: 1.5;
 }
 
 .novel-chapter-comments-spinner {
@@ -162,7 +167,8 @@ html[data-module="novel"] .novel-block-discussion-drawer .kl-reaction-trigger.ha
 
 .novel-chapter-comments-empty-text {
     margin: 0;
-    font-size: 0.9375rem;
+    font-size: 0.875rem;
+    line-height: 1.55;
     color: var(--kl-fg-secondary, var(--reader-text-secondary, #5e5953));
 }
 
@@ -183,7 +189,8 @@ html[data-module="novel"] .novel-block-discussion-drawer .kl-reaction-trigger.ha
 
 .novel-chapter-comments-error-text {
     margin: 0;
-    font-size: 0.9375rem;
+    font-size: 0.875rem;
+    line-height: 1.5;
     color: var(--kl-danger-fg, #b42318);
     font-weight: 500;
 }
@@ -469,8 +476,8 @@ html[data-theme="dark"] .novel-chapter-comments-retry-btn:hover {
     resize: none;
     padding: 2px 0;
     font-family: inherit;
-    font-size: 13.5px;
-    line-height: 1.5;
+    font-size: 14px;
+    line-height: 1.55;
     color: var(--kl-fg-primary, var(--reader-text, #24221f));
     background: transparent !important;
     border: none !important;
@@ -518,8 +525,8 @@ html[data-theme="dark"] .novel-chapter-comments-retry-btn:hover {
     min-height: 32px;
     padding: 7px 16px;
     font-family: inherit;
-    font-size: 12.5px;
-    font-weight: 700;
+    font-size: 13px;
+    font-weight: 600;
     line-height: 1.25;
     color: var(--kl-interaction-accent-fg, var(--kl-accent-fg, #ffffff));
     background: var(--kl-interaction-accent, var(--kl-accent, #6c584c));
@@ -555,7 +562,8 @@ html[data-theme="dark"] .novel-chapter-comments-retry-btn:hover {
     background: var(--kl-bg-surface, var(--reader-surface, #ffffff));
     border: 1px solid var(--kl-border, var(--reader-border, #e7e3dd));
     border-radius: var(--kl-radius-md, 12px);
-    font-size: 0.9375rem;
+    font-size: 0.875rem;
+    line-height: 1.5;
     color: var(--kl-fg-secondary, var(--reader-text-secondary, #5e5953));
 }
 
@@ -995,6 +1003,12 @@ html[data-theme="dark"] .novel-chapter-comment-delete-confirm {
 
     .novel-chapter-comment-login-link {
         min-height: 44px;
+    }
+
+    .novel-chapter-comment-composer-input,
+    .novel-chapter-comment-reply-composer-input,
+    .novel-chapter-comment-edit-input {
+        font-size: 1rem;
     }
 }
 
