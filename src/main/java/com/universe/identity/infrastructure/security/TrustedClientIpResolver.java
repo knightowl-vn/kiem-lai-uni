@@ -53,6 +53,17 @@ public class TrustedClientIpResolver {
         return new TrustedClientIpResolver(false, "");
     }
 
+    /**
+     * Validates a single trusted proxy IP or CIDR entry using the exact strict numeric
+     * IPv4/IPv6 literal and non-zero CIDR prefix parser used at runtime (zero DNS lookups).
+     */
+    public static boolean isValidTrustedProxyEntry(String entry) {
+        if (entry == null || entry.isBlank()) {
+            return false;
+        }
+        return CidrRule.parse(entry.trim()) != null;
+    }
+
     public String resolveClientIp(HttpServletRequest request) {
         if (request == null) {
             return "";
@@ -264,7 +275,7 @@ public class TrustedClientIpResolver {
                 } catch (NumberFormatException ignored) {
                     return null;
                 }
-                if (prefix < 0 || prefix > maxBits) {
+                if (prefix <= 0 || prefix > maxBits) {
                     return null;
                 }
             }

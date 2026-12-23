@@ -13,6 +13,8 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -127,6 +129,36 @@ public class PasswordResetTokenIssuer {
         String normalized = value.trim();
         while (normalized.endsWith("/")) {
             normalized = normalized.substring(0, normalized.length() - 1);
+        }
+        if (normalized.isEmpty()) {
+            throw new IllegalStateException("app.base-url must be a valid http or https origin.");
+        }
+        final URI uri;
+        try {
+            uri = new URI(normalized);
+        } catch (URISyntaxException ex) {
+            throw new IllegalStateException("app.base-url must be a valid http or https origin.");
+        }
+        String scheme = uri.getScheme();
+        if (scheme == null || (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme))) {
+            throw new IllegalStateException("app.base-url must use http or https scheme.");
+        }
+        String host = uri.getHost();
+        if (host == null || host.isBlank()) {
+            throw new IllegalStateException("app.base-url must include a valid host.");
+        }
+        if (uri.getRawUserInfo() != null) {
+            throw new IllegalStateException("app.base-url must not include embedded credentials.");
+        }
+        if (uri.getRawQuery() != null) {
+            throw new IllegalStateException("app.base-url must not include a query string.");
+        }
+        if (uri.getRawFragment() != null) {
+            throw new IllegalStateException("app.base-url must not include a fragment.");
+        }
+        String path = uri.getRawPath();
+        if (path != null && !path.isEmpty()) {
+            throw new IllegalStateException("app.base-url must be a root origin without a path.");
         }
         return normalized;
     }

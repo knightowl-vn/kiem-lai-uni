@@ -107,4 +107,29 @@ class TrustedClientIpResolverTest {
         allTrusted.addHeader("X-Forwarded-For", "fd00::10, 10.0.0.1");
         assertThat(resolver.resolveClientIp(allTrusted)).isEqualTo("10.0.0.1");
     }
+
+    @Test
+    @DisplayName("Rejects wildcard /0 CIDR entries so X-Forwarded-For cannot be trusted for the entire internet")
+    void rejectsWildcardZeroPrefixCidrRules() {
+        TrustedClientIpResolver ipv4Wildcard = new TrustedClientIpResolver(true, "0.0.0.0/0");
+        MockHttpServletRequest reqV4 = new MockHttpServletRequest();
+        reqV4.setRemoteAddr("203.0.113.55");
+        reqV4.addHeader("X-Forwarded-For", "198.51.100.77");
+        assertThat(ipv4Wildcard.resolveClientIp(reqV4)).isEqualTo("203.0.113.55");
+
+        TrustedClientIpResolver ipv6Wildcard = new TrustedClientIpResolver(true, "::/0");
+        MockHttpServletRequest reqV6 = new MockHttpServletRequest();
+        reqV6.setRemoteAddr("2001:db8::55");
+        reqV6.addHeader("X-Forwarded-For", "2001:db8::99");
+        assertThat(ipv6Wildcard.resolveClientIp(reqV6)).isEqualTo("2001:db8::55");
+
+        assertThat(TrustedClientIpResolver.isValidTrustedProxyEntry("10.0.0.1")).isTrue();
+        assertThat(TrustedClientIpResolver.isValidTrustedProxyEntry("10.0.0.0/8")).isTrue();
+        assertThat(TrustedClientIpResolver.isValidTrustedProxyEntry("fc00::/7")).isTrue();
+        assertThat(TrustedClientIpResolver.isValidTrustedProxyEntry("0.0.0.0/0")).isFalse();
+        assertThat(TrustedClientIpResolver.isValidTrustedProxyEntry("::/0")).isFalse();
+        assertThat(TrustedClientIpResolver.isValidTrustedProxyEntry("10.0.0.0/33")).isFalse();
+        assertThat(TrustedClientIpResolver.isValidTrustedProxyEntry("proxy.example.com")).isFalse();
+        assertThat(TrustedClientIpResolver.isValidTrustedProxyEntry("")).isFalse();
+    }
 }
