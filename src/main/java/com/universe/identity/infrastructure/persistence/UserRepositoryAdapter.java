@@ -9,6 +9,8 @@ import org.springframework.stereotype.Component;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 @Component
 public class UserRepositoryAdapter implements UserRepositoryPort {
@@ -113,40 +115,74 @@ public class UserRepositoryAdapter implements UserRepositoryPort {
 		}
 	}
 
+	private static final String EMAIL_UNIQUE_CONSTRAINT = "uq_identity_users_email";
+	private static final String HANDLE_UNIQUE_CONSTRAINT = "uq_identity_users_public_handle";
+	private static final Pattern MYSQL_FOR_KEY_PATTERN =
+			Pattern.compile("for key ['`\"]?(?:[a-z0-9_]+\\.)?([a-z0-9_]+)['`\"]?", Pattern.CASE_INSENSITIVE);
+
 	private boolean isHandleConstraintViolation(org.springframework.dao.DataIntegrityViolationException ex) {
-		Throwable current = ex;
+		Boolean byConstraintName = matchesConstraintName(ex, HANDLE_UNIQUE_CONSTRAINT);
+		if (byConstraintName != null) {
+			return byConstraintName;
+		}
+		return matchesDuplicateKeyMessage(ex, HANDLE_UNIQUE_CONSTRAINT);
+	}
+
+	private boolean isEmailConstraintViolation(org.springframework.dao.DataIntegrityViolationException ex) {
+		Boolean byConstraintName = matchesConstraintName(ex, EMAIL_UNIQUE_CONSTRAINT);
+		if (byConstraintName != null) {
+			return byConstraintName;
+		}
+		return matchesDuplicateKeyMessage(ex, EMAIL_UNIQUE_CONSTRAINT);
+	}
+
+	private Boolean matchesConstraintName(Throwable root, String expectedConstraint) {
+		Throwable current = root;
+		boolean sawConstraintName = false;
 		while (current != null) {
-			if (current instanceof org.hibernate.exception.ConstraintViolationException cve) {
-				if (cve.getConstraintName() != null
-						&& cve.getConstraintName().toLowerCase(java.util.Locale.ROOT).contains("uq_identity_users_public_handle")) {
-					return true;
-				}
-			}
-			if (current.getMessage() != null) {
-				String msg = current.getMessage().toLowerCase(java.util.Locale.ROOT);
-				if (msg.contains("uq_identity_users_public_handle")
-						|| (msg.contains("public_handle") && msg.contains("duplicate"))) {
+			if (current instanceof org.hibernate.exception.ConstraintViolationException cve
+					&& cve.getConstraintName() != null
+					&& !cve.getConstraintName().isBlank()) {
+				sawConstraintName = true;
+				String normalized = normalizeConstraintIdentifier(cve.getConstraintName());
+				if (normalized.equals(expectedConstraint) || normalized.endsWith("." + expectedConstraint)) {
 					return true;
 				}
 			}
 			current = current.getCause();
 		}
-		return false;
+		return sawConstraintName ? false : null;
 	}
 
-	private boolean isEmailConstraintViolation(org.springframework.dao.DataIntegrityViolationException ex) {
-		Throwable current = ex;
-		while (current != null) {
-			if (current instanceof org.hibernate.exception.ConstraintViolationException cve) {
-				if (cve.getConstraintName() != null
-						&& cve.getConstraintName().toLowerCase(java.util.Locale.ROOT).contains("email")) {
-					return true;
-				}
+	private String normalizeConstraintIdentifier(String rawName) {
+		String trimmed = rawName.trim().toLowerCase(java.util.Locale.ROOT);
+		while (!trimmed.isEmpty() && (trimmed.charAt(0) == '`' || trimmed.charAt(0) == '"' || trimmed.charAt(0) == '\'')) {
+			trimmed = trimmed.substring(1);
+		}
+		while (!trimmed.isEmpty()) {
+			char last = trimmed.charAt(trimmed.length() - 1);
+			if (last == '`' || last == '"' || last == '\'') {
+				trimmed = trimmed.substring(0, trimmed.length() - 1);
+			} else {
+				break;
 			}
+		}
+		return trimmed.trim();
+	}
+
+	private boolean matchesDuplicateKeyMessage(Throwable root, String expectedConstraint) {
+		Throwable current = root;
+		while (current != null) {
 			if (current.getMessage() != null) {
 				String msg = current.getMessage().toLowerCase(java.util.Locale.ROOT);
-				if (msg.contains("email") && msg.contains("duplicate")) {
-					return true;
+				if (msg.contains("duplicate entry")) {
+					Matcher matcher = MYSQL_FOR_KEY_PATTERN.matcher(msg);
+					while (matcher.find()) {
+						String keyName = matcher.group(1).toLowerCase(java.util.Locale.ROOT);
+						if (expectedConstraint.equals(keyName)) {
+							return true;
+						}
+					}
 				}
 			}
 			current = current.getCause();
