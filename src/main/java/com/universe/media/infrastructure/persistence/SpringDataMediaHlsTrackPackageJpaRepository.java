@@ -192,4 +192,48 @@ public interface SpringDataMediaHlsTrackPackageJpaRepository extends JpaReposito
             String storageDestination,
             java.util.Collection<String> statuses
     );
+
+    interface TrackPackageModeStorageAggregate {
+        String getPackageMode();
+        Long getExclusiveBytes();
+        Long getSharedRefBytes();
+        long getUnknownSizeCount();
+    }
+
+    interface TrackPackageRetentionProjection {
+        String getId();
+        String getStatus();
+        Instant getSupersededAt();
+        Instant getPurgeAfter();
+    }
+
+    @Query("""
+            SELECT p.id AS id,
+                   p.status AS status,
+                   p.supersededAt AS supersededAt,
+                   p.purgeAfter AS purgeAfter
+              FROM MediaHlsTrackPackageJpaEntity p
+             WHERE p.id = :packageId
+            """)
+    Optional<TrackPackageRetentionProjection> findRetentionMetadataById(@Param("packageId") String packageId);
+
+    @Query("""
+            SELECT p.packageMode AS packageMode,
+                   COALESCE(SUM(CASE WHEN NOT EXISTS (
+                       SELECT 1 FROM MediaHlsPackageRenditionRefJpaEntity ref
+                        WHERE ref.packageId = p.id
+                   ) THEN COALESCE(p.totalSizeBytes, 0) ELSE 0 END), 0) AS exclusiveBytes,
+                   COALESCE(SUM(CASE WHEN EXISTS (
+                       SELECT 1 FROM MediaHlsPackageRenditionRefJpaEntity ref
+                        WHERE ref.packageId = p.id
+                   ) THEN COALESCE(p.totalSizeBytes, 0) ELSE 0 END), 0) AS sharedRefBytes,
+                   SUM(CASE WHEN p.totalSizeBytes IS NULL THEN 1 ELSE 0 END) AS unknownSizeCount
+              FROM MediaHlsTrackPackageJpaEntity p
+             WHERE p.assetId = :assetId
+               AND p.status <> 'PURGED'
+             GROUP BY p.packageMode
+            """)
+    List<TrackPackageModeStorageAggregate> summarizeNonPurgedBytesByAssetIdGroupedByMode(
+            @Param("assetId") String assetId
+    );
 }

@@ -15,6 +15,7 @@ import com.universe.media.domain.ContentHashStatus;
 import com.universe.media.domain.HlsPackagingProgressPhase;
 import com.universe.media.domain.HlsPackagingProgressSnapshot;
 import com.universe.media.domain.HlsPackagingProgressSnapshot.TierProgress;
+import com.universe.media.domain.HlsEncodingProfile;
 import com.universe.media.domain.HlsRequestedRenditions;
 import com.universe.media.domain.HlsVideoRenditionTier;
 import com.universe.media.domain.MediaAsset;
@@ -295,8 +296,13 @@ class MediaV107RenditionAndProgressContractTest {
         MediaVideoPackagingJob createdJob = MediaVideoPackagingJob.createPending(
                 UUID.randomUUID(), videoAssetId, versionId, 1, MediaVideoPackagingMode.HYBRID, "2160p,1080p,720p", 3, T0
         );
-        when(createJobUseCase.execute(videoAssetId, MediaVideoPackagingMode.HYBRID, "2160p,1080p,720p", 3))
-                .thenReturn(createdJob);
+        when(createJobUseCase.execute(
+                videoAssetId,
+                MediaVideoPackagingMode.HYBRID,
+                "2160p,1080p,720p",
+                HlsEncodingProfile.COMPAT_H264_V1,
+                3
+        )).thenReturn(createdJob);
 
         MediaHlsHybridPackagingContract.HybridPackagingRequestResultDTO res = service.requestHybridPackaging(
                 videoAssetId, List.of(), List.of("720p", "2160p", "1080p")
@@ -304,13 +310,19 @@ class MediaV107RenditionAndProgressContractTest {
         assertThat(res.outcome()).isEqualTo(MediaHlsHybridPackagingContract.PackagingRequestOutcome.ENQUEUED);
         assertThat(res.status().latestJobRequestedRenditions()).containsExactly("2160p", "1080p", "720p");
         assertThat(res.status().readyVideoRenditions()).containsExactly("1080p", "720p");
-        verify(createJobUseCase).execute(videoAssetId, MediaVideoPackagingMode.HYBRID, "2160p,1080p,720p", 3);
+        verify(createJobUseCase).execute(
+                videoAssetId,
+                MediaVideoPackagingMode.HYBRID,
+                "2160p,1080p,720p",
+                HlsEncodingProfile.COMPAT_H264_V1,
+                3
+        );
 
         // Active job with conflicting requestedRenditions must fail closed with MediaPackagingModeConflictException
         when(jobRepo.findActiveBySourceVersionIdForUpdate(versionId)).thenReturn(Optional.of(createdJob));
         assertThatThrownBy(() -> service.requestHybridPackaging(videoAssetId, List.of(), List.of("1080p")))
                 .isInstanceOf(MediaPackagingModeConflictException.class);
-        verify(createJobUseCase, never()).execute(eq(videoAssetId), any(), eq("1080p"), anyInt());
+        verify(createJobUseCase, never()).execute(eq(videoAssetId), any(), eq("1080p"), any(), anyInt());
     }
 
     @Test

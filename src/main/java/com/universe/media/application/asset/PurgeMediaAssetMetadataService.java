@@ -6,9 +6,11 @@ import com.universe.media.application.ports.MediaImageVariantRepositoryPort;
 import com.universe.media.application.ports.MediaVideoHlsPackageRepositoryPort;
 import com.universe.media.application.ports.MediaVideoPackagingJobRepositoryPort;
 import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort;
+import com.universe.media.application.ports.storage.MediaHlsVideoRenditionPort;
 import com.universe.media.domain.MediaAsset;
 import com.universe.media.domain.MediaAssetStatus;
 import com.universe.media.domain.MediaAssetVersion;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -41,6 +43,26 @@ public class PurgeMediaAssetMetadataService {
     private final MediaVideoHlsPackageRepositoryPort hlsPackageRepositoryPort;
     private final MediaVideoPackagingJobRepositoryPort packagingJobRepositoryPort;
     private final MediaHlsTrackPackagePort trackPackagePort;
+    private final MediaHlsVideoRenditionPort videoRenditionPort;
+
+    public PurgeMediaAssetMetadataService(
+            MediaImageVariantRepositoryPort mediaImageVariantRepositoryPort,
+            MediaAssetVersionRepositoryPort mediaAssetVersionRepositoryPort,
+            MediaAssetRepositoryPort mediaAssetRepositoryPort,
+            MediaVideoHlsPackageRepositoryPort hlsPackageRepositoryPort,
+            MediaVideoPackagingJobRepositoryPort packagingJobRepositoryPort,
+            MediaHlsTrackPackagePort trackPackagePort
+    ) {
+        this(
+                mediaImageVariantRepositoryPort,
+                mediaAssetVersionRepositoryPort,
+                mediaAssetRepositoryPort,
+                hlsPackageRepositoryPort,
+                packagingJobRepositoryPort,
+                trackPackagePort,
+                (MediaHlsVideoRenditionPort) null
+        );
+    }
 
     @Autowired
     public PurgeMediaAssetMetadataService(
@@ -49,7 +71,28 @@ public class PurgeMediaAssetMetadataService {
             MediaAssetRepositoryPort mediaAssetRepositoryPort,
             MediaVideoHlsPackageRepositoryPort hlsPackageRepositoryPort,
             MediaVideoPackagingJobRepositoryPort packagingJobRepositoryPort,
-            MediaHlsTrackPackagePort trackPackagePort
+            MediaHlsTrackPackagePort trackPackagePort,
+            ObjectProvider<MediaHlsVideoRenditionPort> videoRenditionPortProvider
+    ) {
+        this(
+                mediaImageVariantRepositoryPort,
+                mediaAssetVersionRepositoryPort,
+                mediaAssetRepositoryPort,
+                hlsPackageRepositoryPort,
+                packagingJobRepositoryPort,
+                trackPackagePort,
+                videoRenditionPortProvider != null ? videoRenditionPortProvider.getIfAvailable() : null
+        );
+    }
+
+    public PurgeMediaAssetMetadataService(
+            MediaImageVariantRepositoryPort mediaImageVariantRepositoryPort,
+            MediaAssetVersionRepositoryPort mediaAssetVersionRepositoryPort,
+            MediaAssetRepositoryPort mediaAssetRepositoryPort,
+            MediaVideoHlsPackageRepositoryPort hlsPackageRepositoryPort,
+            MediaVideoPackagingJobRepositoryPort packagingJobRepositoryPort,
+            MediaHlsTrackPackagePort trackPackagePort,
+            MediaHlsVideoRenditionPort videoRenditionPort
     ) {
         this.mediaImageVariantRepositoryPort = Objects.requireNonNull(
                 mediaImageVariantRepositoryPort,
@@ -67,6 +110,7 @@ public class PurgeMediaAssetMetadataService {
         this.hlsPackageRepositoryPort = hlsPackageRepositoryPort;
         this.packagingJobRepositoryPort = packagingJobRepositoryPort;
         this.trackPackagePort = trackPackagePort;
+        this.videoRenditionPort = videoRenditionPort;
     }
 
     @Transactional
@@ -108,14 +152,15 @@ public class PurgeMediaAssetMetadataService {
             );
         }
 
-        // 1b. Fail-closed protection against orphaned or active legacy HLS and Hybrid track package state
+        // 1b. Fail-closed protection against orphaned or active legacy HLS, Hybrid track package, or shared video rendition state
         if (hlsPackageRepositoryPort.existsByAssetId(assetId)
                 || packagingJobRepositoryPort.existsByAssetId(assetId)
                 || trackPackagePort.existsByAssetId(assetId)
-                || trackPackagePort.existsAudioPackageTargetingVideoAsset(assetId)) {
+                || trackPackagePort.existsAudioPackageTargetingVideoAsset(assetId)
+                || (videoRenditionPort != null && videoRenditionPort.existsByAssetIdForUpdate(assetId))) {
             throw new IllegalStateException(
                     "Cannot purge media asset [ID: " + assetId
-                            + "]: HLS packaging jobs or packages still exist (including Hybrid track packages) and must be cleaned up before physical purge."
+                            + "]: HLS packaging jobs or packages still exist (including Hybrid track packages and immutable video renditions) and must be cleaned up before physical purge."
             );
         }
 

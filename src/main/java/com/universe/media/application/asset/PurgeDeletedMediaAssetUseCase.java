@@ -7,6 +7,7 @@ import com.universe.media.application.ports.MediaVideoHlsPackageRepositoryPort;
 import com.universe.media.application.ports.MediaVideoPackagingJobRepositoryPort;
 import com.universe.media.application.ports.storage.BinaryStoragePort;
 import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort;
+import com.universe.media.application.ports.storage.MediaHlsVideoRenditionPort;
 import com.universe.media.application.ports.storage.StorageProviderResolverPort;
 import com.universe.media.contracts.dto.MediaTypeDTO;
 import com.universe.media.contracts.exceptions.MediaReferenceCheckUnavailableException;
@@ -16,6 +17,7 @@ import com.universe.media.domain.MediaAssetVersion;
 import com.universe.media.domain.MediaImageVariant;
 import com.universe.media.domain.MediaType;
 import com.universe.shared.time.ClockPort;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -65,6 +67,38 @@ public class PurgeDeletedMediaAssetUseCase {
     private final MediaVideoHlsPackageRepositoryPort hlsPackageRepositoryPort;
     private final MediaVideoPackagingJobRepositoryPort packagingJobRepositoryPort;
     private final MediaHlsTrackPackagePort trackPackagePort;
+    private final MediaHlsVideoRenditionPort videoRenditionPort;
+
+    public PurgeDeletedMediaAssetUseCase(
+            MediaAssetRepositoryPort mediaAssetRepositoryPort,
+            MediaAssetVersionRepositoryPort mediaAssetVersionRepositoryPort,
+            MediaImageVariantRepositoryPort mediaImageVariantRepositoryPort,
+            StorageProviderResolverPort storageProviderResolverPort,
+            PurgeMediaAssetMetadataService purgeMediaAssetMetadataService,
+            ClockPort clockPort,
+            com.universe.media.application.storage.StorageKeyAllocationService storageKeyAllocationService,
+            com.universe.media.application.storage.MediaStorageCutoverBarrier cutoverBarrier,
+            List<MediaAssetReferenceCheckPort> referenceCheckPorts,
+            MediaVideoHlsPackageRepositoryPort hlsPackageRepositoryPort,
+            MediaVideoPackagingJobRepositoryPort packagingJobRepositoryPort,
+            MediaHlsTrackPackagePort trackPackagePort
+    ) {
+        this(
+                mediaAssetRepositoryPort,
+                mediaAssetVersionRepositoryPort,
+                mediaImageVariantRepositoryPort,
+                storageProviderResolverPort,
+                purgeMediaAssetMetadataService,
+                clockPort,
+                storageKeyAllocationService,
+                cutoverBarrier,
+                referenceCheckPorts,
+                hlsPackageRepositoryPort,
+                packagingJobRepositoryPort,
+                trackPackagePort,
+                (MediaHlsVideoRenditionPort) null
+        );
+    }
 
     @Autowired
     public PurgeDeletedMediaAssetUseCase(
@@ -79,7 +113,40 @@ public class PurgeDeletedMediaAssetUseCase {
             List<MediaAssetReferenceCheckPort> referenceCheckPorts,
             MediaVideoHlsPackageRepositoryPort hlsPackageRepositoryPort,
             MediaVideoPackagingJobRepositoryPort packagingJobRepositoryPort,
-            MediaHlsTrackPackagePort trackPackagePort
+            MediaHlsTrackPackagePort trackPackagePort,
+            ObjectProvider<MediaHlsVideoRenditionPort> videoRenditionPortProvider
+    ) {
+        this(
+                mediaAssetRepositoryPort,
+                mediaAssetVersionRepositoryPort,
+                mediaImageVariantRepositoryPort,
+                storageProviderResolverPort,
+                purgeMediaAssetMetadataService,
+                clockPort,
+                storageKeyAllocationService,
+                cutoverBarrier,
+                referenceCheckPorts,
+                hlsPackageRepositoryPort,
+                packagingJobRepositoryPort,
+                trackPackagePort,
+                videoRenditionPortProvider != null ? videoRenditionPortProvider.getIfAvailable() : null
+        );
+    }
+
+    public PurgeDeletedMediaAssetUseCase(
+            MediaAssetRepositoryPort mediaAssetRepositoryPort,
+            MediaAssetVersionRepositoryPort mediaAssetVersionRepositoryPort,
+            MediaImageVariantRepositoryPort mediaImageVariantRepositoryPort,
+            StorageProviderResolverPort storageProviderResolverPort,
+            PurgeMediaAssetMetadataService purgeMediaAssetMetadataService,
+            ClockPort clockPort,
+            com.universe.media.application.storage.StorageKeyAllocationService storageKeyAllocationService,
+            com.universe.media.application.storage.MediaStorageCutoverBarrier cutoverBarrier,
+            List<MediaAssetReferenceCheckPort> referenceCheckPorts,
+            MediaVideoHlsPackageRepositoryPort hlsPackageRepositoryPort,
+            MediaVideoPackagingJobRepositoryPort packagingJobRepositoryPort,
+            MediaHlsTrackPackagePort trackPackagePort,
+            MediaHlsVideoRenditionPort videoRenditionPort
     ) {
         this.mediaAssetRepositoryPort = Objects.requireNonNull(
                 mediaAssetRepositoryPort,
@@ -112,6 +179,7 @@ public class PurgeDeletedMediaAssetUseCase {
         this.hlsPackageRepositoryPort = hlsPackageRepositoryPort;
         this.packagingJobRepositoryPort = packagingJobRepositoryPort;
         this.trackPackagePort = trackPackagePort;
+        this.videoRenditionPort = videoRenditionPort;
     }
 
     public PurgeDeletedMediaAssetResult execute(
@@ -183,14 +251,15 @@ public class PurgeDeletedMediaAssetUseCase {
             port.ensureNotReferenced(assetId);
         }
 
-        // 2c. Fail-closed protection if any legacy HLS package, packaging job, or Hybrid track package metadata exists
+        // 2c. Fail-closed protection if any legacy HLS package, packaging job, Hybrid track package, or shared video rendition exists
         if (hlsPackageRepositoryPort.existsByAssetId(assetId)
                 || packagingJobRepositoryPort.existsByAssetId(assetId)
                 || trackPackagePort.existsByAssetId(assetId)
-                || trackPackagePort.existsAudioPackageTargetingVideoAsset(assetId)) {
+                || trackPackagePort.existsAudioPackageTargetingVideoAsset(assetId)
+                || (videoRenditionPort != null && videoRenditionPort.existsByAssetId(assetId))) {
             throw new IllegalStateException(
                     "Cannot purge media asset [ID: " + assetId
-                            + "]: HLS packaging jobs or packages exist (including Hybrid track packages) and must be purged via HLS-aware cleanup first."
+                            + "]: HLS packaging jobs or packages exist (including Hybrid track packages and immutable video renditions) and must be purged via HLS-aware cleanup first."
             );
         }
 

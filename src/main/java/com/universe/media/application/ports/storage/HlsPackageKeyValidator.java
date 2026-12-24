@@ -21,9 +21,11 @@ public final class HlsPackageKeyValidator {
     public static final String PREFIX_ROOT = "objects/hls/";
     public static final String VIDEO_PREFIX_ROOT = "objects/hls/video/";
     public static final String AUDIO_PREFIX_ROOT = "objects/hls/audio/";
+    public static final String RENDITION_PREFIX_ROOT = "objects/hls/renditions/";
     public static final String V2_PREFIX_ROOT = "hls/";
     public static final String V2_VIDEO_PREFIX_ROOT = "hls/v/";
     public static final String V2_AUDIO_PREFIX_ROOT = "hls/a/";
+    public static final String V2_RENDITION_PREFIX_ROOT = "hls/r/";
     public static final Set<String> APPROVED_VIDEO_TIERS = Set.of("720p", "1080p", "2160p", "source");
     public static final int MAX_STORAGE_KEY_LENGTH = 500;
 
@@ -50,6 +52,12 @@ public final class HlsPackageKeyValidator {
     private static final Pattern V2_AUDIO_ONLY_PREFIX_PATTERN = Pattern.compile(
             "^hls/a/(" + HlsCompactPackageToken.CANONICAL_TOKEN_REGEX + ")/$"
     );
+    private static final Pattern V1_RENDITION_PREFIX_PATTERN = Pattern.compile(
+            "^objects/hls/renditions/(" + CANONICAL_LOWER_UUID_REGEX + ")/v([1-9][0-9]*)/(" + CANONICAL_LOWER_UUID_REGEX + ")/$"
+    );
+    private static final Pattern V2_RENDITION_PREFIX_PATTERN = Pattern.compile(
+            "^hls/r/(" + HlsCompactPackageToken.CANONICAL_TOKEN_REGEX + ")/$"
+    );
     private static final Pattern SAFE_INIT_NAME_PATTERN = Pattern.compile("^init[a-zA-Z0-9_-]*\\.mp4$");
     private static final Pattern SAFE_SEGMENT_NAME_PATTERN = Pattern.compile("^seg_[0-9]+\\.m4s$");
 
@@ -69,6 +77,17 @@ public final class HlsPackageKeyValidator {
             UUID packageUuid,
             StorageKey basePrefix,
             StorageKey entryManifestKey,
+            HlsStorageKeyFormat keyFormat
+    ) {
+    }
+
+    public record ParsedRenditionPrefix(
+            UUID assetId,
+            int versionNumber,
+            UUID renditionUuid,
+            StorageKey renditionPrefix,
+            StorageKey playlistKey,
+            StorageKey initSegmentKey,
             HlsStorageKeyFormat keyFormat
     ) {
     }
@@ -211,6 +230,12 @@ public final class HlsPackageKeyValidator {
         Objects.requireNonNull(basePrefix, "basePrefix cannot be null.");
         String raw = basePrefix.value();
         rejectUnsafeCharacters(raw, "HLS basePrefix");
+        if (isSharedRenditionPrefix(raw)) {
+            throw new IllegalArgumentException(
+                    "Shared immutable rendition prefix cannot be used as an exclusive package prefix (mode "
+                            + mode + "): " + raw
+            );
+        }
         if (raw.startsWith("/") || !raw.endsWith("/")) {
             throw new IllegalArgumentException(
                     "HLS basePrefix must not start with '/' and must end with '/': " + raw
@@ -487,6 +512,244 @@ public final class HlsPackageKeyValidator {
         ParsedTypedPrefix parsed = parseAndValidateCanonicalPrefix(mode, StorageKey.of(candidatePrefix));
         validateExactObjectKey(mode, parsed.basePrefix(), classified.relativePath(), objectKey);
         return parsed;
+    }
+
+    /**
+     * Returns {@code true} if {@code rawKeyOrPrefix} resides under a shared immutable video rendition
+     * namespace ({@code hls/r/} or {@code objects/hls/renditions/}).
+     */
+    public static boolean isSharedRenditionPrefix(String rawKeyOrPrefix) {
+        if (rawKeyOrPrefix == null || rawKeyOrPrefix.isBlank()) {
+            return false;
+        }
+        return rawKeyOrPrefix.startsWith(V2_RENDITION_PREFIX_ROOT)
+                || rawKeyOrPrefix.startsWith(RENDITION_PREFIX_ROOT);
+    }
+
+    /**
+     * Builds a canonical immutable video rendition prefix strictly disjoint from all legacy combined,
+     * VIDEO_ONLY, and AUDIO_ONLY package prefixes.
+     */
+    public static StorageKey buildRenditionPrefix(
+            UUID assetId,
+            int versionNumber,
+            UUID renditionUuid,
+            HlsStorageKeyFormat keyFormat
+    ) {
+        Objects.requireNonNull(assetId, "assetId cannot be null.");
+        if (versionNumber < 1) {
+            throw new IllegalArgumentException("sourceVersionNumber must be >= 1, got: " + versionNumber);
+        }
+        Objects.requireNonNull(renditionUuid, "renditionUuid cannot be null.");
+        HlsStorageKeyFormat effectiveFormat = keyFormat != null ? keyFormat : HlsStorageKeyFormat.V2;
+        if (effectiveFormat == HlsStorageKeyFormat.V2) {
+            String compactToken = HlsCompactPackageToken.encode(renditionUuid);
+            return StorageKey.of(V2_RENDITION_PREFIX_ROOT + compactToken + "/");
+        }
+        String canonical = RENDITION_PREFIX_ROOT
+                + assetId.toString().toLowerCase(java.util.Locale.ROOT)
+                + "/v" + versionNumber
+                + "/" + renditionUuid.toString().toLowerCase(java.util.Locale.ROOT) + "/";
+        return StorageKey.of(canonical);
+    }
+
+    /**
+     * Parses and validates an immutable shared video rendition prefix ({@code hls/r/<token>/}
+     * or {@code objects/hls/renditions/<assetId>/v<ver>/<renditionUuid>/}).
+     */
+    public static ParsedRenditionPrefix parseAndValidateRenditionPrefix(StorageKey renditionPrefix) {
+        Objects.requireNonNull(renditionPrefix, "renditionPrefix cannot be null.");
+        String raw = renditionPrefix.value();
+        rejectUnsafeCharacters(raw, "HLS renditionPrefix");
+        if (raw.startsWith("/") || !raw.endsWith("/")) {
+            throw new IllegalArgumentException(
+                    "HLS renditionPrefix must not start with '/' and must end with '/': " + raw
+            );
+        }
+        Matcher v2Matcher = V2_RENDITION_PREFIX_PATTERN.matcher(raw);
+        if (v2Matcher.matches()) {
+            UUID renditionUuid = HlsCompactPackageToken.decodeStrict(v2Matcher.group(1));
+            StorageKey playlistKey = buildAndValidateRenditionObjectKey(renditionPrefix, "playlist.m3u8");
+            StorageKey initKey = buildAndValidateRenditionObjectKey(renditionPrefix, "init.mp4");
+            return new ParsedRenditionPrefix(
+                    null, 0, renditionUuid, renditionPrefix, playlistKey, initKey, HlsStorageKeyFormat.V2
+            );
+        }
+        Matcher v1Matcher = V1_RENDITION_PREFIX_PATTERN.matcher(raw);
+        if (v1Matcher.matches()) {
+            UUID assetId = UUID.fromString(v1Matcher.group(1));
+            int version;
+            try {
+                version = Integer.parseInt(v1Matcher.group(2));
+            } catch (NumberFormatException e) {
+                throw new IllegalArgumentException("Invalid sourceVersionNumber in HLS renditionPrefix: " + raw, e);
+            }
+            if (version < 1) {
+                throw new IllegalArgumentException("sourceVersionNumber must be >= 1 in HLS renditionPrefix: " + raw);
+            }
+            UUID renditionUuid = UUID.fromString(v1Matcher.group(3));
+            StorageKey playlistKey = buildAndValidateRenditionObjectKey(renditionPrefix, "playlist.m3u8");
+            StorageKey initKey = buildAndValidateRenditionObjectKey(renditionPrefix, "init.mp4");
+            return new ParsedRenditionPrefix(
+                    assetId, version, renditionUuid, renditionPrefix, playlistKey, initKey, HlsStorageKeyFormat.V1
+            );
+        }
+        throw new IllegalArgumentException(
+                "HLS renditionPrefix does not match canonical V1 or V2 rendition namespace, got: " + raw
+        );
+    }
+
+    public static ParsedRenditionPrefix validateRenditionPrefixMatchesIdentity(
+            UUID assetId,
+            int versionNumber,
+            UUID renditionUuid,
+            StorageKey suppliedPrefix
+    ) {
+        ParsedRenditionPrefix parsed = parseAndValidateRenditionPrefix(suppliedPrefix);
+        StorageKey expected = buildRenditionPrefix(assetId, versionNumber, renditionUuid, parsed.keyFormat());
+        if (!expected.equals(parsed.renditionPrefix())) {
+            throw new IllegalArgumentException(
+                    "HLS renditionPrefix does not match rendition identity: expected='" + expected.value()
+                            + "', supplied='" + suppliedPrefix.value() + "'."
+            );
+        }
+        return parsed;
+    }
+
+    /**
+     * Authoritative trust-boundary validator establishing canonical physical ownership of an immutable
+     * video rendition: verifies required provider, non-sentinel bucket name, canonical rendition prefix
+     * identity match (V1 asset/version/UUID or V2 compact UUID token), canonical playlist key, and
+     * canonical flat initialization segment key under the same prefix.
+     */
+    public static ParsedRenditionPrefix validateRenditionOwnership(
+            UUID assetId,
+            int versionNumber,
+            UUID renditionUuid,
+            StorageProviderId providerId,
+            String bucketName,
+            StorageKey suppliedPrefix,
+            StorageKey suppliedPlaylistKey,
+            StorageKey suppliedInitSegmentKey
+    ) {
+        validateRequiredProvider(providerId);
+        validateBucketName(bucketName);
+        Objects.requireNonNull(suppliedPrefix, "suppliedPrefix cannot be null.");
+        Objects.requireNonNull(suppliedPlaylistKey, "suppliedPlaylistKey cannot be null.");
+        Objects.requireNonNull(suppliedInitSegmentKey, "suppliedInitSegmentKey cannot be null.");
+
+        if (!isSharedRenditionPrefix(suppliedPrefix.value())) {
+            throw new IllegalArgumentException(
+                    "Physical rendition ownership requires a dedicated immutable rendition prefix (hls/r/ or objects/hls/renditions/), got: "
+                            + suppliedPrefix.value()
+            );
+        }
+
+        ParsedRenditionPrefix parsed = validateRenditionPrefixMatchesIdentity(
+                assetId, versionNumber, renditionUuid, suppliedPrefix
+        );
+
+        StorageKey expectedPlaylistKey = buildAndValidateRenditionObjectKey(parsed.renditionPrefix(), "playlist.m3u8");
+        if (!expectedPlaylistKey.equals(suppliedPlaylistKey)) {
+            throw new IllegalArgumentException(
+                    "HLS rendition playlistKey does not match canonical prefix playlist: expected='"
+                            + expectedPlaylistKey.value() + "', supplied='" + suppliedPlaylistKey.value() + "'."
+            );
+        }
+
+        String rawInit = suppliedInitSegmentKey.value();
+        String prefixVal = parsed.renditionPrefix().value();
+        if (!rawInit.startsWith(prefixVal) || rawInit.length() <= prefixVal.length()) {
+            throw new IllegalArgumentException(
+                    "HLS rendition initSegmentKey must reside strictly under renditionPrefix: " + rawInit
+            );
+        }
+        String initFileName = rawInit.substring(prefixVal.length());
+        StorageKey validatedInit = buildAndValidateRenditionObjectKey(parsed.renditionPrefix(), initFileName);
+        if (!SAFE_INIT_NAME_PATTERN.matcher(initFileName).matches() || !validatedInit.equals(suppliedInitSegmentKey)) {
+            throw new IllegalArgumentException(
+                    "HLS rendition initSegmentKey must be a canonical flat init*.mp4 object under renditionPrefix: " + rawInit
+            );
+        }
+        return parsed;
+    }
+
+    /**
+     * Validates that every relative object path in a rendition's object inventory stays strictly
+     * inside its authorized immutable rendition prefix.
+     */
+    public static void validateRenditionInventoryRelativePaths(
+            StorageKey validatedRenditionPrefix,
+            java.util.Collection<String> relativePaths
+    ) {
+        Objects.requireNonNull(validatedRenditionPrefix, "validatedRenditionPrefix cannot be null.");
+        if (relativePaths == null || relativePaths.isEmpty()) {
+            throw new IllegalArgumentException("Rendition object inventory cannot be empty.");
+        }
+        for (String rel : relativePaths) {
+            buildAndValidateRenditionObjectKey(validatedRenditionPrefix, rel);
+        }
+    }
+
+    /**
+     * Builds and validates a flat object key strictly within an immutable rendition prefix.
+     * Allows only {@code playlist.m3u8}, {@code init*.mp4}, and {@code seg_*.m4s}; rejects subdirectories and traversal.
+     */
+    public static StorageKey buildAndValidateRenditionObjectKey(
+            StorageKey validatedRenditionPrefix,
+            String fileName
+    ) {
+        Objects.requireNonNull(validatedRenditionPrefix, "validatedRenditionPrefix cannot be null.");
+        String prefix = validatedRenditionPrefix.value();
+        rejectUnsafeCharacters(prefix, "HLS renditionPrefix");
+        boolean matchesV2 = false;
+        Matcher v2Matcher = V2_RENDITION_PREFIX_PATTERN.matcher(prefix);
+        if (v2Matcher.matches() && HlsCompactPackageToken.isCanonical(v2Matcher.group(1))) {
+            matchesV2 = true;
+        }
+        boolean matchesV1 = !matchesV2 && V1_RENDITION_PREFIX_PATTERN.matcher(prefix).matches();
+        if (!matchesV2 && !matchesV1) {
+            throw new IllegalArgumentException("Invalid canonical HLS renditionPrefix: " + prefix);
+        }
+        if (fileName == null || fileName.isEmpty()) {
+            throw new IllegalArgumentException("HLS rendition filename cannot be null or empty.");
+        }
+        rejectUnsafeCharacters(fileName, "HLS rendition filename");
+        if (fileName.contains("/") || ".".equals(fileName) || "..".equals(fileName) || fileName.startsWith(".")) {
+            throw new IllegalArgumentException("HLS rendition filename must be a flat safe filename: " + fileName);
+        }
+        classifyMediaRenditionFile(fileName, fileName, false);
+        String fullKey = prefix + fileName;
+        if (fullKey.length() > MAX_STORAGE_KEY_LENGTH) {
+            throw new IllegalArgumentException(
+                    "Combined HLS rendition StorageKey exceeds max length (" + MAX_STORAGE_KEY_LENGTH + "): " + fullKey.length()
+            );
+        }
+        return StorageKey.of(fullKey);
+    }
+
+    /**
+     * Enforces strict prefix disjointness: rejects identical prefixes, parent/child prefix containment,
+     * traversal, or missing canonical trailing slashes.
+     */
+    public static void assertDisjointPrefixes(StorageKey prefixA, StorageKey prefixB) {
+        Objects.requireNonNull(prefixA, "prefixA cannot be null.");
+        Objects.requireNonNull(prefixB, "prefixB cannot be null.");
+        String a = prefixA.value();
+        String b = prefixB.value();
+        rejectUnsafeCharacters(a, "prefixA");
+        rejectUnsafeCharacters(b, "prefixB");
+        if (a.startsWith("/") || !a.endsWith("/") || b.startsWith("/") || !b.endsWith("/")) {
+            throw new IllegalArgumentException(
+                    "Both prefixes must be canonical relative prefixes ending with '/': a='" + a + "', b='" + b + "'."
+            );
+        }
+        if (a.equals(b) || a.startsWith(b) || b.startsWith(a)) {
+            throw new IllegalArgumentException(
+                    "Storage prefixes must be strictly disjoint (no equality or parent/child overlap): a='"
+                            + a + "', b='" + b + "'."
+            );
+        }
     }
 
     private static Pattern patternForMode(HlsPackageMode mode) {

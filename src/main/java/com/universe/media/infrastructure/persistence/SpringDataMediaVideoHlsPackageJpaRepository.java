@@ -115,4 +115,12 @@ public interface SpringDataMediaVideoHlsPackageJpaRepository
             GROUP BY p.status
             """)
     List<StatusCountProjection> countPackagesGroupedByStatus();
+
+    @Query("""
+            SELECT COALESCE(SUM(p.totalSizeBytes), 0)
+              FROM MediaVideoHlsPackageJpaEntity p
+             WHERE p.assetId = :assetId
+               AND p.status <> com.universe.media.domain.MediaVideoHlsPackageStatus.PURGED
+            """)
+    Long sumNonPurgedBytesByAssetId(@Param("assetId") String assetId);
 }
