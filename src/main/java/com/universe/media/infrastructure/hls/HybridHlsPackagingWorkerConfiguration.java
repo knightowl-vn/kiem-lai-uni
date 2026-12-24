@@ -4,6 +4,7 @@ import com.universe.media.application.hls.CompleteVerifiedHybridHlsPackagingJobU
 import com.universe.media.application.hls.FailMediaVideoPackagingJobUseCase;
 import com.universe.media.application.hls.HlsPackagingArtifactLimits;
 import com.universe.media.application.hls.HybridHlsPackagingCoordinator;
+import com.universe.media.application.hls.IncrementalHlsRenditionCoordinator;
 import com.universe.media.application.hls.MediaAudioSourceDownloadPort;
 import com.universe.media.application.hls.MediaVideoSourceDownloadPort;
 import com.universe.media.application.hls.ProcessClaimedHybridHlsPackagingLeaseUseCase;
@@ -14,6 +15,7 @@ import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort;
 import com.universe.media.contracts.interfaces.MediaHlsAudioTrackTargetProvider;
 import com.universe.media.infrastructure.storage.r2hls.HybridR2HlsStorageProperties;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
@@ -40,7 +42,9 @@ public class HybridHlsPackagingWorkerConfiguration {
             ObjectProvider<MediaHlsAudioTrackTargetProvider> audioTrackTargetProviders,
             CompleteVerifiedHybridHlsPackagingJobUseCase completeHybridJobUseCase,
             FailMediaVideoPackagingJobUseCase failMediaVideoPackagingJobUseCase,
-            HybridR2HlsStorageProperties hybridStorageProperties
+            HybridR2HlsStorageProperties hybridStorageProperties,
+            ObjectProvider<IncrementalHlsRenditionCoordinator> incrementalRenditionCoordinatorProvider,
+            @Value("${media.hls.incremental-renditions.enabled:false}") boolean incrementalRenditionsEnabled
     ) {
         LocalHlsPackageInventory.InventoryLimits limits =
                 LocalHlsPackageInventory.InventoryLimits.boundedByRemote(
@@ -72,7 +76,9 @@ public class HybridHlsPackagingWorkerConfiguration {
                 failMediaVideoPackagingJobUseCase,
                 HlsPackageKeyValidator.REQUIRED_PROVIDER_ID,
                 hybridStorageProperties.publicHls().bucket(),
-                policy
+                policy,
+                incrementalRenditionCoordinatorProvider.getIfAvailable(),
+                incrementalRenditionsEnabled
         );
     }
 }

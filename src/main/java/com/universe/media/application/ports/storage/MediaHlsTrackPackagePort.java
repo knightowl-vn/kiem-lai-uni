@@ -1,5 +1,7 @@
 package com.universe.media.application.ports.storage;
 
+import com.universe.media.domain.HlsTrackPackageStorageLayout;
+
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -69,6 +71,82 @@ public interface MediaHlsTrackPackagePort {
     List<TrackPackageRecord> findByAssetIdForUpdateOrderByIdAsc(UUID assetId);
 
     TrackPackageRecord saveNewReadyPackage(TrackPackageRecord record);
+
+    /**
+     * Persists a newly staged {@code PROCESSING} track package so {@code IN_PROGRESS_PUBLICATION}
+     * rendition references can protect reused renditions prior to atomic activation.
+     */
+    default TrackPackageRecord saveNewProcessingPackage(TrackPackageRecord record) {
+        throw new UnsupportedOperationException("saveNewProcessingPackage must be implemented.");
+    }
+
+    /**
+     * Atomically promotes a locked {@code PROCESSING} track package to {@code READY} inside the
+     * enclosing activation transaction.
+     */
+    default TrackPackageRecord activateProcessingPackageToReady(
+            UUID packageId,
+            TrackPackageRecord verifiedReadyState,
+            Instant lockedNow
+    ) {
+        throw new UnsupportedOperationException("activateProcessingPackageToReady must be implemented.");
+    }
+
+    /**
+     * Atomically restores a locked rollback-retained {@code SUPERSEDED} track package back to
+     * {@code READY} inside the enclosing rollback transaction.
+     */
+    default TrackPackageRecord restoreSupersededPackageToReady(UUID packageId, Instant restoredAt) {
+        throw new UnsupportedOperationException("restoreSupersededPackageToReady must be implemented.");
+    }
+
+    /**
+     * Locking current-read lookup of all {@code READY AUDIO_ONLY} track packages currently bound
+     * to {@code targetVideoPackageId}, ordered deterministically by {@code id ASC}.
+     */
+    default List<TrackPackageRecord> findReadyAudioPackagesTargetingVideoPackageForUpdateOrderByIdAsc(
+            UUID targetVideoPackageId
+    ) {
+        return List.of();
+    }
+
+    /**
+     * Non-locking discovery of {@code READY AUDIO_ONLY} packages bound to {@code targetVideoPackageId},
+     * used strictly to pre-collect audio {@code MediaAsset} IDs for deterministic T1 lock ordering.
+     */
+    default List<TrackPackageRecord> findReadyAudioPackagesTargetingVideoPackage(UUID targetVideoPackageId) {
+        return List.of();
+    }
+
+    /**
+     * Read-only lookup of {@code SUPERSEDED VIDEO_ONLY} packages for {@code (assetId, sourceVersionId)},
+     * ordered most-recently superseded first, for rollback availability inspection.
+     */
+    default List<TrackPackageRecord> findSupersededVideoPackagesByAssetAndSourceVersion(
+            UUID assetId,
+            UUID sourceVersionId
+    ) {
+        return List.of();
+    }
+
+    /**
+     * Atomically rebinds a locked {@code READY AUDIO_ONLY} package from {@code expectedFromVideoPackageId}
+     * to {@code toVideoPackageId} and appends an immutable row to {@code media_hls_audio_binding_history}.
+     */
+    default void rebindAudioPackageTargetVideo(
+            UUID audioPackageId,
+            UUID expectedFromVideoPackageId,
+            UUID toVideoPackageId,
+            String transitionType,
+            UUID jobId,
+            Instant transitionedAt
+    ) {
+        throw new UnsupportedOperationException("rebindAudioPackageTargetVideo must be implemented.");
+    }
+
+    default List<AudioBindingHistoryRecord> findAudioBindingHistoryByToVideoPackageId(UUID toVideoPackageId) {
+        return List.of();
+    }
 
     void markSupersededWithoutRemoteDelete(UUID packageId, Instant supersededAt, Instant purgeAfter);
 
@@ -148,8 +226,53 @@ public interface MediaHlsTrackPackagePort {
             Instant verifiedAt,
             Instant readyAt,
             String encodingProfile,
-            String effectiveX264Preset
+            String effectiveX264Preset,
+            HlsTrackPackageStorageLayout storageLayout,
+            Long persistenceVersion
     ) {
+        public TrackPackageRecord(
+                UUID id,
+                UUID assetId,
+                UUID sourceVersionId,
+                int sourceVersionNumber,
+                UUID packageUuid,
+                HlsPackageMode packageMode,
+                HlsStorageDestination destination,
+                String storageProviderId,
+                String storageBucketName,
+                String basePrefix,
+                String entryManifestKey,
+                String entryManifestSha256,
+                UUID targetVideoPackageId,
+                int segmentDurationSeconds,
+                Double durationSeconds,
+                Integer sampleRateHz,
+                Integer channels,
+                String renditionsJson,
+                String artifactsManifestJson,
+                long totalSizeBytes,
+                int objectCount,
+                String status,
+                Instant createdAt,
+                Instant verifiedAt,
+                Instant readyAt,
+                String encodingProfile,
+                String effectiveX264Preset
+        ) {
+            this(
+                    id, assetId, sourceVersionId, sourceVersionNumber, packageUuid,
+                    packageMode, destination, storageProviderId, storageBucketName,
+                    basePrefix, entryManifestKey, entryManifestSha256, targetVideoPackageId,
+                    segmentDurationSeconds, durationSeconds, sampleRateHz, channels,
+                    renditionsJson, artifactsManifestJson, totalSizeBytes, objectCount, status,
+                    createdAt, verifiedAt, readyAt, encodingProfile, effectiveX264Preset,
+                    null, null
+            );
+        }
+
+        public HlsTrackPackageStorageLayout effectiveStorageLayout() {
+            return HlsTrackPackageStorageLayout.effectiveOrLegacyDefault(storageLayout);
+        }
         public TrackPackageRecord(
                 UUID id,
                 UUID assetId,
@@ -306,5 +429,16 @@ public interface MediaHlsTrackPackagePort {
             this(eventId, idempotencyKey, scopeType, scopeKey, scopeSequence, revokedBeforeEpoch,
                     status, attemptCount, nextAttemptAt, 0L);
         }
+    }
+
+    record AudioBindingHistoryRecord(
+            UUID id,
+            UUID audioPackageId,
+            UUID fromVideoPackageId,
+            UUID toVideoPackageId,
+            String transitionType,
+            UUID jobId,
+            Instant transitionedAt
+    ) {
     }
 }

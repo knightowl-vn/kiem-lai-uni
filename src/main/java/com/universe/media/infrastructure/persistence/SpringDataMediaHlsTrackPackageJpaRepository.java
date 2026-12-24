@@ -35,6 +35,7 @@ public interface SpringDataMediaHlsTrackPackageJpaRepository extends JpaReposito
         int getSegmentDurationSeconds();
         String getEncodingProfile();
         String getEffectiveX264Preset();
+        String getStorageLayout();
         Double getDurationSeconds();
         Integer getSampleRateHz();
         Integer getChannels();
@@ -45,6 +46,7 @@ public interface SpringDataMediaHlsTrackPackageJpaRepository extends JpaReposito
         Instant getCreatedAt();
         Instant getVerifiedAt();
         Instant getReadyAt();
+        long getPersistenceVersion();
     }
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
@@ -68,6 +70,7 @@ public interface SpringDataMediaHlsTrackPackageJpaRepository extends JpaReposito
                    p.segmentDurationSeconds AS segmentDurationSeconds,
                    p.encodingProfile AS encodingProfile,
                    p.effectiveX264Preset AS effectiveX264Preset,
+                   p.storageLayout AS storageLayout,
                    p.durationSeconds AS durationSeconds,
                    p.sampleRateHz AS sampleRateHz,
                    p.channels AS channels,
@@ -77,7 +80,8 @@ public interface SpringDataMediaHlsTrackPackageJpaRepository extends JpaReposito
                    p.status AS status,
                    p.createdAt AS createdAt,
                    p.verifiedAt AS verifiedAt,
-                   p.readyAt AS readyAt
+                   p.readyAt AS readyAt,
+                   p.persistenceVersion AS persistenceVersion
               FROM MediaHlsTrackPackageJpaEntity p
              WHERE p.assetId = :assetId
                AND p.sourceVersionNumber = :sourceVersionNumber
@@ -110,6 +114,7 @@ public interface SpringDataMediaHlsTrackPackageJpaRepository extends JpaReposito
                    p.segmentDurationSeconds AS segmentDurationSeconds,
                    p.encodingProfile AS encodingProfile,
                    p.effectiveX264Preset AS effectiveX264Preset,
+                   p.storageLayout AS storageLayout,
                    p.durationSeconds AS durationSeconds,
                    p.sampleRateHz AS sampleRateHz,
                    p.channels AS channels,
@@ -119,7 +124,8 @@ public interface SpringDataMediaHlsTrackPackageJpaRepository extends JpaReposito
                    p.status AS status,
                    p.createdAt AS createdAt,
                    p.verifiedAt AS verifiedAt,
-                   p.readyAt AS readyAt
+                   p.readyAt AS readyAt,
+                   p.persistenceVersion AS persistenceVersion
               FROM MediaHlsTrackPackageJpaEntity p
              WHERE p.assetId IN :assetIds
                AND p.packageMode = :packageMode
@@ -180,6 +186,43 @@ public interface SpringDataMediaHlsTrackPackageJpaRepository extends JpaReposito
             String targetVideoPackageId,
             String packageMode,
             String status
+    );
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            SELECT p FROM MediaHlsTrackPackageJpaEntity p
+             WHERE p.targetVideoPackageId = :targetVideoPackageId
+               AND p.packageMode = 'AUDIO_ONLY'
+               AND p.status = 'READY'
+             ORDER BY p.id ASC
+            """)
+    List<MediaHlsTrackPackageJpaEntity> findReadyAudioPackagesTargetingVideoPackageForUpdateOrderByIdAsc(
+            @Param("targetVideoPackageId") String targetVideoPackageId
+    );
+
+    @Query("""
+            SELECT p FROM MediaHlsTrackPackageJpaEntity p
+             WHERE p.targetVideoPackageId = :targetVideoPackageId
+               AND p.packageMode = 'AUDIO_ONLY'
+               AND p.status = 'READY'
+             ORDER BY p.id ASC
+            """)
+    List<MediaHlsTrackPackageJpaEntity> findReadyAudioPackagesTargetingVideoPackageOrderByIdAsc(
+            @Param("targetVideoPackageId") String targetVideoPackageId
+    );
+
+    @Query("""
+            SELECT p FROM MediaHlsTrackPackageJpaEntity p
+             WHERE p.assetId = :assetId
+               AND p.sourceVersionId = :sourceVersionId
+               AND p.packageMode = 'VIDEO_ONLY'
+               AND p.storageDestination = 'PUBLIC_HLS'
+               AND p.status = 'SUPERSEDED'
+             ORDER BY p.supersededAt DESC, p.id ASC
+            """)
+    List<MediaHlsTrackPackageJpaEntity> findSupersededVideoPackagesByAssetAndSourceVersion(
+            @Param("assetId") String assetId,
+            @Param("sourceVersionId") String sourceVersionId
     );
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)

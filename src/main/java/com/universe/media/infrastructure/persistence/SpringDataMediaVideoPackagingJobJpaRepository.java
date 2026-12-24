@@ -41,6 +41,17 @@ public interface SpringDataMediaVideoPackagingJobJpaRepository
             @Param("sourceVersionId") String sourceVersionId
     );
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            SELECT j FROM MediaVideoPackagingJobJpaEntity j
+            WHERE j.sourceVersionId = :sourceVersionId
+              AND j.requestIdempotencyKey = :requestIdempotencyKey
+            """)
+    Optional<MediaVideoPackagingJobJpaEntity> findBySourceVersionIdAndRequestIdempotencyKeyForUpdate(
+            @Param("sourceVersionId") String sourceVersionId,
+            @Param("requestIdempotencyKey") String requestIdempotencyKey
+    );
+
     Optional<MediaVideoPackagingJobJpaEntity> findFirstBySourceVersionIdOrderByCreatedAtDescIdDesc(
             String sourceVersionId
     );

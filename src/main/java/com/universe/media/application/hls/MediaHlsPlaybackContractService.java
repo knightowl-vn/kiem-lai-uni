@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.universe.media.application.hls.HlsMasterManifestComposer.AudioRendition;
 import com.universe.media.application.hls.HlsMasterManifestComposer.VideoVariant;
+import com.universe.media.application.ports.storage.HlsPackageKeyValidator;
 import com.universe.media.application.ports.storage.HlsPackageMode;
 import com.universe.media.application.ports.storage.HlsStorageDestination;
 import com.universe.media.application.ports.storage.MediaHlsTrackPackageBatchReadPort;
@@ -11,6 +12,7 @@ import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort;
 import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort.TrackPackageRecord;
 import com.universe.media.contracts.interfaces.MediaHlsPlaybackContract;
 import com.universe.media.domain.HlsEncodingProfile;
+import com.universe.media.domain.StorageKey;
 import com.universe.media.infrastructure.hls.HybridHlsPlaybackProperties;
 import org.springframework.stereotype.Service;
 
@@ -487,8 +489,22 @@ public class MediaHlsPlaybackContractService implements MediaHlsPlaybackContract
                 if (label == null) {
                     label = textOrNull(item, "label");
                 }
+                String variantBasePrefix = textOrNull(item, "renditionPrefix");
+                if (variantBasePrefix != null) {
+                    // Fail closed: reject arbitrary URLs, traversal, or non-canonical prefixes in persisted metadata
+                    if (!HlsPackageKeyValidator.isSharedRenditionPrefix(variantBasePrefix)) {
+                        return List.of();
+                    }
+                    HlsPackageKeyValidator.parseAndValidateRenditionPrefix(StorageKey.of(variantBasePrefix));
+                }
                 String rel = textOrNull(item, "playlist");
-                if (rel == null && label != null) {
+                if (variantBasePrefix != null) {
+                    if (rel == null) {
+                        rel = "playlist.m3u8";
+                    } else if (!"playlist.m3u8".equals(rel)) {
+                        return List.of();
+                    }
+                } else if (rel == null && label != null) {
                     rel = (root.isArray() || compactPrefix) ? (label + "/playlist.m3u8") : ("video/" + label + "/playlist.m3u8");
                 }
                 if (rel == null || rel.isBlank()) {
@@ -533,7 +549,14 @@ public class MediaHlsPlaybackContractService implements MediaHlsPlaybackContract
                         && !codecs.contains("mp4a.")) {
                     codecs = codecs + ",mp4a.40.2";
                 }
-                variants.add(new VideoVariant(bandwidth, res, codecs, rel, averageBandwidth));
+                Double frameRate = null;
+                if (item.has("fps") && item.get("fps").isNumber()) {
+                    double parsedFps = item.get("fps").asDouble();
+                    if (Double.isFinite(parsedFps) && parsedFps > 0.0) {
+                        frameRate = parsedFps;
+                    }
+                }
+                variants.add(new VideoVariant(bandwidth, res, codecs, rel, averageBandwidth, variantBasePrefix, frameRate));
             }
             return variants;
         } catch (Exception e) {

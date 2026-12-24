@@ -14,7 +14,15 @@ import com.universe.media.application.ports.storage.HlsPackageUploadCommand;
 import com.universe.media.application.ports.storage.HlsPhysicalUploadLifecycleObserver;
 import com.universe.media.application.ports.storage.HlsRemoteIntegrityProof;
 import com.universe.media.application.ports.storage.HlsRemotePackageVerificationCommand;
+import com.universe.media.application.ports.storage.HlsRenditionStorageContracts.HlsRemoteRenditionInspection;
+import com.universe.media.application.ports.storage.HlsRenditionStorageContracts.HlsRemoteRenditionInspectionCommand;
+import com.universe.media.application.ports.storage.HlsRenditionStorageContracts.HlsRenditionUploadCommand;
+import com.universe.media.application.ports.storage.HlsRenditionStorageContracts.HlsRenditionUploadResult;
+import com.universe.media.application.ports.storage.HlsRenditionStorageContracts.RemoteInspectionStatus;
+import com.universe.media.application.ports.storage.HlsRenditionStorageContracts.RemoteObjectDigestResult;
+import com.universe.media.application.ports.storage.HlsRenditionStorageContracts.RenditionObjectToUpload;
 import com.universe.media.application.ports.storage.HlsTypedArtifactDescriptor;
+import com.universe.media.domain.HlsRenditionObjectInventory;
 import com.universe.media.application.ports.storage.HlsTypedPackageIdentity;
 import com.universe.media.application.ports.storage.HlsTypedPackageManifest;
 import com.universe.media.application.ports.storage.HlsTypedPackageUploadCommand;
@@ -635,6 +643,638 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
                 ArtifactEntry.fromTyped(descriptor),
                 effectiveAbort
         );
+    }
+
+    /**
+     * Uploads a single immutable video rendition to its canonical rendition prefix
+     * ({@code hls/r/<token>/} or {@code objects/hls/renditions/.../}) using create-only
+     * {@code If-None-Match: *} semantics (Stage 1 binary init/segments first, Stage 2
+     * {@code playlist.m3u8} last), followed by immediate bounded remote verification.
+     */
+    public HlsRenditionUploadResult uploadImmutableRendition(HlsRenditionUploadCommand command) {
+        Objects.requireNonNull(command, "command cannot be null.");
+        String trustedBucket = HlsPackageKeyValidator.validateTrustedDestination(
+                HlsPackageKeyValidator.REQUIRED_PROVIDER_ID,
+                command.bucketName(),
+                properties.bucket()
+        );
+        StorageKey prefix = command.renditionPrefix();
+        admitPackageOperation(prefix, PackageOperationType.UPLOAD_AND_VERIFY);
+        try {
+            BooleanSupplier effectiveAbort = () ->
+                    isClosed.get() || Thread.currentThread().isInterrupted() || command.abortCheck().getAsBoolean();
+
+            List<RenditionObjectToUpload> binaries = new ArrayList<>();
+            RenditionObjectToUpload playlistObj = null;
+            for (RenditionObjectToUpload obj : command.objects()) {
+                StorageKey canonicalKey = HlsPackageKeyValidator.buildAndValidateRenditionObjectKey(prefix, obj.relativePath());
+                if (!canonicalKey.equals(obj.objectKey())) {
+                    throw new IllegalArgumentException(
+                            "Rendition objectKey mismatch: expected='" + canonicalKey.value()
+                                    + "', supplied='" + obj.objectKey().value() + "'."
+                    );
+                }
+                if ("playlist.m3u8".equals(obj.relativePath())) {
+                    playlistObj = obj;
+                } else {
+                    binaries.add(obj);
+                }
+            }
+            if (playlistObj == null) {
+                throw new IllegalArgumentException("Rendition upload command missing playlist.m3u8.");
+            }
+
+            int putCount = 0;
+            for (RenditionObjectToUpload bin : binaries) {
+                uploadSingleRenditionFileCreateOnly(trustedBucket, bin, effectiveAbort);
+                putCount++;
+            }
+            uploadSingleRenditionFileCreateOnly(trustedBucket, playlistObj, effectiveAbort);
+            putCount++;
+
+            HlsRemoteRenditionInspection inspection = inspectRemoteRenditionInternal(
+                    trustedBucket,
+                    new HlsRemoteRenditionInspectionCommand(
+                            command.destination(),
+                            trustedBucket,
+                            prefix,
+                            command.playlistKey(),
+                            command.initSegmentKey(),
+                            command.expectedInventory(),
+                            properties.requireFullSegmentIntegrityVerification(),
+                            (properties.maxVerificationCount() / 100) + 20,
+                            properties.maxVerificationCount(),
+                            properties.totalAttemptTimeout(),
+                            effectiveAbort
+                    )
+            );
+            if (inspection.status() != RemoteInspectionStatus.COMPLETE_MATCH
+                    || !inspection.playlistVerifiedPresent()
+                    || !inspection.allSegmentsVerifiedPresent()
+                    || !inspection.immutableContentIntegrityVerified()) {
+                throw new StorageException(
+                        "Post-upload immutable rendition remote verification failed for " + prefix.value()
+                                + " (status=" + inspection.status() + "): " + inspection.diagnosticDetail()
+                );
+            }
+            return new HlsRenditionUploadResult(
+                    prefix,
+                    inspection.observedPlaylistSha256(),
+                    inspection.observedInitSegmentSha256(),
+                    command.expectedInventory().canonicalInventoryDigest(),
+                    inspection.observedObjectCount(),
+                    inspection.observedTotalBytes(),
+                    putCount,
+                    inspection.listRequestCount(),
+                    inspection.getRequestCount(),
+                    inspection.verifiedAt()
+            );
+        } finally {
+            releasePackageOperation(prefix, PackageOperationType.UPLOAD_AND_VERIFY);
+        }
+    }
+
+    private void uploadSingleRenditionFileCreateOnly(
+            String trustedBucket,
+            RenditionObjectToUpload obj,
+            BooleanSupplier abortCheck
+    ) {
+        Path localPath = obj.localFilePath();
+        if (Files.isSymbolicLink(localPath) || !Files.isRegularFile(localPath, LinkOption.NOFOLLOW_LINKS)) {
+            throw new StorageException("Rendition local file missing or unsafe: " + obj.relativePath());
+        }
+        long actualSize;
+        try {
+            actualSize = Files.size(localPath);
+        } catch (IOException e) {
+            throw new StorageException("Failed inspecting rendition file size: " + obj.relativePath(), e);
+        }
+        if (actualSize != obj.sizeBytes() || actualSize <= 0L || actualSize > properties.maxArtifactSizeBytes()) {
+            throw new StorageException(
+                    "Rendition file size mismatch for " + obj.relativePath()
+                            + ": expected=" + obj.sizeBytes() + ", actual=" + actualSize
+            );
+        }
+        PutObjectRequest.Builder builder = PutObjectRequest.builder()
+                .bucket(trustedBucket)
+                .key(obj.objectKey().value())
+                .ifNoneMatch("*")
+                .contentType(obj.contentType().value())
+                .contentLength(obj.sizeBytes());
+        if (defaultUploadCacheControl != null) {
+            builder.cacheControl(defaultUploadCacheControl);
+        }
+        ContentStreamProvider streamProvider = () -> {
+            try {
+                if (abortCheck.getAsBoolean()) {
+                    throw new IOException("Upload aborted before reading rendition file: " + obj.relativePath());
+                }
+                return Files.newInputStream(localPath, LinkOption.NOFOLLOW_LINKS);
+            } catch (IOException e) {
+                throw new UncheckedIOException("Failed opening rendition stream for " + obj.relativePath(), e);
+            }
+        };
+        executeCreateOnlyPutWithRetry(
+                trustedBucket,
+                builder.build(),
+                RequestBody.fromContentProvider(streamProvider, obj.sizeBytes(), obj.contentType().value()),
+                new ArtifactEntry(obj.relativePath(), obj.objectKey(), obj.sizeBytes(), obj.sha256(), obj.artifactType(), obj.contentType()),
+                abortCheck
+        );
+    }
+
+    /**
+     * Bounded remote inspection of an immutable rendition prefix for {@code RemoteVerificationReceipt}
+     * production. Lists keys with pagination limits, verifies exact 1:1 key and byte-size parity
+     * against {@code expectedInventory}, and computes streamed SHA-256 on {@code playlist.m3u8}
+     * and {@code init*.mp4} (never trusting S3/R2 ETag as a content hash).
+     */
+    public HlsRemoteRenditionInspection inspectRemoteRendition(HlsRemoteRenditionInspectionCommand command) {
+        Objects.requireNonNull(command, "command cannot be null.");
+        String trustedBucket = HlsPackageKeyValidator.validateTrustedDestination(
+                HlsPackageKeyValidator.REQUIRED_PROVIDER_ID,
+                command.bucketName(),
+                properties.bucket()
+        );
+        StorageKey prefix = command.renditionPrefix();
+        admitPackageOperation(prefix, PackageOperationType.VERIFY_REMOTE);
+        try {
+            return inspectRemoteRenditionInternal(trustedBucket, command);
+        } finally {
+            releasePackageOperation(prefix, PackageOperationType.VERIFY_REMOTE);
+        }
+    }
+
+    private HlsRemoteRenditionInspection inspectRemoteRenditionInternal(
+            String trustedBucket,
+            HlsRemoteRenditionInspectionCommand command
+    ) {
+        String prefix = command.renditionPrefix().value();
+        HlsRenditionObjectInventory inventory = command.expectedInventory();
+        BooleanSupplier abortCheck = () ->
+                isClosed.get() || Thread.currentThread().isInterrupted() || command.abortCheck().getAsBoolean();
+
+        Map<String, Long> remoteSizesByRel = new HashMap<>();
+        List<String> unexpectedKeys = new ArrayList<>();
+        long remoteTotalBytes = 0L;
+        String continuationToken = null;
+        Set<String> seenTokens = new HashSet<>();
+        int listCalls = 0;
+        int getCalls = 0;
+        long startNanos = nanoTimeSupplier.getAsLong();
+        long timeoutNanos = command.timeout().toNanos();
+
+        do {
+            if (abortCheck.getAsBoolean()) {
+                return new HlsRemoteRenditionInspection(
+                        RemoteInspectionStatus.UNREACHABLE_OR_TIMEOUT,
+                        command.renditionPrefix(),
+                        remoteSizesByRel.size(),
+                        remoteTotalBytes,
+                        false,
+                        false,
+                        false,
+                        null,
+                        null,
+                        List.of(),
+                        unexpectedKeys,
+                        List.of(),
+                        listCalls,
+                        getCalls,
+                        Instant.now(),
+                        "Remote rendition inspection aborted by lease/cancellation check."
+                );
+            }
+            listCalls++;
+            if (listCalls > command.maxListPages() || nanoTimeSupplier.getAsLong() - startNanos > timeoutNanos) {
+                return new HlsRemoteRenditionInspection(
+                        RemoteInspectionStatus.UNREACHABLE_OR_TIMEOUT,
+                        command.renditionPrefix(),
+                        remoteSizesByRel.size(),
+                        remoteTotalBytes,
+                        false,
+                        false,
+                        false,
+                        null,
+                        null,
+                        List.of(),
+                        unexpectedKeys,
+                        List.of(),
+                        listCalls,
+                        getCalls,
+                        Instant.now(),
+                        "Remote rendition listing exceeded bounded page or timeout limits."
+                );
+            }
+            ListObjectsV2Response listResp;
+            try {
+                listResp = s3Client.listObjectsV2(ListObjectsV2Request.builder()
+                        .bucket(trustedBucket)
+                        .prefix(prefix)
+                        .continuationToken(continuationToken)
+                        .build());
+            } catch (Exception ex) {
+                return new HlsRemoteRenditionInspection(
+                        RemoteInspectionStatus.UNREACHABLE_OR_TIMEOUT,
+                        command.renditionPrefix(),
+                        remoteSizesByRel.size(),
+                        remoteTotalBytes,
+                        false,
+                        false,
+                        false,
+                        null,
+                        null,
+                        List.of(),
+                        unexpectedKeys,
+                        List.of(),
+                        listCalls,
+                        getCalls,
+                        Instant.now(),
+                        "Remote ListObjectsV2 failed: " + ex.getMessage()
+                );
+            }
+            if (listResp.isTruncated() && listResp.contents().isEmpty()) {
+                return new HlsRemoteRenditionInspection(
+                        RemoteInspectionStatus.UNREACHABLE_OR_TIMEOUT,
+                        command.renditionPrefix(),
+                        remoteSizesByRel.size(),
+                        remoteTotalBytes,
+                        false,
+                        false,
+                        false,
+                        null,
+                        null,
+                        List.of(),
+                        unexpectedKeys,
+                        List.of(),
+                        listCalls,
+                        getCalls,
+                        Instant.now(),
+                        "S3 ListObjectsV2 returned truncated empty page."
+                );
+            }
+            for (S3Object obj : listResp.contents()) {
+                String key = obj.key();
+                if (key == null || !key.startsWith(prefix)) {
+                    unexpectedKeys.add(String.valueOf(key));
+                    continue;
+                }
+                String rel = key.substring(prefix.length());
+                if (!HlsRenditionObjectInventory.isSafeFlatRenditionFilename(rel)
+                        || inventory.sha256ForRelativePath(rel).isEmpty()) {
+                    unexpectedKeys.add(key);
+                } else {
+                    remoteSizesByRel.put(rel, obj.size());
+                    remoteTotalBytes = Math.addExact(remoteTotalBytes, obj.size());
+                }
+                if (remoteSizesByRel.size() + unexpectedKeys.size() > command.maxKeys()) {
+                    return new HlsRemoteRenditionInspection(
+                            RemoteInspectionStatus.UNEXPECTED_EXTRA_OBJECTS,
+                            command.renditionPrefix(),
+                            remoteSizesByRel.size(),
+                            remoteTotalBytes,
+                            false,
+                            false,
+                            false,
+                            null,
+                            null,
+                            List.of(),
+                            unexpectedKeys,
+                            List.of(),
+                            listCalls,
+                            getCalls,
+                            Instant.now(),
+                            "Remote object count exceeded maxKeys bound (" + command.maxKeys() + ")."
+                    );
+                }
+            }
+            if (listResp.isTruncated()) {
+                continuationToken = listResp.nextContinuationToken();
+                if (continuationToken == null || continuationToken.isBlank() || !seenTokens.add(continuationToken)) {
+                    return new HlsRemoteRenditionInspection(
+                            RemoteInspectionStatus.UNREACHABLE_OR_TIMEOUT,
+                            command.renditionPrefix(),
+                            remoteSizesByRel.size(),
+                            remoteTotalBytes,
+                            false,
+                            false,
+                            false,
+                            null,
+                            null,
+                            List.of(),
+                            unexpectedKeys,
+                            List.of(),
+                            listCalls,
+                            getCalls,
+                            Instant.now(),
+                            "Non-advancing or blank continuation token in ListObjectsV2."
+                    );
+                }
+            } else {
+                continuationToken = null;
+            }
+        } while (continuationToken != null);
+
+        List<String> missingRels = new ArrayList<>();
+        List<String> sizeMismatchedRels = new ArrayList<>();
+        boolean playlistPresent = false;
+        boolean allSegmentsPresent = true;
+        for (HlsRenditionObjectInventory.Entry expected : inventory.entries()) {
+            Long observedSize = remoteSizesByRel.get(expected.relativePath());
+            if (observedSize == null) {
+                missingRels.add(expected.relativePath());
+                if (!"playlist.m3u8".equals(expected.relativePath())) {
+                    allSegmentsPresent = false;
+                }
+            } else {
+                if ("playlist.m3u8".equals(expected.relativePath())) {
+                    playlistPresent = true;
+                }
+                if (observedSize != expected.sizeBytes()) {
+                    sizeMismatchedRels.add(expected.relativePath());
+                }
+            }
+        }
+
+        if (!missingRels.isEmpty()) {
+            return new HlsRemoteRenditionInspection(
+                    RemoteInspectionStatus.MISSING_OBJECTS,
+                    command.renditionPrefix(),
+                    remoteSizesByRel.size(),
+                    remoteTotalBytes,
+                    playlistPresent,
+                    allSegmentsPresent,
+                    false,
+                    null,
+                    null,
+                    missingRels,
+                    unexpectedKeys,
+                    sizeMismatchedRels,
+                    listCalls,
+                    getCalls,
+                    Instant.now(),
+                    "Missing " + missingRels.size() + " expected rendition object(s) under " + prefix
+            );
+        }
+        if (!unexpectedKeys.isEmpty()) {
+            return new HlsRemoteRenditionInspection(
+                    RemoteInspectionStatus.UNEXPECTED_EXTRA_OBJECTS,
+                    command.renditionPrefix(),
+                    remoteSizesByRel.size(),
+                    remoteTotalBytes,
+                    playlistPresent,
+                    allSegmentsPresent,
+                    false,
+                    null,
+                    null,
+                    List.of(),
+                    unexpectedKeys,
+                    sizeMismatchedRels,
+                    listCalls,
+                    getCalls,
+                    Instant.now(),
+                    "Found " + unexpectedKeys.size() + " unexpected remote object(s) under " + prefix
+            );
+        }
+        if (!sizeMismatchedRels.isEmpty() || remoteTotalBytes != inventory.totalSizeBytes()) {
+            return new HlsRemoteRenditionInspection(
+                    RemoteInspectionStatus.SIZE_MISMATCH,
+                    command.renditionPrefix(),
+                    remoteSizesByRel.size(),
+                    remoteTotalBytes,
+                    playlistPresent,
+                    allSegmentsPresent,
+                    false,
+                    null,
+                    null,
+                    List.of(),
+                    List.of(),
+                    sizeMismatchedRels,
+                    listCalls,
+                    getCalls,
+                    Instant.now(),
+                    "Observed remote object size(s) diverge from authoritative rendition inventory."
+            );
+        }
+
+        // Bounded streamed SHA-256 verification of playlist.m3u8 and init*.mp4 (never trusts ETag)
+        String initRel = command.initSegmentKey().value().substring(prefix.length());
+        ContentHash observedPlaylistSha = null;
+        ContentHash observedInitSha = null;
+
+        for (HlsRenditionObjectInventory.Entry expected : inventory.entries()) {
+            boolean isPlaylist = "playlist.m3u8".equals(expected.relativePath());
+            boolean isInit = initRel.equals(expected.relativePath());
+            if (!isPlaylist && !isInit && !command.verifyAllSegmentsViaGet()) {
+                continue;
+            }
+            if (abortCheck.getAsBoolean() || nanoTimeSupplier.getAsLong() - startNanos > timeoutNanos) {
+                return new HlsRemoteRenditionInspection(
+                        RemoteInspectionStatus.UNREACHABLE_OR_TIMEOUT,
+                        command.renditionPrefix(),
+                        remoteSizesByRel.size(),
+                        remoteTotalBytes,
+                        playlistPresent,
+                        allSegmentsPresent,
+                        false,
+                        observedPlaylistSha,
+                        observedInitSha,
+                        List.of(),
+                        List.of(),
+                        List.of(),
+                        listCalls,
+                        getCalls,
+                        Instant.now(),
+                        "Remote GET digest verification aborted or timed out."
+                );
+            }
+            String fullKey = prefix + expected.relativePath();
+            getCalls++;
+            try (ResponseInputStream<GetObjectResponse> resp = s3Client.getObject(
+                    GetObjectRequest.builder().bucket(trustedBucket).key(fullKey).build())) {
+                long len = resp.response().contentLength();
+                if (len != expected.sizeBytes()) {
+                    return new HlsRemoteRenditionInspection(
+                            RemoteInspectionStatus.SIZE_MISMATCH,
+                            command.renditionPrefix(),
+                            remoteSizesByRel.size(),
+                            remoteTotalBytes,
+                            playlistPresent,
+                            allSegmentsPresent,
+                            false,
+                            observedPlaylistSha,
+                            observedInitSha,
+                            List.of(),
+                            List.of(),
+                            List.of(expected.relativePath()),
+                            listCalls,
+                            getCalls,
+                            Instant.now(),
+                            "Remote GET contentLength mismatch for " + expected.relativePath()
+                    );
+                }
+                ContentHash actualSha = digestStream(resp, len, abortCheck);
+                if (isPlaylist) {
+                    observedPlaylistSha = actualSha;
+                    if (!expected.sha256().equals(actualSha)) {
+                        return new HlsRemoteRenditionInspection(
+                                RemoteInspectionStatus.PLAYLIST_DIGEST_MISMATCH,
+                                command.renditionPrefix(),
+                                remoteSizesByRel.size(),
+                                remoteTotalBytes,
+                                true,
+                                allSegmentsPresent,
+                                false,
+                                observedPlaylistSha,
+                                observedInitSha,
+                                List.of(),
+                                List.of(),
+                                List.of(),
+                                listCalls,
+                                getCalls,
+                                Instant.now(),
+                                "Remote playlist.m3u8 SHA-256 diverges from authoritative inventory."
+                        );
+                    }
+                } else if (isInit) {
+                    observedInitSha = actualSha;
+                    if (!expected.sha256().equals(actualSha)) {
+                        return new HlsRemoteRenditionInspection(
+                                RemoteInspectionStatus.INIT_DIGEST_MISMATCH,
+                                command.renditionPrefix(),
+                                remoteSizesByRel.size(),
+                                remoteTotalBytes,
+                                playlistPresent,
+                                allSegmentsPresent,
+                                false,
+                                observedPlaylistSha,
+                                observedInitSha,
+                                List.of(),
+                                List.of(),
+                                List.of(),
+                                listCalls,
+                                getCalls,
+                                Instant.now(),
+                                "Remote init segment SHA-256 diverges from authoritative inventory."
+                        );
+                    }
+                } else if (!expected.sha256().equals(actualSha)) {
+                    return new HlsRemoteRenditionInspection(
+                            RemoteInspectionStatus.SEGMENT_DIGEST_MISMATCH,
+                            command.renditionPrefix(),
+                            remoteSizesByRel.size(),
+                            remoteTotalBytes,
+                            playlistPresent,
+                            allSegmentsPresent,
+                            false,
+                            observedPlaylistSha,
+                            observedInitSha,
+                            List.of(),
+                            List.of(),
+                            List.of(),
+                            listCalls,
+                            getCalls,
+                            Instant.now(),
+                            "Remote segment " + expected.relativePath() + " SHA-256 diverges from authoritative inventory."
+                    );
+                }
+            } catch (NoSuchKeyException missingEx) {
+                return new HlsRemoteRenditionInspection(
+                        RemoteInspectionStatus.MISSING_OBJECTS,
+                        command.renditionPrefix(),
+                        remoteSizesByRel.size(),
+                        remoteTotalBytes,
+                        !isPlaylist && playlistPresent,
+                        isPlaylist && allSegmentsPresent,
+                        false,
+                        observedPlaylistSha,
+                        observedInitSha,
+                        List.of(expected.relativePath()),
+                        List.of(),
+                        List.of(),
+                        listCalls,
+                        getCalls,
+                        Instant.now(),
+                        "Remote object disappeared during GET verification: " + expected.relativePath()
+                );
+            } catch (Exception ex) {
+                return new HlsRemoteRenditionInspection(
+                        RemoteInspectionStatus.UNREACHABLE_OR_TIMEOUT,
+                        command.renditionPrefix(),
+                        remoteSizesByRel.size(),
+                        remoteTotalBytes,
+                        playlistPresent,
+                        allSegmentsPresent,
+                        false,
+                        observedPlaylistSha,
+                        observedInitSha,
+                        List.of(),
+                        List.of(),
+                        List.of(),
+                        listCalls,
+                        getCalls,
+                        Instant.now(),
+                        "Remote GET failed for " + expected.relativePath() + ": " + ex.getMessage()
+                );
+            }
+        }
+
+        return new HlsRemoteRenditionInspection(
+                RemoteInspectionStatus.COMPLETE_MATCH,
+                command.renditionPrefix(),
+                remoteSizesByRel.size(),
+                remoteTotalBytes,
+                true,
+                true,
+                true,
+                observedPlaylistSha,
+                observedInitSha,
+                List.of(),
+                List.of(),
+                List.of(),
+                listCalls,
+                getCalls,
+                Instant.now(),
+                "Exact inventory keys, sizes, playlist SHA-256, and init segment SHA-256 verified."
+        );
+    }
+
+    public RemoteObjectDigestResult inspectRemoteObjectDigest(
+            String bucketName,
+            StorageKey objectKey,
+            ContentHash expectedSha256
+    ) {
+        Objects.requireNonNull(objectKey, "objectKey cannot be null.");
+        String trustedBucket = HlsPackageKeyValidator.validateTrustedDestination(
+                HlsPackageKeyValidator.REQUIRED_PROVIDER_ID,
+                bucketName,
+                properties.bucket()
+        );
+        try (ResponseInputStream<GetObjectResponse> resp = s3Client.getObject(
+                GetObjectRequest.builder().bucket(trustedBucket).key(objectKey.value()).build())) {
+            long len = resp.response().contentLength();
+            if (len <= 0L || len > properties.maxArtifactSizeBytes()) {
+                return new RemoteObjectDigestResult(true, len, null, 1, "Remote object size out of bounds: " + len);
+            }
+            ContentHash actual = digestStream(resp, len);
+            boolean matches = expectedSha256 == null || expectedSha256.equals(actual);
+            return new RemoteObjectDigestResult(
+                    true,
+                    len,
+                    actual,
+                    1,
+                    matches ? "Object present and digest matches." : "Object present but SHA-256 mismatch."
+            );
+        } catch (NoSuchKeyException e) {
+            return new RemoteObjectDigestResult(false, 0L, null, 1, "Remote object not found: " + objectKey.value());
+        } catch (S3Exception e) {
+            if (e.statusCode() == 404) {
+                return new RemoteObjectDigestResult(false, 0L, null, 1, "Remote object not found (404): " + objectKey.value());
+            }
+            return new RemoteObjectDigestResult(false, 0L, null, 1, "Remote GET failed (HTTP " + e.statusCode() + "): " + e.getMessage());
+        } catch (Exception e) {
+            return new RemoteObjectDigestResult(false, 0L, null, 1, "Remote GET failed: " + e.getMessage());
+        }
     }
 
     public List<StorageKey> listKeysUnderPrefix(StorageKey prefixKey) {

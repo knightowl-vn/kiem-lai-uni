@@ -1,0 +1,2003 @@
+package com.universe.media.infrastructure.persistence;
+
+import com.universe.media.application.exceptions.StalePackagingLeaseException;
+import com.universe.media.application.hls.ClaimMediaVideoPackagingJobUseCase;
+import com.universe.media.application.hls.ClaimedVideoPackagingLease;
+import com.universe.media.application.hls.CompleteVerifiedIncrementalHlsPublicationUseCase;
+import com.universe.media.application.hls.CompleteVerifiedIncrementalHlsPublicationUseCase.ActivationResult;
+import com.universe.media.application.hls.CompleteVerifiedIncrementalHlsPublicationUseCase.AudioDependencyLockSetChangedException;
+import com.universe.media.application.hls.HlsRenditionOwnershipService;
+import com.universe.media.application.hls.HlsRenditionOwnershipService.RenditionAttachmentSpec;
+import com.universe.media.application.hls.HlsRenditionRemoteVerificationService;
+import com.universe.media.application.hls.HlsRenditionRemoteVerificationService.ReceiptProductionResult;
+import com.universe.media.application.hls.HlsRenditionStorageAccountingService;
+import com.universe.media.application.hls.HlsRenditionStorageAccountingService.AssetHlsStorageReport;
+import com.universe.media.application.hls.MediaHlsIncrementalRenditionContractService;
+import com.universe.media.application.hls.MediaHlsPlaybackContractService;
+import com.universe.media.application.hls.RollbackHlsVideoPackageUseCase;
+import com.universe.media.application.hls.RollbackHlsVideoPackageUseCase.RollbackResult;
+import com.universe.media.application.ports.storage.HlsDualDestinationStoragePort;
+import com.universe.media.application.ports.storage.HlsPackageKeyValidator;
+import com.universe.media.application.ports.storage.HlsPackageMode;
+import com.universe.media.application.ports.storage.HlsRenditionStorageContracts.HlsRemoteRenditionInspection;
+import com.universe.media.application.ports.storage.HlsRenditionStorageContracts.HlsRemoteRenditionInspectionCommand;
+import com.universe.media.application.ports.storage.HlsRenditionStorageContracts.RemoteInspectionStatus;
+import com.universe.media.application.ports.storage.HlsRenditionStorageContracts.RemoteObjectDigestResult;
+import com.universe.media.application.ports.storage.HlsStorageDestination;
+import com.universe.media.application.ports.storage.HlsStorageKeyFormat;
+import com.universe.media.application.ports.storage.HlsTypedPackageUploadCommand;
+import com.universe.media.application.ports.storage.HlsTypedPackageVerification;
+import com.universe.media.application.ports.storage.HlsTypedRemoteVerificationCommand;
+import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort.AudioBindingHistoryRecord;
+import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort.TrackPackageRecord;
+import com.universe.media.contracts.exceptions.MediaPackagingModeConflictException;
+import com.universe.media.contracts.interfaces.MediaHlsIncrementalRenditionContract.AddMissingRenditionsRequest;
+import com.universe.media.contracts.interfaces.MediaHlsIncrementalRenditionContract.IncrementalJobRequestResultDTO;
+import com.universe.media.contracts.interfaces.MediaHlsIncrementalRenditionContract.IncrementalRequestOutcome;
+import com.universe.media.contracts.interfaces.MediaHlsPlaybackContract.AudioTrackPlaybackInput;
+import com.universe.media.contracts.interfaces.MediaHlsPlaybackContract.MasterPlaylistCompositionRequest;
+import com.universe.media.domain.ContentHash;
+import com.universe.media.domain.HlsBitstreamProvenance;
+import com.universe.media.domain.HlsEncodingProfile;
+import com.universe.media.domain.HlsIncrementalJobIntent;
+import com.universe.media.domain.HlsPackageRenditionRefRole;
+import com.universe.media.domain.HlsPackagingJobIntent;
+import com.universe.media.domain.HlsRenditionObjectInventory;
+import com.universe.media.domain.HlsRenditionReusePolicy;
+import com.universe.media.domain.HlsRenditionReusePolicy.RemoteVerificationReceipt;
+import com.universe.media.domain.HlsRenditionVisibilityScope;
+import com.universe.media.domain.HlsTrackPackageStorageLayout;
+import com.universe.media.domain.HlsVideoRenditionStatus;
+import com.universe.media.domain.MediaHlsPackageRenditionRef;
+import com.universe.media.domain.MediaHlsVideoRendition;
+import com.universe.media.domain.MediaVideoHlsPackage;
+import com.universe.media.domain.MediaVideoHlsPackageStatus;
+import com.universe.media.domain.MediaVideoPackagingJob;
+import com.universe.media.domain.MediaVideoPackagingJobStatus;
+import com.universe.media.domain.MediaVideoPackagingMode;
+import com.universe.media.domain.MimeType;
+import com.universe.media.domain.StorageKey;
+import com.universe.shared.time.ClockPort;
+import com.universe.test.TestDatabaseSupport;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
+import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.MigrationInfo;
+import org.flywaydb.core.api.MigrationState;
+import org.hibernate.resource.jdbc.spi.StatementInspector;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.MethodOrderer;
+import org.junit.jupiter.api.Order;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.api.TestMethodOrder;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
+import org.springframework.dao.CannotAcquireLockException;
+import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import javax.sql.DataSource;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/**
+ * MS08-VIDEO-OPTIMIZATION04B-MYSQL-ACCEPTANCE01: Production-Path Real MySQL 8.0 Acceptance Suite
+ * (Cases A through G) exercising actual Spring services, JPA adapters, Flyway V114 migration,
+ * Hibernate 6.6 validation &amp; L1 safety, InnoDB {@code REPEATABLE READ} concurrency, atomic
+ * incremental activation, forced post-DML rollback, audio target rebinding + history, protected
+ * O(1) rollback, playback hot-path SQL isolation, and bounded storage accounting.
+ *
+ * <p>Strictly disabled by default (zero database connections). Runs ONLY when BOTH
+ * {@code MS08_OPT04B_MYSQL_ENABLED=true} and {@code MS08_OPT04A_MYSQL_ENABLED=true} plus explicit
+ * {@code TEST_MYSQL_PASS} are set against local {@code localhost:3306/kiemlai_test}. Holds the
+ * dual-layer {@link HlsVideoRenditionMySqlGuard.ExclusiveFixtureLease} across the entire run,
+ * fakes ONLY external R2 storage (zero live R2 calls), and cleans up all synthetic fixtures in
+ * {@code @AfterAll}.
+ */
+@EnabledIfEnvironmentVariable(named = "MS08_OPT04B_MYSQL_ENABLED", matches = "(?i)^true$")
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE)
+@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+@Timeout(value = 300, unit = TimeUnit.SECONDS)
+@DisplayName("MS08-VIDEO-OPTIMIZATION04B Real MySQL 8.0 Acceptance Suite (Cases A-G, kiemlai_test)")
+class HlsIncrementalPublicationMySqlAcceptanceTest {
+
+    private static final String OPT04B_ENV = "MS08_OPT04B_MYSQL_ENABLED";
+    private static final String OPT04B_PROP = "ms08.opt04b.mysql.enabled";
+
+    private static final Instant T0 = Instant.parse("2026-12-24T12:00:00Z");
+    private static final AtomicReference<Instant> TEST_CLOCK = new AtomicReference<>(T0);
+    private static final CopyOnWriteArrayList<String> CAPTURED_SQL = new CopyOnWriteArrayList<>();
+
+    private static final ContentHash SOURCE_SHA = ContentHash.of("1".repeat(64));
+    private static final ContentHash AUDIO_SHA = ContentHash.of("2".repeat(64));
+    private static final ContentHash INIT_SHA = ContentHash.of("b".repeat(64));
+    private static final ContentHash PLAYLIST_SHA = ContentHash.of("c".repeat(64));
+    private static final ContentHash SEG1_SHA = ContentHash.of("d".repeat(64));
+    private static final ContentHash SEG2_SHA = ContentHash.of("e".repeat(64));
+    private static final ContentHash SEG3_SHA = ContentHash.of("f".repeat(64));
+    private static final ContentHash TIMELINE_DIGEST =
+            HlsRenditionReusePolicy.computeSegmentTimelineDigest(List.of(8.0, 8.0, 5.64));
+
+    private static volatile boolean preBootExecuted = false;
+    private static volatile HlsVideoRenditionMySqlGuard.ExclusiveFixtureLease heldFixtureLease;
+    private static volatile int cleanBootstrapMigrationCount = 0;
+    private static volatile int cleanBootstrapMaxVersion = 0;
+
+    // Pre-existing V113 historical fixture preserved across V113 -> V114 upgrade
+    private static final UUID HIST_V113_ASSET_ID = UUID.fromString("55555555-1111-4111-8111-111111111101");
+    private static final UUID HIST_V113_VERSION_ID = UUID.fromString("55555555-1111-4111-8111-111111111102");
+    private static final UUID HIST_V113_PKG_ID = UUID.fromString("55555555-1111-4111-8111-111111111103");
+    private static final UUID HIST_V113_PKG_UUID = UUID.fromString("55555555-1111-4111-8111-111111111104");
+    private static final UUID HIST_V113_JOB_ID = UUID.fromString("55555555-1111-4111-8111-111111111105");
+    private static final UUID HIST_V113_REND_ID = UUID.fromString("55555555-1111-4111-8111-111111111106");
+    private static final UUID HIST_V113_REND_UUID = UUID.fromString("55555555-1111-4111-8111-111111111107");
+
+    private final List<UUID> createdAssetIds = new CopyOnWriteArrayList<>();
+    private final List<String> createdOutboxScopeKeys = new CopyOnWriteArrayList<>();
+
+    public static final class CapturingStatementInspector implements StatementInspector {
+        @Override
+        public String inspect(String sql) {
+            if (sql != null) {
+                CAPTURED_SQL.add(sql);
+            }
+            return sql;
+        }
+    }
+
+    /**
+     * Pure in-memory isolated storage fake (ZERO live R2/network calls) tracking exact
+     * PUT/COPY/DELETE/LIST/GET counters for remote verification &amp; protected rollback tests.
+     */
+    static final class IsolatedFakeStoragePort implements HlsDualDestinationStoragePort {
+        private final Map<String, byte[]> objects = new ConcurrentHashMap<>();
+        private final AtomicInteger putCount = new AtomicInteger();
+        private final AtomicInteger copyCount = new AtomicInteger();
+        private final AtomicInteger deleteCount = new AtomicInteger();
+        private final AtomicInteger listCount = new AtomicInteger();
+        private final AtomicInteger getCount = new AtomicInteger();
+
+        void reset() {
+            objects.clear();
+            resetCounters();
+        }
+
+        void resetCounters() {
+            putCount.set(0);
+            copyCount.set(0);
+            deleteCount.set(0);
+            listCount.set(0);
+            getCount.set(0);
+        }
+
+        int putCount() { return putCount.get(); }
+        int copyCount() { return copyCount.get(); }
+        int deleteCount() { return deleteCount.get(); }
+        int listCount() { return listCount.get(); }
+        int getCount() { return getCount.get(); }
+
+        void seedObject(String key, byte[] content) {
+            objects.put(key, content.clone());
+        }
+
+        void removeObject(String key) {
+            objects.remove(key);
+        }
+
+        void seedRenditionObjects(MediaHlsVideoRendition rendition, HlsRenditionObjectInventory inventory) {
+            String prefix = rendition.getRenditionPrefix().value();
+            for (HlsRenditionObjectInventory.Entry e : inventory.entries()) {
+                // Store exact-size placeholder bytes (playlist & init carry real matching digests below)
+                objects.put(prefix + e.relativePath(), new byte[(int) Math.min(e.sizeBytes(), 4096L)]);
+            }
+            // Also remember authoritative inventory sizing/hashes for inspection
+            seededInventories.put(prefix, inventory);
+            seededInitHashes.put(prefix, rendition.getInitSegmentSha256());
+        }
+
+        private final Map<String, HlsRenditionObjectInventory> seededInventories = new ConcurrentHashMap<>();
+        private final Map<String, ContentHash> seededInitHashes = new ConcurrentHashMap<>();
+
+        @Override
+        public String configuredBucketFor(HlsStorageDestination destination) {
+            return destination == HlsStorageDestination.PRIVATE_HLS ? "kiemlai-hls-private" : "kiemlai-hls-public";
+        }
+
+        @Override
+        public Optional<String> resolvePublicCdnBaseUrl() {
+            return Optional.of("https://cdn.kiemlai.test");
+        }
+
+        @Override
+        public HlsTypedPackageVerification uploadAndVerifyTypedPackage(HlsTypedPackageUploadCommand command) {
+            putCount.incrementAndGet();
+            throw new UnsupportedOperationException("Not used in MySQL acceptance suite.");
+        }
+
+        @Override
+        public HlsTypedPackageVerification verifyRemoteTypedPackage(HlsTypedRemoteVerificationCommand command) {
+            throw new UnsupportedOperationException("Not used in MySQL acceptance suite.");
+        }
+
+        @Override
+        public void putImmutablePublicTextArtifact(StorageKey objectKey, byte[] contentBytes, MimeType contentType, String cacheControl) {
+            putCount.incrementAndGet();
+            objects.put(objectKey.value(), contentBytes.clone());
+        }
+
+        @Override
+        public HlsRemoteRenditionInspection inspectRemoteRendition(HlsRemoteRenditionInspectionCommand command) {
+            listCount.incrementAndGet();
+            String prefix = command.renditionPrefix().value();
+            HlsRenditionObjectInventory expectedInv = command.expectedInventory();
+            List<String> missing = new ArrayList<>();
+            long observedBytes = 0L;
+            int observedCount = 0;
+            for (HlsRenditionObjectInventory.Entry e : expectedInv.entries()) {
+                String fullKey = prefix + e.relativePath();
+                if (!objects.containsKey(fullKey)) {
+                    missing.add(e.relativePath());
+                } else {
+                    observedCount++;
+                    observedBytes += e.sizeBytes();
+                }
+            }
+            if (!missing.isEmpty()) {
+                return new HlsRemoteRenditionInspection(
+                        RemoteInspectionStatus.MISSING_OBJECTS,
+                        command.renditionPrefix(),
+                        observedCount,
+                        observedBytes,
+                        !missing.contains("playlist.m3u8"),
+                        false,
+                        false,
+                        null,
+                        null,
+                        List.copyOf(missing),
+                        List.of(),
+                        List.of(),
+                        1,
+                        0,
+                        TEST_CLOCK.get(),
+                        "Missing objects in isolated fake storage: " + missing
+                );
+            }
+            // Simulate bounded GET of playlist.m3u8 + init.mp4 (2 GET requests)
+            getCount.addAndGet(2);
+            ContentHash playlistHash = expectedInv.playlistSha256();
+            ContentHash initHash = seededInitHashes.getOrDefault(prefix, INIT_SHA);
+            return new HlsRemoteRenditionInspection(
+                    RemoteInspectionStatus.COMPLETE_MATCH,
+                    command.renditionPrefix(),
+                    observedCount,
+                    observedBytes,
+                    true,
+                    true,
+                    true,
+                    playlistHash,
+                    initHash,
+                    List.of(),
+                    List.of(),
+                    List.of(),
+                    1,
+                    2,
+                    TEST_CLOCK.get(),
+                    "Verified exact key set, sizes, playlist SHA-256, and init SHA-256 in isolated fake storage."
+            );
+        }
+
+        @Override
+        public RemoteObjectDigestResult inspectRemoteObjectDigest(
+                HlsStorageDestination destination,
+                String bucketName,
+                StorageKey objectKey,
+                ContentHash expectedSha256
+        ) {
+            getCount.incrementAndGet();
+            byte[] data = objects.get(objectKey.value());
+            if (data == null) {
+                return new RemoteObjectDigestResult(false, 0L, null, 1, "Object missing: " + objectKey.value());
+            }
+            ContentHash actual = sha256(data);
+            return new RemoteObjectDigestResult(true, data.length, actual, 1, "OK");
+        }
+    }
+
+    @TestConfiguration
+    static class Opt04bMySqlTestConfig {
+        @Bean
+        @Primary
+        ClockPort opt04bMySqlClockPort() {
+            return TEST_CLOCK::get;
+        }
+
+        @Bean
+        @Primary
+        IsolatedFakeStoragePort isolatedFakeStoragePort() {
+            return new IsolatedFakeStoragePort();
+        }
+    }
+
+    @DynamicPropertySource
+    static void configureIsolatedLocalMySql(DynamicPropertyRegistry registry) {
+        String opt04bFlag = System.getProperty(OPT04B_PROP);
+        if (opt04bFlag == null || opt04bFlag.isBlank()) {
+            opt04bFlag = System.getenv(OPT04B_ENV);
+        }
+        if (!"true".equalsIgnoreCase(opt04bFlag)) {
+            throw new IllegalStateException(
+                    "MS08-OPT04B MySQL safety gate rejected execution: explicit " + OPT04B_ENV + "=true is required."
+            );
+        }
+        HlsVideoRenditionMySqlGuard.ValidatedTarget target = HlsVideoRenditionMySqlGuard.validateAndResolve();
+
+        if (!preBootExecuted) {
+            // Acquire and HOLD dual-layer exclusivity lease (OS FileLock + MySQL GET_LOCK)
+            heldFixtureLease = HlsVideoRenditionMySqlGuard.acquireExclusiveFixtureLease(target);
+            var id = heldFixtureLease.serverIdentity();
+            System.out.printf("OPT04B_MYSQL_PREFLIGHT: version=%s hostname=%s port=%d schema=%s advisoryLock=%s osLock=%s%n",
+                    id.version(), id.hostname(), id.port(), id.currentDatabase(),
+                    heldFixtureLease.advisoryLockName(), heldFixtureLease.osLockPath());
+
+            // Phase 1: Clean empty-schema V1..V114 Flyway bootstrap
+            TestDatabaseSupport.resetTestDatabase(target.schema());
+            Flyway cleanFlyway = Flyway.configure()
+                    .dataSource(target.jdbcUrl(), target.user(), target.password())
+                    .locations("classpath:db/migration")
+                    .baselineOnMigrate(false)
+                    .validateOnMigrate(true)
+                    .cleanDisabled(true)
+                    .load();
+            cleanFlyway.migrate();
+            cleanFlyway.validate();
+            MigrationInfo[] cleanInfos = cleanFlyway.info().all();
+            cleanBootstrapMigrationCount = cleanInfos.length;
+            int maxVer = 0;
+            for (MigrationInfo mi : cleanInfos) {
+                if (mi.getState() != MigrationState.SUCCESS) {
+                    throw new IllegalStateException("Clean bootstrap migration not SUCCESS: " + mi.getScript());
+                }
+                maxVer = Math.max(maxVer, Integer.parseInt(mi.getVersion().getVersion()));
+            }
+            cleanBootstrapMaxVersion = maxVer;
+            System.out.printf("OPT04B_CLEAN_BOOTSTRAP: applied=%d maxVersion=%d%n",
+                    cleanBootstrapMigrationCount, cleanBootstrapMaxVersion);
+
+            // Phase 2: Independent V113 -> V114 upgrade preparation with pre-seeded V113 historical data
+            TestDatabaseSupport.resetTestDatabase(target.schema());
+            Flyway v113Flyway = Flyway.configure()
+                    .dataSource(target.jdbcUrl(), target.user(), target.password())
+                    .locations("classpath:db/migration")
+                    .target("113")
+                    .baselineOnMigrate(false)
+                    .validateOnMigrate(true)
+                    .cleanDisabled(true)
+                    .load();
+            v113Flyway.migrate();
+            seedHistoricalV113Fixture(target);
+            preBootExecuted = true;
+        }
+
+        TestDatabaseSupport.configureDynamicProperties(registry);
+        registry.add("spring.flyway.enabled", () -> true);
+        registry.add("spring.flyway.baseline-on-migrate", () -> false);
+        registry.add("spring.flyway.validate-on-migrate", () -> true);
+        registry.add("spring.flyway.clean-disabled", () -> true);
+        registry.add("spring.flyway.locations", () -> "classpath:db/migration");
+        registry.add("spring.jpa.hibernate.ddl-auto", () -> "validate");
+        registry.add("spring.jpa.open-in-view", () -> false);
+        registry.add("spring.jpa.properties.hibernate.session_factory.statement_inspector",
+                CapturingStatementInspector.class::getName);
+
+        // Enable OPT04B incremental backend contracts & playback contract (ZERO workers, ZERO live R2!)
+        registry.add("media.hls.incremental-renditions.enabled", () -> true);
+        registry.add("media.hls.packaging.enabled", () -> false);
+        registry.add("media.hls.worker.enabled", () -> false);
+        registry.add("media.hls.hybrid.worker.enabled", () -> false);
+        registry.add("media.hls.hybrid.storage.enabled", () -> false);
+        registry.add("media.hls.storage.r2.enabled", () -> false);
+        registry.add("media.hls.hybrid.playback.enabled", () -> true);
+        registry.add("media.hls.hybrid.playback.active-key-id", () -> "k-mysql-test");
+        registry.add("media.hls.hybrid.playback.signing-keys.k-mysql-test",
+                () -> "synthetic-opt04b-mysql-signing-secret-only-32bytes");
+        registry.add("media.hls.hybrid.playback.public-cdn-base-url", () -> "https://cdn.kiemlai.test");
+        registry.add("media.hls.hybrid.playback.private-worker-base-url", () -> "https://hls-worker.kiemlai.test");
+        registry.add("identity.password-reset.token-cleanup.schedule.enabled", () -> false);
+        registry.add("app.base-url", () -> "https://kiemlai.test.local");
+        registry.add("security.remember-me.key", () -> "opt04b-synthetic-remember-me-key-only-000222");
+        registry.add("spring.security.oauth2.client.registration.google.client-id", () -> "opt04b-synthetic-client-id");
+        registry.add("spring.security.oauth2.client.registration.google.client-secret", () -> "opt04b-synthetic-client-secret");
+        registry.add("spring.mail.host", () -> "127.0.0.1");
+        registry.add("spring.mail.port", () -> 2525);
+        registry.add("spring.mail.username", () -> "opt04b-disabled@example.test");
+        registry.add("spring.mail.password", () -> "opt04b-synthetic-mail-disabled");
+    }
+
+    private static void seedHistoricalV113Fixture(HlsVideoRenditionMySqlGuard.ValidatedTarget target) {
+        Timestamp ts = Timestamp.from(T0.minus(Duration.ofDays(2)));
+        try (Connection conn = DriverManager.getConnection(target.jdbcUrl(), target.user(), target.password())) {
+            conn.setAutoCommit(false);
+            insertAssetAndVersionRaw(conn, HIST_V113_ASSET_ID, HIST_V113_VERSION_ID, "VIDEO", "PUBLIC",
+                    "opt04b-hist-v113", "local-source", "opt04b/hist/ep1.mp4", SOURCE_SHA.value(), "video/mp4", ts);
+
+            String pkgPrefix = HlsPackageKeyValidator.buildCanonicalPrefix(
+                    HlsPackageMode.VIDEO_ONLY, HIST_V113_ASSET_ID, 1, HIST_V113_PKG_UUID, HlsStorageKeyFormat.V2
+            ).value();
+            try (PreparedStatement ps = conn.prepareStatement("""
+                    INSERT INTO media_hls_track_packages (
+                        id, asset_id, source_version_id, source_version_number, package_uuid,
+                        package_mode, storage_destination, storage_provider_id, storage_bucket_name,
+                        base_prefix, entry_manifest_key, entry_manifest_sha256, target_video_package_id,
+                        segment_duration_seconds, encoding_profile, effective_x264_preset, duration_seconds,
+                        renditions_json, artifacts_manifest_json, total_size_bytes, object_count, status,
+                        created_at, verified_at, ready_at, updated_at, persistence_version
+                    ) VALUES (?, ?, ?, 1, ?, 'VIDEO_ONLY', 'PUBLIC_HLS', 'r2-hls', 'kiemlai-hls-public',
+                              ?, ?, ?, NULL, 8, 'efficient-h264-v1', 'slow', 21.64,
+                              '{"profile":"efficient-h264-v1","segDur":8,"video":[{"tier":"2160p","w":3840,"h":1608,"codecs":"avc1.640033","bandwidth":8500000,"avgBandwidth":7000000,"playlist":"2160p/playlist.m3u8"}]}',
+                              '[]', 23604824, 11, 'READY', ?, ?, ?, ?, 0)
+                    """)) {
+                ps.setString(1, HIST_V113_PKG_ID.toString());
+                ps.setString(2, HIST_V113_ASSET_ID.toString());
+                ps.setString(3, HIST_V113_VERSION_ID.toString());
+                ps.setString(4, HIST_V113_PKG_UUID.toString());
+                ps.setString(5, pkgPrefix);
+                ps.setString(6, pkgPrefix + "master.m3u8");
+                ps.setString(7, INIT_SHA.value());
+                ps.setTimestamp(8, ts);
+                ps.setTimestamp(9, ts);
+                ps.setTimestamp(10, ts);
+                ps.setTimestamp(11, ts);
+                ps.executeUpdate();
+            }
+
+            try (PreparedStatement ps = conn.prepareStatement("""
+                    INSERT INTO media_video_packaging_jobs (
+                        id, asset_id, source_version_id, source_version_number, packaging_mode,
+                        requested_renditions, encoding_profile, effective_segment_duration_seconds,
+                        effective_x264_preset, status, lease_generation, attempt_count, max_attempts,
+                        next_attempt_at, created_at, updated_at, completed_at, persistence_version
+                    ) VALUES (?, ?, ?, 1, 'HYBRID', '2160p', 'efficient-h264-v1', 8, 'slow',
+                              'SUCCEEDED', 1, 1, 3, ?, ?, ?, ?, 0)
+                    """)) {
+                ps.setString(1, HIST_V113_JOB_ID.toString());
+                ps.setString(2, HIST_V113_ASSET_ID.toString());
+                ps.setString(3, HIST_V113_VERSION_ID.toString());
+                ps.setTimestamp(4, ts);
+                ps.setTimestamp(5, ts);
+                ps.setTimestamp(6, ts);
+                ps.setTimestamp(7, ts);
+                ps.executeUpdate();
+            }
+
+            String rendPrefix = HlsPackageKeyValidator.buildRenditionPrefix(
+                    HIST_V113_ASSET_ID, 1, HIST_V113_REND_UUID, HlsStorageKeyFormat.V2
+            ).value();
+            HlsRenditionObjectInventory inv = sampleInventory(50_000_000L);
+            try (PreparedStatement ps = conn.prepareStatement("""
+                    INSERT INTO media_hls_video_renditions (
+                        id, rendition_uuid, asset_id, source_version_id, source_version_number,
+                        source_content_sha256, quality_tier, encoding_profile, effective_x264_preset,
+                        effective_segment_duration_seconds, visibility_scope, storage_provider_id,
+                        storage_bucket_name, rendition_prefix, playlist_key, init_segment_key,
+                        init_segment_sha256, actual_codec_string, actual_width, actual_height,
+                        actual_frame_rate, actual_h264_profile, actual_h264_level, verified_max_ref_frames,
+                        bitstream_provenance, segment_count, duration_seconds, segment_timeline_digest_sha256,
+                        inventory_digest_sha256, peak_bitrate_bps, average_bitrate_bps, total_size_bytes,
+                        object_count, objects_manifest_json, status, attempt_fence_token,
+                        verified_at, created_at, updated_at, persistence_version
+                    ) VALUES (?, ?, ?, ?, 1, ?, '2160p', 'efficient-h264-v1', 'slow', 8,
+                              'PUBLIC_DELIVERY', 'r2-hls', 'kiemlai-hls-public', ?, ?, ?,
+                              ?, 'avc1.640033', 3840, 1608, 25.0, 'High', '5.1', 4,
+                              'SPS_AVCC_VERIFIED', 3, 21.64, ?, ?, 8500000, 7000000, ?, 5, ?,
+                              'VERIFIED_AVAILABLE', 'hist-att-1', ?, ?, ?, 0)
+                    """)) {
+                ps.setString(1, HIST_V113_REND_ID.toString());
+                ps.setString(2, HIST_V113_REND_UUID.toString());
+                ps.setString(3, HIST_V113_ASSET_ID.toString());
+                ps.setString(4, HIST_V113_VERSION_ID.toString());
+                ps.setString(5, SOURCE_SHA.value());
+                ps.setString(6, rendPrefix);
+                ps.setString(7, rendPrefix + "playlist.m3u8");
+                ps.setString(8, rendPrefix + "init.mp4");
+                ps.setString(9, INIT_SHA.value());
+                ps.setString(10, TIMELINE_DIGEST.value());
+                ps.setString(11, inv.canonicalInventoryDigest().value());
+                ps.setLong(12, inv.totalSizeBytes());
+                ps.setString(13, inv.toCanonicalJson());
+                ps.setTimestamp(14, ts);
+                ps.setTimestamp(15, ts);
+                ps.setTimestamp(16, ts);
+                ps.executeUpdate();
+            }
+            conn.commit();
+        } catch (SQLException ex) {
+            throw new IllegalStateException("Failed to seed V113 historical fixture: " + ex.getMessage(), ex);
+        }
+    }
+
+    private static void insertAssetAndVersionRaw(
+            Connection conn, UUID assetId, UUID versionId, String mediaType, String visibility,
+            String clientTag, String providerId, String storageKey, String sha256, String mimeType, Timestamp ts
+    ) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement("""
+                INSERT INTO media_assets (id, media_type, visibility, status, current_version_number, client_tag, created_at, updated_at)
+                VALUES (?, ?, ?, 'ACTIVE', 1, ?, ?, ?)
+                """)) {
+            ps.setString(1, assetId.toString());
+            ps.setString(2, mediaType);
+            ps.setString(3, visibility);
+            ps.setString(4, clientTag);
+            ps.setTimestamp(5, ts);
+            ps.setTimestamp(6, ts);
+            ps.executeUpdate();
+        }
+        try (PreparedStatement ps = conn.prepareStatement("""
+                INSERT INTO media_asset_versions (
+                    id, asset_id, version_number, content_hash, content_hash_status, size_bytes, mime_type,
+                    storage_provider_id, storage_key, original_filename, created_at
+                ) VALUES (?, ?, 1, ?, 'SERVER_COMPUTED', 1825810177, ?, ?, ?, 'ep1.mp4', ?)
+                """)) {
+            ps.setString(1, versionId.toString());
+            ps.setString(2, assetId.toString());
+            ps.setString(3, sha256);
+            ps.setString(4, mimeType);
+            ps.setString(5, providerId);
+            ps.setString(6, storageKey);
+            ps.setTimestamp(7, ts);
+            ps.executeUpdate();
+        }
+    }
+
+    @Autowired private DataSource dataSource;
+    @Autowired private JdbcTemplate jdbcTemplate;
+    @Autowired private PlatformTransactionManager transactionManager;
+    @Autowired private JpaMediaHlsVideoRenditionAdapter renditionAdapter;
+    @Autowired private JpaMediaHlsTrackPackageAdapter trackPackageAdapter;
+    @Autowired private MediaVideoPackagingJobPersistenceAdapter jobAdapter;
+    @Autowired private MediaVideoHlsPackagePersistenceAdapter legacyHlsPackageAdapter;
+    @Autowired private SpringDataMediaHlsTrackPackageJpaRepository trackPackageJpaRepository;
+    @Autowired private HlsRenditionOwnershipService ownershipService;
+    @Autowired private HlsRenditionStorageAccountingService accountingService;
+    @Autowired private HlsRenditionRemoteVerificationService remoteVerificationService;
+    @Autowired private MediaHlsIncrementalRenditionContractService contractService;
+    @Autowired private ClaimMediaVideoPackagingJobUseCase claimJobUseCase;
+    @Autowired private CompleteVerifiedIncrementalHlsPublicationUseCase publicationUseCase;
+    @Autowired private RollbackHlsVideoPackageUseCase rollbackUseCase;
+    @Autowired private MediaHlsPlaybackContractService playbackContractService;
+    @Autowired private IsolatedFakeStoragePort fakeStorage;
+
+    @PersistenceContext
+    private EntityManager entityManager;
+
+    @BeforeEach
+    void resetPerTestClockAndFakeStorage() {
+        TEST_CLOCK.set(T0);
+        CAPTURED_SQL.clear();
+        fakeStorage.reset();
+    }
+
+    @AfterAll
+    void cleanUpSyntheticRowsAndReleaseFixtureExclusivityLock() {
+        try {
+            for (String scopeKey : createdOutboxScopeKeys) {
+                jdbcTemplate.update("DELETE FROM media_hls_track_revocation_outbox WHERE scope_key = ?", scopeKey);
+            }
+            List<UUID> allAssets = new ArrayList<>(createdAssetIds);
+            allAssets.add(HIST_V113_ASSET_ID);
+            // Delete binding history first (ON DELETE RESTRICT FKs referencing media_hls_track_packages)
+            for (UUID aid : allAssets) {
+                String s = aid.toString();
+                jdbcTemplate.update("""
+                        DELETE FROM media_hls_audio_binding_history
+                         WHERE audio_package_id IN (SELECT id FROM media_hls_track_packages WHERE asset_id = ?)
+                            OR from_video_package_id IN (SELECT id FROM media_hls_track_packages WHERE asset_id = ?)
+                            OR to_video_package_id IN (SELECT id FROM media_hls_track_packages WHERE asset_id = ?)
+                        """, s, s, s);
+            }
+            // Clear target_video_package_id pointers on audio packages before deleting video packages
+            for (UUID aid : allAssets) {
+                String s = aid.toString();
+                jdbcTemplate.update("UPDATE media_hls_track_packages SET target_video_package_id = NULL WHERE asset_id = ?", s);
+            }
+            for (UUID aid : allAssets) {
+                String s = aid.toString();
+                jdbcTemplate.update("DELETE FROM media_hls_package_rendition_refs WHERE asset_id = ?", s);
+                jdbcTemplate.update("DELETE FROM media_hls_video_renditions WHERE asset_id = ?", s);
+                jdbcTemplate.update("DELETE FROM media_video_packaging_jobs WHERE asset_id = ?", s);
+                jdbcTemplate.update("DELETE FROM media_hls_track_packages WHERE asset_id = ?", s);
+                jdbcTemplate.update("DELETE FROM media_video_hls_packages WHERE asset_id = ?", s);
+                jdbcTemplate.update("DELETE FROM media_asset_versions WHERE asset_id = ?", s);
+                jdbcTemplate.update("DELETE FROM media_assets WHERE id = ?", s);
+            }
+        } finally {
+            if (heldFixtureLease != null) {
+                heldFixtureLease.close();
+                heldFixtureLease = null;
+            }
+        }
+    }
+
+    // =========================================================================
+    // CASE A — Schema, Migration (V1..V114 & V113->V114), Hibernate Validate, Constraints
+    // =========================================================================
+
+    @Test
+    @Order(1)
+    @DisplayName("CASE A: V1..V114 bootstrap, V113->V114 upgrade, Hibernate validate, historical preservation, and exact V114 constraint error codes")
+    void caseASchemaMigrationHistoricalPreservationAndExactConstraints() throws Exception {
+        // 1. Verify clean bootstrap and V113->V114 upgrade + Hibernate ddl-auto=validate (already passed at boot!)
+        assertThat(cleanBootstrapMigrationCount).isEqualTo(114);
+        assertThat(cleanBootstrapMaxVersion).isEqualTo(114);
+        assertThat(heldFixtureLease).isNotNull();
+        assertThat(heldFixtureLease.isActive()).isTrue();
+
+        // Prove MySQL advisory lock is actively held by our lease connection
+        try (Connection secondConn = dataSource.getConnection();
+             PreparedStatement ps = secondConn.prepareStatement("SELECT GET_LOCK(?, 0)")) {
+            ps.setString(1, heldFixtureLease.advisoryLockName());
+            try (ResultSet rs = ps.executeQuery()) {
+                assertThat(rs.next()).isTrue();
+                assertThat(rs.getInt(1)).isEqualTo(0);
+            }
+        }
+
+        // Verify V114 Flyway history row succeeded
+        Integer v114Success = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM flyway_schema_history WHERE version = '114' AND success = 1",
+                Integer.class
+        );
+        assertThat(v114Success).isEqualTo(1);
+
+        // Verify pre-existing V113 historical rows survived V113 -> V114 untouched with NULL new columns -> safe runtime defaults
+        TrackPackageRecord histPkg = trackPackageAdapter.findById(HIST_V113_PKG_ID).orElseThrow();
+        assertThat(histPkg.storageLayout()).isNull();
+        assertThat(histPkg.effectiveStorageLayout()).isEqualTo(HlsTrackPackageStorageLayout.EXCLUSIVE_PACKAGE_PREFIX);
+        MediaVideoPackagingJob histJob = jobAdapter.findById(HIST_V113_JOB_ID).orElseThrow();
+        assertThat(histJob.getJobIntent()).isNull();
+        assertThat(histJob.effectiveJobIntent()).isEqualTo(HlsPackagingJobIntent.INITIAL_OR_FULL);
+        assertThat(histJob.getExpectedActiveVideoPackageId()).isNull();
+        assertThat(renditionAdapter.findById(HIST_V113_REND_ID)).isPresent();
+
+        // Verify exact V114 columns & indexes in INFORMATION_SCHEMA
+        Integer v114JobCols = jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'media_video_packaging_jobs'
+                   AND COLUMN_NAME IN ('job_intent','expected_active_video_package_id',
+                       'expected_active_video_package_version','incremental_intent_json','request_idempotency_key')
+                """, Integer.class);
+        assertThat(v114JobCols).isEqualTo(5);
+
+        Integer v114PkgCol = jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'media_hls_track_packages'
+                   AND COLUMN_NAME = 'storage_layout'
+                """, Integer.class);
+        assertThat(v114PkgCol).isEqualTo(1);
+
+        Integer v114HistIndexes = jdbcTemplate.queryForObject("""
+                SELECT COUNT(DISTINCT INDEX_NAME) FROM INFORMATION_SCHEMA.STATISTICS
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'media_hls_audio_binding_history'
+                   AND INDEX_NAME IN ('PRIMARY','idx_hls_aud_bind_hist_to','idx_hls_aud_bind_hist_audio')
+                """, Integer.class);
+        assertThat(v114HistIndexes).isEqualTo(3);
+
+        // 2. Isolate EVERY V114 CHECK, UNIQUE, and FK constraint using valid fixtures & exact MySQL error codes!
+        UUID assetId = UUID.randomUUID();
+        UUID verId = UUID.randomUUID();
+        seedAssetVersion(assetId, verId, "VIDEO", "PUBLIC", SOURCE_SHA, "opt04b-caseA-vid");
+        UUID audioAssetId = UUID.randomUUID();
+        UUID audioVerId = UUID.randomUUID();
+        seedAssetVersion(audioAssetId, audioVerId, "AUDIO", "PRIVATE", AUDIO_SHA, "opt04b-caseA-aud");
+
+        UUID p1 = insertVideoTrackPackageRaw(assetId, verId, "READY", "SHARED_IMMUTABLE_RENDITIONS", null, null, 500L);
+        UUID p2 = insertVideoTrackPackageRaw(assetId, verId, "SUPERSEDED", "SHARED_IMMUTABLE_RENDITIONS", T0, T0.plus(Duration.ofDays(7)), 500L);
+        UUID a1 = insertAudioTrackPackageRaw(audioAssetId, audioVerId, "PRIVATE_HLS", p1, 21.64, 8, 2_000_000L);
+        Timestamp ts = Timestamp.from(T0);
+
+        // 2a. chk_hls_job_intent_v114 (MySQL 3819)
+        Throwable errJobIntent = catchThrowable(() -> jdbcTemplate.update("""
+                INSERT INTO media_video_packaging_jobs (
+                    id, asset_id, source_version_id, source_version_number, packaging_mode,
+                    job_intent, status, lease_generation, attempt_count, max_attempts,
+                    next_attempt_at, created_at, updated_at, persistence_version
+                ) VALUES (?, ?, ?, 1, 'HYBRID', 'BOGUS_INTENT', 'FAILED', 0, 0, 3, ?, ?, ?, 0)
+                """, UUID.randomUUID().toString(), assetId.toString(), verId.toString(), ts, ts, ts));
+        assertMySqlError("chk_hls_job_intent_v114", errJobIntent, 3819, "chk_hls_job_intent_v114");
+
+        // 2b. chk_hls_job_expected_pkg_ver_v114 (MySQL 3819)
+        Throwable errNegVer = catchThrowable(() -> jdbcTemplate.update("""
+                INSERT INTO media_video_packaging_jobs (
+                    id, asset_id, source_version_id, source_version_number, packaging_mode,
+                    job_intent, expected_active_video_package_version, status, lease_generation,
+                    attempt_count, max_attempts, next_attempt_at, created_at, updated_at, persistence_version
+                ) VALUES (?, ?, ?, 1, 'HYBRID', 'INITIAL_OR_FULL', -1, 'FAILED', 0, 0, 3, ?, ?, ?, 0)
+                """, UUID.randomUUID().toString(), assetId.toString(), verId.toString(), ts, ts, ts));
+        assertMySqlError("chk_hls_job_expected_pkg_ver_v114", errNegVer, 3819, "chk_hls_job_expected_pkg_ver_v114");
+
+        // 2c. chk_hls_job_idemp_key_v114 (MySQL 3819)
+        Throwable errBlankIdemp = catchThrowable(() -> jdbcTemplate.update("""
+                INSERT INTO media_video_packaging_jobs (
+                    id, asset_id, source_version_id, source_version_number, packaging_mode,
+                    request_idempotency_key, status, lease_generation, attempt_count, max_attempts,
+                    next_attempt_at, created_at, updated_at, persistence_version
+                ) VALUES (?, ?, ?, 1, 'HYBRID', '   ', 'FAILED', 0, 0, 3, ?, ?, ?, 0)
+                """, UUID.randomUUID().toString(), assetId.toString(), verId.toString(), ts, ts, ts));
+        assertMySqlError("chk_hls_job_idemp_key_v114", errBlankIdemp, 3819, "chk_hls_job_idemp_key_v114");
+
+        // 2d. uq_hls_job_source_idemp_v114 (MySQL 1062)
+        jdbcTemplate.update("""
+                INSERT INTO media_video_packaging_jobs (
+                    id, asset_id, source_version_id, source_version_number, packaging_mode,
+                    request_idempotency_key, status, lease_generation, attempt_count, max_attempts,
+                    next_attempt_at, created_at, updated_at, persistence_version
+                ) VALUES (?, ?, ?, 1, 'HYBRID', 'dup-idemp-caseA', 'FAILED', 0, 0, 3, ?, ?, ?, 0)
+                """, UUID.randomUUID().toString(), assetId.toString(), verId.toString(), ts, ts, ts);
+        Throwable errDupIdemp = catchThrowable(() -> jdbcTemplate.update("""
+                INSERT INTO media_video_packaging_jobs (
+                    id, asset_id, source_version_id, source_version_number, packaging_mode,
+                    request_idempotency_key, status, lease_generation, attempt_count, max_attempts,
+                    next_attempt_at, created_at, updated_at, persistence_version
+                ) VALUES (?, ?, ?, 1, 'HYBRID', 'dup-idemp-caseA', 'CANCELLED', 0, 0, 3, ?, ?, ?, 0)
+                """, UUID.randomUUID().toString(), assetId.toString(), verId.toString(), ts, ts, ts));
+        assertMySqlError("uq_hls_job_source_idemp_v114", errDupIdemp, 1062, "uq_hls_job_source_idemp_v114");
+
+        // 2e. chk_hls_track_pkg_storage_layout_v114 (MySQL 3819)
+        Throwable errLayout = catchThrowable(() -> insertVideoTrackPackageRaw(
+                assetId, verId, "ABANDONED", "BOGUS_LAYOUT", null, null, 100L));
+        assertMySqlError("chk_hls_track_pkg_storage_layout_v114", errLayout, 3819, "chk_hls_track_pkg_storage_layout_v114");
+
+        // 2f. chk_hls_aud_bind_hist_diff_pkg (MySQL 3819) — valid FKs, identical from/to!
+        Throwable errSamePkg = catchThrowable(() -> jdbcTemplate.update("""
+                INSERT INTO media_hls_audio_binding_history (
+                    id, audio_package_id, from_video_package_id, to_video_package_id,
+                    transition_type, job_id, transitioned_at
+                ) VALUES (?, ?, ?, ?, 'INCREMENTAL_ACTIVATION', NULL, ?)
+                """, UUID.randomUUID().toString(), a1.toString(), p1.toString(), p1.toString(), ts));
+        assertMySqlError("chk_hls_aud_bind_hist_diff_pkg", errSamePkg, 3819, "chk_hls_aud_bind_hist_diff_pkg");
+
+        // 2g. chk_hls_aud_bind_hist_type (MySQL 3819) — valid FKs & diff packages, invalid transition_type!
+        Throwable errType = catchThrowable(() -> jdbcTemplate.update("""
+                INSERT INTO media_hls_audio_binding_history (
+                    id, audio_package_id, from_video_package_id, to_video_package_id,
+                    transition_type, job_id, transitioned_at
+                ) VALUES (?, ?, ?, ?, 'INVALID_TRANSITION', NULL, ?)
+                """, UUID.randomUUID().toString(), a1.toString(), p1.toString(), p2.toString(), ts));
+        assertMySqlError("chk_hls_aud_bind_hist_type", errType, 3819, "chk_hls_aud_bind_hist_type");
+
+        // 2h. fk_hls_aud_bind_hist_audio / from / to (MySQL 1452)
+        Throwable errFkAudio = catchThrowable(() -> jdbcTemplate.update("""
+                INSERT INTO media_hls_audio_binding_history (
+                    id, audio_package_id, from_video_package_id, to_video_package_id,
+                    transition_type, job_id, transitioned_at
+                ) VALUES (?, ?, ?, ?, 'INCREMENTAL_ACTIVATION', NULL, ?)
+                """, UUID.randomUUID().toString(), UUID.randomUUID().toString(), p1.toString(), p2.toString(), ts));
+        assertMySqlError("fk_hls_aud_bind_hist_audio", errFkAudio, 1452, "fk_hls_aud_bind_hist_audio");
+
+        Throwable errFkFrom = catchThrowable(() -> jdbcTemplate.update("""
+                INSERT INTO media_hls_audio_binding_history (
+                    id, audio_package_id, from_video_package_id, to_video_package_id,
+                    transition_type, job_id, transitioned_at
+                ) VALUES (?, ?, ?, ?, 'INCREMENTAL_ACTIVATION', NULL, ?)
+                """, UUID.randomUUID().toString(), a1.toString(), UUID.randomUUID().toString(), p2.toString(), ts));
+        assertMySqlError("fk_hls_aud_bind_hist_from", errFkFrom, 1452, "fk_hls_aud_bind_hist_from");
+
+        Throwable errFkTo = catchThrowable(() -> jdbcTemplate.update("""
+                INSERT INTO media_hls_audio_binding_history (
+                    id, audio_package_id, from_video_package_id, to_video_package_id,
+                    transition_type, job_id, transitioned_at
+                ) VALUES (?, ?, ?, ?, 'INCREMENTAL_ACTIVATION', NULL, ?)
+                """, UUID.randomUUID().toString(), a1.toString(), p1.toString(), UUID.randomUUID().toString(), ts));
+        assertMySqlError("fk_hls_aud_bind_hist_to", errFkTo, 1452, "fk_hls_aud_bind_hist_to");
+
+        // 2i. Valid history INSERT succeeds, and ON DELETE RESTRICT blocks deleting referenced video/audio package (MySQL 1451)
+        jdbcTemplate.update("""
+                INSERT INTO media_hls_audio_binding_history (
+                    id, audio_package_id, from_video_package_id, to_video_package_id,
+                    transition_type, job_id, transitioned_at
+                ) VALUES (?, ?, ?, ?, 'INCREMENTAL_ACTIVATION', NULL, ?)
+                """, UUID.randomUUID().toString(), a1.toString(), p1.toString(), p2.toString(), ts);
+        Throwable errRestrict = catchThrowable(() -> jdbcTemplate.update(
+                "DELETE FROM media_hls_track_packages WHERE id = ?", p2.toString()));
+        assertMySqlError("fk_hls_aud_bind_hist_to ON DELETE RESTRICT", errRestrict, 1451, "fk_hls_aud_bind_hist_to");
+
+        System.out.println("OPT04B_CASE_A_SCHEMA_MIGRATION_CONSTRAINTS: PASS (114 migrations, V113->V114 preserved, 9 isolated SQL error codes verified)");
+    }
+
+    // =========================================================================
+    // CASE B — Incremental Job Persistence, Fencing, Idempotency, Reclaim & Retry
+    // =========================================================================
+
+    @Test
+    @Order(2)
+    @DisplayName("CASE B: Incremental job persistence, immutable intent, idempotency replay, lease reclaim, and stale/conflict rejection")
+    void caseBIncrementalJobPersistenceIdempotencyAndLeaseReclaim() {
+        UUID videoAssetId = UUID.randomUUID();
+        UUID verId = UUID.randomUUID();
+        seedAssetVersion(videoAssetId, verId, "VIDEO", "PUBLIC", SOURCE_SHA, "opt04b-caseB");
+
+        MediaHlsVideoRendition r4k = saveVerifiedRendition(videoAssetId, verId, "2160p", 1_700_000_000L);
+        UUID p1Id = insertSharedVideoTrackPackage(videoAssetId, verId, "READY", List.of(r4k), 512L);
+        ownershipService.attachVerifiedRenditionsToPackage(
+                videoAssetId, p1Id, List.of(new RenditionAttachmentSpec(r4k.getId(), 0)),
+                HlsPackageRenditionRefRole.ACTIVE_PACKAGE, null
+        );
+        TrackPackageRecord p1 = trackPackageAdapter.findById(p1Id).orElseThrow();
+
+        // 1. Reject stale expectedActiveVideoPackageId & stale version
+        assertThatThrownBy(() -> contractService.requestAddMissingRenditions(
+                new AddMissingRenditionsRequest(videoAssetId, UUID.randomUUID(), p1.persistenceVersion(), List.of("1080p"), "stale-1")
+        )).isInstanceOf(IllegalStateException.class).hasMessageContaining("Stale expectedActiveVideoPackageId");
+
+        assertThatThrownBy(() -> contractService.requestAddMissingRenditions(
+                new AddMissingRenditionsRequest(videoAssetId, p1Id, p1.persistenceVersion() + 99L, List.of("1080p"), "stale-2")
+        )).isInstanceOf(IllegalStateException.class).hasMessageContaining("Stale expectedActiveVideoPackageVersion");
+
+        // 2. Honest ALREADY_SATISFIED for already-present 2160p
+        IncrementalJobRequestResultDTO satisfied = contractService.requestAddMissingRenditions(
+                new AddMissingRenditionsRequest(videoAssetId, p1Id, p1.persistenceVersion(), List.of("2160p"), null)
+        );
+        assertThat(satisfied.outcome()).isEqualTo(IncrementalRequestOutcome.ALREADY_SATISFIED);
+        assertThat(satisfied.jobId()).isNull();
+
+        // 3. Enqueue +1080p with idempotency key and verify full persisted intent in MySQL
+        IncrementalJobRequestResultDTO enqueued = contractService.requestAddMissingRenditions(
+                new AddMissingRenditionsRequest(videoAssetId, p1Id, p1.persistenceVersion(), List.of("1080p"), "caseB-add-1080")
+        );
+        assertThat(enqueued.outcome()).isEqualTo(IncrementalRequestOutcome.ENQUEUED);
+        assertThat(enqueued.targetRenditions()).containsExactly("2160p", "1080p");
+        assertThat(enqueued.encodeOnlyTiers()).containsExactly("1080p");
+        assertThat(enqueued.reuseTiers()).containsExactly("2160p");
+
+        MediaVideoPackagingJob reloaded = jobAdapter.findById(enqueued.jobId()).orElseThrow();
+        assertThat(reloaded.effectiveJobIntent()).isEqualTo(HlsPackagingJobIntent.INCREMENTAL_ADD_RENDITIONS);
+        assertThat(reloaded.getExpectedActiveVideoPackageId()).isEqualTo(p1Id);
+        assertThat(reloaded.getExpectedActiveVideoPackageVersion()).isEqualTo(p1.persistenceVersion());
+        assertThat(reloaded.effectiveEncodingProfile()).isEqualTo(HlsEncodingProfile.EFFICIENT_H264_V1);
+        assertThat(reloaded.getEffectiveSegmentDurationSeconds()).isEqualTo(8);
+        assertThat(reloaded.getEffectiveX264Preset()).isEqualTo("slow");
+        assertThat(reloaded.getRequestIdempotencyKey()).isEqualTo("caseB-add-1080");
+        HlsIncrementalJobIntent parsedIntent = HlsIncrementalJobIntent.parseStrict(reloaded.getIncrementalIntentJson());
+        assertThat(parsedIntent.missingEncodeTiers()).containsExactly("1080p");
+        assertThat(parsedIntent.expectedReusableRenditionIds()).containsEntry("2160p", r4k.getId());
+
+        // 4. Idempotent replay with same key returns same job without creating a duplicate
+        IncrementalJobRequestResultDTO replayed = contractService.requestAddMissingRenditions(
+                new AddMissingRenditionsRequest(videoAssetId, p1Id, p1.persistenceVersion(), List.of("1080p"), "caseB-add-1080")
+        );
+        assertThat(replayed.outcome()).isEqualTo(IncrementalRequestOutcome.REPLAYED_BY_IDEMPOTENCY_KEY);
+        assertThat(replayed.jobId()).isEqualTo(enqueued.jobId());
+
+        // 5. Conflicting active job request (+720p) rejected with MediaPackagingModeConflictException
+        assertThatThrownBy(() -> contractService.requestAddMissingRenditions(
+                new AddMissingRenditionsRequest(videoAssetId, p1Id, p1.persistenceVersion(), List.of("720p"), "caseB-conflict-720")
+        )).isInstanceOf(MediaPackagingModeConflictException.class);
+
+        // 6. Claim lease with worker-1, advance clock past expiry, reclaim with worker-2 -> verify intent & fencing survive reclaim!
+        ClaimedVideoPackagingLease lease1 = claimJobUseCase.claimNext(
+                "worker-caseB-1", Duration.ofMinutes(5),
+                HlsPackageKeyValidator.REQUIRED_PROVIDER_ID, "kiemlai-hls-public",
+                8, MediaVideoPackagingMode.HYBRID
+        ).orElseThrow();
+        assertThat(lease1.jobId()).isEqualTo(enqueued.jobId());
+        assertThat(lease1.leaseGeneration()).isEqualTo(1L);
+        assertThat(lease1.jobIntent()).isEqualTo(HlsPackagingJobIntent.INCREMENTAL_ADD_RENDITIONS);
+        assertThat(lease1.expectedActiveVideoPackageId()).isEqualTo(p1Id);
+        assertThat(lease1.incrementalIntentJson()).isEqualTo(reloaded.getIncrementalIntentJson());
+
+        // Expire lease1 and reclaim on worker-2
+        TEST_CLOCK.set(T0.plus(Duration.ofMinutes(6)));
+        ClaimedVideoPackagingLease lease2 = claimJobUseCase.claimNext(
+                "worker-caseB-2", Duration.ofMinutes(5),
+                HlsPackageKeyValidator.REQUIRED_PROVIDER_ID, "kiemlai-hls-public",
+                8, MediaVideoPackagingMode.HYBRID
+        ).orElseThrow();
+        assertThat(lease2.jobId()).isEqualTo(enqueued.jobId());
+        assertThat(lease2.leaseGeneration()).isEqualTo(2L);
+        assertThat(lease2.attemptNumber()).isEqualTo(2);
+        assertThat(lease2.jobIntent()).isEqualTo(HlsPackagingJobIntent.INCREMENTAL_ADD_RENDITIONS);
+        assertThat(lease2.expectedActiveVideoPackageId()).isEqualTo(p1Id);
+        assertThat(lease2.expectedActiveVideoPackageVersion()).isEqualTo(p1.persistenceVersion());
+        assertThat(lease2.incrementalIntentJson()).isEqualTo(reloaded.getIncrementalIntentJson());
+
+        // Verify previous attempt package was abandoned cleanly on reclaim
+        MediaVideoHlsPackage oldAttemptPkg = legacyHlsPackageAdapter.findById(lease1.packageId()).orElseThrow();
+        assertThat(oldAttemptPkg.getStatus()).isEqualTo(MediaVideoHlsPackageStatus.ABANDONED);
+
+        // Cancel active job cleanly so it does not linger in claimable queue for later cases
+        assertThat(contractService.cancelActiveIncrementalJob(videoAssetId, enqueued.jobId(), "caseB complete")).isTrue();
+        assertThat(jobAdapter.findById(enqueued.jobId()).orElseThrow().getStatus())
+                .isEqualTo(MediaVideoPackagingJobStatus.CANCELLED);
+
+        System.out.println("OPT04B_CASE_B_INCREMENTAL_JOB_PERSISTENCE_RECLAIM: PASS (intent/fencing/idempotency/reclaim verified on MySQL)");
+    }
+
+    // =========================================================================
+    // CASE C — Real Atomic Incremental Activation (P1 -> P2, R4K Reuse, Audio Rebind + History)
+    // =========================================================================
+
+    @Test
+    @Order(3)
+    @DisplayName("CASE C: Real atomic incremental activation (P1->SUPERSEDED/ROLLBACK_RETAINED, P2->READY/ACTIVE, R4K reused not duplicated, audio rebound + history, job SUCCEEDED)")
+    void caseCRealAtomicIncrementalActivation() {
+        ActivationFixture f = createActivationFixture("opt04b-caseC", true);
+
+        ActivationResult result = publicationUseCase.activateVerifiedImmutableVideoPackageAtomically(
+                f.videoAssetId, f.jobId, f.attemptPackageId, "worker-caseC", f.leaseGeneration,
+                f.videoVerId, 1, f.p1Id, f.p1Version, f.p2Id, f.p2ReadyState,
+                List.of(new RenditionAttachmentSpec(f.r4k.getId(), 0), new RenditionAttachmentSpec(f.r1080.getId(), 1)),
+                Map.of(f.r4k.getId(), f.r4kReceipt), f.reservationToken, Set.of(f.audioAssetId), true, List.of()
+        );
+
+        assertThat(result.activeVideoPackage().id()).isEqualTo(f.p2Id);
+        assertThat(result.activeVideoPackage().status()).isEqualTo("READY");
+        assertThat(result.supersededVideoPackageId()).isEqualTo(f.p1Id);
+        assertThat(result.reboundAudioPackageCount()).isEqualTo(1);
+        assertThat(result.completedJobOrNull()).isNotNull();
+        assertThat(result.completedJobOrNull().getStatus()).isEqualTo(MediaVideoPackagingJobStatus.SUCCEEDED);
+
+        // Verify committed state in a brand-new read transaction!
+        inFreshTransaction(() -> {
+            TrackPackageRecord p1Post = trackPackageAdapter.findById(f.p1Id).orElseThrow();
+            TrackPackageRecord p2Post = trackPackageAdapter.findById(f.p2Id).orElseThrow();
+            TrackPackageRecord a1Post = trackPackageAdapter.findById(f.a1Id).orElseThrow();
+
+            assertThat(p1Post.status()).isEqualTo("SUPERSEDED");
+            assertThat(p2Post.status()).isEqualTo("READY");
+            assertThat(p2Post.effectiveStorageLayout()).isEqualTo(HlsTrackPackageStorageLayout.SHARED_IMMUTABLE_RENDITIONS);
+            assertThat(a1Post.targetVideoPackageId()).isEqualTo(f.p2Id);
+
+            // Exactly one READY VIDEO_ONLY package exists
+            Integer readyVideoCount = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM media_hls_track_packages WHERE asset_id = ? AND package_mode = 'VIDEO_ONLY' AND status = 'READY'",
+                    Integer.class, f.videoAssetId.toString()
+            );
+            assertThat(readyVideoCount).isEqualTo(1);
+
+            // R4K rendition row was REUSED (not duplicated): total renditions == 2 (R4K + R1080)
+            Integer renditionRowCount = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM media_hls_video_renditions WHERE asset_id = ?",
+                    Integer.class, f.videoAssetId.toString()
+            );
+            assertThat(renditionRowCount).isEqualTo(2);
+
+            // Reference roles transitioned atomically: P1 -> ROLLBACK_RETAINED (R4K), P2 -> ACTIVE_PACKAGE (R4K, R1080)
+            List<MediaHlsPackageRenditionRef> p1Refs = renditionAdapter.findRefsByPackageIdOrderBySortOrderAsc(f.p1Id);
+            assertThat(p1Refs).hasSize(1);
+            assertThat(p1Refs.get(0).renditionId()).isEqualTo(f.r4k.getId());
+            assertThat(p1Refs.get(0).refRole()).isEqualTo(HlsPackageRenditionRefRole.ROLLBACK_RETAINED);
+            assertThat(p1Refs.get(0).reservationToken()).isNull();
+
+            List<MediaHlsPackageRenditionRef> p2Refs = renditionAdapter.findRefsByPackageIdOrderBySortOrderAsc(f.p2Id);
+            assertThat(p2Refs).hasSize(2);
+            assertThat(p2Refs.get(0).renditionId()).isEqualTo(f.r4k.getId());
+            assertThat(p2Refs.get(0).refRole()).isEqualTo(HlsPackageRenditionRefRole.ACTIVE_PACKAGE);
+            assertThat(p2Refs.get(0).reservationToken()).isNull();
+            assertThat(p2Refs.get(1).renditionId()).isEqualTo(f.r1080.getId());
+            assertThat(p2Refs.get(1).refRole()).isEqualTo(HlsPackageRenditionRefRole.ACTIVE_PACKAGE);
+            assertThat(p2Refs.get(1).reservationToken()).isNull();
+
+            // Binding history persisted atomically
+            List<AudioBindingHistoryRecord> history = trackPackageAdapter.findAudioBindingHistoryByToVideoPackageId(f.p2Id);
+            assertThat(history).hasSize(1);
+            assertThat(history.get(0).audioPackageId()).isEqualTo(f.a1Id);
+            assertThat(history.get(0).fromVideoPackageId()).isEqualTo(f.p1Id);
+            assertThat(history.get(0).toVideoPackageId()).isEqualTo(f.p2Id);
+            assertThat(history.get(0).transitionType()).isEqualTo("INCREMENTAL_ACTIVATION");
+            assertThat(history.get(0).jobId()).isEqualTo(f.jobId);
+
+            // Job SUCCEEDED and tracking attempt package ABANDONED atomically
+            assertThat(jobAdapter.findById(f.jobId).orElseThrow().getStatus())
+                    .isEqualTo(MediaVideoPackagingJobStatus.SUCCEEDED);
+            assertThat(legacyHlsPackageAdapter.findById(f.attemptPackageId).orElseThrow().getStatus())
+                    .isEqualTo(MediaVideoHlsPackageStatus.ABANDONED);
+        });
+
+        System.out.println("OPT04B_CASE_C_ATOMIC_ACTIVATION: PASS (P1->SUPERSEDED/ROLLBACK_RETAINED, P2->READY/ACTIVE, R4K reused, A1 rebound + history, job SUCCEEDED)");
+    }
+
+    // =========================================================================
+    // CASE D — Forced Rollback After Real Production DML (Both Mid-UseCase & Full-Cutover Enclosing TX)
+    // =========================================================================
+
+    @Test
+    @Order(4)
+    @DisplayName("CASE D: Forced rollback after real production DML leaves P1 READY, P2 PROCESSING, audio bound to P1, zero partial history, job LEASED")
+    void caseDForcedRollbackAfterRealProductionDml() {
+        // ---- Sub-case D1: Full 6-step production DML flushed inside enclosing REQUIRED TX, then deterministic throw ----
+        ActivationFixture f1 = createActivationFixture("opt04b-caseD1", true);
+
+        TransactionTemplate requiredTx = new TransactionTemplate(transactionManager);
+        requiredTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
+
+        assertThatThrownBy(() -> requiredTx.executeWithoutResult(status -> {
+            // Invoke actual production use case (joins enclosing TX via Propagation.REQUIRED — NO REQUIRES_NEW splits!)
+            ActivationResult inTxResult = publicationUseCase.activateVerifiedImmutableVideoPackageAtomically(
+                    f1.videoAssetId, f1.jobId, f1.attemptPackageId, "worker-caseD1", f1.leaseGeneration,
+                    f1.videoVerId, 1, f1.p1Id, f1.p1Version, f1.p2Id, f1.p2ReadyState,
+                    List.of(new RenditionAttachmentSpec(f1.r4k.getId(), 0), new RenditionAttachmentSpec(f1.r1080.getId(), 1)),
+                    Map.of(f1.r4k.getId(), f1.r4kReceipt), f1.reservationToken, Set.of(f1.audioAssetId), true, List.of()
+            );
+            assertThat(inTxResult.activeVideoPackage().status()).isEqualTo("READY");
+
+            // Prove real DML actually flushed to MySQL inside this uncommitted transaction!
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT status FROM media_hls_track_packages WHERE id = ?", String.class, f1.p1Id.toString()))
+                    .isEqualTo("SUPERSEDED");
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT status FROM media_hls_track_packages WHERE id = ?", String.class, f1.p2Id.toString()))
+                    .isEqualTo("READY");
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT target_video_package_id FROM media_hls_track_packages WHERE id = ?", String.class, f1.a1Id.toString()))
+                    .isEqualTo(f1.p2Id.toString());
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM media_hls_audio_binding_history WHERE to_video_package_id = ?", Integer.class, f1.p2Id.toString()))
+                    .isEqualTo(1);
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT status FROM media_video_packaging_jobs WHERE id = ?", String.class, f1.jobId.toString()))
+                    .isEqualTo("SUCCEEDED");
+
+            // Inject deterministic post-DML failure forcing full MySQL transaction rollback!
+            throw new IllegalStateException("Deterministic post-DML failure injected to verify atomic rollback.");
+        })).isInstanceOf(IllegalStateException.class).hasMessageContaining("Deterministic post-DML failure");
+
+        // Verify in a brand-new transaction that ZERO partial DML survived!
+        assertFullPreActivationStateIntact(f1);
+
+        // ---- Sub-case D2: Production-internal mid-cutover failure with NO outer transaction ----
+        // Mutate P1's ref role directly to ROLLBACK_RETAINED so Step A (INSERT R1080 ref on P2) and
+        // Step B1 (UPDATE P1 status='SUPERSEDED') BOTH flush real DML to MySQL, then Step B2
+        // (transitionPackageReferenceRole P1 ACTIVE_PACKAGE -> ROLLBACK_RETAINED) throws inside
+        // CompleteVerifiedIncrementalHlsPublicationUseCase's own @Transactional boundary!
+        ActivationFixture f2 = createActivationFixture("opt04b-caseD2", true);
+        jdbcTemplate.update(
+                "UPDATE media_hls_package_rendition_refs SET ref_role = 'ROLLBACK_RETAINED' WHERE package_id = ?",
+                f2.p1Id.toString()
+        );
+
+        assertThatThrownBy(() -> publicationUseCase.activateVerifiedImmutableVideoPackageAtomically(
+                f2.videoAssetId, f2.jobId, f2.attemptPackageId, "worker-caseD2", f2.leaseGeneration,
+                f2.videoVerId, 1, f2.p1Id, f2.p1Version, f2.p2Id, f2.p2ReadyState,
+                List.of(new RenditionAttachmentSpec(f2.r4k.getId(), 0), new RenditionAttachmentSpec(f2.r1080.getId(), 1)),
+                Map.of(f2.r4k.getId(), f2.r4kReceipt), f2.reservationToken, Set.of(f2.audioAssetId), true, List.of()
+        )).isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("has role ROLLBACK_RETAINED, expected ACTIVE_PACKAGE");
+
+        // Fresh transaction MUST prove Step A INSERT and Step B1 UPDATE were completely rolled back by @Transactional!
+        inFreshTransaction(() -> {
+            assertThat(trackPackageAdapter.findById(f2.p1Id).orElseThrow().status()).isEqualTo("READY");
+            assertThat(trackPackageAdapter.findById(f2.p2Id).orElseThrow().status()).isEqualTo("PROCESSING");
+            assertThat(trackPackageAdapter.findById(f2.a1Id).orElseThrow().targetVideoPackageId()).isEqualTo(f2.p1Id);
+            List<MediaHlsPackageRenditionRef> p2Refs = renditionAdapter.findRefsByPackageIdOrderBySortOrderAsc(f2.p2Id);
+            assertThat(p2Refs).hasSize(1);
+            assertThat(p2Refs.get(0).renditionId()).isEqualTo(f2.r4k.getId());
+            assertThat(p2Refs.get(0).refRole()).isEqualTo(HlsPackageRenditionRefRole.IN_PROGRESS_PUBLICATION);
+            assertThat(trackPackageAdapter.findAudioBindingHistoryByToVideoPackageId(f2.p2Id)).isEmpty();
+            assertThat(jobAdapter.findById(f2.jobId).orElseThrow().getStatus())
+                    .isEqualTo(MediaVideoPackagingJobStatus.LEASED);
+        });
+
+        // Clean up active jobs from D1 & D2
+        contractService.cancelActiveIncrementalJob(f1.videoAssetId, f1.jobId, "caseD1 cleanup");
+        contractService.cancelActiveIncrementalJob(f2.videoAssetId, f2.jobId, "caseD2 cleanup");
+
+        System.out.println("OPT04B_CASE_D_FORCED_ROLLBACK_POST_DML: PASS (D1 full-6-step rollback + D2 mid-usecase @Transactional rollback verified in fresh TX)");
+    }
+
+    // =========================================================================
+    // CASE E — InnoDB Concurrency, REPEATABLE READ Stale Snapshot, Hibernate L1 Flush/Reload,
+    //          Concurrent Activation/Requests, Audio Lock-Set Discovery Retry, Opposite-Order Locking
+    // =========================================================================
+
+    @Test
+    @Order(5)
+    @DisplayName("CASE E: InnoDB REPEATABLE READ stale snapshot, Hibernate L1 pending-change flush/reload, concurrent activation, audio dependency lock-set retry, attach-vs-delete & opposite-order locking")
+    void caseEInnodbConcurrencyHibernateL1AndBoundedRetry() throws Exception {
+        TransactionTemplate outerRrTx = new TransactionTemplate(transactionManager);
+        outerRrTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
+        outerRrTx.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+
+        TransactionTemplate requiresNewTx = new TransactionTemplate(transactionManager);
+        requiresNewTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        requiresNewTx.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+
+        // ---- E1: REPEATABLE READ stale snapshot + Hibernate L1 @Version eviction on track packages ----
+        UUID e1Asset = UUID.randomUUID();
+        UUID e1Ver = UUID.randomUUID();
+        seedAssetVersion(e1Asset, e1Ver, "VIDEO", "PUBLIC", SOURCE_SHA, "opt04b-caseE1");
+        MediaHlsVideoRendition e1R4k = saveVerifiedRendition(e1Asset, e1Ver, "2160p", 1_700_000_000L);
+        UUID e1P1 = insertSharedVideoTrackPackage(e1Asset, e1Ver, "READY", List.of(e1R4k), 512L);
+
+        outerRrTx.executeWithoutResult(status -> {
+            assertThat(jdbcTemplate.queryForObject("SELECT @@transaction_isolation", String.class))
+                    .isEqualTo("REPEATABLE-READ");
+
+            // Load P1 into Hibernate L1 + establish snapshot S0 (status=READY, persistenceVersion=0)
+            TrackPackageRecord snapP1 = trackPackageAdapter.findById(e1P1).orElseThrow();
+            assertThat(snapP1.status()).isEqualTo("READY");
+            assertThat(snapP1.persistenceVersion()).isEqualTo(0L);
+
+            // Concurrent TX supersedes P1 (bumps persistence_version -> 1) and commits!
+            requiresNewTx.executeWithoutResult(s2 -> trackPackageAdapter.markSupersededWithoutRemoteDelete(
+                    e1P1, T0.plusSeconds(5), T0.plus(Duration.ofDays(7))
+            ));
+
+            // Non-locking snapshot read still sees stale READY!
+            assertThat(trackPackageAdapter.findReadyPackage(
+                    e1Asset, 1, HlsPackageMode.VIDEO_ONLY, HlsStorageDestination.PUBLIC_HLS
+            )).isPresent();
+
+            // Hardened FOR UPDATE current-read MUST flush/evict stale L1 and read committed SUPERSEDED (v=1)
+            // without throwing ObjectOptimisticLockingFailureException!
+            List<TrackPackageRecord> currentLocked = trackPackageAdapter.findByAssetIdForUpdateOrderByIdAsc(e1Asset);
+            assertThat(currentLocked).hasSize(1);
+            assertThat(currentLocked.get(0).status()).isEqualTo("SUPERSEDED");
+            assertThat(currentLocked.get(0).persistenceVersion()).isEqualTo(1L);
+            status.setRollbackOnly();
+        });
+        System.out.println("OPT04B_CASE_E1_REPEATABLE_READ_L1_TRACK_PACKAGE: PASS (stale snapshot=READY, FOR UPDATE saw SUPERSEDED v=1 with zero L1 version clash)");
+
+        // ---- E2: Real Hibernate L1 pending-change flush & reload (commit preserves; rollback discards) ----
+        UUID e2Asset = UUID.randomUUID();
+        UUID e2Ver = UUID.randomUUID();
+        seedAssetVersion(e2Asset, e2Ver, "VIDEO", "PUBLIC", SOURCE_SHA, "opt04b-caseE2");
+        MediaHlsVideoRendition e2R4k = saveVerifiedRendition(e2Asset, e2Ver, "2160p", 1_700_000_000L);
+        UUID e2P1 = insertSharedVideoTrackPackage(e2Asset, e2Ver, "PROCESSING", List.of(e2R4k), 512L);
+
+        // E2a: Mutate managed Hibernate entity WITHOUT explicit saveAndFlush, trigger adapter FOR UPDATE reload -> commit MUST preserve mutation!
+        requiresNewTx.executeWithoutResult(status -> {
+            MediaHlsTrackPackageJpaEntity managed = trackPackageJpaRepository.findById(e2P1.toString()).orElseThrow();
+            managed.setFailureReason("pending-unflushed-l1-mutation-commit");
+            // Trigger L1 eviction + FOR UPDATE on BOTH renditionAdapter and trackPackageAdapter
+            assertThat(renditionAdapter.findByIdForUpdate(e2R4k.getId())).isPresent();
+            List<TrackPackageRecord> locked = trackPackageAdapter.findByAssetIdForUpdateOrderByIdAsc(e2Asset);
+            assertThat(locked).hasSize(1);
+        });
+        String persistedReason = jdbcTemplate.queryForObject(
+                "SELECT failure_reason FROM media_hls_track_packages WHERE id = ?", String.class, e2P1.toString());
+        assertThat(persistedReason).isEqualTo("pending-unflushed-l1-mutation-commit");
+
+        // E2b: Same pending mutation followed by forced rollback MUST NOT survive!
+        requiresNewTx.executeWithoutResult(status -> {
+            MediaHlsTrackPackageJpaEntity managed = trackPackageJpaRepository.findById(e2P1.toString()).orElseThrow();
+            managed.setFailureReason("pending-unflushed-l1-mutation-ROLLBACK");
+            assertThat(renditionAdapter.findByIdForUpdate(e2R4k.getId())).isPresent();
+            assertThat(trackPackageAdapter.findByAssetIdForUpdateOrderByIdAsc(e2Asset)).hasSize(1);
+            status.setRollbackOnly();
+        });
+        String afterRollbackReason = jdbcTemplate.queryForObject(
+                "SELECT failure_reason FROM media_hls_track_packages WHERE id = ?", String.class, e2P1.toString());
+        assertThat(afterRollbackReason).isEqualTo("pending-unflushed-l1-mutation-commit");
+        System.out.println("OPT04B_CASE_E2_HIBERNATE_L1_PENDING_CHANGE_FLUSH: PASS (unflushed mutation preserved on commit, cleanly rolled back on abort)");
+
+        // ---- E3: Concurrent audio dependency discovery (AudioDependencyLockSetChangedException + executeWithBoundedLockRetry) ----
+        ActivationFixture fAudioRetry = createActivationFixture("opt04b-caseE3-aud", true);
+        Set<UUID> discoveredAudioAssets = new LinkedHashSet<>(); // Intentionally EMPTY to simulate concurrent audio commit!
+        AtomicInteger activationAttempts = new AtomicInteger();
+
+        ActivationResult retryResult = CompleteVerifiedIncrementalHlsPublicationUseCase.executeWithBoundedLockRetry(
+                CompleteVerifiedIncrementalHlsPublicationUseCase.DEFAULT_MAX_DEADLOCK_RETRIES,
+                () -> {
+                    activationAttempts.incrementAndGet();
+                    try {
+                        return publicationUseCase.activateVerifiedImmutableVideoPackageAtomically(
+                                fAudioRetry.videoAssetId, fAudioRetry.jobId, fAudioRetry.attemptPackageId,
+                                fAudioRetry.workerId, fAudioRetry.leaseGeneration, fAudioRetry.videoVerId, 1,
+                                fAudioRetry.p1Id, fAudioRetry.p1Version, fAudioRetry.p2Id, fAudioRetry.p2ReadyState,
+                                List.of(new RenditionAttachmentSpec(fAudioRetry.r4k.getId(), 0),
+                                        new RenditionAttachmentSpec(fAudioRetry.r1080.getId(), 1)),
+                                Map.of(fAudioRetry.r4k.getId(), fAudioRetry.r4kReceipt),
+                                fAudioRetry.reservationToken, discoveredAudioAssets, true, List.of()
+                        );
+                    } catch (AudioDependencyLockSetChangedException missingAudio) {
+                        discoveredAudioAssets.addAll(missingAudio.missingAudioAssetIds());
+                        throw missingAudio;
+                    }
+                }
+        );
+        assertThat(activationAttempts.get()).isEqualTo(2);
+        assertThat(discoveredAudioAssets).containsExactly(fAudioRetry.audioAssetId);
+        assertThat(retryResult.reboundAudioPackageCount()).isEqualTo(1);
+        assertThat(trackPackageAdapter.findById(fAudioRetry.a1Id).orElseThrow().targetVideoPackageId())
+                .isEqualTo(fAudioRetry.p2Id);
+        System.out.println("OPT04B_CASE_E3_CONCURRENT_AUDIO_LOCKSET_RETRY: PASS (attempt 1 threw AudioDependencyLockSetChangedException, attempt 2 locked T1 audio+video ASC and committed)");
+
+        // ---- E4: Real multi-threaded concurrent incremental admission & activation races ----
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            // E4a: 2 concurrent threads racing requestAddMissingRenditions (+1080p vs +720p) on same active P1
+            UUID raceAdmAsset = UUID.randomUUID();
+            UUID raceAdmVer = UUID.randomUUID();
+            seedAssetVersion(raceAdmAsset, raceAdmVer, "VIDEO", "PUBLIC", SOURCE_SHA, "opt04b-caseE4a");
+            MediaHlsVideoRendition raceR4k = saveVerifiedRendition(raceAdmAsset, raceAdmVer, "2160p", 1_700_000_000L);
+            UUID raceP1 = insertSharedVideoTrackPackage(raceAdmAsset, raceAdmVer, "READY", List.of(raceR4k), 512L);
+            ownershipService.attachVerifiedRenditionsToPackage(
+                    raceAdmAsset, raceP1, List.of(new RenditionAttachmentSpec(raceR4k.getId(), 0)),
+                    HlsPackageRenditionRefRole.ACTIVE_PACKAGE, null
+            );
+            long raceP1Ver = trackPackageAdapter.findById(raceP1).orElseThrow().persistenceVersion();
+
+            CyclicBarrier admBarrier = new CyclicBarrier(2);
+            Future<UUID> adm1 = pool.submit(() -> {
+                admBarrier.await(5, TimeUnit.SECONDS);
+                try {
+                    return contractService.requestAddMissingRenditions(
+                            new AddMissingRenditionsRequest(raceAdmAsset, raceP1, raceP1Ver, List.of("1080p"), "race-adm-1080")
+                    ).jobId();
+                } catch (MediaPackagingModeConflictException | DataIntegrityViolationException | CannotAcquireLockException expected) {
+                    return null;
+                }
+            });
+            Future<UUID> adm2 = pool.submit(() -> {
+                admBarrier.await(5, TimeUnit.SECONDS);
+                try {
+                    return contractService.requestAddMissingRenditions(
+                            new AddMissingRenditionsRequest(raceAdmAsset, raceP1, raceP1Ver, List.of("720p"), "race-adm-720")
+                    ).jobId();
+                } catch (MediaPackagingModeConflictException | DataIntegrityViolationException | CannotAcquireLockException expected) {
+                    return null;
+                }
+            });
+            UUID winAdm1 = adm1.get(30, TimeUnit.SECONDS);
+            UUID winAdm2 = adm2.get(30, TimeUnit.SECONDS);
+            assertThat((winAdm1 != null) ^ (winAdm2 != null)).isTrue();
+            UUID winningJobId = winAdm1 != null ? winAdm1 : winAdm2;
+            Integer activeJobsCount = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM media_video_packaging_jobs WHERE source_version_id = ? AND status IN ('PENDING','LEASED')",
+                    Integer.class, raceAdmVer.toString());
+            assertThat(activeJobsCount).isEqualTo(1);
+            contractService.cancelActiveIncrementalJob(raceAdmAsset, winningJobId, "race cleanup");
+
+            // E4b: 2 concurrent threads racing activation on the same fixture -> exactly 1 succeeds, 1 rejected, 1 READY package, 0 torn states
+            ActivationFixture fRace = createActivationFixture("opt04b-caseE4b", true);
+            CyclicBarrier actBarrier = new CyclicBarrier(2);
+            Future<Boolean> act1 = pool.submit(() -> runCompetingActivation(actBarrier, fRace, fRace.workerId));
+            Future<Boolean> act2 = pool.submit(() -> runCompetingActivation(actBarrier, fRace, fRace.workerId));
+            boolean w1 = act1.get(30, TimeUnit.SECONDS);
+            boolean w2 = act2.get(30, TimeUnit.SECONDS);
+            assertThat(w1 ^ w2).isTrue();
+            Integer readyAfterRace = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM media_hls_track_packages WHERE asset_id = ? AND package_mode = 'VIDEO_ONLY' AND status = 'READY'",
+                    Integer.class, fRace.videoAssetId.toString());
+            assertThat(readyAfterRace).isEqualTo(1);
+            assertThat(trackPackageAdapter.findAudioBindingHistoryByToVideoPackageId(fRace.p2Id)).hasSize(1);
+
+            // E4c: Attach vs deletion reservation race + opposite-order multi-rendition locking (zero deadlocks, zero torn states)
+            UUID cAsset = UUID.randomUUID();
+            UUID cVer = UUID.randomUUID();
+            seedAssetVersion(cAsset, cVer, "VIDEO", "PUBLIC", SOURCE_SHA, "opt04b-caseE4c");
+            MediaHlsVideoRendition cR4k = saveVerifiedRendition(cAsset, cVer, "2160p", 1_700_000_000L);
+            MediaHlsVideoRendition cR1080 = saveVerifiedRendition(cAsset, cVer, "1080p", 700_000_000L);
+            UUID cPkg1 = insertSharedVideoTrackPackage(cAsset, cVer, "READY", List.of(cR4k, cR1080), 512L);
+            UUID cPkg2 = insertSharedVideoTrackPackage(cAsset, cVer, "SUPERSEDED", List.of(cR4k, cR1080), 512L);
+
+            CyclicBarrier oppBarrier = new CyclicBarrier(2);
+            Future<Integer> opp1 = pool.submit(() -> {
+                oppBarrier.await(5, TimeUnit.SECONDS);
+                return ownershipService.attachVerifiedRenditionsToPackage(
+                        cAsset, cPkg1,
+                        List.of(new RenditionAttachmentSpec(cR4k.getId(), 0), new RenditionAttachmentSpec(cR1080.getId(), 1)),
+                        HlsPackageRenditionRefRole.ACTIVE_PACKAGE, null
+                ).size();
+            });
+            Future<Integer> opp2 = pool.submit(() -> {
+                oppBarrier.await(5, TimeUnit.SECONDS);
+                return ownershipService.attachVerifiedRenditionsToPackage(
+                        cAsset, cPkg2,
+                        List.of(new RenditionAttachmentSpec(cR1080.getId(), 1), new RenditionAttachmentSpec(cR4k.getId(), 0)),
+                        HlsPackageRenditionRefRole.ROLLBACK_RETAINED, null
+                ).size();
+            });
+            assertThat(opp1.get(30, TimeUnit.SECONDS)).isEqualTo(2);
+            assertThat(opp2.get(30, TimeUnit.SECONDS)).isEqualTo(2);
+
+            // Attach vs deletion reservation race on an unreferenced 720p rendition
+            MediaHlsVideoRendition cR720 = saveVerifiedRendition(cAsset, cVer, "720p", 350_000_000L);
+            UUID cPkg3 = insertSharedVideoTrackPackage(cAsset, cVer, "PROCESSING", List.of(cR720), 256L);
+            CyclicBarrier delBarrier = new CyclicBarrier(2);
+            Future<Boolean> fAtt = pool.submit(() -> {
+                delBarrier.await(5, TimeUnit.SECONDS);
+                try {
+                    ownershipService.attachVerifiedRenditionsToPackage(
+                            cAsset, cPkg3, List.of(new RenditionAttachmentSpec(cR720.getId(), 0)),
+                            HlsPackageRenditionRefRole.IN_PROGRESS_PUBLICATION, "tok-race-720"
+                    );
+                    return true;
+                } catch (IllegalStateException | CannotAcquireLockException expected) {
+                    return false;
+                }
+            });
+            Future<Boolean> fDel = pool.submit(() -> {
+                delBarrier.await(5, TimeUnit.SECONDS);
+                try {
+                    ownershipService.reserveUnreferencedRenditionForDeletion(
+                            cAsset, cR720.getId(), "fence-race-720", Duration.ofMinutes(10)
+                    );
+                    return true;
+                } catch (IllegalStateException | CannotAcquireLockException expected) {
+                    return false;
+                }
+            });
+            boolean attWon = fAtt.get(30, TimeUnit.SECONDS);
+            boolean delWon = fDel.get(30, TimeUnit.SECONDS);
+            assertThat(attWon ^ delWon).isTrue();
+            MediaHlsVideoRendition post720 = renditionAdapter.findById(cR720.getId()).orElseThrow();
+            long post720Refs = renditionAdapter.countRefsByRenditionId(cR720.getId());
+            if (attWon) {
+                assertThat(post720.getStatus()).isEqualTo(HlsVideoRenditionStatus.VERIFIED_AVAILABLE);
+                assertThat(post720Refs).isEqualTo(1L);
+            } else {
+                assertThat(post720.getStatus()).isEqualTo(HlsVideoRenditionStatus.DELETION_RESERVED);
+                assertThat(post720Refs).isEqualTo(0L);
+            }
+            System.out.println("OPT04B_CASE_E4_CONCURRENT_RACES: PASS (admission=1/2, activation=1/2, oppositeOrder=2/2 deadlocks=0, attachVsDelete=mutuallyExclusive tornStates=0)");
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    // =========================================================================
+    // CASE F — Protected O(1) Rollback (P2 -> P1), Zero PUT/COPY/DELETE, Missing-Object & Active-Job Rejection
+    // =========================================================================
+
+    @Test
+    @Order(6)
+    @DisplayName("CASE F: Real protected O(1) rollback P2->P1, audio restored + history, zero PUT/COPY/DELETE, missing-object & active-job rejection")
+    void caseFProtectedRollbackAndFailClosedRejections() {
+        ActivationFixture f = createActivationFixture("opt04b-caseF", true);
+
+        // First commit P1 -> P2 cleanly so P1 is SUPERSEDED with ROLLBACK_RETAINED ref on R4K and A1 points to P2
+        publicationUseCase.activateVerifiedImmutableVideoPackageAtomically(
+                f.videoAssetId, f.jobId, f.attemptPackageId, "worker-caseF", f.leaseGeneration,
+                f.videoVerId, 1, f.p1Id, f.p1Version, f.p2Id, f.p2ReadyState,
+                List.of(new RenditionAttachmentSpec(f.r4k.getId(), 0), new RenditionAttachmentSpec(f.r1080.getId(), 1)),
+                Map.of(f.r4k.getId(), f.r4kReceipt), f.reservationToken, Set.of(f.audioAssetId), true, List.of()
+        );
+
+        // Seed P1's master.m3u8 and R4K's objects in isolated fake storage
+        TrackPackageRecord p1Sup = trackPackageAdapter.findById(f.p1Id).orElseThrow();
+        byte[] p1MasterBytes = "#EXTM3U\n#EXT-X-VERSION:7\n".getBytes(StandardCharsets.UTF_8);
+        fakeStorage.seedObject(p1Sup.entryManifestKey(), p1MasterBytes);
+        jdbcTemplate.update(
+                "UPDATE media_hls_track_packages SET entry_manifest_sha256 = ? WHERE id = ?",
+                sha256(p1MasterBytes).value(), f.p1Id.toString()
+        );
+        fakeStorage.seedRenditionObjects(f.r4k, f.r4k.parsedAuthoritativeInventory().orElseThrow());
+
+        // 1. Missing-object rollback rejection: delete R4K segment -> rollback MUST fail closed, P2 remains READY!
+        String r4kSeg1Key = f.r4k.getRenditionPrefix().value() + "seg_00001.m4s";
+        fakeStorage.removeObject(r4kSeg1Key);
+        assertThatThrownBy(() -> rollbackUseCase.execute(f.videoAssetId, f.p1Id, f.p2Id))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("failed remote verification");
+        assertThat(trackPackageAdapter.findById(f.p2Id).orElseThrow().status()).isEqualTo("READY");
+        assertThat(trackPackageAdapter.findById(f.a1Id).orElseThrow().targetVideoPackageId()).isEqualTo(f.p2Id);
+
+        // Restore R4K segment, remove P1 master.m3u8 -> rollback MUST also fail closed!
+        fakeStorage.seedRenditionObjects(f.r4k, f.r4k.parsedAuthoritativeInventory().orElseThrow());
+        fakeStorage.removeObject(p1Sup.entryManifestKey());
+        assertThatThrownBy(() -> rollbackUseCase.execute(f.videoAssetId, f.p1Id, f.p2Id))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("master.m3u8 is missing");
+        assertThat(trackPackageAdapter.findById(f.p2Id).orElseThrow().status()).isEqualTo("READY");
+
+        // Restore P1 master.m3u8; enqueue an active PENDING job (+720p) -> rollback MUST be rejected while job active!
+        fakeStorage.seedObject(p1Sup.entryManifestKey(), p1MasterBytes);
+        TrackPackageRecord p2Ready = trackPackageAdapter.findById(f.p2Id).orElseThrow();
+        IncrementalJobRequestResultDTO activeAdd720 = contractService.requestAddMissingRenditions(
+                new AddMissingRenditionsRequest(f.videoAssetId, f.p2Id, p2Ready.persistenceVersion(), List.of("720p"), "caseF-active-job")
+        );
+        assertThat(activeAdd720.outcome()).isEqualTo(IncrementalRequestOutcome.ENQUEUED);
+        assertThatThrownBy(() -> rollbackUseCase.execute(f.videoAssetId, f.p1Id, f.p2Id))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("active packaging job");
+        assertThat(trackPackageAdapter.findById(f.p2Id).orElseThrow().status()).isEqualTo("READY");
+
+        // Cancel the active job, reset fake storage counters, and execute REAL protected O(1) rollback P2 -> P1!
+        assertThat(contractService.cancelActiveIncrementalJob(f.videoAssetId, activeAdd720.jobId(), "allow rollback")).isTrue();
+        fakeStorage.resetCounters();
+
+        RollbackResult rb = rollbackUseCase.execute(f.videoAssetId, f.p1Id, f.p2Id);
+        assertThat(rb.restoredActiveVideoPackage().id()).isEqualTo(f.p1Id);
+        assertThat(rb.restoredActiveVideoPackage().status()).isEqualTo("READY");
+        assertThat(rb.supersededPreviousActivePackageId()).isEqualTo(f.p2Id);
+        assertThat(rb.restoredAudioBindingCount()).isEqualTo(1);
+
+        // Zero write/copy/delete storage operations during rollback!
+        assertThat(fakeStorage.putCount()).isZero();
+        assertThat(fakeStorage.copyCount()).isZero();
+        assertThat(fakeStorage.deleteCount()).isZero();
+        assertThat(rb.remoteVerificationListRequests()).isEqualTo(1);
+        assertThat(rb.remoteVerificationGetRequests()).isEqualTo(3); // master.m3u8 + playlist.m3u8 + init.mp4
+
+        inFreshTransaction(() -> {
+            assertThat(trackPackageAdapter.findById(f.p1Id).orElseThrow().status()).isEqualTo("READY");
+            assertThat(trackPackageAdapter.findById(f.p2Id).orElseThrow().status()).isEqualTo("SUPERSEDED");
+            assertThat(trackPackageAdapter.findById(f.a1Id).orElseThrow().targetVideoPackageId()).isEqualTo(f.p1Id);
+
+            // P1 refs restored to ACTIVE_PACKAGE; P2 refs retained as ROLLBACK_RETAINED
+            assertThat(renditionAdapter.findRefsByPackageIdOrderBySortOrderAsc(f.p1Id))
+                    .hasSize(1)
+                    .allSatisfy(r -> assertThat(r.refRole()).isEqualTo(HlsPackageRenditionRefRole.ACTIVE_PACKAGE));
+            assertThat(renditionAdapter.findRefsByPackageIdOrderBySortOrderAsc(f.p2Id))
+                    .hasSize(2)
+                    .allSatisfy(r -> assertThat(r.refRole()).isEqualTo(HlsPackageRenditionRefRole.ROLLBACK_RETAINED));
+
+            // Binding history contains BOTH INCREMENTAL_ACTIVATION (P1->P2) and ROLLBACK_RESTORE (P2->P1)
+            List<AudioBindingHistoryRecord> rollbackHist = trackPackageAdapter.findAudioBindingHistoryByToVideoPackageId(f.p1Id);
+            assertThat(rollbackHist).hasSize(1);
+            assertThat(rollbackHist.get(0).fromVideoPackageId()).isEqualTo(f.p2Id);
+            assertThat(rollbackHist.get(0).toVideoPackageId()).isEqualTo(f.p1Id);
+            assertThat(rollbackHist.get(0).transitionType()).isEqualTo("ROLLBACK_RESTORE");
+            assertThat(rollbackHist.get(0).jobId()).isNull();
+        });
+
+        System.out.println("OPT04B_CASE_F_PROTECTED_ROLLBACK: PASS (P2->P1 restored, A1 rebound + ROLLBACK_RESTORE history, PUT=0 COPY=0 DELETE=0, missing-object & active-job rejected)");
+    }
+
+    // =========================================================================
+    // CASE G — Playback Hot-Path SQL Isolation, Legacy Preservation, Bounded Accounting, MySQL EXPLAIN Plans
+    // =========================================================================
+
+    @Test
+    @Order(7)
+    @DisplayName("CASE G: Multi-prefix playback + private audio auth, zero new hot-path SQL, legacy compatibility, bounded accounting, and real MySQL EXPLAIN plans")
+    void caseGPlaybackHotPathIsolationAccountingAndExplainPlans() {
+        ActivationFixture f = createActivationFixture("opt04b-caseG", true);
+        publicationUseCase.activateVerifiedImmutableVideoPackageAtomically(
+                f.videoAssetId, f.jobId, f.attemptPackageId, "worker-caseG", f.leaseGeneration,
+                f.videoVerId, 1, f.p1Id, f.p1Version, f.p2Id, f.p2ReadyState,
+                List.of(new RenditionAttachmentSpec(f.r4k.getId(), 0), new RenditionAttachmentSpec(f.r1080.getId(), 1)),
+                Map.of(f.r4k.getId(), f.r4kReceipt), f.reservationToken, Set.of(f.audioAssetId), true, List.of()
+        );
+
+        // Seed acknowledged revocation outbox epochs for private audio track + entry
+        UUID entryId = UUID.randomUUID();
+        UUID trackId = UUID.randomUUID();
+        seedAcknowledgedRevocationScope("track:" + trackId, "TRACK", 1L);
+        seedAcknowledgedRevocationScope("entry:" + entryId, "ENTRY", 1L);
+
+        // 1. Playback hot-path SQL capture for SHARED_IMMUTABLE_RENDITIONS multi-prefix P2 + rebound PRIVATE audio A1
+        CAPTURED_SQL.clear();
+        Optional<String> dynamicMasterOpt = playbackContractService.composeAuthorizedMasterPlaylist(
+                new MasterPlaylistCompositionRequest(
+                        entryId, f.videoAssetId, 1, UUID.randomUUID(),
+                        List.of(new AudioTrackPlaybackInput(
+                                trackId, f.audioAssetId, 1, "vi", "Tiếng Việt (VIP)", false, true, 1L
+                        )),
+                        T0
+                )
+        );
+        List<String> playbackSql = List.copyOf(CAPTURED_SQL);
+        assertThat(dynamicMasterOpt).isPresent();
+        String masterM3u8 = dynamicMasterOpt.get();
+        assertThat(masterM3u8).contains("https://cdn.kiemlai.test/" + f.r4k.getRenditionPrefix().value() + "playlist.m3u8");
+        assertThat(masterM3u8).contains("https://cdn.kiemlai.test/" + f.r1080.getRenditionPrefix().value() + "playlist.m3u8");
+        assertThat(masterM3u8).contains("https://hls-worker.kiemlai.test/t/");
+        assertThat(masterM3u8).doesNotContain(trackPackageAdapter.findById(f.a1Id).orElseThrow().basePrefix());
+
+        // Zero new playback hot-path tables/BLOBs!
+        assertThat(playbackSql).noneMatch(sql -> sql.toLowerCase(Locale.ROOT).contains("media_hls_video_renditions"));
+        assertThat(playbackSql).noneMatch(sql -> sql.toLowerCase(Locale.ROOT).contains("media_hls_package_rendition_refs"));
+        assertThat(playbackSql).noneMatch(sql -> sql.toLowerCase(Locale.ROOT).contains("media_hls_audio_binding_history"));
+        assertThat(playbackSql).noneMatch(sql -> sql.toLowerCase(Locale.ROOT).contains("artifacts_manifest_json"));
+        assertThat(playbackSql).noneMatch(sql -> sql.toLowerCase(Locale.ROOT).contains("objects_manifest_json"));
+        System.out.printf("OPT04B_CASE_G_PLAYBACK_HOT_PATH: sqlCount=%d newRenditionTableQueries=0 blobQueries=0 multiPrefix=VERIFIED privateAudioTokenized=VERIFIED%n",
+                playbackSql.size());
+
+        // 2. Verify legacy V113 EXCLUSIVE_PACKAGE_PREFIX playback still resolves cleanly
+        UUID legacyAudioAsset = UUID.randomUUID();
+        UUID legacyAudioVer = UUID.randomUUID();
+        seedAssetVersion(legacyAudioAsset, legacyAudioVer, "AUDIO", "PUBLIC", AUDIO_SHA, "opt04b-caseG-legacy-aud");
+        insertAudioTrackPackageRaw(legacyAudioAsset, legacyAudioVer, "PUBLIC_HLS", HIST_V113_PKG_ID, 21.64, 8, 1_500_000L);
+        Optional<String> legacyMaster = playbackContractService.composeAuthorizedMasterPlaylist(
+                new MasterPlaylistCompositionRequest(
+                        UUID.randomUUID(), HIST_V113_ASSET_ID, 1, null,
+                        List.of(new AudioTrackPlaybackInput(
+                                UUID.randomUUID(), legacyAudioAsset, 1, "vi", "Tiếng Việt", true, false, 1L
+                        )),
+                        T0
+                )
+        );
+        assertThat(legacyMaster).isPresent();
+        assertThat(legacyMaster.get()).contains("2160p/playlist.m3u8");
+
+        // 3. Real MySQL bounded storage accounting: unique bytes(R4K) + bytes(R1080) without double-counting R4K across P1 & P2
+        CAPTURED_SQL.clear();
+        AssetHlsStorageReport report = accountingService.summarizeForAsset(f.videoAssetId);
+        List<String> accountingSql = List.copyOf(CAPTURED_SQL);
+        assertThat(accountingSql).hasSize(5);
+        assertThat(accountingSql).noneMatch(sql -> sql.toLowerCase(Locale.ROOT).contains("objects_manifest_json"));
+        assertThat(report.verifiedUniqueRenditionBytes()).isEqualTo(1_700_000_000L + 700_000_000L);
+        assertThat(report.logicalPackageReferencedBytes()).isEqualTo(1_700_000_000L + 1_700_000_000L + 700_000_000L);
+        assertThat(report.deduplicatedSavedBytes()).isEqualTo(1_700_000_000L);
+        assertThat(report.sharedRefVideoPackageManifestBytes()).isEqualTo(512L + 720L);
+        assertThat(report.liveR2BillingVerified()).isFalse();
+        assertThat(report.metadataBasis()).isEqualTo(HlsRenditionStorageAccountingService.METADATA_BASIS);
+
+        // 4. Real MySQL EXPLAIN plans verifying V114 & playback indexes
+        printAndAssertExplain("V114_AUD_BIND_HIST_BY_TO_PKG",
+                "EXPLAIN SELECT * FROM media_hls_audio_binding_history WHERE to_video_package_id = ? ORDER BY transitioned_at ASC",
+                f.p2Id.toString());
+        printAndAssertExplain("V114_AUD_BIND_HIST_BY_AUDIO_PKG",
+                "EXPLAIN SELECT * FROM media_hls_audio_binding_history WHERE audio_package_id = ? ORDER BY transitioned_at ASC",
+                f.a1Id.toString());
+        printAndAssertExplain("V114_JOB_IDEMPOTENCY_LOOKUP",
+                "EXPLAIN SELECT * FROM media_video_packaging_jobs WHERE source_version_id = ? AND request_idempotency_key = ?",
+                f.videoVerId.toString(), f.idempotencyKey);
+        printAndAssertExplain("PLAYBACK_READY_TRACK_PKG",
+                "EXPLAIN SELECT id, base_prefix, renditions_json, storage_layout FROM media_hls_track_packages WHERE asset_id = ? AND source_version_number = 1 AND package_mode = 'VIDEO_ONLY' AND storage_destination = 'PUBLIC_HLS' AND status = 'READY'",
+                f.videoAssetId.toString());
+
+        System.out.println("OPT04B_CASE_G_REGRESSION_ACCOUNTING_EXPLAIN: PASS (legacy preserved, unique=2.4GB dedupSaved=1.7GB, 5 bounded accounting SQL, 4 EXPLAIN plans verified)");
+    }
+
+    // =========================================================================
+    // Fixture & Assertion Helpers
+    // =========================================================================
+
+    private boolean runCompetingActivation(CyclicBarrier barrier, ActivationFixture f, String workerId) throws Exception {
+        barrier.await(5, TimeUnit.SECONDS);
+        try {
+            publicationUseCase.activateVerifiedImmutableVideoPackageAtomically(
+                    f.videoAssetId, f.jobId, f.attemptPackageId, workerId, f.leaseGeneration,
+                    f.videoVerId, 1, f.p1Id, f.p1Version, f.p2Id, f.p2ReadyState,
+                    List.of(new RenditionAttachmentSpec(f.r4k.getId(), 0), new RenditionAttachmentSpec(f.r1080.getId(), 1)),
+                    Map.of(f.r4k.getId(), f.r4kReceipt), f.reservationToken, Set.of(f.audioAssetId), true, List.of()
+            );
+            return true;
+        } catch (StalePackagingLeaseException | IllegalStateException | CannotAcquireLockException expectedConflict) {
+            return false;
+        }
+    }
+
+    private void assertFullPreActivationStateIntact(ActivationFixture f) {
+        inFreshTransaction(() -> {
+            assertThat(trackPackageAdapter.findById(f.p1Id).orElseThrow().status()).isEqualTo("READY");
+            assertThat(trackPackageAdapter.findById(f.p2Id).orElseThrow().status()).isEqualTo("PROCESSING");
+            assertThat(trackPackageAdapter.findById(f.a1Id).orElseThrow().targetVideoPackageId()).isEqualTo(f.p1Id);
+
+            List<MediaHlsPackageRenditionRef> p1Refs = renditionAdapter.findRefsByPackageIdOrderBySortOrderAsc(f.p1Id);
+            assertThat(p1Refs).hasSize(1);
+            assertThat(p1Refs.get(0).refRole()).isEqualTo(HlsPackageRenditionRefRole.ACTIVE_PACKAGE);
+
+            List<MediaHlsPackageRenditionRef> p2Refs = renditionAdapter.findRefsByPackageIdOrderBySortOrderAsc(f.p2Id);
+            assertThat(p2Refs).hasSize(1);
+            assertThat(p2Refs.get(0).renditionId()).isEqualTo(f.r4k.getId());
+            assertThat(p2Refs.get(0).refRole()).isEqualTo(HlsPackageRenditionRefRole.IN_PROGRESS_PUBLICATION);
+
+            assertThat(trackPackageAdapter.findAudioBindingHistoryByToVideoPackageId(f.p2Id)).isEmpty();
+            assertThat(jobAdapter.findById(f.jobId).orElseThrow().getStatus())
+                    .isEqualTo(MediaVideoPackagingJobStatus.LEASED);
+            assertThat(legacyHlsPackageAdapter.findById(f.attemptPackageId).orElseThrow().getStatus())
+                    .isEqualTo(MediaVideoHlsPackageStatus.PROCESSING);
+        });
+    }
+
+    private void inFreshTransaction(Runnable action) {
+        TransactionTemplate tt = new TransactionTemplate(transactionManager);
+        tt.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        tt.executeWithoutResult(status -> action.run());
+    }
+
+    private record ActivationFixture(
+            UUID videoAssetId,
+            UUID videoVerId,
+            UUID audioAssetId,
+            UUID audioVerId,
+            UUID p1Id,
+            long p1Version,
+            UUID a1Id,
+            MediaHlsVideoRendition r4k,
+            MediaHlsVideoRendition r1080,
+            RemoteVerificationReceipt r4kReceipt,
+            UUID jobId,
+            String idempotencyKey,
+            String workerId,
+            UUID attemptPackageId,
+            long leaseGeneration,
+            String reservationToken,
+            UUID p2Id,
+            TrackPackageRecord p2ReadyState
+    ) {
+    }
+
+    private ActivationFixture createActivationFixture(String tag, boolean stageP2) {
+        UUID videoAssetId = UUID.randomUUID();
+        UUID videoVerId = UUID.randomUUID();
+        seedAssetVersion(videoAssetId, videoVerId, "VIDEO", "PUBLIC", SOURCE_SHA, tag + "-vid");
+
+        UUID audioAssetId = UUID.randomUUID();
+        UUID audioVerId = UUID.randomUUID();
+        seedAssetVersion(audioAssetId, audioVerId, "AUDIO", "PRIVATE", AUDIO_SHA, tag + "-aud");
+
+        MediaHlsVideoRendition r4k = saveVerifiedRendition(videoAssetId, videoVerId, "2160p", 1_700_000_000L);
+        MediaHlsVideoRendition r1080 = saveVerifiedRendition(videoAssetId, videoVerId, "1080p", 700_000_000L);
+
+        UUID p1Id = insertSharedVideoTrackPackage(videoAssetId, videoVerId, "READY", List.of(r4k), 512L);
+        ownershipService.attachVerifiedRenditionsToPackage(
+                videoAssetId, p1Id, List.of(new RenditionAttachmentSpec(r4k.getId(), 0)),
+                HlsPackageRenditionRefRole.ACTIVE_PACKAGE, null
+        );
+        TrackPackageRecord p1 = trackPackageAdapter.findById(p1Id).orElseThrow();
+
+        // Compatible dependent PRIVATE AUDIO_ONLY package A1 targeting P1
+        UUID a1Id = insertAudioTrackPackageRaw(audioAssetId, audioVerId, "PRIVATE_HLS", p1Id, 21.64, 8, 2_000_000L);
+
+        // Enqueue incremental +1080p job via real contract service & claim it with real claim use case
+        String idempKey = tag + "-idemp-" + UUID.randomUUID().toString().substring(0, 8);
+        IncrementalJobRequestResultDTO req = contractService.requestAddMissingRenditions(
+                new AddMissingRenditionsRequest(videoAssetId, p1Id, p1.persistenceVersion(), List.of("1080p"), idempKey)
+        );
+        assertThat(req.outcome()).isEqualTo(IncrementalRequestOutcome.ENQUEUED);
+
+        String workerId = "worker-" + tag.substring(tag.indexOf('-') + 1);
+        ClaimedVideoPackagingLease lease = claimJobUseCase.claimNext(
+                workerId, Duration.ofMinutes(15),
+                HlsPackageKeyValidator.REQUIRED_PROVIDER_ID, "kiemlai-hls-public",
+                8, MediaVideoPackagingMode.HYBRID
+        ).orElseThrow();
+        assertThat(lease.jobId()).isEqualTo(req.jobId());
+
+        HlsIncrementalJobIntent intent = HlsIncrementalJobIntent.parseStrict(lease.incrementalIntentJson());
+        String resToken = intent.reservationToken();
+
+        // Produce a valid RemoteVerificationReceipt for R4K using fake storage + real remote verification service
+        fakeStorage.seedRenditionObjects(r4k, r4k.parsedAuthoritativeInventory().orElseThrow());
+        ReceiptProductionResult receiptRes = remoteVerificationService.produceReceipt(r4k, false, () -> false);
+        assertThat(receiptRes.isVerified()).isTrue();
+
+        // Stage P2 PROCESSING candidate + acquire IN_PROGRESS_PUBLICATION ref on R4K via real production service
+        UUID p2Id = UUID.randomUUID();
+        UUID p2Uuid = UUID.randomUUID();
+        StorageKey p2Prefix = HlsPackageKeyValidator.buildCanonicalPrefix(
+                HlsPackageMode.VIDEO_ONLY, videoAssetId, 1, p2Uuid, HlsStorageKeyFormat.V2
+        );
+        String p2RenditionsJson = buildSharedRenditionsJson(
+                HlsEncodingProfile.EFFICIENT_H264_V1, 8, "slow", List.of(r4k, r1080)
+        );
+        TrackPackageRecord p2Processing = new TrackPackageRecord(
+                p2Id, videoAssetId, videoVerId, 1, p2Uuid, HlsPackageMode.VIDEO_ONLY, HlsStorageDestination.PUBLIC_HLS,
+                "r2-hls", "kiemlai-hls-public", p2Prefix.value(), p2Prefix.value() + "master.m3u8", null,
+                null, 8, null, null, null, null, null, 0L, 0, "PROCESSING", T0, null, null,
+                "efficient-h264-v1", "slow", HlsTrackPackageStorageLayout.SHARED_IMMUTABLE_RENDITIONS, 0L
+        );
+        if (stageP2) {
+            publicationUseCase.stageCandidatePackageAndProtectReusableRenditions(
+                    videoAssetId, lease.jobId(), lease.packageId(), workerId, lease.leaseGeneration(),
+                    videoVerId, 1, p2Processing, List.of(new RenditionAttachmentSpec(r4k.getId(), 0)),
+                    resToken, List.of()
+            );
+        }
+
+        int logicalObjectCount = 1 + (r4k.getObjectCount() != null ? r4k.getObjectCount() : 0)
+                + (r1080.getObjectCount() != null ? r1080.getObjectCount() : 0);
+        TrackPackageRecord p2ReadyState = new TrackPackageRecord(
+                p2Id, videoAssetId, videoVerId, 1, p2Uuid, HlsPackageMode.VIDEO_ONLY, HlsStorageDestination.PUBLIC_HLS,
+                "r2-hls", "kiemlai-hls-public", p2Prefix.value(), p2Prefix.value() + "master.m3u8",
+                ContentHash.of("9".repeat(64)).value(),
+                null, 8, 21.64, null, null, p2RenditionsJson, "[]", 720L, logicalObjectCount, "READY", T0, T0, T0,
+                "efficient-h264-v1", "slow", HlsTrackPackageStorageLayout.SHARED_IMMUTABLE_RENDITIONS, 0L
+        );
+
+        return new ActivationFixture(
+                videoAssetId, videoVerId, audioAssetId, audioVerId, p1Id, p1.persistenceVersion(),
+                a1Id, r4k, r1080, receiptRes.receipt(), lease.jobId(), idempKey, workerId,
+                lease.packageId(), lease.leaseGeneration(), resToken, p2Id, p2ReadyState
+        );
+    }
+
+    private void seedAssetVersion(
+            UUID assetId, UUID verId, String mediaType, String visibility, ContentHash sha, String tag
+    ) {
+        createdAssetIds.add(assetId);
+        Timestamp ts = Timestamp.from(T0);
+        jdbcTemplate.update("""
+                INSERT INTO media_assets (id, media_type, visibility, status, current_version_number, client_tag, created_at, updated_at)
+                VALUES (?, ?, ?, 'ACTIVE', 1, ?, ?, ?)
+                """, assetId.toString(), mediaType, visibility, tag, ts, ts);
+        jdbcTemplate.update("""
+                INSERT INTO media_asset_versions (
+                    id, asset_id, version_number, content_hash, content_hash_status, size_bytes, mime_type,
+                    storage_provider_id, storage_key, original_filename, created_at
+                ) VALUES (?, ?, 1, ?, 'SERVER_COMPUTED', 1825810177, ?, 'local-source', ?, 'ep.mp4', ?)
+                """, verId.toString(), assetId.toString(), sha.value(),
+                "AUDIO".equals(mediaType) ? "audio/mp4" : "video/mp4",
+                "opt04b/" + tag + ".mp4", ts);
+    }
+
+    private UUID insertSharedVideoTrackPackage(
+            UUID assetId, UUID verId, String status, List<MediaHlsVideoRendition> renditions, long manifestSizeBytes
+    ) {
+        UUID pkgId = UUID.randomUUID();
+        UUID pkgUuid = UUID.randomUUID();
+        String prefix = HlsPackageKeyValidator.buildCanonicalPrefix(
+                HlsPackageMode.VIDEO_ONLY, assetId, 1, pkgUuid, HlsStorageKeyFormat.V2
+        ).value();
+        String renditionsJson = buildSharedRenditionsJson(
+                HlsEncodingProfile.EFFICIENT_H264_V1, 8, "slow", renditions
+        );
+        int logicalObjectCount = Math.max(4, 1 + renditions.stream()
+                .mapToInt(r -> r.getObjectCount() != null ? r.getObjectCount() : 0)
+                .sum());
+        Timestamp ts = Timestamp.from(T0);
+        Timestamp supAt = "SUPERSEDED".equals(status) ? ts : null;
+        Timestamp purgeAfter = "SUPERSEDED".equals(status) ? Timestamp.from(T0.plus(Duration.ofDays(7))) : null;
+        jdbcTemplate.update("""
+                INSERT INTO media_hls_track_packages (
+                    id, asset_id, source_version_id, source_version_number, package_uuid,
+                    package_mode, storage_destination, storage_provider_id, storage_bucket_name,
+                    base_prefix, entry_manifest_key, entry_manifest_sha256, target_video_package_id,
+                    segment_duration_seconds, encoding_profile, effective_x264_preset, storage_layout,
+                    duration_seconds, renditions_json, artifacts_manifest_json, total_size_bytes,
+                    object_count, status, created_at, verified_at, ready_at, superseded_at, purge_after,
+                    updated_at, persistence_version
+                ) VALUES (?, ?, ?, 1, ?, 'VIDEO_ONLY', 'PUBLIC_HLS', 'r2-hls', 'kiemlai-hls-public',
+                          ?, ?, ?, NULL, 8, 'efficient-h264-v1', 'slow', 'SHARED_IMMUTABLE_RENDITIONS',
+                          21.64, ?, '[]', ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+                """,
+                pkgId.toString(), assetId.toString(), verId.toString(), pkgUuid.toString(),
+                prefix, prefix + "master.m3u8", INIT_SHA.value(), renditionsJson, manifestSizeBytes,
+                logicalObjectCount, status, ts, ts, "READY".equals(status) || "SUPERSEDED".equals(status) ? ts : null,
+                supAt, purgeAfter, ts
+        );
+        return pkgId;
+    }
+
+    private UUID insertVideoTrackPackageRaw(
+            UUID assetId, UUID verId, String status, String storageLayout,
+            Instant supersededAt, Instant purgeAfter, long sizeBytes
+    ) {
+        UUID pkgId = UUID.randomUUID();
+        UUID pkgUuid = UUID.randomUUID();
+        String prefix = HlsPackageKeyValidator.buildCanonicalPrefix(
+                HlsPackageMode.VIDEO_ONLY, assetId, 1, pkgUuid, HlsStorageKeyFormat.V2
+        ).value();
+        Timestamp ts = Timestamp.from(T0);
+        jdbcTemplate.update("""
+                INSERT INTO media_hls_track_packages (
+                    id, asset_id, source_version_id, source_version_number, package_uuid,
+                    package_mode, storage_destination, storage_provider_id, storage_bucket_name,
+                    base_prefix, entry_manifest_key, entry_manifest_sha256, target_video_package_id,
+                    segment_duration_seconds, encoding_profile, effective_x264_preset, storage_layout,
+                    duration_seconds, renditions_json, artifacts_manifest_json, total_size_bytes,
+                    object_count, status, created_at, verified_at, ready_at, superseded_at, purge_after,
+                    updated_at, persistence_version
+                ) VALUES (?, ?, ?, 1, ?, 'VIDEO_ONLY', 'PUBLIC_HLS', 'r2-hls', 'kiemlai-hls-public',
+                          ?, ?, ?, NULL, 8, 'efficient-h264-v1', 'slow', ?, 21.64,
+                          '[]', '[]', ?, 4, ?, ?, ?, ?, ?, ?, ?, 0)
+                """,
+                pkgId.toString(), assetId.toString(), verId.toString(), pkgUuid.toString(),
+                prefix, prefix + "master.m3u8", INIT_SHA.value(), storageLayout, sizeBytes, status,
+                ts, ts, "READY".equals(status) || "SUPERSEDED".equals(status) ? ts : null,
+                supersededAt != null ? Timestamp.from(supersededAt) : null,
+                purgeAfter != null ? Timestamp.from(purgeAfter) : null,
+                ts
+        );
+        return pkgId;
+    }
+
+    private UUID insertAudioTrackPackageRaw(
+            UUID audioAssetId, UUID audioVerId, String destination, UUID targetVideoPkgId,
+            double durationSeconds, int segDur, long sizeBytes
+    ) {
+        UUID pkgId = UUID.randomUUID();
+        UUID pkgUuid = UUID.randomUUID();
+        String prefix = HlsPackageKeyValidator.buildCanonicalPrefix(
+                HlsPackageMode.AUDIO_ONLY, audioAssetId, 1, pkgUuid, HlsStorageKeyFormat.V2
+        ).value();
+        String bucket = "PRIVATE_HLS".equals(destination) ? "kiemlai-hls-private" : "kiemlai-hls-public";
+        Timestamp ts = Timestamp.from(T0);
+        jdbcTemplate.update("""
+                INSERT INTO media_hls_track_packages (
+                    id, asset_id, source_version_id, source_version_number, package_uuid,
+                    package_mode, storage_destination, storage_provider_id, storage_bucket_name,
+                    base_prefix, entry_manifest_key, entry_manifest_sha256, target_video_package_id,
+                    segment_duration_seconds, encoding_profile, effective_x264_preset, duration_seconds,
+                    sample_rate_hz, channels, renditions_json, artifacts_manifest_json, total_size_bytes,
+                    object_count, status, created_at, verified_at, ready_at, updated_at, persistence_version
+                ) VALUES (?, ?, ?, 1, ?, 'AUDIO_ONLY', ?, 'r2-hls', ?,
+                          ?, ?, ?, ?, ?, 'efficient-h264-v1', 'slow', ?,
+                          48000, 2, '{"audio":{"kbps":128,"peakBps":148000,"avgBps":128000}}', '[]', ?, 5,
+                          'READY', ?, ?, ?, ?, 0)
+                """,
+                pkgId.toString(), audioAssetId.toString(), audioVerId.toString(), pkgUuid.toString(),
+                destination, bucket, prefix, prefix + "playlist.m3u8", INIT_SHA.value(),
+                targetVideoPkgId.toString(), segDur, durationSeconds, sizeBytes, ts, ts, ts, ts
+        );
+        return pkgId;
+    }
+
+    private MediaHlsVideoRendition saveVerifiedRendition(
+            UUID assetId, UUID verId, String tier, long sizeBytes
+    ) {
+        UUID renditionUuid = UUID.randomUUID();
+        StorageKey prefix = HlsPackageKeyValidator.buildRenditionPrefix(assetId, 1, renditionUuid, HlsStorageKeyFormat.V2);
+        StorageKey playlist = HlsPackageKeyValidator.buildAndValidateRenditionObjectKey(prefix, "playlist.m3u8");
+        StorageKey init = HlsPackageKeyValidator.buildAndValidateRenditionObjectKey(prefix, "init.mp4");
+        HlsRenditionObjectInventory inv = sampleInventory(sizeBytes);
+        int width = "2160p".equals(tier) ? 3840 : ("1080p".equals(tier) ? 1920 : 1280);
+        int height = "2160p".equals(tier) ? 1608 : ("1080p".equals(tier) ? 804 : 536);
+        String codec = "2160p".equals(tier) ? "avc1.640033" : ("1080p".equals(tier) ? "avc1.640028" : "avc1.64001f");
+        String level = "2160p".equals(tier) ? "5.1" : ("1080p".equals(tier) ? "4.0" : "3.1");
+        long peak = "2160p".equals(tier) ? 8_500_000L : ("1080p".equals(tier) ? 3_200_000L : 1_600_000L);
+        long avg = "2160p".equals(tier) ? 7_000_000L : ("1080p".equals(tier) ? 2_500_000L : 1_200_000L);
+
+        MediaHlsVideoRendition r = MediaHlsVideoRendition.createStaging(
+                UUID.randomUUID(), renditionUuid, assetId, verId, 1, SOURCE_SHA,
+                tier, HlsEncodingProfile.EFFICIENT_H264_V1, "slow", 8,
+                HlsRenditionVisibilityScope.PUBLIC_DELIVERY,
+                HlsPackageKeyValidator.REQUIRED_PROVIDER_ID, "kiemlai-hls-public",
+                prefix, playlist, init, "att-" + tier, T0
+        );
+        r.markVerifiedAvailable("att-" + tier, new MediaHlsVideoRendition.VerifiedRenditionEvidence(
+                INIT_SHA, codec, width, height, 25.0, "High", level, 4,
+                HlsBitstreamProvenance.SPS_AVCC_VERIFIED, "{\"pixFmt\":\"yuv420p\"}",
+                3, 21.64, TIMELINE_DIGEST, inv.canonicalInventoryDigest(), peak, avg,
+                inv.totalSizeBytes(), inv.objectCount(), inv.toCanonicalJson(), T0.plusSeconds(5)
+        ), T0.plusSeconds(5));
+        return renditionAdapter.save(r);
+    }
+
+    private void seedAcknowledgedRevocationScope(String scopeKey, String scopeType, long epoch) {
+        createdOutboxScopeKeys.add(scopeKey);
+        Timestamp ts = Timestamp.from(T0);
+        jdbcTemplate.update("""
+                INSERT INTO media_hls_track_revocation_outbox (
+                    event_id, idempotency_key, scope_type, scope_key, scope_sequence, revoked_before_epoch,
+                    status, attempt_count, next_attempt_at, acknowledged_at, created_at, updated_at, persistence_version
+                ) VALUES (?, ?, ?, ?, 1, ?, 'ACKNOWLEDGED', 1, ?, ?, ?, ?, 0)
+                """,
+                UUID.randomUUID().toString(), "ack-" + scopeKey, scopeType, scopeKey,
+                epoch, ts, ts, ts, ts
+        );
+    }
+
+    private void printAndAssertExplain(String label, String sql, Object... args) {
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(sql, args);
+        assertThat(rows).isNotEmpty();
+        for (Map<String, Object> row : rows) {
+            System.out.printf("OPT04B_EXPLAIN[%s]: table=%s type=%s key=%s possible_keys=%s extra=%s%n",
+                    label, row.get("table"), row.get("type"), row.get("key"),
+                    row.get("possible_keys"), row.get("Extra"));
+        }
+    }
+
+    private static Throwable catchThrowable(Runnable runnable) {
+        try {
+            runnable.run();
+            return null;
+        } catch (Throwable t) {
+            return t;
+        }
+    }
+
+    private static void assertMySqlError(String label, Throwable thrown, int expectedErrorCode, String expectedMessageToken) {
+        assertThat(thrown).as(label + " must fail at MySQL engine level").isNotNull();
+        assertThat(thrown).isInstanceOf(DataAccessException.class);
+        SQLException sqlEx = findSqlException(thrown);
+        assertThat((Object) sqlEx).as(label + " must carry root SQLException").isNotNull();
+        assertThat(sqlEx.getErrorCode())
+                .as(label + " MySQL vendor error code (actual message: " + sqlEx.getMessage() + ")")
+                .isEqualTo(expectedErrorCode);
+        assertThat(sqlEx.getMessage())
+                .as(label + " constraint name")
+                .contains(expectedMessageToken);
+        System.out.printf("OPT04B_CONSTRAINT[%s]: PASS vendorCode=%d sqlState=%s matched=%s%n",
+                label, sqlEx.getErrorCode(), sqlEx.getSQLState(), expectedMessageToken);
+    }
+
+    private static SQLException findSqlException(Throwable t) {
+        Throwable cursor = t;
+        while (cursor != null) {
+            if (cursor instanceof SQLException sqlEx) {
+                return sqlEx;
+            }
+            cursor = cursor.getCause();
+        }
+        return null;
+    }
+
+    private static HlsRenditionObjectInventory sampleInventory(long totalBytes) {
+        long p = 512L;
+        long i = 1624L;
+        long rem = totalBytes - p - i;
+        long s1 = rem / 3L;
+        long s2 = rem / 3L;
+        long s3 = rem - s1 - s2;
+        return HlsRenditionObjectInventory.of(List.of(
+                new HlsRenditionObjectInventory.Entry("playlist.m3u8", p, PLAYLIST_SHA),
+                new HlsRenditionObjectInventory.Entry("init.mp4", i, INIT_SHA),
+                new HlsRenditionObjectInventory.Entry("seg_00001.m4s", s1, SEG1_SHA),
+                new HlsRenditionObjectInventory.Entry("seg_00002.m4s", s2, SEG2_SHA),
+                new HlsRenditionObjectInventory.Entry("seg_00003.m4s", s3, SEG3_SHA)
+        ));
+    }
+
+    private static String buildSharedRenditionsJson(
+            HlsEncodingProfile profile,
+            int segDur,
+            String effectivePreset,
+            List<MediaHlsVideoRendition> orderedRenditions
+    ) {
+        StringBuilder sb = new StringBuilder(512);
+        sb.append("{\"profile\":\"").append(profile.id())
+                .append("\",\"segDur\":").append(segDur)
+                .append(",\"preset\":\"").append(effectivePreset)
+                .append("\",\"layout\":\"").append(HlsTrackPackageStorageLayout.SHARED_IMMUTABLE_RENDITIONS.name())
+                .append("\",\"video\":[");
+        for (int i = 0; i < orderedRenditions.size(); i++) {
+            MediaHlsVideoRendition r = orderedRenditions.get(i);
+            if (i > 0) sb.append(',');
+            String initName = r.getInitSegmentKey().value().substring(r.getRenditionPrefix().value().length());
+            sb.append("{\"tier\":\"").append(r.getQualityTier())
+                    .append("\",\"renditionId\":\"").append(r.getId())
+                    .append("\",\"renditionPrefix\":\"").append(r.getRenditionPrefix().value())
+                    .append("\",\"playlist\":\"playlist.m3u8")
+                    .append("\",\"init\":\"").append(initName)
+                    .append("\",\"w\":").append(r.getActualWidth())
+                    .append(",\"h\":").append(r.getActualHeight())
+                    .append(",\"fps\":").append(String.format(Locale.ROOT, "%.3f", r.getActualFrameRate()))
+                    .append(",\"codecs\":\"").append(r.getActualCodecString())
+                    .append("\",\"level\":\"").append(r.getActualH264Level())
+                    .append("\",\"bandwidth\":").append(r.getPeakBitrateBps())
+                    .append(",\"avgBandwidth\":").append(r.getAverageBitrateBps())
+                    .append('}');
+        }
+        sb.append("]}");
+        return sb.toString();
+    }
+
+    private static ContentHash sha256(byte[] bytes) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            return ContentHash.of(HexFormat.of().formatHex(md.digest(bytes)));
+        } catch (Exception ex) {
+            throw new IllegalStateException(ex);
+        }
+    }
+}

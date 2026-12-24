@@ -4,6 +4,11 @@ import com.universe.media.application.exceptions.StorageException;
 import com.universe.media.application.ports.storage.HlsDualDestinationStoragePort;
 import com.universe.media.application.ports.storage.HlsPackageKeyValidator;
 import com.universe.media.application.ports.storage.HlsPackageMode;
+import com.universe.media.application.ports.storage.HlsRenditionStorageContracts.HlsRemoteRenditionInspection;
+import com.universe.media.application.ports.storage.HlsRenditionStorageContracts.HlsRemoteRenditionInspectionCommand;
+import com.universe.media.application.ports.storage.HlsRenditionStorageContracts.HlsRenditionUploadCommand;
+import com.universe.media.application.ports.storage.HlsRenditionStorageContracts.HlsRenditionUploadResult;
+import com.universe.media.application.ports.storage.HlsRenditionStorageContracts.RemoteObjectDigestResult;
 import com.universe.media.application.ports.storage.HlsStorageDestination;
 import com.universe.media.application.ports.storage.HlsStorageKeyFormat;
 import com.universe.media.application.ports.storage.HlsTypedArtifactDescriptor;
@@ -12,6 +17,7 @@ import com.universe.media.application.ports.storage.HlsTypedPackageManifest;
 import com.universe.media.application.ports.storage.HlsTypedPackageUploadCommand;
 import com.universe.media.application.ports.storage.HlsTypedPackageVerification;
 import com.universe.media.application.ports.storage.HlsTypedRemoteVerificationCommand;
+import com.universe.media.domain.ContentHash;
 import com.universe.media.domain.MimeType;
 import com.universe.media.domain.StorageKey;
 import jakarta.annotation.PreDestroy;
@@ -144,6 +150,32 @@ public class R2HlsDualDestinationStorageAdapter implements HlsDualDestinationSto
         Objects.requireNonNull(localFilePath, "localFilePath cannot be null.");
         R2HlsPackageStorageAdapter target = adapterFor(destination);
         target.putImmutableTypedArtifactFromFile(bucketName, descriptor, localFilePath, abortCheck);
+    }
+
+    @Override
+    public HlsRenditionUploadResult uploadImmutableRendition(HlsRenditionUploadCommand command) {
+        Objects.requireNonNull(command, "command cannot be null.");
+        R2HlsPackageStorageAdapter target = adapterFor(command.destination());
+        return target.uploadImmutableRendition(command);
+    }
+
+    @Override
+    public HlsRemoteRenditionInspection inspectRemoteRendition(HlsRemoteRenditionInspectionCommand command) {
+        Objects.requireNonNull(command, "command cannot be null.");
+        R2HlsPackageStorageAdapter target = adapterFor(command.destination());
+        return target.inspectRemoteRendition(command);
+    }
+
+    @Override
+    public RemoteObjectDigestResult inspectRemoteObjectDigest(
+            HlsStorageDestination destination,
+            String bucketName,
+            StorageKey objectKey,
+            ContentHash expectedSha256
+    ) {
+        Objects.requireNonNull(destination, "destination cannot be null.");
+        R2HlsPackageStorageAdapter target = adapterFor(destination);
+        return target.inspectRemoteObjectDigest(bucketName, objectKey, expectedSha256);
     }
 
     @Override

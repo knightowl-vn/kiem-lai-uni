@@ -1,5 +1,11 @@
 package com.universe.media.application.ports.storage;
 
+import com.universe.media.application.ports.storage.HlsRenditionStorageContracts.HlsRemoteRenditionInspection;
+import com.universe.media.application.ports.storage.HlsRenditionStorageContracts.HlsRemoteRenditionInspectionCommand;
+import com.universe.media.application.ports.storage.HlsRenditionStorageContracts.HlsRenditionUploadCommand;
+import com.universe.media.application.ports.storage.HlsRenditionStorageContracts.HlsRenditionUploadResult;
+import com.universe.media.application.ports.storage.HlsRenditionStorageContracts.RemoteObjectDigestResult;
+import com.universe.media.domain.ContentHash;
 import com.universe.media.domain.MimeType;
 import com.universe.media.domain.StorageKey;
 
@@ -45,6 +51,35 @@ public interface HlsDualDestinationStoragePort {
             BooleanSupplier abortCheck
     ) {
         throw new UnsupportedOperationException("putImmutableTypedArtifact must be implemented for streaming spool upload.");
+    }
+
+    /**
+     * Uploads a single immutable video rendition's flat objects ({@code init*.mp4}, {@code seg_*.m4s},
+     * then {@code playlist.m3u8}) to its canonical rendition-owned prefix using create-only
+     * {@code If-None-Match: *} semantics and immediate remote verification (MS08-VIDEO-OPTIMIZATION04B).
+     */
+    default HlsRenditionUploadResult uploadImmutableRendition(HlsRenditionUploadCommand command) {
+        throw new UnsupportedOperationException("uploadImmutableRendition must be implemented for immutable rendition publication.");
+    }
+
+    /**
+     * Performs bounded paginated listing + playlist/init streamed SHA-256 verification under a
+     * canonical immutable rendition prefix without downloading full video segments by default.
+     */
+    default HlsRemoteRenditionInspection inspectRemoteRendition(HlsRemoteRenditionInspectionCommand command) {
+        throw new UnsupportedOperationException("inspectRemoteRendition must be implemented for remote receipt verification.");
+    }
+
+    /**
+     * Bounded single-object GET + SHA-256 verification (e.g., package-owned {@code master.m3u8}).
+     */
+    default RemoteObjectDigestResult inspectRemoteObjectDigest(
+            HlsStorageDestination destination,
+            String bucketName,
+            StorageKey objectKey,
+            ContentHash expectedSha256
+    ) {
+        throw new UnsupportedOperationException("inspectRemoteObjectDigest must be implemented.");
     }
 
     /**

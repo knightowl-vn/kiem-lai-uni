@@ -4,6 +4,10 @@ import com.universe.media.application.ports.storage.HlsPackageMode;
 import com.universe.media.application.ports.storage.HlsStorageDestination;
 import com.universe.media.application.ports.storage.MediaHlsTrackPackageBatchReadPort;
 import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort;
+import com.universe.media.domain.HlsTrackPackageStorageLayout;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
+import org.hibernate.engine.spi.SessionImplementor;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.ConcurrencyFailureException;
@@ -20,6 +24,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -37,24 +42,30 @@ public class JpaMediaHlsTrackPackageAdapter implements MediaHlsTrackPackagePort,
 
     private final SpringDataMediaHlsTrackPackageJpaRepository packageRepository;
     private final SpringDataMediaHlsTrackRevocationOutboxJpaRepository outboxRepository;
+    private final SpringDataMediaHlsAudioBindingHistoryJpaRepository audioBindingHistoryRepository;
     private final TransactionTemplate writeTransactionTemplate;
+
+    @PersistenceContext
+    private EntityManager entityManager;
 
     public JpaMediaHlsTrackPackageAdapter(
             SpringDataMediaHlsTrackPackageJpaRepository packageRepository,
             SpringDataMediaHlsTrackRevocationOutboxJpaRepository outboxRepository
     ) {
-        this(packageRepository, outboxRepository, (PlatformTransactionManager) null);
+        this(packageRepository, outboxRepository, null, (PlatformTransactionManager) null);
     }
 
     @Autowired
     public JpaMediaHlsTrackPackageAdapter(
             SpringDataMediaHlsTrackPackageJpaRepository packageRepository,
             SpringDataMediaHlsTrackRevocationOutboxJpaRepository outboxRepository,
+            ObjectProvider<SpringDataMediaHlsAudioBindingHistoryJpaRepository> audioBindingHistoryRepositoryProvider,
             ObjectProvider<PlatformTransactionManager> transactionManagerProvider
     ) {
         this(
                 packageRepository,
                 outboxRepository,
+                audioBindingHistoryRepositoryProvider != null ? audioBindingHistoryRepositoryProvider.getIfAvailable() : null,
                 transactionManagerProvider != null ? transactionManagerProvider.getIfAvailable() : null
         );
     }
@@ -64,8 +75,18 @@ public class JpaMediaHlsTrackPackageAdapter implements MediaHlsTrackPackagePort,
             SpringDataMediaHlsTrackRevocationOutboxJpaRepository outboxRepository,
             PlatformTransactionManager transactionManager
     ) {
+        this(packageRepository, outboxRepository, null, transactionManager);
+    }
+
+    public JpaMediaHlsTrackPackageAdapter(
+            SpringDataMediaHlsTrackPackageJpaRepository packageRepository,
+            SpringDataMediaHlsTrackRevocationOutboxJpaRepository outboxRepository,
+            SpringDataMediaHlsAudioBindingHistoryJpaRepository audioBindingHistoryRepository,
+            PlatformTransactionManager transactionManager
+    ) {
         this.packageRepository = Objects.requireNonNull(packageRepository, "packageRepository cannot be null.");
         this.outboxRepository = Objects.requireNonNull(outboxRepository, "outboxRepository cannot be null.");
+        this.audioBindingHistoryRepository = audioBindingHistoryRepository;
         if (transactionManager != null) {
             TransactionTemplate tt = new TransactionTemplate(transactionManager);
             tt.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
@@ -188,6 +209,7 @@ public class JpaMediaHlsTrackPackageAdapter implements MediaHlsTrackPackagePort,
                     "sourceVersionNumber must be explicitly pinned (>= 1); got: " + sourceVersionNumber
             );
         }
+        evictTrackPackagesFromL1BeforeCurrentRead();
         return packageRepository.findReadyPackagesForUpdate(
                         assetId.toString(),
                         sourceVersionNumber,
@@ -245,6 +267,7 @@ public class JpaMediaHlsTrackPackageAdapter implements MediaHlsTrackPackagePort,
         if (assetId == null) {
             return List.of();
         }
+        evictTrackPackagesFromL1BeforeCurrentRead();
         return packageRepository.findByAssetIdForUpdateOrderByIdAsc(assetId.toString()).stream()
                 .map(JpaMediaHlsTrackPackageAdapter::toRecord)
                 .toList();
@@ -277,6 +300,7 @@ public class JpaMediaHlsTrackPackageAdapter implements MediaHlsTrackPackagePort,
         entity.setEntryManifestSha256(record.entryManifestSha256());
         entity.setEncodingProfile(record.encodingProfile());
         entity.setEffectiveX264Preset(record.effectiveX264Preset());
+        entity.setStorageLayout(record.storageLayout() != null ? record.storageLayout().name() : null);
         entity.setDurationSeconds(record.durationSeconds());
         entity.setSampleRateHz(record.sampleRateHz());
         entity.setChannels(record.channels());
@@ -292,12 +316,234 @@ public class JpaMediaHlsTrackPackageAdapter implements MediaHlsTrackPackagePort,
 
     @Override
     @Transactional
+    public TrackPackageRecord saveNewProcessingPackage(TrackPackageRecord record) {
+        Objects.requireNonNull(record, "record cannot be null.");
+        Instant createdAt = toDbMicros(record.createdAt());
+        MediaHlsTrackPackageJpaEntity entity = new MediaHlsTrackPackageJpaEntity(
+                record.id().toString(),
+                record.assetId().toString(),
+                record.sourceVersionId().toString(),
+                record.sourceVersionNumber(),
+                record.packageUuid().toString(),
+                record.packageMode().name(),
+                record.destination().name(),
+                record.storageProviderId(),
+                record.storageBucketName(),
+                record.basePrefix(),
+                record.entryManifestKey(),
+                record.targetVideoPackageId() != null ? record.targetVideoPackageId().toString() : null,
+                record.segmentDurationSeconds(),
+                "PROCESSING",
+                createdAt
+        );
+        entity.setEncodingProfile(record.encodingProfile());
+        entity.setEffectiveX264Preset(record.effectiveX264Preset());
+        entity.setStorageLayout(record.storageLayout() != null ? record.storageLayout().name() : null);
+        entity.setDurationSeconds(record.durationSeconds());
+        entity.setRenditionsJson(record.renditionsJson());
+        entity.setUpdatedAt(createdAt);
+        return toRecord(packageRepository.saveAndFlush(entity));
+    }
+
+    @Override
+    @Transactional
+    public TrackPackageRecord activateProcessingPackageToReady(
+            UUID packageId,
+            TrackPackageRecord verifiedReadyState,
+            Instant lockedNow
+    ) {
+        Objects.requireNonNull(packageId, "packageId cannot be null.");
+        Objects.requireNonNull(verifiedReadyState, "verifiedReadyState cannot be null.");
+        Objects.requireNonNull(lockedNow, "lockedNow cannot be null.");
+        Instant nowMicros = toDbMicros(lockedNow);
+        Instant verifiedMicros = toDbMicros(verifiedReadyState.verifiedAt() != null ? verifiedReadyState.verifiedAt() : lockedNow);
+
+        String idStr = packageId.toString();
+        evictSingleTrackPackageFromL1BeforeCurrentRead(idStr);
+        MediaHlsTrackPackageJpaEntity entity = packageRepository.findByIdForUpdate(idStr)
+                .orElseThrow(() -> new IllegalStateException("Track package not found for activation: " + packageId));
+        if (!"PROCESSING".equals(entity.getStatus())) {
+            throw new IllegalStateException(
+                    "Only PROCESSING track package may activate to READY; package [" + packageId
+                            + "] has status=" + entity.getStatus() + "."
+            );
+        }
+        entity.setEntryManifestSha256(verifiedReadyState.entryManifestSha256());
+        entity.setDurationSeconds(verifiedReadyState.durationSeconds());
+        entity.setRenditionsJson(verifiedReadyState.renditionsJson());
+        entity.setArtifactsManifestJson(verifiedReadyState.artifactsManifestJson());
+        entity.setTotalSizeBytes(verifiedReadyState.totalSizeBytes());
+        entity.setObjectCount(verifiedReadyState.objectCount());
+        entity.setVerifiedAt(verifiedMicros);
+        entity.setReadyAt(nowMicros);
+        entity.setSupersededAt(null);
+        entity.setPurgeAfter(null);
+        entity.setFailureReason(null);
+        entity.setStatus("READY");
+        entity.setUpdatedAt(nowMicros);
+        return toRecord(packageRepository.saveAndFlush(entity));
+    }
+
+    @Override
+    @Transactional
+    public TrackPackageRecord restoreSupersededPackageToReady(UUID packageId, Instant restoredAt) {
+        Objects.requireNonNull(packageId, "packageId cannot be null.");
+        Objects.requireNonNull(restoredAt, "restoredAt cannot be null.");
+        Instant restoredMicros = toDbMicros(restoredAt);
+
+        String idStr = packageId.toString();
+        evictSingleTrackPackageFromL1BeforeCurrentRead(idStr);
+        MediaHlsTrackPackageJpaEntity entity = packageRepository.findByIdForUpdate(idStr)
+                .orElseThrow(() -> new IllegalStateException("Track package not found for rollback restore: " + packageId));
+        if (!"SUPERSEDED".equals(entity.getStatus())) {
+            throw new IllegalStateException(
+                    "Only SUPERSEDED track package may be restored to READY; package [" + packageId
+                            + "] has status=" + entity.getStatus() + "."
+            );
+        }
+        entity.setStatus("READY");
+        entity.setSupersededAt(null);
+        entity.setPurgeAfter(null);
+        if (entity.getReadyAt() == null) {
+            entity.setReadyAt(restoredMicros);
+        }
+        entity.setUpdatedAt(restoredMicros);
+        return toRecord(packageRepository.saveAndFlush(entity));
+    }
+
+    @Override
+    @Transactional
+    public List<TrackPackageRecord> findReadyAudioPackagesTargetingVideoPackageForUpdateOrderByIdAsc(
+            UUID targetVideoPackageId
+    ) {
+        if (targetVideoPackageId == null) {
+            return List.of();
+        }
+        evictTrackPackagesFromL1BeforeCurrentRead();
+        return packageRepository
+                .findReadyAudioPackagesTargetingVideoPackageForUpdateOrderByIdAsc(targetVideoPackageId.toString())
+                .stream()
+                .map(JpaMediaHlsTrackPackageAdapter::toRecord)
+                .toList();
+    }
+
+    @Override
+    public List<TrackPackageRecord> findReadyAudioPackagesTargetingVideoPackage(UUID targetVideoPackageId) {
+        if (targetVideoPackageId == null) {
+            return List.of();
+        }
+        return packageRepository
+                .findReadyAudioPackagesTargetingVideoPackageOrderByIdAsc(targetVideoPackageId.toString())
+                .stream()
+                .map(JpaMediaHlsTrackPackageAdapter::toRecord)
+                .toList();
+    }
+
+    @Override
+    public List<TrackPackageRecord> findSupersededVideoPackagesByAssetAndSourceVersion(
+            UUID assetId,
+            UUID sourceVersionId
+    ) {
+        if (assetId == null || sourceVersionId == null) {
+            return List.of();
+        }
+        return packageRepository
+                .findSupersededVideoPackagesByAssetAndSourceVersion(assetId.toString(), sourceVersionId.toString())
+                .stream()
+                .map(JpaMediaHlsTrackPackageAdapter::toRecord)
+                .toList();
+    }
+
+    @Override
+    @Transactional
+    public void rebindAudioPackageTargetVideo(
+            UUID audioPackageId,
+            UUID expectedFromVideoPackageId,
+            UUID toVideoPackageId,
+            String transitionType,
+            UUID jobId,
+            Instant transitionedAt
+    ) {
+        Objects.requireNonNull(audioPackageId, "audioPackageId cannot be null.");
+        Objects.requireNonNull(expectedFromVideoPackageId, "expectedFromVideoPackageId cannot be null.");
+        Objects.requireNonNull(toVideoPackageId, "toVideoPackageId cannot be null.");
+        if (expectedFromVideoPackageId.equals(toVideoPackageId)) {
+            throw new IllegalArgumentException("No-op audio target video rebinding rejected.");
+        }
+        if (!"INCREMENTAL_ACTIVATION".equals(transitionType) && !"ROLLBACK_RESTORE".equals(transitionType)) {
+            throw new IllegalArgumentException("Unsupported audio binding transitionType: " + transitionType);
+        }
+        Objects.requireNonNull(transitionedAt, "transitionedAt cannot be null.");
+        Instant transitionedMicros = toDbMicros(transitionedAt);
+
+        if (audioBindingHistoryRepository == null) {
+            throw new IllegalStateException(
+                    "audioBindingHistoryRepository is required for transactional audio binding history persistence."
+            );
+        }
+        String audioIdStr = audioPackageId.toString();
+        evictSingleTrackPackageFromL1BeforeCurrentRead(audioIdStr);
+        MediaHlsTrackPackageJpaEntity audioEntity = packageRepository.findByIdForUpdate(audioIdStr)
+                .orElseThrow(() -> new IllegalStateException("Audio track package not found for rebind: " + audioPackageId));
+        if (!HlsPackageMode.AUDIO_ONLY.name().equals(audioEntity.getPackageMode())
+                || !"READY".equals(audioEntity.getStatus())) {
+            throw new IllegalStateException(
+                    "Only READY AUDIO_ONLY packages may rebind target video package; package [" + audioPackageId
+                            + "] has mode=" + audioEntity.getPackageMode() + ", status=" + audioEntity.getStatus() + "."
+            );
+        }
+        if (!expectedFromVideoPackageId.toString().equals(audioEntity.getTargetVideoPackageId())) {
+            throw new IllegalStateException(
+                    "Audio package [" + audioPackageId + "] target_video_package_id mismatch: expected="
+                            + expectedFromVideoPackageId + ", actual=" + audioEntity.getTargetVideoPackageId() + "."
+            );
+        }
+        audioEntity.setTargetVideoPackageId(toVideoPackageId.toString());
+        audioEntity.setUpdatedAt(transitionedMicros);
+        packageRepository.saveAndFlush(audioEntity);
+
+        MediaHlsAudioBindingHistoryJpaEntity history = new MediaHlsAudioBindingHistoryJpaEntity(
+                UUID.randomUUID().toString(),
+                audioPackageId.toString(),
+                expectedFromVideoPackageId.toString(),
+                toVideoPackageId.toString(),
+                transitionType,
+                jobId != null ? jobId.toString() : null,
+                transitionedMicros
+        );
+        audioBindingHistoryRepository.saveAndFlush(history);
+    }
+
+    @Override
+    public List<AudioBindingHistoryRecord> findAudioBindingHistoryByToVideoPackageId(UUID toVideoPackageId) {
+        if (toVideoPackageId == null || audioBindingHistoryRepository == null) {
+            return List.of();
+        }
+        return audioBindingHistoryRepository
+                .findByToVideoPackageIdOrderByTransitionedAtAsc(toVideoPackageId.toString())
+                .stream()
+                .map(h -> new AudioBindingHistoryRecord(
+                        UUID.fromString(h.getId()),
+                        UUID.fromString(h.getAudioPackageId()),
+                        UUID.fromString(h.getFromVideoPackageId()),
+                        UUID.fromString(h.getToVideoPackageId()),
+                        h.getTransitionType(),
+                        h.getJobId() != null ? UUID.fromString(h.getJobId()) : null,
+                        h.getTransitionedAt()
+                ))
+                .toList();
+    }
+
+    @Override
+    @Transactional
     public void markSupersededWithoutRemoteDelete(UUID packageId, Instant supersededAt, Instant purgeAfter) {
         Objects.requireNonNull(packageId, "packageId cannot be null.");
         Objects.requireNonNull(supersededAt, "supersededAt cannot be null.");
         Instant supersededMicros = toDbMicros(supersededAt);
         Instant purgeMicros = toDbMicros(purgeAfter);
-        packageRepository.findByIdForUpdate(packageId.toString()).ifPresent(entity -> {
+        String idStr = packageId.toString();
+        evictSingleTrackPackageFromL1BeforeCurrentRead(idStr);
+        packageRepository.findByIdForUpdate(idStr).ifPresent(entity -> {
             if ("SUPERSEDED".equals(entity.getStatus())) {
                 return;
             }
@@ -327,7 +573,9 @@ public class JpaMediaHlsTrackPackageAdapter implements MediaHlsTrackPackagePort,
         String boundedReason = failureReason != null && failureReason.length() > 1000
                 ? failureReason.substring(0, 1000)
                 : failureReason;
-        packageRepository.findByIdForUpdate(packageId.toString()).ifPresent(entity -> {
+        String idStr = packageId.toString();
+        evictSingleTrackPackageFromL1BeforeCurrentRead(idStr);
+        packageRepository.findByIdForUpdate(idStr).ifPresent(entity -> {
             if ("ABANDONED".equals(entity.getStatus())) {
                 return;
             }
@@ -340,6 +588,45 @@ public class JpaMediaHlsTrackPackageAdapter implements MediaHlsTrackPackagePort,
             entity.setUpdatedAt(abandonedMicros);
             packageRepository.saveAndFlush(entity);
         });
+    }
+
+    private void flushPendingChangesIfInWriteTransaction() {
+        if (entityManager != null
+                && TransactionSynchronizationManager.isActualTransactionActive()
+                && !TransactionSynchronizationManager.isCurrentTransactionReadOnly()) {
+            entityManager.flush();
+        }
+    }
+
+    private void evictSingleTrackPackageFromL1BeforeCurrentRead(String id) {
+        if (entityManager != null && id != null) {
+            flushPendingChangesIfInWriteTransaction();
+            MediaHlsTrackPackageJpaEntity ref = entityManager.getReference(MediaHlsTrackPackageJpaEntity.class, id);
+            entityManager.detach(ref);
+        }
+    }
+
+    private void evictTrackPackagesFromL1BeforeCurrentRead() {
+        if (entityManager == null) {
+            return;
+        }
+        flushPendingChangesIfInWriteTransaction();
+        try {
+            SessionImplementor session = entityManager.unwrap(SessionImplementor.class);
+            if (session != null && session.getPersistenceContextInternal() != null) {
+                List<Object> toDetach = new ArrayList<>();
+                for (Object managed : session.getPersistenceContextInternal().getEntitiesByKey().values()) {
+                    if (managed instanceof MediaHlsTrackPackageJpaEntity) {
+                        toDetach.add(managed);
+                    }
+                }
+                for (Object managed : toDetach) {
+                    entityManager.detach(managed);
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // Non-Hibernate or mock EntityManager: no-op.
+        }
     }
 
     /**
@@ -642,7 +929,9 @@ public class JpaMediaHlsTrackPackageAdapter implements MediaHlsTrackPackagePort,
                 p.getVerifiedAt(),
                 p.getReadyAt(),
                 p.getEncodingProfile(),
-                p.getEffectiveX264Preset()
+                p.getEffectiveX264Preset(),
+                HlsTrackPackageStorageLayout.fromNameOrNull(p.getStorageLayout()),
+                p.getPersistenceVersion()
         );
     }
 
@@ -674,7 +963,9 @@ public class JpaMediaHlsTrackPackageAdapter implements MediaHlsTrackPackagePort,
                 e.getVerifiedAt(),
                 e.getReadyAt(),
                 e.getEncodingProfile(),
-                e.getEffectiveX264Preset()
+                e.getEffectiveX264Preset(),
+                HlsTrackPackageStorageLayout.fromNameOrNull(e.getStorageLayout()),
+                e.getPersistenceVersion()
         );
     }
 

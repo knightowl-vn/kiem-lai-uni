@@ -65,6 +65,9 @@ public class MediaHlsTrackPackageJpaEntity implements Persistable<String> {
     @Column(name = "effective_x264_preset", updatable = false, length = 16)
     private String effectiveX264Preset;
 
+    @Column(name = "storage_layout", updatable = false, length = 32)
+    private String storageLayout;
+
     @Column(name = "duration_seconds")
     private Double durationSeconds;
 
@@ -247,6 +250,14 @@ public class MediaHlsTrackPackageJpaEntity implements Persistable<String> {
         this.effectiveX264Preset = effectiveX264Preset;
     }
 
+    public String getStorageLayout() {
+        return storageLayout;
+    }
+
+    public void setStorageLayout(String storageLayout) {
+        this.storageLayout = storageLayout;
+    }
+
     public Double getDurationSeconds() {
         return durationSeconds;
     }
@@ -361,5 +372,9 @@ public class MediaHlsTrackPackageJpaEntity implements Persistable<String> {
 
     public void setUpdatedAt(Instant updatedAt) {
         this.updatedAt = updatedAt;
+    }
+
+    public long getPersistenceVersion() {
+        return persistenceVersion;
     }
 }

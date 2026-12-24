@@ -21,6 +21,13 @@ public interface MediaVideoPackagingJobRepositoryPort {
 
     Optional<MediaVideoPackagingJob> findActiveBySourceVersionIdForUpdate(UUID sourceVersionId);
 
+    default Optional<MediaVideoPackagingJob> findBySourceVersionIdAndRequestIdempotencyKeyForUpdate(
+            UUID sourceVersionId,
+            String requestIdempotencyKey
+    ) {
+        return Optional.empty();
+    }
+
     /**
      * Read-only lookup of the most recently created packaging job for {@code sourceVersionId}.
      */

@@ -505,6 +505,10 @@ public class LocalFfmpegHlsPackagingEngine {
         this.scratchOwnership = Objects.requireNonNull(scratchOwnership, "HlsScratchOwnership cannot be null.");
     }
 
+    public FfprobeMediaSourceProbe sourceProbe() {
+        return sourceProbe;
+    }
+
     public LocalHlsPackagingResult packageLocalSource(Path sourceFile)
             throws IOException, InterruptedException, TimeoutException {
         return packageLocalSource(

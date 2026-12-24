@@ -93,6 +93,16 @@ public final class HlsPackagingFailureClassifier {
         if ((matched = findInChain(failure, MediaPackagingModeConflictException.class)) != null) {
             return permanent("VIDEO_REPACKAGING_PLAYBACK_CONFLICT", matched, failure);
         }
+        if ((matched = findInChain(failure, IncrementalHlsRenditionCoordinator.IncrementalRenditionReuseBlockedException.class)) != null) {
+            var blocked = (IncrementalHlsRenditionCoordinator.IncrementalRenditionReuseBlockedException) matched;
+            if (!"REMOTE_VERIFICATION_FAILED_INSPECTION_FAILED".equals(blocked.reasonCode())
+                    && !"REMOTE_VERIFICATION_FAILED_STORAGE_UNAVAILABLE".equals(blocked.reasonCode())) {
+                String category = blocked.explicitDeliveryRecoveryRequired()
+                        ? "EXPLICIT_DELIVERY_RECOVERY_REQUIRED"
+                        : "INCREMENTAL_RENDITION_REUSE_BLOCKED";
+                return permanent(category, matched, failure);
+            }
+        }
         if ((matched = findInChain(failure, MediaAssetVersionContentHashMismatchException.class)) != null) {
             return permanent("SOURCE_CONTENT_HASH_MISMATCH", matched, failure);
         }

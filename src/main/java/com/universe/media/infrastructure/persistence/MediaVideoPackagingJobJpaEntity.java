@@ -52,6 +52,21 @@ public class MediaVideoPackagingJobJpaEntity implements Persistable<String> {
     @Column(name = "effective_x264_preset", updatable = false, length = 16)
     private String effectiveX264Preset;
 
+    @Column(name = "job_intent", updatable = false, length = 32)
+    private String jobIntent;
+
+    @Column(name = "expected_active_video_package_id", updatable = false, length = 36, columnDefinition = "CHAR(36)")
+    private String expectedActiveVideoPackageId;
+
+    @Column(name = "expected_active_video_package_version", updatable = false)
+    private Long expectedActiveVideoPackageVersion;
+
+    @Column(name = "incremental_intent_json", updatable = false, length = 2000)
+    private String incrementalIntentJson;
+
+    @Column(name = "request_idempotency_key", updatable = false, length = 128)
+    private String requestIdempotencyKey;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 20)
     private MediaVideoPackagingJobStatus status;
@@ -151,6 +166,24 @@ public class MediaVideoPackagingJobJpaEntity implements Persistable<String> {
     }
     public String getEffectiveX264Preset() { return effectiveX264Preset; }
     public void setEffectiveX264Preset(String effectiveX264Preset) { this.effectiveX264Preset = effectiveX264Preset; }
+    public String getJobIntent() { return jobIntent; }
+    public void setJobIntent(String jobIntent) { this.jobIntent = jobIntent; }
+    public String getExpectedActiveVideoPackageId() { return expectedActiveVideoPackageId; }
+    public void setExpectedActiveVideoPackageId(String expectedActiveVideoPackageId) {
+        this.expectedActiveVideoPackageId = expectedActiveVideoPackageId;
+    }
+    public Long getExpectedActiveVideoPackageVersion() { return expectedActiveVideoPackageVersion; }
+    public void setExpectedActiveVideoPackageVersion(Long expectedActiveVideoPackageVersion) {
+        this.expectedActiveVideoPackageVersion = expectedActiveVideoPackageVersion;
+    }
+    public String getIncrementalIntentJson() { return incrementalIntentJson; }
+    public void setIncrementalIntentJson(String incrementalIntentJson) {
+        this.incrementalIntentJson = incrementalIntentJson;
+    }
+    public String getRequestIdempotencyKey() { return requestIdempotencyKey; }
+    public void setRequestIdempotencyKey(String requestIdempotencyKey) {
+        this.requestIdempotencyKey = requestIdempotencyKey;
+    }
     public MediaVideoPackagingJobStatus getStatus() { return status; }
     public void setStatus(MediaVideoPackagingJobStatus status) { this.status = status; }
     public long getLeaseGeneration() { return leaseGeneration; }

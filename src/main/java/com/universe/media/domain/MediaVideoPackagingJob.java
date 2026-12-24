@@ -12,6 +12,7 @@ import java.util.UUID;
 public final class MediaVideoPackagingJob {
 
     public static final int DEFAULT_MAX_ATTEMPTS = 3;
+    public static final int MAX_IDEMPOTENCY_KEY_LENGTH = 128;
 
     private final UUID id;
     private final UUID assetId;
@@ -22,6 +23,11 @@ public final class MediaVideoPackagingJob {
     private final HlsEncodingProfile encodingProfile;
     private final Integer effectiveSegmentDurationSeconds;
     private final String effectiveX264Preset;
+    private final HlsPackagingJobIntent jobIntent;
+    private final UUID expectedActiveVideoPackageId;
+    private final Long expectedActiveVideoPackageVersion;
+    private final String incrementalIntentJson;
+    private final String requestIdempotencyKey;
     private final Instant createdAt;
 
     private MediaVideoPackagingJobStatus status;
@@ -51,6 +57,11 @@ public final class MediaVideoPackagingJob {
             HlsEncodingProfile encodingProfile,
             Integer effectiveSegmentDurationSeconds,
             String effectiveX264Preset,
+            HlsPackagingJobIntent jobIntent,
+            UUID expectedActiveVideoPackageId,
+            Long expectedActiveVideoPackageVersion,
+            String incrementalIntentJson,
+            String requestIdempotencyKey,
             MediaVideoPackagingJobStatus status,
             long leaseGeneration,
             UUID currentPackageId,
@@ -91,6 +102,32 @@ public final class MediaVideoPackagingJob {
         }
         this.effectiveSegmentDurationSeconds = effectiveSegmentDurationSeconds;
         this.effectiveX264Preset = HlsEncodingProfile.validateEffectivePresetForProfile(encodingProfile, effectiveX264Preset);
+        this.jobIntent = jobIntent;
+        this.expectedActiveVideoPackageId = expectedActiveVideoPackageId;
+        if (expectedActiveVideoPackageVersion != null && expectedActiveVideoPackageVersion < 0L) {
+            throw new IllegalArgumentException(
+                    "expectedActiveVideoPackageVersion cannot be negative: " + expectedActiveVideoPackageVersion
+            );
+        }
+        this.expectedActiveVideoPackageVersion = expectedActiveVideoPackageVersion;
+        if (incrementalIntentJson != null) {
+            if (incrementalIntentJson.length() > HlsIncrementalJobIntent.MAX_JSON_LENGTH) {
+                throw new IllegalArgumentException(
+                        "incrementalIntentJson exceeds max length " + HlsIncrementalJobIntent.MAX_JSON_LENGTH
+                );
+            }
+            HlsIncrementalJobIntent.parseStrict(incrementalIntentJson);
+        }
+        this.incrementalIntentJson = incrementalIntentJson;
+        if (requestIdempotencyKey != null) {
+            String trimmedKey = requestIdempotencyKey.trim();
+            if (trimmedKey.isEmpty() || trimmedKey.length() > 128) {
+                throw new IllegalArgumentException("requestIdempotencyKey must be 1..128 non-blank characters.");
+            }
+            this.requestIdempotencyKey = trimmedKey;
+        } else {
+            this.requestIdempotencyKey = null;
+        }
         this.status = Objects.requireNonNull(status, "Job status cannot be null.");
         if (leaseGeneration < 0) {
             throw new IllegalArgumentException("leaseGeneration cannot be negative: " + leaseGeneration);
@@ -234,6 +271,44 @@ public final class MediaVideoPackagingJob {
             int maxAttempts,
             Instant now
     ) {
+        return createPending(
+                id,
+                assetId,
+                sourceVersionId,
+                sourceVersionNumber,
+                packagingMode,
+                requestedRenditions,
+                encodingProfile,
+                effectiveSegmentDurationSeconds,
+                effectiveX264Preset,
+                null,
+                null,
+                null,
+                null,
+                null,
+                maxAttempts,
+                now
+        );
+    }
+
+    public static MediaVideoPackagingJob createPending(
+            UUID id,
+            UUID assetId,
+            UUID sourceVersionId,
+            int sourceVersionNumber,
+            MediaVideoPackagingMode packagingMode,
+            String requestedRenditions,
+            HlsEncodingProfile encodingProfile,
+            Integer effectiveSegmentDurationSeconds,
+            String effectiveX264Preset,
+            HlsPackagingJobIntent jobIntent,
+            UUID expectedActiveVideoPackageId,
+            Long expectedActiveVideoPackageVersion,
+            String incrementalIntentJson,
+            String requestIdempotencyKey,
+            int maxAttempts,
+            Instant now
+    ) {
         return new MediaVideoPackagingJob(
                 id,
                 assetId,
@@ -244,6 +319,11 @@ public final class MediaVideoPackagingJob {
                 encodingProfile,
                 effectiveSegmentDurationSeconds,
                 effectiveX264Preset,
+                jobIntent,
+                expectedActiveVideoPackageId,
+                expectedActiveVideoPackageVersion,
+                incrementalIntentJson,
+                requestIdempotencyKey,
                 MediaVideoPackagingJobStatus.PENDING,
                 0L,
                 null,
@@ -494,6 +574,74 @@ public final class MediaVideoPackagingJob {
             Instant completedAt,
             Long persistenceVersion
     ) {
+        return rehydrate(
+                id,
+                assetId,
+                sourceVersionId,
+                sourceVersionNumber,
+                packagingMode,
+                requestedRenditions,
+                encodingProfile,
+                effectiveSegmentDurationSeconds,
+                effectiveX264Preset,
+                null,
+                null,
+                null,
+                null,
+                null,
+                status,
+                leaseGeneration,
+                currentPackageId,
+                attemptCount,
+                maxAttempts,
+                leaseOwner,
+                leaseExpiresAt,
+                heartbeatAt,
+                progressPhase,
+                progressPercent,
+                progressJson,
+                nextAttemptAt,
+                lastError,
+                createdAt,
+                updatedAt,
+                completedAt,
+                persistenceVersion
+        );
+    }
+
+    public static MediaVideoPackagingJob rehydrate(
+            UUID id,
+            UUID assetId,
+            UUID sourceVersionId,
+            int sourceVersionNumber,
+            MediaVideoPackagingMode packagingMode,
+            String requestedRenditions,
+            HlsEncodingProfile encodingProfile,
+            Integer effectiveSegmentDurationSeconds,
+            String effectiveX264Preset,
+            HlsPackagingJobIntent jobIntent,
+            UUID expectedActiveVideoPackageId,
+            Long expectedActiveVideoPackageVersion,
+            String incrementalIntentJson,
+            String requestIdempotencyKey,
+            MediaVideoPackagingJobStatus status,
+            long leaseGeneration,
+            UUID currentPackageId,
+            int attemptCount,
+            int maxAttempts,
+            String leaseOwner,
+            Instant leaseExpiresAt,
+            Instant heartbeatAt,
+            HlsPackagingProgressPhase progressPhase,
+            Integer progressPercent,
+            String progressJson,
+            Instant nextAttemptAt,
+            String lastError,
+            Instant createdAt,
+            Instant updatedAt,
+            Instant completedAt,
+            Long persistenceVersion
+    ) {
         return new MediaVideoPackagingJob(
                 id,
                 assetId,
@@ -504,6 +652,11 @@ public final class MediaVideoPackagingJob {
                 encodingProfile,
                 effectiveSegmentDurationSeconds,
                 effectiveX264Preset,
+                jobIntent,
+                expectedActiveVideoPackageId,
+                expectedActiveVideoPackageVersion,
+                incrementalIntentJson,
+                requestIdempotencyKey,
                 status,
                 leaseGeneration,
                 currentPackageId,
@@ -758,6 +911,14 @@ public final class MediaVideoPackagingJob {
     }
     public Integer getEffectiveSegmentDurationSeconds() { return effectiveSegmentDurationSeconds; }
     public String getEffectiveX264Preset() { return effectiveX264Preset; }
+    public HlsPackagingJobIntent getJobIntent() { return jobIntent; }
+    public HlsPackagingJobIntent effectiveJobIntent() {
+        return HlsPackagingJobIntent.effectiveOrDefault(jobIntent);
+    }
+    public UUID getExpectedActiveVideoPackageId() { return expectedActiveVideoPackageId; }
+    public Long getExpectedActiveVideoPackageVersion() { return expectedActiveVideoPackageVersion; }
+    public String getIncrementalIntentJson() { return incrementalIntentJson; }
+    public String getRequestIdempotencyKey() { return requestIdempotencyKey; }
     public MediaVideoPackagingJobStatus getStatus() { return status; }
     public long getLeaseGeneration() { return leaseGeneration; }
     public UUID getCurrentPackageId() { return currentPackageId; }

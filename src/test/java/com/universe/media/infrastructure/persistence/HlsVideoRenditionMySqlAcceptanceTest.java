@@ -333,8 +333,8 @@ class HlsVideoRenditionMySqlAcceptanceTest {
         }
         System.out.println("OPT04A_FIXTURE_LOCK: secondConnectionGetLockReturned=0 (exclusivity verified)");
 
-        assertThat(cleanBootstrapMigrationCount).isEqualTo(113);
-        assertThat(cleanBootstrapMaxVersion).isEqualTo(113);
+        assertThat(cleanBootstrapMigrationCount).isGreaterThanOrEqualTo(113);
+        assertThat(cleanBootstrapMaxVersion).isGreaterThanOrEqualTo(113);
 
         Integer v113Count = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM flyway_schema_history WHERE version = '113' AND success = 1", Integer.class

@@ -4,16 +4,22 @@ import com.universe.media.application.hls.HlsWorkerSourceLocalityFilter;
 import com.universe.media.application.ports.MediaVideoPackagingJobCandidate;
 import com.universe.media.application.ports.MediaVideoPackagingJobRepositoryPort;
 import com.universe.media.domain.HlsEncodingProfile;
+import com.universe.media.domain.HlsPackagingJobIntent;
 import com.universe.media.domain.HlsPackagingProgressPhase;
 import com.universe.media.domain.HlsPackagingProgressSnapshot;
 import com.universe.media.domain.MediaVideoPackagingJob;
 import com.universe.media.domain.MediaVideoPackagingJobStatus;
 import com.universe.media.domain.MediaVideoPackagingMode;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
+import org.hibernate.engine.spi.SessionImplementor;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -23,6 +29,9 @@ import java.util.UUID;
 public class MediaVideoPackagingJobPersistenceAdapter implements MediaVideoPackagingJobRepositoryPort {
 
     private final SpringDataMediaVideoPackagingJobJpaRepository repository;
+
+    @PersistenceContext
+    private EntityManager entityManager;
 
     public MediaVideoPackagingJobPersistenceAdapter(SpringDataMediaVideoPackagingJobJpaRepository repository) {
         this.repository = Objects.requireNonNull(repository, "SpringDataMediaVideoPackagingJobJpaRepository cannot be null.");
@@ -45,6 +54,13 @@ public class MediaVideoPackagingJobPersistenceAdapter implements MediaVideoPacka
             entity.setEncodingProfile(job.getEncodingProfile() != null ? job.getEncodingProfile().id() : null);
             entity.setEffectiveSegmentDurationSeconds(job.getEffectiveSegmentDurationSeconds());
             entity.setEffectiveX264Preset(job.getEffectiveX264Preset());
+            entity.setJobIntent(job.getJobIntent() != null ? job.getJobIntent().name() : null);
+            entity.setExpectedActiveVideoPackageId(
+                    job.getExpectedActiveVideoPackageId() != null ? job.getExpectedActiveVideoPackageId().toString() : null
+            );
+            entity.setExpectedActiveVideoPackageVersion(job.getExpectedActiveVideoPackageVersion());
+            entity.setIncrementalIntentJson(job.getIncrementalIntentJson());
+            entity.setRequestIdempotencyKey(job.getRequestIdempotencyKey());
             entity.setMaxAttempts(job.getMaxAttempts());
             entity.setCreatedAt(job.getCreatedAt());
         } else {
@@ -83,6 +99,19 @@ public class MediaVideoPackagingJobPersistenceAdapter implements MediaVideoPacka
                                 + job.getEffectiveX264Preset()
                 );
             }
+            String attemptedIntent = job.getJobIntent() != null ? job.getJobIntent().name() : null;
+            String attemptedExpectedPkgId = job.getExpectedActiveVideoPackageId() != null
+                    ? job.getExpectedActiveVideoPackageId().toString()
+                    : null;
+            if (!Objects.equals(entity.getJobIntent(), attemptedIntent)
+                    || !Objects.equals(entity.getExpectedActiveVideoPackageId(), attemptedExpectedPkgId)
+                    || !Objects.equals(entity.getExpectedActiveVideoPackageVersion(), job.getExpectedActiveVideoPackageVersion())
+                    || !Objects.equals(entity.getIncrementalIntentJson(), job.getIncrementalIntentJson())
+                    || !Objects.equals(entity.getRequestIdempotencyKey(), job.getRequestIdempotencyKey())) {
+                throw new IllegalStateException(
+                        "Incremental job intent metadata is immutable on job [" + id + "]."
+                );
+            }
             if (!Objects.equals(job.getPersistenceVersion(), entity.getPersistenceVersion())) {
                 throw new OptimisticLockingFailureException(
                         "Concurrent modification detected on packaging job [" + id + "]: expected version "
@@ -119,13 +148,33 @@ public class MediaVideoPackagingJobPersistenceAdapter implements MediaVideoPacka
     @Override
     public Optional<MediaVideoPackagingJob> findByIdForUpdate(UUID id) {
         Objects.requireNonNull(id, "Job ID cannot be null.");
-        return repository.findByIdForUpdate(id.toString()).map(this::toDomain);
+        String idStr = id.toString();
+        evictSingleJobFromL1BeforeCurrentRead(idStr);
+        return repository.findByIdForUpdate(idStr).map(this::toDomain);
     }
 
     @Override
     public Optional<MediaVideoPackagingJob> findActiveBySourceVersionIdForUpdate(UUID sourceVersionId) {
         Objects.requireNonNull(sourceVersionId, "Source version ID cannot be null.");
+        evictJobsFromL1BeforeCurrentRead();
         return repository.findActiveBySourceVersionIdForUpdate(sourceVersionId.toString()).map(this::toDomain);
+    }
+
+    @Override
+    public Optional<MediaVideoPackagingJob> findBySourceVersionIdAndRequestIdempotencyKeyForUpdate(
+            UUID sourceVersionId,
+            String requestIdempotencyKey
+    ) {
+        Objects.requireNonNull(sourceVersionId, "Source version ID cannot be null.");
+        if (requestIdempotencyKey == null || requestIdempotencyKey.isBlank()) {
+            return Optional.empty();
+        }
+        evictJobsFromL1BeforeCurrentRead();
+        return repository.findBySourceVersionIdAndRequestIdempotencyKeyForUpdate(
+                        sourceVersionId.toString(),
+                        requestIdempotencyKey.trim()
+                )
+                .map(this::toDomain);
     }
 
     @Override
@@ -191,10 +240,50 @@ public class MediaVideoPackagingJobPersistenceAdapter implements MediaVideoPacka
     @Override
     public List<MediaVideoPackagingJob> findByAssetIdForUpdateOrderByIdAsc(UUID assetId) {
         Objects.requireNonNull(assetId, "Asset ID cannot be null.");
+        evictJobsFromL1BeforeCurrentRead();
         return repository.findByAssetIdForUpdateOrderByIdAsc(assetId.toString())
                 .stream()
                 .map(this::toDomain)
                 .toList();
+    }
+
+    private void flushPendingChangesIfInWriteTransaction() {
+        if (entityManager != null
+                && TransactionSynchronizationManager.isActualTransactionActive()
+                && !TransactionSynchronizationManager.isCurrentTransactionReadOnly()) {
+            entityManager.flush();
+        }
+    }
+
+    private void evictSingleJobFromL1BeforeCurrentRead(String id) {
+        if (entityManager != null && id != null) {
+            flushPendingChangesIfInWriteTransaction();
+            MediaVideoPackagingJobJpaEntity ref = entityManager.getReference(MediaVideoPackagingJobJpaEntity.class, id);
+            entityManager.detach(ref);
+        }
+    }
+
+    private void evictJobsFromL1BeforeCurrentRead() {
+        if (entityManager == null) {
+            return;
+        }
+        flushPendingChangesIfInWriteTransaction();
+        try {
+            SessionImplementor session = entityManager.unwrap(SessionImplementor.class);
+            if (session != null && session.getPersistenceContextInternal() != null) {
+                List<Object> toDetach = new ArrayList<>();
+                for (Object managed : session.getPersistenceContextInternal().getEntitiesByKey().values()) {
+                    if (managed instanceof MediaVideoPackagingJobJpaEntity) {
+                        toDetach.add(managed);
+                    }
+                }
+                for (Object managed : toDetach) {
+                    entityManager.detach(managed);
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // Non-Hibernate or mock EntityManager: no-op.
+        }
     }
 
     @Override
@@ -357,6 +446,11 @@ public class MediaVideoPackagingJobPersistenceAdapter implements MediaVideoPacka
                 HlsEncodingProfile.fromIdOrNull(e.getEncodingProfile()),
                 e.getEffectiveSegmentDurationSeconds(),
                 e.getEffectiveX264Preset(),
+                HlsPackagingJobIntent.fromNameOrNull(e.getJobIntent()),
+                e.getExpectedActiveVideoPackageId() != null ? UUID.fromString(e.getExpectedActiveVideoPackageId()) : null,
+                e.getExpectedActiveVideoPackageVersion(),
+                e.getIncrementalIntentJson(),
+                e.getRequestIdempotencyKey(),
                 e.getStatus(),
                 e.getLeaseGeneration(),
                 e.getCurrentPackageId() != null ? UUID.fromString(e.getCurrentPackageId()) : null,

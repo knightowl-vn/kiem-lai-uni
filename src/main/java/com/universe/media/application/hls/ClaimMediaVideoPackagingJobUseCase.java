@@ -386,7 +386,11 @@ public class ClaimMediaVideoPackagingJobUseCase {
                 savedJob.getPackagingMode(),
                 savedJob.getRequestedRenditions(),
                 savedJob.getEncodingProfile(),
-                savedJob.getEffectiveX264Preset()
+                savedJob.getEffectiveX264Preset(),
+                savedJob.getJobIntent(),
+                savedJob.getExpectedActiveVideoPackageId(),
+                savedJob.getExpectedActiveVideoPackageVersion(),
+                savedJob.getIncrementalIntentJson()
         ));
     }
 

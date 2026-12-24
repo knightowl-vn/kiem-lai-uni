@@ -34,7 +34,7 @@ public interface SpringDataMediaHlsPackageRenditionRefJpaRepository
 
     long countByRenditionId(String renditionId);
 
-    @Modifying
+    @Modifying(flushAutomatically = true)
     @Query("""
             UPDATE MediaHlsPackageRenditionRefJpaEntity r
                SET r.refRole = :newRole,
@@ -47,11 +47,11 @@ public interface SpringDataMediaHlsPackageRenditionRefJpaRepository
             @Param("newReservationToken") String newReservationToken
     );
 
-    @Modifying
+    @Modifying(flushAutomatically = true)
     @Query("DELETE FROM MediaHlsPackageRenditionRefJpaEntity r WHERE r.packageId = :packageId")
     int deleteByPackageId(@Param("packageId") String packageId);
 
-    @Modifying
+    @Modifying(flushAutomatically = true)
     @Query("DELETE FROM MediaHlsPackageRenditionRefJpaEntity r WHERE r.packageId = :packageId AND r.renditionId = :renditionId")
     int deleteByPackageIdAndRenditionId(
             @Param("packageId") String packageId,

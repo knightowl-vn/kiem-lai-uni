@@ -15,13 +15,16 @@ import com.universe.media.domain.StorageProviderId;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import jakarta.persistence.PersistenceContext;
+import org.hibernate.engine.spi.SessionImplementor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -276,30 +279,43 @@ public class JpaMediaHlsVideoRenditionAdapter implements MediaHlsVideoRenditionP
     }
 
     /**
-     * Evicts any pre-existing Hibernate L1 persistence-context entry for {@code id} before executing
-     * a {@code SELECT ... FOR UPDATE} query (zero SQL — {@code getReference} returns the existing L1
-     * instance or an uninitialized proxy, and {@code detach} removes it without hitting the database).
+     * Flushes any pending unflushed dirty entity state belonging to the enclosing write transaction
+     * BEFORE detaching a managed L1 entry for an authoritative InnoDB {@code FOR UPDATE} current read.
      *
-     * <p>Without pre-eviction, when an enclosing transaction previously loaded a {@code @Version}-ed
-     * rendition into Hibernate's L1 cache and another transaction committed an update before this
-     * service acquired its {@code FOR UPDATE} lock, Hibernate 6 detects the version delta during
-     * {@code PESSIMISTIC_WRITE} hydration and throws {@code ObjectOptimisticLockingFailureException}
-     * (or for unversioned entities serves stale L1 fields). Evicting first ensures the subsequent
-     * {@code FOR UPDATE} hydrates directly from InnoDB's authoritative current read.
+     * <p>Guarantees two critical invariants simultaneously:
+     * <ol>
+     *     <li>Unflushed mutations made earlier in an enclosing atomic activation transaction are
+     *     flushed into the current uncommitted MySQL transaction (never silently discarded by
+     *     {@code detach}), and remain fully rollback-safe if the enclosing transaction aborts.</li>
+     *     <li>Unmodified (clean) stale L1 entries loaded before a concurrent transaction committed a
+     *     version bump trigger zero SQL during {@code flush()}, are then detached, and rehydrate
+     *     freshly from InnoDB's current read without spurious {@code ObjectOptimisticLockingFailureException}.</li>
+     * </ol>
      */
+    private void flushPendingChangesIfInWriteTransaction() {
+        if (entityManager != null
+                && TransactionSynchronizationManager.isActualTransactionActive()
+                && !TransactionSynchronizationManager.isCurrentTransactionReadOnly()) {
+            entityManager.flush();
+        }
+    }
+
     private <T> void evictFromL1BeforeCurrentRead(Class<T> entityClass, String id) {
         if (entityManager != null && id != null) {
+            flushPendingChangesIfInWriteTransaction();
             T ref = entityManager.getReference(entityClass, id);
             entityManager.detach(ref);
         }
     }
 
     /**
-     * Detaches any pre-existing Hibernate L1 entry for an unversioned reference row and reloads it
-     * with {@link LockModeType#PESSIMISTIC_WRITE} so stale L1 fields cannot survive a current read.
+     * Flushes any pending write-transaction mutations, then detaches any pre-existing Hibernate L1
+     * entry for an unversioned reference row and reloads it with {@link LockModeType#PESSIMISTIC_WRITE}
+     * so stale L1 fields cannot survive a current read while pending changes are preserved.
      */
     private <T> T reloadLockedCurrentRead(T entity, Class<T> entityClass, String id) {
         if (entityManager != null && entity != null && entityManager.contains(entity)) {
+            flushPendingChangesIfInWriteTransaction();
             entityManager.detach(entity);
             T reloaded = entityManager.find(entityClass, id, LockModeType.PESSIMISTIC_WRITE);
             return reloaded != null ? reloaded : entity;
@@ -324,14 +340,18 @@ public class JpaMediaHlsVideoRenditionAdapter implements MediaHlsVideoRenditionP
     ) {
         Objects.requireNonNull(packageId, "packageId cannot be null.");
         Objects.requireNonNull(newRole, "newRole cannot be null.");
-        return refRepository.updateRoleForPackage(packageId.toString(), newRole.name(), newReservationToken);
+        int updated = refRepository.updateRoleForPackage(packageId.toString(), newRole.name(), newReservationToken);
+        evictPackageRefsFromL1AfterBulkDml(packageId.toString());
+        return updated;
     }
 
     @Override
     @Transactional
     public int deleteRefsByPackageId(UUID packageId) {
         Objects.requireNonNull(packageId, "packageId cannot be null.");
-        return refRepository.deleteByPackageId(packageId.toString());
+        int deleted = refRepository.deleteByPackageId(packageId.toString());
+        evictPackageRefsFromL1AfterBulkDml(packageId.toString());
+        return deleted;
     }
 
     @Override
@@ -339,7 +359,38 @@ public class JpaMediaHlsVideoRenditionAdapter implements MediaHlsVideoRenditionP
     public int deleteRef(UUID packageId, UUID renditionId) {
         Objects.requireNonNull(packageId, "packageId cannot be null.");
         Objects.requireNonNull(renditionId, "renditionId cannot be null.");
-        return refRepository.deleteByPackageIdAndRenditionId(packageId.toString(), renditionId.toString());
+        int deleted = refRepository.deleteByPackageIdAndRenditionId(packageId.toString(), renditionId.toString());
+        evictPackageRefsFromL1AfterBulkDml(packageId.toString());
+        return deleted;
+    }
+
+    /**
+     * Detaches ONLY {@link MediaHlsPackageRenditionRefJpaEntity} rows for {@code packageId} from
+     * Hibernate's L1 cache after a bulk JPQL {@code @Modifying(flushAutomatically = true)} DML
+     * statement, preventing stale L1 {@code refRole} reads in the same transaction without clearing
+     * unrelated managed entities.
+     */
+    private void evictPackageRefsFromL1AfterBulkDml(String packageId) {
+        if (entityManager == null || packageId == null) {
+            return;
+        }
+        try {
+            SessionImplementor session = entityManager.unwrap(SessionImplementor.class);
+            if (session != null && session.getPersistenceContextInternal() != null) {
+                List<Object> toDetach = new ArrayList<>();
+                for (Object managed : session.getPersistenceContextInternal().getEntitiesByKey().values()) {
+                    if (managed instanceof MediaHlsPackageRenditionRefJpaEntity ref
+                            && packageId.equals(ref.getPackageId())) {
+                        toDetach.add(managed);
+                    }
+                }
+                for (Object managed : toDetach) {
+                    entityManager.detach(managed);
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // Non-Hibernate or mock EntityManager: no-op.
+        }
     }
 
     @Override
@@ -362,7 +413,9 @@ public class JpaMediaHlsVideoRenditionAdapter implements MediaHlsVideoRenditionP
         if (packageId == null) {
             return Optional.empty();
         }
-        return trackPackageRepository.findByIdForUpdate(packageId.toString())
+        String idStr = packageId.toString();
+        evictFromL1BeforeCurrentRead(MediaHlsTrackPackageJpaEntity.class, idStr);
+        return trackPackageRepository.findByIdForUpdate(idStr)
                 .map(e -> new PackageRetentionSnapshot(
                         UUID.fromString(e.getId()),
                         e.getStatus(),

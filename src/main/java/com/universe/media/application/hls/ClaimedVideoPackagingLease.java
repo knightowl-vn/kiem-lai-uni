@@ -1,6 +1,7 @@
 package com.universe.media.application.hls;
 
 import com.universe.media.domain.HlsEncodingProfile;
+import com.universe.media.domain.HlsPackagingJobIntent;
 import com.universe.media.domain.HlsRequestedRenditions;
 import com.universe.media.domain.MediaVideoHlsPackage;
 import com.universe.media.domain.MediaVideoPackagingMode;
@@ -30,7 +31,11 @@ public record ClaimedVideoPackagingLease(
         MediaVideoPackagingMode packagingMode,
         String requestedRenditions,
         HlsEncodingProfile encodingProfile,
-        String effectiveX264Preset
+        String effectiveX264Preset,
+        HlsPackagingJobIntent jobIntent,
+        UUID expectedActiveVideoPackageId,
+        Long expectedActiveVideoPackageVersion,
+        String incrementalIntentJson
 ) {
 
     public ClaimedVideoPackagingLease {
@@ -73,8 +78,61 @@ public record ClaimedVideoPackagingLease(
         return HlsEncodingProfile.effectiveOrLegacyDefault(encodingProfile);
     }
 
+    public HlsPackagingJobIntent effectiveJobIntent() {
+        return HlsPackagingJobIntent.effectiveOrDefault(jobIntent);
+    }
+
     public List<String> requestedRenditionIdsOrNull() {
         return HlsRequestedRenditions.toCanonicalIdsOrNull(requestedRenditions);
+    }
+
+    /**
+     * Backward-compatible constructor defaulting V114 incremental intent fields to {@code null}.
+     */
+    public ClaimedVideoPackagingLease(
+            UUID jobId,
+            UUID assetId,
+            UUID sourceVersionId,
+            int sourceVersionNumber,
+            UUID packageId,
+            UUID packageUuid,
+            long leaseGeneration,
+            int attemptNumber,
+            StorageProviderId storageProviderId,
+            String storageBucketName,
+            StorageKey basePrefix,
+            StorageKey masterManifestKey,
+            Instant leaseExpiresAt,
+            int segmentDurationSeconds,
+            MediaVideoPackagingMode packagingMode,
+            String requestedRenditions,
+            HlsEncodingProfile encodingProfile,
+            String effectiveX264Preset
+    ) {
+        this(
+                jobId,
+                assetId,
+                sourceVersionId,
+                sourceVersionNumber,
+                packageId,
+                packageUuid,
+                leaseGeneration,
+                attemptNumber,
+                storageProviderId,
+                storageBucketName,
+                basePrefix,
+                masterManifestKey,
+                leaseExpiresAt,
+                segmentDurationSeconds,
+                packagingMode,
+                requestedRenditions,
+                encodingProfile,
+                effectiveX264Preset,
+                null,
+                null,
+                null,
+                null
+        );
     }
 
     /**
