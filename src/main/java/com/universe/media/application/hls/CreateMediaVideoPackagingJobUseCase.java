@@ -7,6 +7,7 @@ import com.universe.media.application.ports.MediaAssetVersionRepositoryPort;
 import com.universe.media.application.ports.MediaVideoHlsPackageRepositoryPort;
 import com.universe.media.application.ports.MediaVideoPackagingJobRepositoryPort;
 import com.universe.media.contracts.exceptions.MediaPackagingModeConflictException;
+import com.universe.media.domain.HlsEncodingProfile;
 import com.universe.media.domain.HlsRequestedRenditions;
 import com.universe.media.domain.MediaAsset;
 import com.universe.media.domain.MediaAssetStatus;
@@ -19,6 +20,7 @@ import com.universe.shared.time.ClockPort;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -41,8 +43,34 @@ public class CreateMediaVideoPackagingJobUseCase {
     private final MediaVideoPackagingJobRepositoryPort packagingJobRepositoryPort;
     private final MediaVideoHlsPackageRepositoryPort hlsPackageRepositoryPort;
     private final ClockPort clockPort;
+    private final HlsEncodingProfile defaultEncodingProfile;
+    private final int defaultSegmentDurationSeconds;
+    private final String defaultX264Preset;
 
     @Autowired
+    public CreateMediaVideoPackagingJobUseCase(
+            MediaAssetRepositoryPort mediaAssetRepositoryPort,
+            MediaAssetVersionRepositoryPort mediaAssetVersionRepositoryPort,
+            MediaVideoPackagingJobRepositoryPort packagingJobRepositoryPort,
+            MediaVideoHlsPackageRepositoryPort hlsPackageRepositoryPort,
+            ClockPort clockPort,
+            @Value("${media.hls.packaging.profile:compat-h264-v1}") String defaultEncodingProfile,
+            @Value("${media.hls.packaging.segment-duration-seconds:6}") int defaultSegmentDurationSeconds,
+            @Value("${media.hls.packaging.x264-preset:veryfast}") String defaultX264Preset
+    ) {
+        this(
+                mediaAssetRepositoryPort,
+                mediaAssetVersionRepositoryPort,
+                packagingJobRepositoryPort,
+                Objects.requireNonNull(hlsPackageRepositoryPort, "MediaVideoHlsPackageRepositoryPort cannot be null."),
+                clockPort,
+                true,
+                HlsEncodingProfile.parseRequired(defaultEncodingProfile),
+                defaultSegmentDurationSeconds,
+                HlsEncodingProfile.validateX264PresetRequired(defaultX264Preset)
+        );
+    }
+
     public CreateMediaVideoPackagingJobUseCase(
             MediaAssetRepositoryPort mediaAssetRepositoryPort,
             MediaAssetVersionRepositoryPort mediaAssetVersionRepositoryPort,
@@ -56,7 +84,55 @@ public class CreateMediaVideoPackagingJobUseCase {
                 packagingJobRepositoryPort,
                 Objects.requireNonNull(hlsPackageRepositoryPort, "MediaVideoHlsPackageRepositoryPort cannot be null."),
                 clockPort,
-                true
+                true,
+                HlsEncodingProfile.COMPAT_H264_V1,
+                ClaimMediaVideoPackagingJobUseCase.DEFAULT_SEGMENT_DURATION_SECONDS,
+                "veryfast"
+        );
+    }
+
+    public CreateMediaVideoPackagingJobUseCase(
+            MediaAssetRepositoryPort mediaAssetRepositoryPort,
+            MediaAssetVersionRepositoryPort mediaAssetVersionRepositoryPort,
+            MediaVideoPackagingJobRepositoryPort packagingJobRepositoryPort,
+            MediaVideoHlsPackageRepositoryPort hlsPackageRepositoryPort,
+            ClockPort clockPort,
+            HlsEncodingProfile defaultEncodingProfile,
+            int defaultSegmentDurationSeconds
+    ) {
+        this(
+                mediaAssetRepositoryPort,
+                mediaAssetVersionRepositoryPort,
+                packagingJobRepositoryPort,
+                Objects.requireNonNull(hlsPackageRepositoryPort, "MediaVideoHlsPackageRepositoryPort cannot be null."),
+                clockPort,
+                true,
+                defaultEncodingProfile,
+                defaultSegmentDurationSeconds,
+                "veryfast"
+        );
+    }
+
+    public CreateMediaVideoPackagingJobUseCase(
+            MediaAssetRepositoryPort mediaAssetRepositoryPort,
+            MediaAssetVersionRepositoryPort mediaAssetVersionRepositoryPort,
+            MediaVideoPackagingJobRepositoryPort packagingJobRepositoryPort,
+            MediaVideoHlsPackageRepositoryPort hlsPackageRepositoryPort,
+            ClockPort clockPort,
+            HlsEncodingProfile defaultEncodingProfile,
+            int defaultSegmentDurationSeconds,
+            String defaultX264Preset
+    ) {
+        this(
+                mediaAssetRepositoryPort,
+                mediaAssetVersionRepositoryPort,
+                packagingJobRepositoryPort,
+                Objects.requireNonNull(hlsPackageRepositoryPort, "MediaVideoHlsPackageRepositoryPort cannot be null."),
+                clockPort,
+                true,
+                defaultEncodingProfile,
+                defaultSegmentDurationSeconds,
+                defaultX264Preset
         );
     }
 
@@ -72,7 +148,10 @@ public class CreateMediaVideoPackagingJobUseCase {
                 packagingJobRepositoryPort,
                 null,
                 clockPort,
-                false
+                false,
+                HlsEncodingProfile.COMPAT_H264_V1,
+                ClaimMediaVideoPackagingJobUseCase.DEFAULT_SEGMENT_DURATION_SECONDS,
+                "veryfast"
         );
     }
 
@@ -82,7 +161,10 @@ public class CreateMediaVideoPackagingJobUseCase {
             MediaVideoPackagingJobRepositoryPort packagingJobRepositoryPort,
             MediaVideoHlsPackageRepositoryPort hlsPackageRepositoryPort,
             ClockPort clockPort,
-            boolean strictPackageWiring
+            boolean strictPackageWiring,
+            HlsEncodingProfile defaultEncodingProfile,
+            int defaultSegmentDurationSeconds,
+            String defaultX264Preset
     ) {
         this.mediaAssetRepositoryPort = Objects.requireNonNull(mediaAssetRepositoryPort, "MediaAssetRepositoryPort cannot be null.");
         this.mediaAssetVersionRepositoryPort = Objects.requireNonNull(mediaAssetVersionRepositoryPort, "MediaAssetVersionRepositoryPort cannot be null.");
@@ -91,6 +173,10 @@ public class CreateMediaVideoPackagingJobUseCase {
                 ? Objects.requireNonNull(hlsPackageRepositoryPort, "MediaVideoHlsPackageRepositoryPort cannot be null.")
                 : hlsPackageRepositoryPort;
         this.clockPort = Objects.requireNonNull(clockPort, "ClockPort cannot be null.");
+        this.defaultEncodingProfile = Objects.requireNonNull(defaultEncodingProfile, "defaultEncodingProfile cannot be null.");
+        ClaimMediaVideoPackagingJobUseCase.validateSegmentDurationSeconds(defaultSegmentDurationSeconds);
+        this.defaultSegmentDurationSeconds = defaultSegmentDurationSeconds;
+        this.defaultX264Preset = HlsEncodingProfile.validateX264PresetRequired(defaultX264Preset);
     }
 
     @Transactional
@@ -105,7 +191,7 @@ public class CreateMediaVideoPackagingJobUseCase {
 
     @Transactional
     public MediaVideoPackagingJob execute(UUID assetId, MediaVideoPackagingMode packagingMode, int maxAttempts) {
-        return executeWithOptionalPreallocatedJobId(null, assetId, packagingMode, null, maxAttempts);
+        return executeWithOptionalPreallocatedJobId(null, assetId, packagingMode, null, null, maxAttempts);
     }
 
     @Transactional
@@ -116,7 +202,20 @@ public class CreateMediaVideoPackagingJobUseCase {
             int maxAttempts
     ) {
         return executeWithOptionalPreallocatedJobId(
-                null, assetId, packagingMode, canonicalRequestedRenditions, maxAttempts
+                null, assetId, packagingMode, canonicalRequestedRenditions, null, maxAttempts
+        );
+    }
+
+    @Transactional
+    public MediaVideoPackagingJob execute(
+            UUID assetId,
+            MediaVideoPackagingMode packagingMode,
+            String canonicalRequestedRenditions,
+            HlsEncodingProfile requestedProfile,
+            int maxAttempts
+    ) {
+        return executeWithOptionalPreallocatedJobId(
+                null, assetId, packagingMode, canonicalRequestedRenditions, requestedProfile, maxAttempts
         );
     }
 
@@ -148,7 +247,22 @@ public class CreateMediaVideoPackagingJobUseCase {
     ) {
         Objects.requireNonNull(preallocatedJobId, "preallocatedJobId cannot be null.");
         return executeWithOptionalPreallocatedJobId(
-                preallocatedJobId, assetId, packagingMode, canonicalRequestedRenditions, maxAttempts
+                preallocatedJobId, assetId, packagingMode, canonicalRequestedRenditions, null, maxAttempts
+        );
+    }
+
+    @Transactional
+    public MediaVideoPackagingJob executeWithPreallocatedJobId(
+            UUID preallocatedJobId,
+            UUID assetId,
+            MediaVideoPackagingMode packagingMode,
+            String canonicalRequestedRenditions,
+            HlsEncodingProfile requestedProfile,
+            int maxAttempts
+    ) {
+        Objects.requireNonNull(preallocatedJobId, "preallocatedJobId cannot be null.");
+        return executeWithOptionalPreallocatedJobId(
+                preallocatedJobId, assetId, packagingMode, canonicalRequestedRenditions, requestedProfile, maxAttempts
         );
     }
 
@@ -157,6 +271,7 @@ public class CreateMediaVideoPackagingJobUseCase {
             UUID assetId,
             MediaVideoPackagingMode packagingMode,
             String canonicalRequestedRenditions,
+            HlsEncodingProfile requestedProfile,
             int maxAttempts
     ) {
         Objects.requireNonNull(assetId, "Asset ID cannot be null.");
@@ -167,6 +282,9 @@ public class CreateMediaVideoPackagingJobUseCase {
         HlsRequestedRenditions validatedRenditions =
                 HlsRequestedRenditions.fromCanonicalCsvOrNull(canonicalRequestedRenditions);
         String effectiveRequestedRenditions = validatedRenditions != null ? validatedRenditions.toCanonicalCsv() : null;
+        HlsEncodingProfile effectiveProfile = requestedProfile != null ? requestedProfile : defaultEncodingProfile;
+        int effectiveSegmentDuration = effectiveProfile.effectiveSegmentDurationSeconds(defaultSegmentDurationSeconds);
+        String effectiveX264Preset = effectiveProfile.resolveX264Preset(defaultX264Preset);
 
         // STEP 1: MediaAsset lock FIRST
         MediaAsset asset = mediaAssetRepositoryPort.findByIdForUpdate(assetId)
@@ -215,6 +333,15 @@ public class CreateMediaVideoPackagingJobUseCase {
                                     + existing.getRequestedRenditions() + " (requested=" + effectiveRequestedRenditions + ")."
                     );
                 }
+                // Preserve safe idempotent replay by durable preallocatedJobId when global configuration
+                // changed after original submission (requestedProfile == null), while still failing closed
+                // if the caller explicitly requests a conflicting encodingProfile.
+                if (requestedProfile != null && existing.effectiveEncodingProfile() != requestedProfile) {
+                    throw new IllegalStateException(
+                            "Preallocated packaging job [" + preallocatedJobId + "] already exists with conflicting encodingProfile "
+                                    + existing.effectiveEncodingProfile().id() + " (requested=" + requestedProfile.id() + ")."
+                    );
+                }
                 return existing;
             }
         }
@@ -250,6 +377,47 @@ public class CreateMediaVideoPackagingJobUseCase {
                                 + active.getRequestedRenditions() + "."
                 );
             }
+            if (active.effectiveEncodingProfile() != effectiveProfile) {
+                throw new MediaPackagingModeConflictException(
+                        assetId,
+                        currentVersion.getId(),
+                        packagingMode.name(),
+                        active.getPackagingMode().name(),
+                        active.getId(),
+                        "Cannot enqueue " + packagingMode + " HLS packaging job for asset [" + assetId
+                                + "] v" + currentVersionNumber + " with encodingProfile=" + effectiveProfile.id()
+                                + ": active job [" + active.getId() + "] already running with encodingProfile="
+                                + active.effectiveEncodingProfile().id() + "."
+                );
+            }
+            if (active.getEffectiveSegmentDurationSeconds() != null
+                    && !active.getEffectiveSegmentDurationSeconds().equals(effectiveSegmentDuration)) {
+                throw new MediaPackagingModeConflictException(
+                        assetId,
+                        currentVersion.getId(),
+                        packagingMode.name(),
+                        active.getPackagingMode().name(),
+                        active.getId(),
+                        "Cannot enqueue " + packagingMode + " HLS packaging job for asset [" + assetId
+                                + "] v" + currentVersionNumber + " with effectiveSegmentDurationSeconds=" + effectiveSegmentDuration
+                                + ": active job [" + active.getId() + "] already running with effectiveSegmentDurationSeconds="
+                                + active.getEffectiveSegmentDurationSeconds() + "."
+                );
+            }
+            if (active.getEffectiveX264Preset() != null
+                    && !active.getEffectiveX264Preset().equals(effectiveX264Preset)) {
+                throw new MediaPackagingModeConflictException(
+                        assetId,
+                        currentVersion.getId(),
+                        packagingMode.name(),
+                        active.getPackagingMode().name(),
+                        active.getId(),
+                        "Cannot enqueue " + packagingMode + " HLS packaging job for asset [" + assetId
+                                + "] v" + currentVersionNumber + " with effectiveX264Preset=" + effectiveX264Preset
+                                + ": active job [" + active.getId() + "] already running with effectiveX264Preset="
+                                + active.getEffectiveX264Preset() + "."
+                );
+            }
             return active;
         }
 
@@ -262,6 +430,9 @@ public class CreateMediaVideoPackagingJobUseCase {
                 currentVersionNumber,
                 packagingMode,
                 effectiveRequestedRenditions,
+                effectiveProfile,
+                effectiveSegmentDuration,
+                effectiveX264Preset,
                 maxAttempts,
                 now
         );
@@ -397,12 +568,18 @@ public class CreateMediaVideoPackagingJobUseCase {
         }
 
         Instant now = clockPort.now();
+        int autoSegDur = defaultEncodingProfile.effectiveSegmentDurationSeconds(defaultSegmentDurationSeconds);
+        String autoPreset = defaultEncodingProfile.resolveX264Preset(defaultX264Preset);
         MediaVideoPackagingJob job = MediaVideoPackagingJob.createPending(
                 UUID.randomUUID(),
                 assetId,
                 currentVersion.getId(),
                 currentVersionNumber,
                 MediaVideoPackagingMode.LEGACY,
+                null,
+                defaultEncodingProfile,
+                autoSegDur,
+                autoPreset,
                 maxAttempts,
                 now
         );

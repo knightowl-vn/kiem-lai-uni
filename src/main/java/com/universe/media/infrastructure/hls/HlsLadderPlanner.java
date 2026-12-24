@@ -1,6 +1,7 @@
 package com.universe.media.infrastructure.hls;
 
 import com.universe.media.application.ports.storage.HlsPackageMode;
+import com.universe.media.domain.HlsEncodingProfile;
 import com.universe.media.domain.HlsRequestedRenditions;
 import com.universe.media.domain.HlsVideoRenditionTier;
 
@@ -85,8 +86,23 @@ public final class HlsLadderPlanner {
             int height,
             int crf,
             int maxrateKbps,
-            int bufsizeKbps
+            int bufsizeKbps,
+            String h264Level,
+            Integer maxRefFrames,
+            String expectedCodecString
     ) {
+        public VideoTierSpec(
+                String label,
+                String relativeDir,
+                int width,
+                int height,
+                int crf,
+                int maxrateKbps,
+                int bufsizeKbps
+        ) {
+            this(label, relativeDir, width, height, crf, maxrateKbps, bufsizeKbps, null, null, null);
+        }
+
         public String playlistRelativeUri() {
             return relativeDir + "/playlist.m3u8";
         }
@@ -117,10 +133,15 @@ public final class HlsLadderPlanner {
             int segmentDurationSeconds,
             int gopSizeFrames,
             boolean below720FallbackApplied,
-            HlsPackageMode packageMode
+            HlsPackageMode packageMode,
+            HlsEncodingProfile encodingProfile,
+            double effectiveFps,
+            String effectiveX264Preset
     ) {
         public HlsPackagingPlan {
             Objects.requireNonNull(packageMode, "packageMode cannot be null.");
+            encodingProfile = HlsEncodingProfile.effectiveOrLegacyDefault(encodingProfile);
+            effectiveX264Preset = HlsEncodingProfile.validateEffectivePresetForProfile(encodingProfile, effectiveX264Preset);
             if (packageMode == HlsPackageMode.AUDIO_ONLY) {
                 throw new IllegalArgumentException("AUDIO_ONLY must use AudioPackagingPlan, not HlsPackagingPlan.");
             }
@@ -128,6 +149,80 @@ public final class HlsLadderPlanner {
                     && (includeAudio || audioRelativeDir != null || audioGroupId != null)) {
                 throw new IllegalArgumentException("VIDEO_ONLY plan must not include any audio rendition.");
             }
+        }
+
+        public String resolveEffectiveX264Preset(String configuredWorkerDefaultPreset) {
+            if (encodingProfile == HlsEncodingProfile.EFFICIENT_H264_V1) {
+                return encodingProfile.resolveX264Preset(configuredWorkerDefaultPreset);
+            }
+            if (effectiveX264Preset != null) {
+                return effectiveX264Preset;
+            }
+            return encodingProfile.resolveX264Preset(configuredWorkerDefaultPreset);
+        }
+
+        public HlsPackagingPlan(
+                List<VideoTierSpec> videoTiers,
+                boolean includeAudio,
+                String audioRelativeDir,
+                String audioGroupId,
+                int audioBitrateKbps,
+                int audioChannels,
+                int audioSampleRateHz,
+                int segmentDurationSeconds,
+                int gopSizeFrames,
+                boolean below720FallbackApplied,
+                HlsPackageMode packageMode,
+                HlsEncodingProfile encodingProfile,
+                double effectiveFps
+        ) {
+            this(
+                    videoTiers,
+                    includeAudio,
+                    audioRelativeDir,
+                    audioGroupId,
+                    audioBitrateKbps,
+                    audioChannels,
+                    audioSampleRateHz,
+                    segmentDurationSeconds,
+                    gopSizeFrames,
+                    below720FallbackApplied,
+                    packageMode,
+                    encodingProfile,
+                    effectiveFps,
+                    null
+            );
+        }
+
+        public HlsPackagingPlan(
+                List<VideoTierSpec> videoTiers,
+                boolean includeAudio,
+                String audioRelativeDir,
+                String audioGroupId,
+                int audioBitrateKbps,
+                int audioChannels,
+                int audioSampleRateHz,
+                int segmentDurationSeconds,
+                int gopSizeFrames,
+                boolean below720FallbackApplied,
+                HlsPackageMode packageMode
+        ) {
+            this(
+                    videoTiers,
+                    includeAudio,
+                    audioRelativeDir,
+                    audioGroupId,
+                    audioBitrateKbps,
+                    audioChannels,
+                    audioSampleRateHz,
+                    segmentDurationSeconds,
+                    gopSizeFrames,
+                    below720FallbackApplied,
+                    packageMode,
+                    HlsEncodingProfile.COMPAT_H264_V1,
+                    0.0,
+                    null
+            );
         }
     }
 
@@ -201,7 +296,34 @@ public final class HlsLadderPlanner {
             Below720Policy below720Policy,
             HdrPolicy hdrPolicy
     ) {
-        return planVideoWithMode(source, segmentDurationSeconds, below720Policy, hdrPolicy, HlsPackageMode.COMBINED_LEGACY, null, false);
+        return planVideoWithMode(
+                source, segmentDurationSeconds, below720Policy, hdrPolicy, HlsPackageMode.COMBINED_LEGACY, null, false, HlsEncodingProfile.COMPAT_H264_V1, null
+        );
+    }
+
+    public HlsPackagingPlan plan(
+            ProbedVideoSource source,
+            int segmentDurationSeconds,
+            Below720Policy below720Policy,
+            HdrPolicy hdrPolicy,
+            HlsEncodingProfile encodingProfile
+    ) {
+        return planVideoWithMode(
+                source, segmentDurationSeconds, below720Policy, hdrPolicy, HlsPackageMode.COMBINED_LEGACY, null, false, encodingProfile, null
+        );
+    }
+
+    public HlsPackagingPlan plan(
+            ProbedVideoSource source,
+            int segmentDurationSeconds,
+            Below720Policy below720Policy,
+            HdrPolicy hdrPolicy,
+            HlsEncodingProfile encodingProfile,
+            String effectiveX264Preset
+    ) {
+        return planVideoWithMode(
+                source, segmentDurationSeconds, below720Policy, hdrPolicy, HlsPackageMode.COMBINED_LEGACY, null, false, encodingProfile, effectiveX264Preset
+        );
     }
 
     public HlsPackagingPlan planVideoOnly(
@@ -210,7 +332,9 @@ public final class HlsLadderPlanner {
             Below720Policy below720Policy,
             HdrPolicy hdrPolicy
     ) {
-        return planVideoWithMode(source, segmentDurationSeconds, below720Policy, hdrPolicy, HlsPackageMode.VIDEO_ONLY, null, false);
+        return planVideoWithMode(
+                source, segmentDurationSeconds, below720Policy, hdrPolicy, HlsPackageMode.VIDEO_ONLY, null, false, HlsEncodingProfile.COMPAT_H264_V1, null
+        );
     }
 
     public HlsPackagingPlan planVideoOnly(
@@ -221,7 +345,7 @@ public final class HlsLadderPlanner {
             HlsRequestedRenditions requestedRenditions
     ) {
         return planVideoWithMode(
-                source, segmentDurationSeconds, below720Policy, hdrPolicy, HlsPackageMode.VIDEO_ONLY, requestedRenditions, false
+                source, segmentDurationSeconds, below720Policy, hdrPolicy, HlsPackageMode.VIDEO_ONLY, requestedRenditions, false, HlsEncodingProfile.COMPAT_H264_V1, null
         );
     }
 
@@ -234,7 +358,36 @@ public final class HlsLadderPlanner {
             boolean compactTierPaths
     ) {
         return planVideoWithMode(
-                source, segmentDurationSeconds, below720Policy, hdrPolicy, HlsPackageMode.VIDEO_ONLY, requestedRenditions, compactTierPaths
+                source, segmentDurationSeconds, below720Policy, hdrPolicy, HlsPackageMode.VIDEO_ONLY, requestedRenditions, compactTierPaths, HlsEncodingProfile.COMPAT_H264_V1, null
+        );
+    }
+
+    public HlsPackagingPlan planVideoOnly(
+            ProbedVideoSource source,
+            int segmentDurationSeconds,
+            Below720Policy below720Policy,
+            HdrPolicy hdrPolicy,
+            HlsRequestedRenditions requestedRenditions,
+            boolean compactTierPaths,
+            HlsEncodingProfile encodingProfile
+    ) {
+        return planVideoWithMode(
+                source, segmentDurationSeconds, below720Policy, hdrPolicy, HlsPackageMode.VIDEO_ONLY, requestedRenditions, compactTierPaths, encodingProfile, null
+        );
+    }
+
+    public HlsPackagingPlan planVideoOnly(
+            ProbedVideoSource source,
+            int segmentDurationSeconds,
+            Below720Policy below720Policy,
+            HdrPolicy hdrPolicy,
+            HlsRequestedRenditions requestedRenditions,
+            boolean compactTierPaths,
+            HlsEncodingProfile encodingProfile,
+            String effectiveX264Preset
+    ) {
+        return planVideoWithMode(
+                source, segmentDurationSeconds, below720Policy, hdrPolicy, HlsPackageMode.VIDEO_ONLY, requestedRenditions, compactTierPaths, encodingProfile, effectiveX264Preset
         );
     }
 
@@ -315,11 +468,15 @@ public final class HlsLadderPlanner {
             HdrPolicy hdrPolicy,
             HlsPackageMode mode,
             HlsRequestedRenditions requestedRenditions,
-            boolean compactTierPaths
+            boolean compactTierPaths,
+            HlsEncodingProfile encodingProfile,
+            String effectiveX264Preset
     ) {
         Objects.requireNonNull(source, "source cannot be null.");
         Objects.requireNonNull(below720Policy, "below720Policy cannot be null.");
         Objects.requireNonNull(hdrPolicy, "hdrPolicy cannot be null.");
+        HlsEncodingProfile effectiveProfile = HlsEncodingProfile.effectiveOrLegacyDefault(encodingProfile);
+        String validatedPreset = HlsEncodingProfile.validateEffectivePresetForProfile(effectiveProfile, effectiveX264Preset);
         if (segmentDurationSeconds < 2 || segmentDurationSeconds > 10) {
             throw new IllegalArgumentException(
                     "segmentDurationSeconds must align with V100 domain bounds (2..10s): " + segmentDurationSeconds
@@ -340,6 +497,14 @@ public final class HlsLadderPlanner {
         if (srcW < 2 || srcH < 2) {
             throw new UnsupportedHlsSourceException("Invalid source display dimensions: " + srcW + "x" + srcH);
         }
+        double effectiveFps = source.effectiveFps();
+        if (!Double.isFinite(effectiveFps) || effectiveFps <= 0.0 || effectiveFps > HlsH264LevelConformance.MAX_SUPPORTED_FPS) {
+            throw new UnsupportedHlsSourceException("Invalid or unsupported source frame rate: " + effectiveFps);
+        }
+        String preferredRationalFps = (source.avgFrameRateRaw() != null && !source.avgFrameRateRaw().isBlank() && !"0/0".equals(source.avgFrameRateRaw().trim()))
+                ? source.avgFrameRateRaw()
+                : source.rFrameRateRaw();
+
         boolean portrait = srcH > srcW;
         int srcLong = Math.max(srcW, srcH);
         int srcShort = Math.min(srcW, srcH);
@@ -353,14 +518,14 @@ public final class HlsLadderPlanner {
             int maxW = portrait ? tier.boxShortSide() : tier.boxLongSide();
             int maxH = portrait ? tier.boxLongSide() : tier.boxShortSide();
             int[] scaled = scaleToBoxWithoutUpscale(srcW, srcH, maxW, maxH);
-            selectedTiers.add(new VideoTierSpec(
+            selectedTiers.add(buildTierSpec(
                     tier.label(),
                     compactTierPaths ? tier.label() : tier.relativeDir(),
                     scaled[0],
                     scaled[1],
-                    tier.crf(),
-                    tier.maxrateKbps(),
-                    tier.bufsizeKbps()
+                    effectiveProfile,
+                    preferredRationalFps,
+                    effectiveFps
             ));
         }
 
@@ -394,14 +559,14 @@ public final class HlsLadderPlanner {
             }
             int evenW = ensureEvenBounded(srcW, srcW);
             int evenH = ensureEvenBounded(srcH, srcH);
-            selectedTiers.add(new VideoTierSpec(
+            selectedTiers.add(buildTierSpec(
                     "source",
                     "video/source",
                     evenW,
                     evenH,
-                    23,
-                    1500,
-                    3000
+                    effectiveProfile,
+                    preferredRationalFps,
+                    effectiveFps
             ));
             below720FallbackApplied = true;
         }
@@ -410,7 +575,7 @@ public final class HlsLadderPlanner {
                 && source.hasAudio()
                 && source.audioChannels() > 0;
         int targetChannels = includeAudio ? Math.min(2, Math.max(1, source.audioChannels())) : 0;
-        int gopFrames = Math.max(12, (int) Math.round(source.effectiveFps() * segmentDurationSeconds));
+        int gopFrames = Math.max(12, (int) Math.round(effectiveFps * segmentDurationSeconds));
 
         return new HlsPackagingPlan(
                 List.copyOf(selectedTiers),
@@ -423,7 +588,61 @@ public final class HlsLadderPlanner {
                 segmentDurationSeconds,
                 gopFrames,
                 below720FallbackApplied,
-                mode
+                mode,
+                effectiveProfile,
+                effectiveFps,
+                validatedPreset
+        );
+    }
+
+    private static VideoTierSpec buildTierSpec(
+            String label,
+            String relativeDir,
+            int width,
+            int height,
+            HlsEncodingProfile profile,
+            String rationalFpsRaw,
+            double effectiveFps
+    ) {
+        HlsEncodingProfile.TierEncodingSpec spec = profile.tierSpecFor(label);
+        if (spec.preferredH264Level() != null || spec.maxRefFrames() != null) {
+            int maxRef = spec.maxRefFrames() != null
+                    ? spec.maxRefFrames()
+                    : HlsH264LevelConformance.MAX_SUPPORTED_REF_FRAMES;
+            HlsH264LevelConformance.ConformanceResult conformance = HlsH264LevelConformance.validateAndResolve(
+                    width,
+                    height,
+                    rationalFpsRaw,
+                    effectiveFps,
+                    spec.maxrateKbps(),
+                    spec.bufsizeKbps(),
+                    spec.preferredH264Level(),
+                    maxRef
+            );
+            return new VideoTierSpec(
+                    label,
+                    relativeDir,
+                    width,
+                    height,
+                    spec.crf(),
+                    spec.maxrateKbps(),
+                    spec.bufsizeKbps(),
+                    conformance.levelString(),
+                    conformance.effectiveRefFrames(),
+                    conformance.codecString()
+            );
+        }
+        return new VideoTierSpec(
+                label,
+                relativeDir,
+                width,
+                height,
+                spec.crf(),
+                spec.maxrateKbps(),
+                spec.bufsizeKbps(),
+                null,
+                null,
+                null
         );
     }
 

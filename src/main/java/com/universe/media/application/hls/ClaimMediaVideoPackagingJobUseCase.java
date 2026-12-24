@@ -345,6 +345,11 @@ public class ClaimMediaVideoPackagingJobUseCase {
                 packageUuid
         );
 
+        int effectiveSegmentDurationSeconds = job.getEffectiveSegmentDurationSeconds() != null
+                ? job.getEffectiveSegmentDurationSeconds()
+                : segmentDurationSeconds;
+        validateSegmentDurationSeconds(effectiveSegmentDurationSeconds);
+
         MediaVideoHlsPackage attemptPackage = MediaVideoHlsPackage.startProcessing(
                 attemptPackageId,
                 job.getAssetId(),
@@ -355,7 +360,7 @@ public class ClaimMediaVideoPackagingJobUseCase {
                 outputProviderId,
                 outputBucketName,
                 basePrefix,
-                segmentDurationSeconds,
+                effectiveSegmentDurationSeconds,
                 lockedNow
         );
         MediaVideoHlsPackage savedPackage = hlsPackageRepositoryPort.save(attemptPackage);
@@ -379,7 +384,9 @@ public class ClaimMediaVideoPackagingJobUseCase {
                 savedJob.getLeaseExpiresAt(),
                 savedPackage.getSegmentDurationSeconds(),
                 savedJob.getPackagingMode(),
-                savedJob.getRequestedRenditions()
+                savedJob.getRequestedRenditions(),
+                savedJob.getEncodingProfile(),
+                savedJob.getEffectiveX264Preset()
         ));
     }
 

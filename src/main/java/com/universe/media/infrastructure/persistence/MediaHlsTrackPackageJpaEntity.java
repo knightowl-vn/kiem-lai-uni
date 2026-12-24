@@ -59,6 +59,12 @@ public class MediaHlsTrackPackageJpaEntity implements Persistable<String> {
     @Column(name = "segment_duration_seconds", nullable = false, updatable = false)
     private int segmentDurationSeconds;
 
+    @Column(name = "encoding_profile", updatable = false, length = 40)
+    private String encodingProfile;
+
+    @Column(name = "effective_x264_preset", updatable = false, length = 16)
+    private String effectiveX264Preset;
+
     @Column(name = "duration_seconds")
     private Double durationSeconds;
 
@@ -223,6 +229,22 @@ public class MediaHlsTrackPackageJpaEntity implements Persistable<String> {
 
     public int getSegmentDurationSeconds() {
         return segmentDurationSeconds;
+    }
+
+    public String getEncodingProfile() {
+        return encodingProfile;
+    }
+
+    public void setEncodingProfile(String encodingProfile) {
+        this.encodingProfile = encodingProfile;
+    }
+
+    public String getEffectiveX264Preset() {
+        return effectiveX264Preset;
+    }
+
+    public void setEffectiveX264Preset(String effectiveX264Preset) {
+        this.effectiveX264Preset = effectiveX264Preset;
     }
 
     public Double getDurationSeconds() {

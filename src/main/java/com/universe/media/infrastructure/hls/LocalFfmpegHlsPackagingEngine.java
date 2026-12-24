@@ -10,6 +10,7 @@ import com.universe.media.application.ports.storage.HlsPhysicalUploadLifecycleOb
 import com.universe.media.application.ports.storage.HlsStorageDestination;
 import com.universe.media.application.ports.storage.HlsStorageKeyFormat;
 import com.universe.media.application.ports.storage.HlsTypedPackageIdentity;
+import com.universe.media.domain.HlsEncodingProfile;
 import com.universe.media.domain.HlsRequestedRenditions;
 import com.universe.media.domain.StorageProviderId;
 import org.slf4j.Logger;
@@ -520,8 +521,29 @@ public class LocalFfmpegHlsPackagingEngine {
             HlsLadderPlanner.Below720Policy below720Policy,
             HlsLadderPlanner.HdrPolicy hdrPolicy
     ) throws IOException, InterruptedException, TimeoutException {
+        return packageLocalSource(sourceFile, segmentDurationSeconds, below720Policy, hdrPolicy, HlsEncodingProfile.COMPAT_H264_V1);
+    }
+
+    public LocalHlsPackagingResult packageLocalSource(
+            Path sourceFile,
+            int segmentDurationSeconds,
+            HlsLadderPlanner.Below720Policy below720Policy,
+            HlsLadderPlanner.HdrPolicy hdrPolicy,
+            HlsEncodingProfile encodingProfile
+    ) throws IOException, InterruptedException, TimeoutException {
+        return packageLocalSource(sourceFile, segmentDurationSeconds, below720Policy, hdrPolicy, encodingProfile, null);
+    }
+
+    public LocalHlsPackagingResult packageLocalSource(
+            Path sourceFile,
+            int segmentDurationSeconds,
+            HlsLadderPlanner.Below720Policy below720Policy,
+            HlsLadderPlanner.HdrPolicy hdrPolicy,
+            HlsEncodingProfile encodingProfile,
+            String effectiveX264Preset
+    ) throws IOException, InterruptedException, TimeoutException {
         return packageVideoInternal(
-                sourceFile, segmentDurationSeconds, below720Policy, hdrPolicy, false, null, false, null, null
+                sourceFile, segmentDurationSeconds, below720Policy, hdrPolicy, false, null, false, null, null, encodingProfile, effectiveX264Preset
         );
     }
 
@@ -588,10 +610,52 @@ public class LocalFfmpegHlsPackagingEngine {
             HlsPackagingProgressTracker progressTracker,
             BooleanSupplier cancelRequested
     ) throws IOException, InterruptedException, TimeoutException {
+        return packageVideoOnlySource(
+                sourceFile,
+                segmentDurationSeconds,
+                below720Policy,
+                hdrPolicy,
+                requestedRenditions,
+                keyFormat,
+                progressTracker,
+                cancelRequested,
+                HlsEncodingProfile.COMPAT_H264_V1
+        );
+    }
+
+    public LocalHlsPackagingResult packageVideoOnlySource(
+            Path sourceFile,
+            int segmentDurationSeconds,
+            HlsLadderPlanner.Below720Policy below720Policy,
+            HlsLadderPlanner.HdrPolicy hdrPolicy,
+            HlsRequestedRenditions requestedRenditions,
+            HlsStorageKeyFormat keyFormat,
+            HlsPackagingProgressTracker progressTracker,
+            BooleanSupplier cancelRequested,
+            HlsEncodingProfile encodingProfile
+    ) throws IOException, InterruptedException, TimeoutException {
+        return packageVideoOnlySource(
+                sourceFile, segmentDurationSeconds, below720Policy, hdrPolicy, requestedRenditions,
+                keyFormat, progressTracker, cancelRequested, encodingProfile, null
+        );
+    }
+
+    public LocalHlsPackagingResult packageVideoOnlySource(
+            Path sourceFile,
+            int segmentDurationSeconds,
+            HlsLadderPlanner.Below720Policy below720Policy,
+            HlsLadderPlanner.HdrPolicy hdrPolicy,
+            HlsRequestedRenditions requestedRenditions,
+            HlsStorageKeyFormat keyFormat,
+            HlsPackagingProgressTracker progressTracker,
+            BooleanSupplier cancelRequested,
+            HlsEncodingProfile encodingProfile,
+            String effectiveX264Preset
+    ) throws IOException, InterruptedException, TimeoutException {
         boolean compactTierPaths = keyFormat == HlsStorageKeyFormat.V2;
         return packageVideoInternal(
                 sourceFile, segmentDurationSeconds, below720Policy, hdrPolicy, true,
-                requestedRenditions, compactTierPaths, progressTracker, cancelRequested
+                requestedRenditions, compactTierPaths, progressTracker, cancelRequested, encodingProfile, effectiveX264Preset
         );
     }
 
@@ -635,6 +699,96 @@ public class LocalFfmpegHlsPackagingEngine {
             Consumer<String> ffmpegProgressLineConsumer,
             Consumer<BoundedHlsSpoolUploader.SpoolMetricsSnapshot> spoolMetricsConsumer
     ) throws IOException, InterruptedException, TimeoutException {
+        return packageVideoOnlySourceWithSpool(
+                sourceFile,
+                requestedRenditions,
+                keyFormat,
+                videoAssetId,
+                sourceVersionNumber,
+                packageUuid,
+                providerId,
+                destination,
+                trustedBucket,
+                spoolProperties,
+                storagePort,
+                leaseKeepAlive,
+                uploadLifecycleObserver,
+                sourceStabilityBarrier,
+                progressTracker,
+                ffmpegProgressLineConsumer,
+                spoolMetricsConsumer,
+                properties.defaultSegmentDurationSeconds(),
+                HlsEncodingProfile.COMPAT_H264_V1
+        );
+    }
+
+    public SpoolVideoPackagingResult packageVideoOnlySourceWithSpool(
+            Path sourceFile,
+            HlsRequestedRenditions requestedRenditions,
+            HlsStorageKeyFormat keyFormat,
+            UUID videoAssetId,
+            int sourceVersionNumber,
+            UUID packageUuid,
+            StorageProviderId providerId,
+            HlsStorageDestination destination,
+            String trustedBucket,
+            HlsSpoolUploaderProperties spoolProperties,
+            HlsDualDestinationStoragePort storagePort,
+            BooleanSupplier leaseKeepAlive,
+            HlsPhysicalUploadLifecycleObserver uploadLifecycleObserver,
+            Runnable sourceStabilityBarrier,
+            HlsPackagingProgressTracker progressTracker,
+            Consumer<String> ffmpegProgressLineConsumer,
+            Consumer<BoundedHlsSpoolUploader.SpoolMetricsSnapshot> spoolMetricsConsumer,
+            int segmentDurationSeconds,
+            HlsEncodingProfile encodingProfile
+    ) throws IOException, InterruptedException, TimeoutException {
+        return packageVideoOnlySourceWithSpool(
+                sourceFile,
+                requestedRenditions,
+                keyFormat,
+                videoAssetId,
+                sourceVersionNumber,
+                packageUuid,
+                providerId,
+                destination,
+                trustedBucket,
+                spoolProperties,
+                storagePort,
+                leaseKeepAlive,
+                uploadLifecycleObserver,
+                sourceStabilityBarrier,
+                progressTracker,
+                ffmpegProgressLineConsumer,
+                spoolMetricsConsumer,
+                segmentDurationSeconds,
+                encodingProfile,
+                null
+        );
+    }
+
+    public SpoolVideoPackagingResult packageVideoOnlySourceWithSpool(
+            Path sourceFile,
+            HlsRequestedRenditions requestedRenditions,
+            HlsStorageKeyFormat keyFormat,
+            UUID videoAssetId,
+            int sourceVersionNumber,
+            UUID packageUuid,
+            StorageProviderId providerId,
+            HlsStorageDestination destination,
+            String trustedBucket,
+            HlsSpoolUploaderProperties spoolProperties,
+            HlsDualDestinationStoragePort storagePort,
+            BooleanSupplier leaseKeepAlive,
+            HlsPhysicalUploadLifecycleObserver uploadLifecycleObserver,
+            Runnable sourceStabilityBarrier,
+            HlsPackagingProgressTracker progressTracker,
+            Consumer<String> ffmpegProgressLineConsumer,
+            Consumer<BoundedHlsSpoolUploader.SpoolMetricsSnapshot> spoolMetricsConsumer,
+            int segmentDurationSeconds,
+            HlsEncodingProfile encodingProfile,
+            String effectiveX264Preset
+    ) throws IOException, InterruptedException, TimeoutException {
         Objects.requireNonNull(sourceFile, "sourceFile cannot be null.");
         Objects.requireNonNull(spoolProperties, "spoolProperties cannot be null.");
         Objects.requireNonNull(storagePort, "storagePort cannot be null.");
@@ -649,11 +803,13 @@ public class LocalFfmpegHlsPackagingEngine {
         boolean compactTierPaths = keyFormat == HlsStorageKeyFormat.V2;
         HlsLadderPlanner.HlsPackagingPlan plan = ladderPlanner.planVideoOnly(
                 probed,
-                properties.defaultSegmentDurationSeconds(),
+                segmentDurationSeconds,
                 HlsLadderPlanner.Below720Policy.REJECT_BELOW_720P,
                 HlsLadderPlanner.HdrPolicy.REJECT_EXPLICIT,
                 requestedRenditions,
-                compactTierPaths
+                compactTierPaths,
+                encodingProfile,
+                effectiveX264Preset != null ? effectiveX264Preset : properties.x264Preset()
         );
         if (progressTracker != null) {
             List<String> tierLabels = plan.videoTiers().stream().map(HlsLadderPlanner.VideoTierSpec::label).toList();
@@ -847,7 +1003,9 @@ public class LocalFfmpegHlsPackagingEngine {
             HlsRequestedRenditions requestedRenditions,
             boolean compactTierPaths,
             HlsPackagingProgressTracker progressTracker,
-            BooleanSupplier cancelRequested
+            BooleanSupplier cancelRequested,
+            HlsEncodingProfile encodingProfile,
+            String effectiveX264Preset
     ) throws IOException, InterruptedException, TimeoutException {
         Objects.requireNonNull(sourceFile, "sourceFile cannot be null.");
         Objects.requireNonNull(below720Policy, "below720Policy cannot be null.");
@@ -861,9 +1019,13 @@ public class LocalFfmpegHlsPackagingEngine {
         }
         // Probe and plan before waiting on the heavy encode permit so unsupported inputs fail fast
         HlsLadderPlanner.ProbedVideoSource probed = sourceProbe.probeSource(realSource);
+        HlsEncodingProfile resolvedProfile = HlsEncodingProfile.effectiveOrLegacyDefault(encodingProfile);
+        String resolvedPreset = effectiveX264Preset != null
+                ? effectiveX264Preset
+                : resolvedProfile.resolveX264Preset(properties.x264Preset());
         HlsLadderPlanner.HlsPackagingPlan plan = videoOnly
-                ? ladderPlanner.planVideoOnly(probed, segmentDurationSeconds, below720Policy, hdrPolicy, requestedRenditions, compactTierPaths)
-                : ladderPlanner.plan(probed, segmentDurationSeconds, below720Policy, hdrPolicy);
+                ? ladderPlanner.planVideoOnly(probed, segmentDurationSeconds, below720Policy, hdrPolicy, requestedRenditions, compactTierPaths, resolvedProfile, resolvedPreset)
+                : ladderPlanner.plan(probed, segmentDurationSeconds, below720Policy, hdrPolicy, resolvedProfile, resolvedPreset);
 
         if (progressTracker != null) {
             List<String> tierLabels = plan.videoTiers().stream().map(HlsLadderPlanner.VideoTierSpec::label).toList();

@@ -503,7 +503,8 @@ public class RunOneHlsPackagingJobUseCase {
     }
 
     private boolean awaitAttemptTermination(ActiveAttempt attempt, long runStartNanos) {
-        long attemptDeadlineNanos = addNanosSaturating(runStartNanos, policy.maxAttemptDuration().toNanos());
+        Duration effectiveAttemptBudget = policy.resolveMaxAttemptDuration(attempt.lease.encodingProfile());
+        long attemptDeadlineNanos = addNanosSaturating(runStartNanos, effectiveAttemptBudget.toNanos());
         long pollStepNanos = TimeUnit.MILLISECONDS.toNanos(50L);
         boolean callerInterrupted = false;
 
@@ -529,7 +530,7 @@ public class RunOneHlsPackagingJobUseCase {
                 if (remainingBudgetNanos <= 0L) {
                     attempt.leaseGuard.cancelAndInterrupt(
                             SupervisedHlsPackagingLeaseGuard.CancellationCause.ATTEMPT_TIMEOUT,
-                            "Attempt wall-clock budget (" + policy.maxAttemptDuration() + ") exceeded."
+                            "Attempt wall-clock budget (" + effectiveAttemptBudget + ") exceeded."
                     );
                     break;
                 }

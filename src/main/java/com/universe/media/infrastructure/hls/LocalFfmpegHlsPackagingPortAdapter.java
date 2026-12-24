@@ -8,6 +8,7 @@ import com.universe.media.application.hls.PreparedHlsPackageScope;
 import com.universe.media.application.hls.UnsupportedHlsSourceMediaException;
 import com.universe.media.application.ports.storage.HlsArtifactStreamSource;
 import com.universe.media.application.ports.storage.HlsExpectedArtifactManifest;
+import com.universe.media.domain.HlsEncodingProfile;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
@@ -40,12 +41,21 @@ public class LocalFfmpegHlsPackagingPortAdapter implements HlsLocalPackagingPort
 
         final LocalFfmpegHlsPackagingEngine.LocalHlsPackagingResult localResult;
         try {
-            localResult = packagingEngine.packageLocalSource(
-                    command.sourceFile(),
-                    command.segmentDurationSeconds(),
-                    HlsLadderPlanner.Below720Policy.SOURCE_FALLBACK_NO_UPSCALE,
-                    HlsLadderPlanner.HdrPolicy.REJECT_EXPLICIT
-            );
+            localResult = (command.encodingProfile() == HlsEncodingProfile.COMPAT_H264_V1 && command.effectiveX264Preset() == null)
+                    ? packagingEngine.packageLocalSource(
+                            command.sourceFile(),
+                            command.segmentDurationSeconds(),
+                            HlsLadderPlanner.Below720Policy.SOURCE_FALLBACK_NO_UPSCALE,
+                            HlsLadderPlanner.HdrPolicy.REJECT_EXPLICIT
+                    )
+                    : packagingEngine.packageLocalSource(
+                            command.sourceFile(),
+                            command.segmentDurationSeconds(),
+                            HlsLadderPlanner.Below720Policy.SOURCE_FALLBACK_NO_UPSCALE,
+                            HlsLadderPlanner.HdrPolicy.REJECT_EXPLICIT,
+                            command.encodingProfile(),
+                            command.effectiveX264Preset()
+                    );
         } catch (HlsLadderPlanner.UnsupportedHlsSourceException unsupportedEx) {
             throw new UnsupportedHlsSourceMediaException(unsupportedEx.getMessage(), unsupportedEx);
         } catch (InterruptedException ie) {

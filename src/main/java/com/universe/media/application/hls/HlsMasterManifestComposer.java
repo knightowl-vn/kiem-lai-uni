@@ -95,6 +95,11 @@ public final class HlsMasterManifestComposer {
             String rel = validateSafeRelativePlaylist(variant.relativePlaylistPath());
             String fullVideoUri = cdnBase + "/" + cleanVideoPrefix + rel;
             sb.append("#EXT-X-STREAM-INF:BANDWIDTH=").append(variant.bandwidth());
+            if (variant.averageBandwidth() != null
+                    && variant.averageBandwidth() > 0L
+                    && variant.averageBandwidth() <= variant.bandwidth()) {
+                sb.append(",AVERAGE-BANDWIDTH=").append(variant.averageBandwidth());
+            }
             if (variant.resolution() != null && !variant.resolution().isBlank()) {
                 sb.append(",RESOLUTION=").append(sanitizeUnquoted(variant.resolution()));
             }
@@ -180,8 +185,17 @@ public final class HlsMasterManifestComposer {
             long bandwidth,
             String resolution,
             String codecs,
-            String relativePlaylistPath
+            String relativePlaylistPath,
+            Long averageBandwidth
     ) {
+        public VideoVariant(
+                long bandwidth,
+                String resolution,
+                String codecs,
+                String relativePlaylistPath
+        ) {
+            this(bandwidth, resolution, codecs, relativePlaylistPath, null);
+        }
     }
 
     public record AudioRendition(

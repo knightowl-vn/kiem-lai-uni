@@ -142,7 +142,9 @@ public class ProcessClaimedHlsPackagingLeaseUseCase implements ClaimedHlsPackagi
                     lease.storageProviderId(),
                     lease.segmentDurationSeconds(),
                     artifactLimits.maxObjectCount(),
-                    artifactLimits.maxSingleObjectBytes()
+                    artifactLimits.maxSingleObjectBytes(),
+                    lease.effectiveEncodingProfile(),
+                    lease.effectiveX264Preset()
             ));
 
             // Close downloaded source MP4 scope immediately once FFmpeg no longer needs it

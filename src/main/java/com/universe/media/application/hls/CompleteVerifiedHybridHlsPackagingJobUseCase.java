@@ -1,5 +1,7 @@
 package com.universe.media.application.hls;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.universe.media.application.exceptions.MediaAssetNotFoundException;
 import com.universe.media.application.exceptions.StalePackagingLeaseException;
 import com.universe.media.application.ports.MediaAssetRepositoryPort;
@@ -13,6 +15,7 @@ import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort.Tra
 import com.universe.media.contracts.exceptions.MediaPackagingModeConflictException;
 import com.universe.media.contracts.interfaces.MediaHlsAudioTrackTargetProvider;
 import com.universe.media.contracts.interfaces.MediaHlsAudioTrackTargetProvider.AudioTrackReferenceAssessment;
+import com.universe.media.domain.HlsEncodingProfile;
 import com.universe.media.domain.HlsRequestedRenditions;
 import com.universe.media.domain.MediaAsset;
 import com.universe.media.domain.MediaAssetStatus;
@@ -59,6 +62,8 @@ import java.util.UUID;
 public class CompleteVerifiedHybridHlsPackagingJobUseCase {
 
     public static final Duration SUPERSEDED_RETENTION_GRACE = Duration.ofDays(7);
+
+    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
     private static final String HYBRID_TRACKING_ATTEMPT_NOTE =
             "Completed via Hybrid HLS typed track packages (media_hls_track_packages); no legacy combined artifacts written.";
@@ -278,9 +283,18 @@ public class CompleteVerifiedHybridHlsPackagingJobUseCase {
         // STEP 2.5 (T5): Candidate replacement fencing strictly AFTER T1 & T2 and BEFORE T7
         enforceCandidatePackagingFence(videoAsset, job, audioTrackTargetProviders);
 
-        // STEP 3: Track package lock THIRD (T7)
+        // STEP 2.6 (OPTIMIZATION03 ACCEPTANCE-FIX01 B): Authoritative candidate validation against the
+        // locked job strictly BEFORE touching any existing READY package or saving the candidate.
         HlsRequestedRenditions requestedRenditions =
                 HlsRequestedRenditions.fromCanonicalCsvOrNull(job.getRequestedRenditions());
+        validateCandidateVideoPackageAgainstLockedJob(job, requestedRenditions, candidateRecord);
+
+        // STEP 3: Track package lock THIRD (T7)
+        HlsEncodingProfile expectedProfile = job.effectiveEncodingProfile();
+        Integer expectedSegmentDuration = job.getEffectiveSegmentDurationSeconds() != null
+                ? job.getEffectiveSegmentDurationSeconds()
+                : candidateRecord.segmentDurationSeconds();
+        String expectedEffectivePreset = job.getEffectiveX264Preset();
         Optional<TrackPackageRecord> existingReadyOpt = trackPackagePort.findReadyPackageForUpdate(
                 videoAssetId,
                 expectedVideoVersionNumber,
@@ -290,15 +304,24 @@ public class CompleteVerifiedHybridHlsPackagingJobUseCase {
         if (existingReadyOpt.isPresent()) {
             TrackPackageRecord existing = existingReadyOpt.get();
             if (isCompatibleReadyVideoPackage(
-                    existing, videoAssetId, expectedSourceVersionId, expectedVideoVersionNumber, requestedRenditions)) {
+                    existing,
+                    videoAssetId,
+                    expectedSourceVersionId,
+                    expectedVideoVersionNumber,
+                    requestedRenditions,
+                    expectedProfile,
+                    expectedSegmentDuration,
+                    expectedEffectivePreset)) {
                 return existing;
             }
-            // CP06-B2 / Corrective01 R4: Safe in-place repackaging supersession ONLY when existing
-            // READY VIDEO_ONLY package belongs to the exact same (videoAssetId, sourceVersionId,
-            // sourceVersionNumber), differs in renditions from an explicit requestedRenditions
-            // selection, AND has ZERO dependent READY AUDIO_ONLY packages (preserving live playback
-            // continuity; audio-backed published/playable videos must use staged replacement).
-            if (requestedRenditions != null
+            // CP06-B2 / Corrective01 R4 / OPTIMIZATION03: Safe in-place repackaging supersession ONLY when existing
+            // READY VIDEO_ONLY package belongs to the exact same (videoAssetId, sourceVersionId, sourceVersionNumber),
+            // differs in explicit requestedRenditions OR encodingProfile/segmentDuration/preset, AND has ZERO dependent
+            // READY AUDIO_ONLY packages (preserving live playback continuity; audio-backed videos require staged replacement).
+            boolean profileOrSegmentChanged = !matchesEncodingProfileAndSegmentDuration(
+                    existing, expectedProfile, expectedSegmentDuration, expectedEffectivePreset
+            );
+            if ((requestedRenditions != null || profileOrSegmentChanged)
                     && isCompatibleReadyVideoPackage(existing, videoAssetId, expectedSourceVersionId, expectedVideoVersionNumber)) {
                 if (trackPackagePort.existsReadyAudioPackageTargetingVideoPackage(existing.id())) {
                     throw new MediaPackagingModeConflictException(
@@ -782,6 +805,220 @@ public class CompleteVerifiedHybridHlsPackagingJobUseCase {
             int sourceVersionNumber,
             HlsRequestedRenditions requestedRenditions
     ) {
+        return isCompatibleReadyVideoPackage(
+                record, videoAssetId, sourceVersionId, sourceVersionNumber, requestedRenditions, null, null
+        );
+    }
+
+    public static void validateCandidateVideoPackageAgainstLockedJob(
+            MediaVideoPackagingJob job,
+            HlsRequestedRenditions requestedRenditions,
+            TrackPackageRecord candidate
+    ) {
+        Objects.requireNonNull(job, "job cannot be null.");
+        Objects.requireNonNull(candidate, "candidate cannot be null.");
+
+        if (candidate.packageMode() != HlsPackageMode.VIDEO_ONLY
+                || candidate.destination() != HlsStorageDestination.PUBLIC_HLS
+                || !job.getAssetId().equals(candidate.assetId())
+                || !job.getSourceVersionId().equals(candidate.sourceVersionId())
+                || candidate.sourceVersionNumber() != job.getSourceVersionNumber()) {
+            throw new IllegalArgumentException("VIDEO_ONLY candidate record identity mismatch against locked job [" + job.getId() + "].");
+        }
+
+        ClaimMediaVideoPackagingJobUseCase.validateSegmentDurationSeconds(candidate.segmentDurationSeconds());
+
+        HlsEncodingProfile jobEffectiveProfile = job.effectiveEncodingProfile();
+        HlsEncodingProfile candidateProfileParsed = HlsEncodingProfile.fromIdOrNull(candidate.encodingProfile());
+        if (job.getEncodingProfile() != null) {
+            if (candidateProfileParsed == null || candidateProfileParsed != job.getEncodingProfile()) {
+                throw new IllegalArgumentException(
+                        "VIDEO_ONLY candidate encodingProfile (" + candidate.encodingProfile()
+                                + ") does not match locked job [" + job.getId() + "] encodingProfile ("
+                                + job.getEncodingProfile().id() + ")."
+                );
+            }
+        } else if (candidateProfileParsed != null && candidateProfileParsed != jobEffectiveProfile) {
+            throw new IllegalArgumentException(
+                    "VIDEO_ONLY candidate encodingProfile (" + candidateProfileParsed.id()
+                            + ") conflicts with legacy locked job [" + job.getId() + "] compatibility profile."
+            );
+        }
+
+        if (job.getEffectiveSegmentDurationSeconds() != null
+                && candidate.segmentDurationSeconds() != job.getEffectiveSegmentDurationSeconds()) {
+            throw new IllegalArgumentException(
+                    "VIDEO_ONLY candidate segmentDurationSeconds (" + candidate.segmentDurationSeconds()
+                            + ") does not match locked job [" + job.getId() + "] effectiveSegmentDurationSeconds ("
+                            + job.getEffectiveSegmentDurationSeconds() + ")."
+            );
+        }
+
+        String candidatePreset = HlsEncodingProfile.validateEffectivePresetForProfile(
+                jobEffectiveProfile, candidate.effectiveX264Preset()
+        );
+        if (job.getEffectiveX264Preset() != null) {
+            if (candidatePreset == null || !job.getEffectiveX264Preset().equals(candidatePreset)) {
+                throw new IllegalArgumentException(
+                        "VIDEO_ONLY candidate effectiveX264Preset (" + candidatePreset
+                                + ") does not match locked job [" + job.getId() + "] effectiveX264Preset ("
+                                + job.getEffectiveX264Preset() + ")."
+                );
+            }
+        }
+
+        if (requestedRenditions != null) {
+            List<String> actualRenditions =
+                    MediaHlsHybridPackagingContractService.extractReadyVideoRenditionIds(candidate.renditionsJson());
+            if (!requestedRenditions.matchesActualRenditionIds(actualRenditions)) {
+                throw new IllegalArgumentException(
+                        "VIDEO_ONLY candidate renditions " + actualRenditions
+                                + " do not match locked job [" + job.getId() + "] requestedRenditions ["
+                                + requestedRenditions.toCanonicalCsv() + "]."
+                );
+            }
+        }
+
+        // Cross-check JSON envelope provenance against column metadata and enforce strict metadata for efficient-h264-v1
+        if (candidate.renditionsJson() != null && !candidate.renditionsJson().isBlank()) {
+            JsonNode root;
+            try {
+                root = OBJECT_MAPPER.readTree(candidate.renditionsJson());
+            } catch (Exception ex) {
+                throw new IllegalArgumentException(
+                        "VIDEO_ONLY candidate renditionsJson is malformed for job [" + job.getId() + "].", ex
+                );
+            }
+            if (root.isObject()) {
+                JsonNode jsonProfileNode = root.get("profile");
+                if (jsonProfileNode != null && !jsonProfileNode.isNull()) {
+                    if (!jsonProfileNode.isTextual()) {
+                        throw new IllegalArgumentException("VIDEO_ONLY candidate renditionsJson 'profile' must be a string.");
+                    }
+                    HlsEncodingProfile jsonProfile = HlsEncodingProfile.parseRequired(jsonProfileNode.asText());
+                    if (jsonProfile != jobEffectiveProfile) {
+                        throw new IllegalArgumentException(
+                                "VIDEO_ONLY candidate renditionsJson profile (" + jsonProfile.id()
+                                        + ") conflicts with locked job [" + job.getId() + "] profile ("
+                                        + jobEffectiveProfile.id() + ")."
+                        );
+                    }
+                }
+                JsonNode jsonSegDurNode = root.get("segDur");
+                if (jsonSegDurNode != null && !jsonSegDurNode.isNull()) {
+                    if (!jsonSegDurNode.isIntegralNumber() || jsonSegDurNode.asInt() != candidate.segmentDurationSeconds()) {
+                        throw new IllegalArgumentException(
+                                "VIDEO_ONLY candidate renditionsJson segDur (" + jsonSegDurNode
+                                        + ") conflicts with candidate segmentDurationSeconds ("
+                                        + candidate.segmentDurationSeconds() + ")."
+                        );
+                    }
+                }
+                JsonNode jsonPresetNode = root.get("preset");
+                if (jsonPresetNode != null && !jsonPresetNode.isNull()) {
+                    if (!jsonPresetNode.isTextual()) {
+                        throw new IllegalArgumentException("VIDEO_ONLY candidate renditionsJson 'preset' must be a string.");
+                    }
+                    String jsonPreset = HlsEncodingProfile.validateEffectivePresetForProfile(
+                            jobEffectiveProfile, jsonPresetNode.asText()
+                    );
+                    if (candidatePreset != null && !candidatePreset.equals(jsonPreset)) {
+                        throw new IllegalArgumentException(
+                                "VIDEO_ONLY candidate renditionsJson preset (" + jsonPreset
+                                        + ") conflicts with candidate effectiveX264Preset (" + candidatePreset + ")."
+                        );
+                    }
+                }
+            }
+        }
+
+        if (jobEffectiveProfile.requiresStrictBitstreamMetadata()) {
+            if (candidate.renditionsJson() == null || candidate.renditionsJson().isBlank()) {
+                throw new IllegalArgumentException(
+                        "Optimized profile '" + jobEffectiveProfile.id()
+                                + "' candidate requires non-blank verified renditionsJson metadata."
+                );
+            }
+            List<HlsMasterManifestComposer.VideoVariant> verifiedVariants =
+                    MediaHlsPlaybackContractService.parseVideoVariants(
+                            candidate.renditionsJson(),
+                            candidate.basePrefix(),
+                            jobEffectiveProfile.id(),
+                            0L
+                    );
+            if (verifiedVariants.isEmpty()) {
+                throw new IllegalArgumentException(
+                        "Optimized profile '" + jobEffectiveProfile.id()
+                                + "' candidate lacks required verified codecs/bandwidth metadata in renditionsJson."
+                );
+            }
+            try {
+                JsonNode root = OBJECT_MAPPER.readTree(candidate.renditionsJson());
+                if (!root.isObject()
+                        || !jobEffectiveProfile.id().equals(root.path("profile").asText(""))
+                        || root.path("segDur").asInt(-1) != candidate.segmentDurationSeconds()) {
+                    throw new IllegalArgumentException(
+                            "Optimized profile '" + jobEffectiveProfile.id()
+                                    + "' candidate renditionsJson must carry matching 'profile' and 'segDur' provenance."
+                    );
+                }
+                JsonNode videoArr = root.path("video");
+                if (!videoArr.isArray() || videoArr.isEmpty()) {
+                    throw new IllegalArgumentException("Optimized profile candidate renditionsJson missing video array.");
+                }
+                for (JsonNode item : videoArr) {
+                    if (item.path("codecs").asText("").isBlank()
+                            || item.path("level").asText("").isBlank()
+                            || item.path("bandwidth").asLong(0L) <= 0L) {
+                        throw new IllegalArgumentException(
+                                "Optimized profile '" + jobEffectiveProfile.id()
+                                        + "' candidate tier entry missing required verified codecs, level, or bandwidth."
+                        );
+                    }
+                }
+            } catch (IllegalArgumentException ex) {
+                throw ex;
+            } catch (Exception ex) {
+                throw new IllegalArgumentException(
+                        "Optimized profile '" + jobEffectiveProfile.id()
+                                + "' candidate renditionsJson failed strict metadata validation.",
+                        ex
+                );
+            }
+        }
+    }
+
+    public static boolean isCompatibleReadyVideoPackage(
+            TrackPackageRecord record,
+            UUID videoAssetId,
+            UUID sourceVersionId,
+            int sourceVersionNumber,
+            HlsRequestedRenditions requestedRenditions,
+            HlsEncodingProfile expectedEncodingProfile,
+            Integer expectedSegmentDurationSeconds
+    ) {
+        return isCompatibleReadyVideoPackage(
+                record,
+                videoAssetId,
+                sourceVersionId,
+                sourceVersionNumber,
+                requestedRenditions,
+                expectedEncodingProfile,
+                expectedSegmentDurationSeconds,
+                null
+        );
+    }
+
+    public static boolean isCompatibleReadyVideoPackage(
+            TrackPackageRecord record,
+            UUID videoAssetId,
+            UUID sourceVersionId,
+            int sourceVersionNumber,
+            HlsRequestedRenditions requestedRenditions,
+            HlsEncodingProfile expectedEncodingProfile,
+            Integer expectedSegmentDurationSeconds,
+            String expectedEffectiveX264Preset
+    ) {
         boolean baseMatch = record != null
                 && "READY".equals(record.status())
                 && record.packageMode() == HlsPackageMode.VIDEO_ONLY
@@ -792,12 +1029,88 @@ public class CompleteVerifiedHybridHlsPackagingJobUseCase {
         if (!baseMatch) {
             return false;
         }
-        if (requestedRenditions == null) {
+        if (requestedRenditions != null) {
+            List<String> actualRenditions =
+                    MediaHlsHybridPackagingContractService.extractReadyVideoRenditionIds(record.renditionsJson());
+            if (!requestedRenditions.matchesActualRenditionIds(actualRenditions)) {
+                return false;
+            }
+        }
+        return matchesEncodingProfileAndSegmentDuration(
+                record, expectedEncodingProfile, expectedSegmentDurationSeconds, expectedEffectiveX264Preset
+        );
+    }
+
+    public static boolean matchesEncodingProfileAndSegmentDuration(
+            TrackPackageRecord record,
+            HlsEncodingProfile expectedEncodingProfile,
+            Integer expectedSegmentDurationSeconds
+    ) {
+        return matchesEncodingProfileAndSegmentDuration(record, expectedEncodingProfile, expectedSegmentDurationSeconds, null);
+    }
+
+    /**
+     * Exact reuse eligibility check for newly enqueued jobs with persisted effective settings and
+     * future incremental rendition reuse (OPTIMIZATION04).
+     *
+     * <p>When {@code expectedEffectiveX264Preset} is non-null, unknown historical provenance
+     * ({@code record.effectiveX264Preset() == null}) is strictly rejected rather than assumed to
+     * match. When {@code expectedEffectiveX264Preset} is {@code null} (legacy jobs/callers without
+     * persisted preset provenance), preset equality is not required.
+     */
+    public static boolean matchesEncodingProfileAndSegmentDuration(
+            TrackPackageRecord record,
+            HlsEncodingProfile expectedEncodingProfile,
+            Integer expectedSegmentDurationSeconds,
+            String expectedEffectiveX264Preset
+    ) {
+        if (record == null) {
+            return false;
+        }
+        if (expectedEncodingProfile != null) {
+            HlsEncodingProfile existingEffective =
+                    HlsEncodingProfile.effectiveOrLegacyDefault(HlsEncodingProfile.fromIdOrNull(record.encodingProfile()));
+            if (existingEffective != expectedEncodingProfile) {
+                return false;
+            }
+        }
+        if (expectedSegmentDurationSeconds != null
+                && record.segmentDurationSeconds() != expectedSegmentDurationSeconds) {
+            return false;
+        }
+        if (expectedEffectiveX264Preset != null
+                && !expectedEffectiveX264Preset.equals(record.effectiveX264Preset())) {
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Distinguishes already-published legacy package preservation (where missing historical preset
+     * provenance must NOT trigger silent re-encoding under unmodified compatibility defaults) from
+     * exact configuration reuse ({@link #matchesEncodingProfileAndSegmentDuration}).
+     */
+    public static boolean matchesPublishedLegacyOrExactConfiguration(
+            TrackPackageRecord record,
+            HlsEncodingProfile expectedEncodingProfile,
+            Integer expectedSegmentDurationSeconds,
+            String expectedEffectiveX264Preset
+    ) {
+        if (matchesEncodingProfileAndSegmentDuration(
+                record, expectedEncodingProfile, expectedSegmentDurationSeconds, expectedEffectiveX264Preset)) {
             return true;
         }
-        List<String> actualRenditions =
-                MediaHlsHybridPackagingContractService.extractReadyVideoRenditionIds(record.renditionsJson());
-        return requestedRenditions.matchesActualRenditionIds(actualRenditions);
+        if (record == null) {
+            return false;
+        }
+        // Historical pre-V112 compatibility package (NULL profile & NULL preset) remains preserved
+        // under default compat-h264-v1 / veryfast requests matching segment duration.
+        return expectedEncodingProfile == HlsEncodingProfile.COMPAT_H264_V1
+                && record.encodingProfile() == null
+                && record.effectiveX264Preset() == null
+                && (expectedSegmentDurationSeconds == null
+                        || record.segmentDurationSeconds() == expectedSegmentDurationSeconds)
+                && (expectedEffectiveX264Preset == null || "veryfast".equals(expectedEffectiveX264Preset));
     }
 
     public static boolean isCompatibleReadyAudioPackage(
@@ -844,7 +1157,9 @@ public class CompleteVerifiedHybridHlsPackagingJobUseCase {
                 "READY",
                 lockedNow,
                 c.verifiedAt() != null ? c.verifiedAt() : lockedNow,
-                lockedNow
+                lockedNow,
+                c.encodingProfile(),
+                c.effectiveX264Preset()
         );
     }
 }

@@ -52,10 +52,33 @@ public class LocalHlsPackageVerifier {
         }
     }
 
+    private record VerifiedBitstreamEvidence(
+            String profile,
+            int levelIdc,
+            String pixelFormat,
+            double frameRate,
+            int maxRefFrames,
+            String codecString
+    ) {
+    }
+
     private record VerifiedMediaPlaylistSummary(
             String playlistUri,
             int segmentCount,
             List<Double> extinfDurations,
+            String initUri,
+            long peakSegmentBitrateBps,
+            long avgSegmentBitrateBps,
+            VerifiedBitstreamEvidence bitstreamEvidence
+    ) {
+    }
+
+    private record VerifiedTierRenditionMetadata(
+            long bandwidthBps,
+            long avgBandwidthBps,
+            String codecs,
+            String level,
+            double fps,
             String initUri
     ) {
     }
@@ -195,11 +218,13 @@ public class LocalHlsPackageVerifier {
 
         Map<String, Integer> videoSegCounts = new LinkedHashMap<>();
         Map<String, List<Double>> videoExtinfByTier = new LinkedHashMap<>();
+        Map<String, VerifiedTierRenditionMetadata> verifiedTierMetadata = new LinkedHashMap<>();
         Set<Path> seenInitFiles = new HashSet<>();
         Set<Path> seenMediaPlaylists = new HashSet<>();
 
         int expectedSegmentCount = -1;
         List<Double> referenceDurations = null;
+        boolean strictOptimizedProfile = plan.encodingProfile().requiresStrictBitstreamMetadata();
 
         for (int i = 0; i < streamInfLines.size(); i++) {
             String infLine = streamInfLines.get(i);
@@ -216,7 +241,11 @@ public class LocalHlsPackageVerifier {
             }
 
             Matcher bwMatcher = BANDWIDTH_ATTR_PATTERN.matcher(infLine);
-            if (!bwMatcher.find() || Long.parseLong(bwMatcher.group(1)) <= 0L) {
+            if (!bwMatcher.find()) {
+                throw new HlsPackageVerificationException("Invalid or missing BANDWIDTH on variant " + resKey);
+            }
+            long masterBandwidthBps = Long.parseLong(bwMatcher.group(1));
+            if (masterBandwidthBps <= 0L) {
                 throw new HlsPackageVerificationException("Invalid or missing BANDWIDTH on variant " + resKey);
             }
 
@@ -248,16 +277,39 @@ public class LocalHlsPackageVerifier {
                     playlistPath,
                     uri,
                     true,
-                    tier.width(),
-                    tier.height(),
+                    tier,
+                    plan.effectiveFps(),
+                    strictOptimizedProfile,
                     0,
                     0,
                     verifiedObjects,
                     seenInitFiles
             );
 
+            if (strictOptimizedProfile) {
+                verifyMasterManifestCodecMatchesBitstream(
+                        "variant " + tier.label(),
+                        codecs,
+                        summary.bitstreamEvidence()
+                );
+            }
+
             videoSegCounts.put(tier.label(), summary.segmentCount());
             videoExtinfByTier.put(tier.label(), summary.extinfDurations());
+            verifiedTierMetadata.put(
+                    tier.label(),
+                    buildVerifiedTierMetadata(
+                            tier,
+                            masterBandwidthBps,
+                            summary.peakSegmentBitrateBps(),
+                            summary.avgSegmentBitrateBps(),
+                            codecs,
+                            summary.bitstreamEvidence(),
+                            plan.effectiveFps(),
+                            strictOptimizedProfile,
+                            summary.initUri()
+                    )
+            );
 
             if (expectedSegmentCount < 0) {
                 expectedSegmentCount = summary.segmentCount();
@@ -296,8 +348,9 @@ public class LocalHlsPackageVerifier {
                     audioPlaylistPath,
                     audioPlaylistUri,
                     false,
-                    0,
-                    0,
+                    null,
+                    0.0,
+                    false,
                     plan.audioSampleRateHz(),
                     plan.audioChannels(),
                     verifiedObjects,
@@ -329,7 +382,7 @@ public class LocalHlsPackageVerifier {
             }
         }
 
-        String renditionsJson = buildCompactRenditionsJson(plan, videoSegCounts, audioSegmentCount);
+        String renditionsJson = buildCompactRenditionsJson(plan, videoSegCounts, verifiedTierMetadata, audioSegmentCount);
         return new LocalHlsVerificationReport(
                 totalBytes,
                 actualFileCount,
@@ -575,12 +628,37 @@ public class LocalHlsPackageVerifier {
             }
         }
 
-        String summaryJson = "{\"mode\":\"AUDIO_ONLY\",\"audio\":{\"codec\":\"aac-lc\",\"kbps\":"
-                + plan.bitrateKbps()
-                + ",\"ch\":" + plan.targetChannels()
-                + ",\"hz\":" + plan.targetSampleRateHz()
-                + ",\"segs\":" + segmentPaths.size()
-                + "}}";
+        long peakAudioSegmentBitrateBps = 0L;
+        long totalAudioSegmentBytes = 0L;
+        for (int idx = 0; idx < segmentPaths.size(); idx++) {
+            double segDur = extinfDurations.get(idx);
+            long segBytes = Files.size(segmentPaths.get(idx));
+            if (segDur > 0.0 && segBytes > 0L) {
+                totalAudioSegmentBytes += segBytes;
+                long segBps = (long) Math.ceil((segBytes * 8.0) / segDur);
+                if (segBps > peakAudioSegmentBitrateBps) {
+                    peakAudioSegmentBitrateBps = segBps;
+                }
+            }
+        }
+        long avgAudioBitrateBps = (extinfTotal > 0.0 && totalAudioSegmentBytes > 0L)
+                ? (long) Math.ceil((totalAudioSegmentBytes * 8.0) / extinfTotal)
+                : 0L;
+
+        StringBuilder summaryJsonBuilder = new StringBuilder(160);
+        summaryJsonBuilder.append("{\"mode\":\"AUDIO_ONLY\",\"audio\":{\"codec\":\"aac-lc\",\"kbps\":")
+                .append(plan.bitrateKbps());
+        if (peakAudioSegmentBitrateBps > 0L) {
+            summaryJsonBuilder.append(",\"peakBps\":").append(peakAudioSegmentBitrateBps);
+        }
+        if (avgAudioBitrateBps > 0L) {
+            summaryJsonBuilder.append(",\"avgBps\":").append(avgAudioBitrateBps);
+        }
+        summaryJsonBuilder.append(",\"ch\":").append(plan.targetChannels())
+                .append(",\"hz\":").append(plan.targetSampleRateHz())
+                .append(",\"segs\":").append(segmentPaths.size())
+                .append("}}");
+        String summaryJson = summaryJsonBuilder.toString();
         return new LocalAudioVerificationReport(
                 totalBytes,
                 actualFileCount,
@@ -604,8 +682,9 @@ public class LocalHlsPackageVerifier {
             Path playlistPath,
             String playlistUri,
             boolean isVideo,
-            int expectedWidth,
-            int expectedHeight,
+            HlsLadderPlanner.VideoTierSpec expectedTier,
+            double expectedEffectiveFps,
+            boolean strictOptimizedProfile,
             int expectedSampleRate,
             int expectedChannels,
             Set<Path> verifiedObjects,
@@ -630,6 +709,7 @@ public class LocalHlsPackageVerifier {
 
         Path playlistDir = playlistPath.getParent();
         String initUri = null;
+        Path initPath = null;
         boolean seenEndlist = false;
         List<Double> extinfDurations = new ArrayList<>();
         List<Path> segmentPaths = new ArrayList<>();
@@ -651,7 +731,7 @@ public class LocalHlsPackageVerifier {
                     throw new HlsPackageVerificationException("Multiple #EXT-X-MAP directives unexpected in playlist: " + playlistUri);
                 }
                 initUri = requireAttr(URI_ATTR_PATTERN, line, "URI");
-                Path initPath = safeResolveWithinRoot(realRoot, playlistDir, initUri);
+                initPath = safeResolveWithinRoot(realRoot, playlistDir, initUri);
                 verifyInitSegmentFile(initPath, initUri);
                 if (!seenInitFiles.add(initPath)) {
                     throw new HlsPackageVerificationException("Shared/colliding init file across playlists: " + initUri);
@@ -685,7 +765,7 @@ public class LocalHlsPackageVerifier {
         if (!seenEndlist) {
             throw new HlsPackageVerificationException("Media playlist missing #EXT-X-ENDLIST: " + playlistUri);
         }
-        if (initUri == null) {
+        if (initUri == null || initPath == null) {
             throw new HlsPackageVerificationException("Media playlist missing #EXT-X-MAP fMP4 init segment: " + playlistUri);
         }
         if (segmentPaths.isEmpty()) {
@@ -701,6 +781,7 @@ public class LocalHlsPackageVerifier {
         if (probed.packetCount() <= 0 || probed.durationSeconds() <= 0.0) {
             throw new HlsPackageVerificationException("Playlist " + playlistUri + " failed packet/duration ffprobe check.");
         }
+        VerifiedBitstreamEvidence bitstreamEvidence = null;
         if (isVideo) {
             if (!"video".equals(probed.codecType()) || !"h264".equals(probed.codecName())) {
                 throw new HlsPackageVerificationException(
@@ -708,12 +789,23 @@ public class LocalHlsPackageVerifier {
                                 + probed.codecType() + "/" + probed.codecName()
                 );
             }
-            if (probed.width() != expectedWidth || probed.height() != expectedHeight) {
+            if (probed.width() != expectedTier.width() || probed.height() != expectedTier.height()) {
                 throw new HlsPackageVerificationException(
                         "Video playlist " + playlistUri + " dimension mismatch: expected "
-                                + expectedWidth + "x" + expectedHeight + ", got " + probed.width() + "x" + probed.height()
+                                + expectedTier.width() + "x" + expectedTier.height()
+                                + ", got " + probed.width() + "x" + probed.height()
                 );
             }
+            HlsH264LevelConformance.AvcSpsInfo spsInfo =
+                    HlsH264LevelConformance.inspectInitSegmentAvcSps(initPath).orElse(null);
+            bitstreamEvidence = verifyProbedH264BitstreamConformance(
+                    playlistUri,
+                    probed,
+                    spsInfo,
+                    expectedTier,
+                    expectedEffectiveFps,
+                    strictOptimizedProfile
+            );
         } else {
             if (!"audio".equals(probed.codecType()) || !"aac".equals(probed.codecName())) {
                 throw new HlsPackageVerificationException(
@@ -729,12 +821,231 @@ public class LocalHlsPackageVerifier {
             }
         }
 
+        long peakSegmentBitrateBps = 0L;
+        long totalSegmentBytes = 0L;
+        double totalSegmentDuration = 0.0;
+        for (int idx = 0; idx < segmentPaths.size(); idx++) {
+            double segDur = extinfDurations.get(idx);
+            long segBytes = Files.size(segmentPaths.get(idx));
+            if (segDur > 0.0 && segBytes > 0L) {
+                totalSegmentBytes += segBytes;
+                totalSegmentDuration += segDur;
+                long segBps = (long) Math.ceil((segBytes * 8.0) / segDur);
+                if (segBps > peakSegmentBitrateBps) {
+                    peakSegmentBitrateBps = segBps;
+                }
+            }
+        }
+        long avgSegmentBitrateBps = (totalSegmentDuration > 0.0 && totalSegmentBytes > 0L)
+                ? (long) Math.ceil((totalSegmentBytes * 8.0) / totalSegmentDuration)
+                : 0L;
+
         return new VerifiedMediaPlaylistSummary(
                 playlistUri,
                 segmentPaths.size(),
                 List.copyOf(extinfDurations),
-                initUri
+                initUri,
+                peakSegmentBitrateBps,
+                avgSegmentBitrateBps,
+                bitstreamEvidence
         );
+    }
+
+    private static VerifiedBitstreamEvidence verifyProbedH264BitstreamConformance(
+            String contextLabel,
+            FfprobeMediaSourceProbe.HlsPlaylistProbe probed,
+            HlsH264LevelConformance.AvcSpsInfo spsInfo,
+            HlsLadderPlanner.VideoTierSpec tier,
+            double expectedEffectiveFps,
+            boolean strictOptimizedProfile
+    ) {
+        String expectedH264Level = tier.h264Level();
+        Integer expectedMaxRefFrames = tier.maxRefFrames();
+
+        if (!strictOptimizedProfile) {
+            if (expectedH264Level != null && !expectedH264Level.isBlank()) {
+                if (probed.profile() != null && !probed.profile().isBlank()
+                        && !probed.profile().toLowerCase(Locale.ROOT).contains("high")) {
+                    throw new HlsPackageVerificationException(
+                            "Video stream " + contextLabel + " expected H.264 High profile, got '" + probed.profile() + "'."
+                    );
+                }
+                if (probed.level() > 0) {
+                    int maxAllowedLevelIdc = HlsH264LevelConformance.parseLevelIdc(expectedH264Level);
+                    if (probed.level() > maxAllowedLevelIdc) {
+                        throw new HlsPackageVerificationException(
+                                "Video stream " + contextLabel + " H.264 level_idc (" + probed.level()
+                                        + ") exceeds planned compliant level " + expectedH264Level
+                                        + " (level_idc=" + maxAllowedLevelIdc + ")."
+                        );
+                    }
+                }
+            }
+            if (expectedMaxRefFrames != null && expectedMaxRefFrames > 0) {
+                if (probed.refs() > expectedMaxRefFrames) {
+                    throw new HlsPackageVerificationException(
+                            "Video stream " + contextLabel + " H.264 reference frame count (refs=" + probed.refs()
+                                    + ") exceeds profile limit (ref<=" + expectedMaxRefFrames + ")."
+                    );
+                }
+                if (spsInfo != null && spsInfo.maxNumRefFrames() > expectedMaxRefFrames) {
+                    throw new HlsPackageVerificationException(
+                            "Video stream " + contextLabel + " SPS max_num_ref_frames (" + spsInfo.maxNumRefFrames()
+                                    + ") exceeds profile limit (ref<=" + expectedMaxRefFrames + ")."
+                    );
+                }
+            }
+            int observedLevel = spsInfo != null ? spsInfo.levelIdc() : probed.level();
+            int observedRefs = spsInfo != null ? spsInfo.maxNumRefFrames() : probed.refs();
+            String observedCodec = spsInfo != null
+                    ? spsInfo.avc1CodecString()
+                    : HlsH264LevelConformance.formatAvc1CodecString(probed.profile(), probed.level());
+            return new VerifiedBitstreamEvidence(
+                    probed.profile(),
+                    observedLevel,
+                    probed.pixelFormat(),
+                    probed.frameRate(),
+                    observedRefs,
+                    observedCodec
+            );
+        }
+
+        // Strict verification for efficient-h264-v1: fail closed on missing/invalid/nonconforming evidence.
+        if (expectedH264Level == null || expectedH264Level.isBlank()) {
+            throw new HlsPackageVerificationException(
+                    "Video stream " + contextLabel + " requires an explicit planned H.264 level for strict verification."
+            );
+        }
+        if (expectedMaxRefFrames == null || expectedMaxRefFrames < 1) {
+            throw new HlsPackageVerificationException(
+                    "Video stream " + contextLabel + " requires an explicit planned H.264 reference-frame cap."
+            );
+        }
+        String probedProfile = probed.profile() == null ? "" : probed.profile().trim();
+        if (probedProfile.isEmpty() || !"high".equalsIgnoreCase(probedProfile)) {
+            throw new HlsPackageVerificationException(
+                    "Video stream " + contextLabel + " requires exact H.264 High profile, got '" + probedProfile + "'."
+            );
+        }
+        String probedPixFmt = probed.pixelFormat() == null ? "" : probed.pixelFormat().trim().toLowerCase(Locale.ROOT);
+        if (!"yuv420p".equals(probedPixFmt)) {
+            throw new HlsPackageVerificationException(
+                    "Video stream " + contextLabel + " requires 8-bit yuv420p pixel format, got '" + probed.pixelFormat() + "'."
+            );
+        }
+        if (probed.level() <= 0) {
+            throw new HlsPackageVerificationException(
+                    "Video stream " + contextLabel + " missing required actual H.264 level_idc from ffprobe (level=" + probed.level() + ")."
+            );
+        }
+        int maxAllowedLevelIdc = HlsH264LevelConformance.parseLevelIdc(expectedH264Level);
+        if (probed.level() > maxAllowedLevelIdc) {
+            throw new HlsPackageVerificationException(
+                    "Video stream " + contextLabel + " actual H.264 level_idc (" + probed.level()
+                            + ") exceeds planned compliant level " + expectedH264Level
+                            + " (level_idc=" + maxAllowedLevelIdc + ")."
+            );
+        }
+        if (!Double.isFinite(probed.frameRate()) || probed.frameRate() <= 0.0) {
+            throw new HlsPackageVerificationException(
+                    "Video stream " + contextLabel + " missing valid observed frame rate (fps=" + probed.frameRate() + ")."
+            );
+        }
+        if (Double.isFinite(expectedEffectiveFps) && expectedEffectiveFps > 0.0) {
+            double maxFpsSkew = Math.max(0.5, expectedEffectiveFps * 0.02);
+            if (Math.abs(probed.frameRate() - expectedEffectiveFps) > maxFpsSkew) {
+                throw new HlsPackageVerificationException(
+                        String.format(
+                                Locale.ROOT,
+                                "Video stream %s observed frame rate (%.3f fps) diverges from planned source frame timing (%.3f fps).",
+                                contextLabel, probed.frameRate(), expectedEffectiveFps
+                        )
+                );
+            }
+        }
+
+        if (spsInfo == null) {
+            throw new HlsPackageVerificationException(
+                    "Video stream " + contextLabel + " lacks required fMP4 initialization-segment avcC SPS provenance "
+                            + "(ffprobe-only fallback is forbidden for strict optimized profiles)."
+            );
+        }
+        if (!spsInfo.isHighProfile8Bit420()) {
+            throw new HlsPackageVerificationException(
+                    "Video stream " + contextLabel + " init avcC SPS is not 8-bit 4:2:0 H.264 High profile "
+                            + "(profile_idc=" + spsInfo.profileIdc()
+                            + ", chroma=" + spsInfo.chromaFormatIdc()
+                            + ", lumaDepth=" + spsInfo.bitDepthLuma()
+                            + ", chromaDepth=" + spsInfo.bitDepthChroma() + ")."
+            );
+        }
+        if (spsInfo.levelIdc() != probed.level()) {
+            throw new HlsPackageVerificationException(
+                    "Video stream " + contextLabel + " init avcC SPS level_idc (" + spsInfo.levelIdc()
+                            + ") disagrees with ffprobe level (" + probed.level() + ")."
+            );
+        }
+        if (probed.refs() > 0 && probed.refs() > expectedMaxRefFrames) {
+            throw new HlsPackageVerificationException(
+                    "Video stream " + contextLabel + " ffprobe reference frame count (refs=" + probed.refs()
+                            + ") exceeds profile limit (ref<=" + expectedMaxRefFrames + ")."
+            );
+        }
+        if (probed.refs() > 0 && probed.refs() > spsInfo.maxNumRefFrames()) {
+            throw new HlsPackageVerificationException(
+                    "Video stream " + contextLabel + " ffprobe refs (" + probed.refs()
+                            + ") exceeds init avcC SPS max_num_ref_frames (" + spsInfo.maxNumRefFrames() + ")."
+            );
+        }
+        int observedMaxRefFrames = spsInfo.maxNumRefFrames();
+        String verifiedCodec = spsInfo.avc1CodecString();
+
+        HlsH264LevelConformance.verifyObservedHighProfileAnnexA(
+                contextLabel,
+                probed.width(),
+                probed.height(),
+                probed.frameRate(),
+                probed.level(),
+                observedMaxRefFrames,
+                maxAllowedLevelIdc,
+                expectedMaxRefFrames,
+                tier.maxrateKbps(),
+                tier.bufsizeKbps()
+        );
+
+        if (verifiedCodec == null || !verifiedCodec.toLowerCase(Locale.ROOT).startsWith("avc1.64")) {
+            throw new HlsPackageVerificationException(
+                    "Video stream " + contextLabel + " resolved unexpected verified codec string: " + verifiedCodec
+            );
+        }
+
+        return new VerifiedBitstreamEvidence(
+                probedProfile,
+                probed.level(),
+                probedPixFmt,
+                probed.frameRate(),
+                observedMaxRefFrames,
+                verifiedCodec
+        );
+    }
+
+    private static void verifyMasterManifestCodecMatchesBitstream(
+            String contextLabel,
+            String masterCodecsAttr,
+            VerifiedBitstreamEvidence evidence
+    ) {
+        if (evidence == null || evidence.codecString() == null || evidence.codecString().isBlank()) {
+            throw new HlsPackageVerificationException(
+                    "Missing verified H.264 bitstream codec provenance for " + contextLabel + "."
+            );
+        }
+        String masterAvc1 = extractPrimaryAvc1Codec(masterCodecsAttr);
+        if (masterAvc1 == null || !masterAvc1.equalsIgnoreCase(evidence.codecString())) {
+            throw new HlsPackageVerificationException(
+                    "Master manifest CODECS mismatch for " + contextLabel + ": manifest declared '" + masterAvc1
+                            + "' vs actual verified H.264 bitstream '" + evidence.codecString() + "'."
+            );
+        }
     }
 
     static Path safeResolveWithinRoot(Path realPackageRoot, Path baseDir, String rawUri) throws IOException {
@@ -835,8 +1146,53 @@ public class LocalHlsPackageVerifier {
             boolean ffprobeVerified,
             int verificationWindowIndex,
             int windowPacketCount,
-            double windowDurationSeconds
+            double windowDurationSeconds,
+            String verifiedProfile,
+            int verifiedLevelIdc,
+            String verifiedPixelFormat,
+            double verifiedFrameRate,
+            int verifiedMaxRefFrames,
+            String verifiedCodecString
     ) {
+        public VerifiedSpoolBinary(
+                String relativePath,
+                long sizeBytes,
+                String sha256Hex,
+                boolean initSegment,
+                Long bmffTfdtDecodeTime,
+                java.util.UUID packageUuid,
+                String attemptToken,
+                String tierLabel,
+                String initRelativePath,
+                String initSha256Hex,
+                boolean ffprobeVerified,
+                int verificationWindowIndex,
+                int windowPacketCount,
+                double windowDurationSeconds
+        ) {
+            this(
+                    relativePath,
+                    sizeBytes,
+                    sha256Hex,
+                    initSegment,
+                    bmffTfdtDecodeTime,
+                    packageUuid,
+                    attemptToken,
+                    tierLabel,
+                    initRelativePath,
+                    initSha256Hex,
+                    ffprobeVerified,
+                    verificationWindowIndex,
+                    windowPacketCount,
+                    windowDurationSeconds,
+                    null,
+                    0,
+                    null,
+                    0.0,
+                    0,
+                    null
+            );
+        }
     }
 
     /**
@@ -848,8 +1204,23 @@ public class LocalHlsPackageVerifier {
             int segmentCount,
             int packetCount,
             double durationSeconds,
-            long elapsedMillis
+            long elapsedMillis,
+            String verifiedProfile,
+            int verifiedLevelIdc,
+            String verifiedPixelFormat,
+            double verifiedFrameRate,
+            int verifiedMaxRefFrames,
+            String verifiedCodecString
     ) {
+        public SpoolWindowProbeEvidence(
+                int windowIndex,
+                int segmentCount,
+                int packetCount,
+                double durationSeconds,
+                long elapsedMillis
+        ) {
+            this(windowIndex, segmentCount, packetCount, durationSeconds, elapsedMillis, null, 0, null, 0.0, 0, null);
+        }
     }
 
     /**
@@ -885,8 +1256,32 @@ public class LocalHlsPackageVerifier {
             HlsLadderPlanner.VideoTierSpec expectedTier,
             int windowIndex
     ) throws IOException, InterruptedException, TimeoutException {
+        return verifySpoolSegmentWindowWithFfprobe(
+                tierDir,
+                initFileName,
+                segmentFileNamesInOrder,
+                nominalSegmentDurationSeconds,
+                expectedTier,
+                windowIndex,
+                com.universe.media.domain.HlsEncodingProfile.COMPAT_H264_V1,
+                0.0
+        );
+    }
+
+    public SpoolWindowProbeEvidence verifySpoolSegmentWindowWithFfprobe(
+            Path tierDir,
+            String initFileName,
+            List<String> segmentFileNamesInOrder,
+            int nominalSegmentDurationSeconds,
+            HlsLadderPlanner.VideoTierSpec expectedTier,
+            int windowIndex,
+            com.universe.media.domain.HlsEncodingProfile encodingProfile,
+            double expectedEffectiveFps
+    ) throws IOException, InterruptedException, TimeoutException {
         Objects.requireNonNull(tierDir, "tierDir cannot be null.");
         Objects.requireNonNull(expectedTier, "expectedTier cannot be null.");
+        com.universe.media.domain.HlsEncodingProfile effectiveProfile =
+                com.universe.media.domain.HlsEncodingProfile.effectiveOrLegacyDefault(encodingProfile);
         if (initFileName == null || initFileName.isBlank() || initFileName.contains("/") || initFileName.contains("\\")) {
             throw new HlsPackageVerificationException("Invalid spool init filename for ffprobe: " + initFileName);
         }
@@ -899,6 +1294,9 @@ public class LocalHlsPackageVerifier {
             }
         }
         Path realTierDir = tierDir.toRealPath();
+        Path initPath = safeResolveWithinRoot(realTierDir, realTierDir, initFileName);
+        HlsH264LevelConformance.AvcSpsInfo spsInfo =
+                HlsH264LevelConformance.inspectInitSegmentAvcSps(initPath).orElse(null);
         int segDur = Math.max(1, nominalSegmentDurationSeconds);
         int targetDur = segDur + 2;
         StringBuilder sb = new StringBuilder(256);
@@ -948,13 +1346,27 @@ public class LocalHlsPackageVerifier {
                                 + ", got " + probed.width() + "x" + probed.height()
                 );
             }
+            VerifiedBitstreamEvidence evidence = verifyProbedH264BitstreamConformance(
+                    "spool tier " + expectedTier.label() + " window#" + windowIndex,
+                    probed,
+                    spsInfo,
+                    expectedTier,
+                    expectedEffectiveFps,
+                    effectiveProfile.requiresStrictBitstreamMetadata()
+            );
             long elapsedMs = Math.max(0L, (System.nanoTime() - startNanos) / 1_000_000L);
             return new SpoolWindowProbeEvidence(
                     windowIndex,
                     segmentFileNamesInOrder.size(),
                     probed.packetCount(),
                     probed.durationSeconds(),
-                    elapsedMs
+                    elapsedMs,
+                    evidence.profile(),
+                    evidence.levelIdc(),
+                    evidence.pixelFormat(),
+                    evidence.frameRate(),
+                    evidence.maxRefFrames(),
+                    evidence.codecString()
             );
         } finally {
             Files.deleteIfExists(probePlaylist);
@@ -1050,6 +1462,7 @@ public class LocalHlsPackageVerifier {
         java.util.Set<String> seenInitRelPaths = new java.util.HashSet<>();
         java.util.Map<String, Integer> videoSegCounts = new java.util.LinkedHashMap<>();
         java.util.Map<String, List<Double>> videoExtinfByTier = new java.util.LinkedHashMap<>();
+        java.util.Map<String, VerifiedTierRenditionMetadata> verifiedTierMetadata = new java.util.LinkedHashMap<>();
 
         int expectedSegmentCount = -1;
         List<Double> referenceDurations = null;
@@ -1069,7 +1482,11 @@ public class LocalHlsPackageVerifier {
                 throw new HlsPackageVerificationException("Unexpected or duplicate variant resolution in spool master.m3u8: " + resKey);
             }
             Matcher bwMatcher = BANDWIDTH_ATTR_PATTERN.matcher(infLine);
-            if (!bwMatcher.find() || Long.parseLong(bwMatcher.group(1)) <= 0L) {
+            if (!bwMatcher.find()) {
+                throw new HlsPackageVerificationException("Invalid or missing BANDWIDTH on variant " + resKey);
+            }
+            long masterBandwidthBps = Long.parseLong(bwMatcher.group(1));
+            if (masterBandwidthBps <= 0L) {
                 throw new HlsPackageVerificationException("Invalid or missing BANDWIDTH on variant " + resKey);
             }
             String codecs = requireAttr(CODECS_ATTR_PATTERN, infLine, "CODECS");
@@ -1105,6 +1522,11 @@ public class LocalHlsPackageVerifier {
             boolean seenEndlist = false;
             List<Double> extinfDurations = new ArrayList<>();
             long previousTfdt = -1L;
+            long peakSegmentBitrateBps = 0L;
+            long tierSegmentBytes = 0L;
+            double tierSegmentDuration = 0.0;
+            boolean strictOptimizedProfile = plan.encodingProfile().requiresStrictBitstreamMetadata();
+            VerifiedBitstreamEvidence tierSpoolEvidence = null;
 
             for (int l = 0; l < lines.size(); l++) {
                 String line = lines.get(l).trim();
@@ -1188,6 +1610,20 @@ public class LocalHlsPackageVerifier {
                                 "Spool media segment lacks valid packet/duration ffprobe evidence: " + segRel
                         );
                     }
+                    VerifiedBitstreamEvidence segEvidence = extractAndValidateSpoolSegmentEvidence(
+                            segRel,
+                            bin,
+                            tier,
+                            plan.effectiveFps(),
+                            strictOptimizedProfile
+                    );
+                    if (segEvidence != null) {
+                        if (tierSpoolEvidence == null) {
+                            tierSpoolEvidence = segEvidence;
+                        } else if (strictOptimizedProfile) {
+                            verifyConsistentSpoolTierEvidence(segRel, tierSpoolEvidence, segEvidence);
+                        }
+                    }
                     if (!referencedBinaries.add(segRel)) {
                         throw new HlsPackageVerificationException("Duplicate spool media segment reference: " + segRel);
                     }
@@ -1204,15 +1640,52 @@ public class LocalHlsPackageVerifier {
                         previousTfdt = tfdt;
                     }
                     totalBytes += bin.sizeBytes();
+                    if (dur > 0.0 && bin.sizeBytes() > 0L) {
+                        tierSegmentBytes += bin.sizeBytes();
+                        tierSegmentDuration += dur;
+                        long segBps = (long) Math.ceil((bin.sizeBytes() * 8.0) / dur);
+                        if (segBps > peakSegmentBitrateBps) {
+                            peakSegmentBitrateBps = segBps;
+                        }
+                    }
                     extinfDurations.add(dur);
                 }
             }
             if (!seenEndlist || initUri == null || extinfDurations.isEmpty()) {
                 throw new HlsPackageVerificationException("Incomplete spool media playlist: " + uri);
             }
+            if (strictOptimizedProfile) {
+                if (tierSpoolEvidence == null) {
+                    throw new HlsPackageVerificationException(
+                            "Spool tier " + tier.label() + " lacks required verified H.264 bitstream provenance."
+                    );
+                }
+                verifyMasterManifestCodecMatchesBitstream(
+                        "spool variant " + tier.label(),
+                        codecs,
+                        tierSpoolEvidence
+                );
+            }
+            long avgSegmentBitrateBps = (tierSegmentDuration > 0.0 && tierSegmentBytes > 0L)
+                    ? (long) Math.ceil((tierSegmentBytes * 8.0) / tierSegmentDuration)
+                    : 0L;
 
             videoSegCounts.put(tier.label(), extinfDurations.size());
             videoExtinfByTier.put(tier.label(), List.copyOf(extinfDurations));
+            verifiedTierMetadata.put(
+                    tier.label(),
+                    buildVerifiedTierMetadata(
+                            tier,
+                            masterBandwidthBps,
+                            peakSegmentBitrateBps,
+                            avgSegmentBitrateBps,
+                            codecs,
+                            tierSpoolEvidence,
+                            plan.effectiveFps(),
+                            strictOptimizedProfile,
+                            initUri
+                    )
+            );
             if (expectedSegmentCount < 0) {
                 expectedSegmentCount = extinfDurations.size();
                 referenceDurations = extinfDurations;
@@ -1261,7 +1734,7 @@ public class LocalHlsPackageVerifier {
             }
         }
 
-        String renditionsJson = buildCompactRenditionsJson(plan, videoSegCounts, 0);
+        String renditionsJson = buildCompactRenditionsJson(plan, videoSegCounts, verifiedTierMetadata, 0);
         int totalObjects = verifiedLocalManifests.size() + uploadedBinaries.size();
         return new LocalHlsVerificationReport(
                 totalBytes,
@@ -1462,15 +1935,234 @@ public class LocalHlsPackageVerifier {
         }
     }
 
+    private static VerifiedBitstreamEvidence extractAndValidateSpoolSegmentEvidence(
+            String segRel,
+            VerifiedSpoolBinary bin,
+            HlsLadderPlanner.VideoTierSpec tier,
+            double expectedEffectiveFps,
+            boolean strictOptimizedProfile
+    ) {
+        boolean hasAnyEvidence = (bin.verifiedProfile() != null && !bin.verifiedProfile().isBlank())
+                || bin.verifiedLevelIdc() > 0
+                || (bin.verifiedPixelFormat() != null && !bin.verifiedPixelFormat().isBlank())
+                || bin.verifiedFrameRate() > 0.0
+                || bin.verifiedMaxRefFrames() > 0
+                || (bin.verifiedCodecString() != null && !bin.verifiedCodecString().isBlank());
+        if (!strictOptimizedProfile) {
+            if (!hasAnyEvidence) {
+                return null;
+            }
+            return new VerifiedBitstreamEvidence(
+                    bin.verifiedProfile(),
+                    bin.verifiedLevelIdc(),
+                    bin.verifiedPixelFormat(),
+                    bin.verifiedFrameRate(),
+                    bin.verifiedMaxRefFrames(),
+                    bin.verifiedCodecString()
+            );
+        }
+
+        if (bin.verifiedProfile() == null || !"high".equalsIgnoreCase(bin.verifiedProfile().trim())) {
+            throw new HlsPackageVerificationException(
+                    "Spool segment " + segRel + " missing or invalid verified H.264 High profile provenance: '"
+                            + bin.verifiedProfile() + "'."
+            );
+        }
+        if (bin.verifiedPixelFormat() == null || !"yuv420p".equalsIgnoreCase(bin.verifiedPixelFormat().trim())) {
+            throw new HlsPackageVerificationException(
+                    "Spool segment " + segRel + " missing or invalid verified yuv420p pixel format provenance: '"
+                            + bin.verifiedPixelFormat() + "'."
+            );
+        }
+        if (bin.verifiedLevelIdc() <= 0) {
+            throw new HlsPackageVerificationException(
+                    "Spool segment " + segRel + " missing required verified H.264 level_idc provenance."
+            );
+        }
+        if (!Double.isFinite(bin.verifiedFrameRate()) || bin.verifiedFrameRate() <= 0.0) {
+            throw new HlsPackageVerificationException(
+                    "Spool segment " + segRel + " missing required verified frame-rate provenance."
+            );
+        }
+        if (Double.isFinite(expectedEffectiveFps) && expectedEffectiveFps > 0.0) {
+            double maxFpsSkew = Math.max(0.5, expectedEffectiveFps * 0.02);
+            if (Math.abs(bin.verifiedFrameRate() - expectedEffectiveFps) > maxFpsSkew) {
+                throw new HlsPackageVerificationException(
+                        String.format(
+                                Locale.ROOT,
+                                "Spool segment %s verified frame rate (%.3f fps) diverges from planned source frame timing (%.3f fps).",
+                                segRel, bin.verifiedFrameRate(), expectedEffectiveFps
+                        )
+                );
+            }
+        }
+        if (bin.verifiedMaxRefFrames() < 1) {
+            throw new HlsPackageVerificationException(
+                    "Spool segment " + segRel + " missing required verified H.264 reference-frame provenance."
+            );
+        }
+        if (bin.verifiedCodecString() == null || !bin.verifiedCodecString().toLowerCase(Locale.ROOT).startsWith("avc1.64")) {
+            throw new HlsPackageVerificationException(
+                    "Spool segment " + segRel + " missing or invalid verified H.264 codec string provenance: '"
+                            + bin.verifiedCodecString() + "'."
+            );
+        }
+        if (tier.h264Level() == null || tier.h264Level().isBlank() || tier.maxRefFrames() == null || tier.maxRefFrames() < 1) {
+            throw new HlsPackageVerificationException(
+                    "Spool tier " + tier.label() + " missing planned H.264 conformance bounds."
+            );
+        }
+        int maxAllowedLevelIdc = HlsH264LevelConformance.parseLevelIdc(tier.h264Level());
+        HlsH264LevelConformance.verifyObservedHighProfileAnnexA(
+                "spool segment " + segRel,
+                tier.width(),
+                tier.height(),
+                bin.verifiedFrameRate(),
+                bin.verifiedLevelIdc(),
+                bin.verifiedMaxRefFrames(),
+                maxAllowedLevelIdc,
+                tier.maxRefFrames(),
+                tier.maxrateKbps(),
+                tier.bufsizeKbps()
+        );
+        return new VerifiedBitstreamEvidence(
+                bin.verifiedProfile().trim(),
+                bin.verifiedLevelIdc(),
+                bin.verifiedPixelFormat().trim().toLowerCase(Locale.ROOT),
+                bin.verifiedFrameRate(),
+                bin.verifiedMaxRefFrames(),
+                bin.verifiedCodecString().trim().toLowerCase(Locale.ROOT)
+        );
+    }
+
+    private static void verifyConsistentSpoolTierEvidence(
+            String segRel,
+            VerifiedBitstreamEvidence baseline,
+            VerifiedBitstreamEvidence current
+    ) {
+        if (!baseline.profile().equalsIgnoreCase(current.profile())
+                || baseline.levelIdc() != current.levelIdc()
+                || !baseline.pixelFormat().equalsIgnoreCase(current.pixelFormat())
+                || baseline.maxRefFrames() != current.maxRefFrames()
+                || !baseline.codecString().equalsIgnoreCase(current.codecString())) {
+            throw new HlsPackageVerificationException(
+                    "Inconsistent spool window bitstream provenance at " + segRel
+                            + ": expected (" + baseline.profile() + "/L" + baseline.levelIdc()
+                            + "/" + baseline.pixelFormat() + "/ref=" + baseline.maxRefFrames()
+                            + "/" + baseline.codecString() + ") vs actual ("
+                            + current.profile() + "/L" + current.levelIdc()
+                            + "/" + current.pixelFormat() + "/ref=" + current.maxRefFrames()
+                            + "/" + current.codecString() + ")."
+            );
+        }
+        double maxFpsSkew = Math.max(0.5, baseline.frameRate() * 0.02);
+        if (Math.abs(baseline.frameRate() - current.frameRate()) > maxFpsSkew) {
+            throw new HlsPackageVerificationException(
+                    String.format(
+                            Locale.ROOT,
+                            "Inconsistent spool window frame rate at %s: %.3f fps vs %.3f fps.",
+                            segRel, current.frameRate(), baseline.frameRate()
+                    )
+            );
+        }
+    }
+
+    private static VerifiedTierRenditionMetadata buildVerifiedTierMetadata(
+            HlsLadderPlanner.VideoTierSpec tier,
+            long masterBandwidthBps,
+            long peakSegmentBitrateBps,
+            long avgSegmentBitrateBps,
+            String masterCodecs,
+            VerifiedBitstreamEvidence evidence,
+            double planEffectiveFps,
+            boolean strictOptimizedProfile,
+            String initUri
+    ) {
+        long resolvedBandwidthBps = Math.max(masterBandwidthBps, peakSegmentBitrateBps);
+        long resolvedAvgBandwidthBps = (avgSegmentBitrateBps > 0L)
+                ? Math.min(resolvedBandwidthBps, avgSegmentBitrateBps)
+                : 0L;
+
+        if (strictOptimizedProfile) {
+            if (evidence == null
+                    || evidence.levelIdc() <= 0
+                    || evidence.codecString() == null
+                    || evidence.codecString().isBlank()
+                    || !Double.isFinite(evidence.frameRate())
+                    || evidence.frameRate() <= 0.0) {
+                throw new HlsPackageVerificationException(
+                        "Refusing to substitute planned metadata for strict optimized tier '"
+                                + tier.label() + "': missing actual verified bitstream provenance."
+                );
+            }
+            return new VerifiedTierRenditionMetadata(
+                    resolvedBandwidthBps,
+                    resolvedAvgBandwidthBps,
+                    evidence.codecString(),
+                    HlsH264LevelConformance.formatLevelString(evidence.levelIdc()),
+                    evidence.frameRate(),
+                    initUri
+            );
+        }
+
+        String resolvedVideoCodec = (evidence != null && evidence.codecString() != null && !evidence.codecString().isBlank())
+                ? evidence.codecString()
+                : extractPrimaryAvc1Codec(masterCodecs);
+        if (resolvedVideoCodec == null) {
+            resolvedVideoCodec = tier.expectedCodecString();
+        }
+        String resolvedLevel = (evidence != null && evidence.levelIdc() > 0)
+                ? HlsH264LevelConformance.formatLevelString(evidence.levelIdc())
+                : tier.h264Level();
+        double resolvedFps = (evidence != null && Double.isFinite(evidence.frameRate()) && evidence.frameRate() > 0.0)
+                ? evidence.frameRate()
+                : planEffectiveFps;
+        return new VerifiedTierRenditionMetadata(
+                resolvedBandwidthBps,
+                resolvedAvgBandwidthBps,
+                resolvedVideoCodec,
+                resolvedLevel,
+                resolvedFps,
+                initUri
+        );
+    }
+
+    private static String extractPrimaryAvc1Codec(String codecsAttr) {
+        if (codecsAttr == null || codecsAttr.isBlank()) {
+            return null;
+        }
+        for (String token : codecsAttr.split(",")) {
+            String trimmed = token.trim();
+            if (trimmed.startsWith("avc1.")) {
+                return trimmed;
+            }
+        }
+        return null;
+    }
+
     private static String buildCompactRenditionsJson(
             HlsLadderPlanner.HlsPackagingPlan plan,
             Map<String, Integer> videoSegCounts,
+            Map<String, VerifiedTierRenditionMetadata> verifiedTierMetadata,
             int audioSegmentCount
     ) {
-        StringBuilder sb = new StringBuilder("{\"video\":[");
+        StringBuilder sb = new StringBuilder("{\"profile\":\"")
+                .append(plan.encodingProfile().id())
+                .append("\",\"segDur\":")
+                .append(plan.segmentDurationSeconds());
+        String effectivePreset = plan.effectiveX264Preset() != null
+                ? plan.effectiveX264Preset()
+                : (plan.encodingProfile() == com.universe.media.domain.HlsEncodingProfile.EFFICIENT_H264_V1
+                        ? plan.encodingProfile().resolveX264Preset(null)
+                        : null);
+        if (effectivePreset != null && !effectivePreset.isBlank()) {
+            sb.append(",\"preset\":\"").append(effectivePreset).append("\"");
+        }
+        sb.append(",\"video\":[");
         List<HlsLadderPlanner.VideoTierSpec> tiers = plan.videoTiers();
         for (int i = 0; i < tiers.size(); i++) {
             HlsLadderPlanner.VideoTierSpec t = tiers.get(i);
+            VerifiedTierRenditionMetadata meta = verifiedTierMetadata != null ? verifiedTierMetadata.get(t.label()) : null;
             if (i > 0) {
                 sb.append(",");
             }
@@ -1478,6 +2170,27 @@ public class LocalHlsPackageVerifier {
                     .append("\",\"w\":").append(t.width())
                     .append(",\"h\":").append(t.height())
                     .append(",\"segs\":").append(videoSegCounts.getOrDefault(t.label(), 0));
+            if (meta != null) {
+                if (meta.bandwidthBps() > 0L) {
+                    sb.append(",\"bandwidth\":").append(meta.bandwidthBps());
+                }
+                if (meta.avgBandwidthBps() > 0L) {
+                    sb.append(",\"avgBandwidth\":").append(meta.avgBandwidthBps());
+                }
+                if (meta.codecs() != null && !meta.codecs().isBlank()) {
+                    sb.append(",\"codecs\":\"").append(meta.codecs()).append("\"");
+                }
+                if (meta.level() != null && !meta.level().isBlank()) {
+                    sb.append(",\"level\":\"").append(meta.level()).append("\"");
+                }
+                if (Double.isFinite(meta.fps()) && meta.fps() > 0.0) {
+                    double roundedFps = Math.round(meta.fps() * 1000.0) / 1000.0;
+                    sb.append(",\"fps\":").append(roundedFps);
+                }
+                if (meta.initUri() != null && !meta.initUri().isBlank()) {
+                    sb.append(",\"init\":\"").append(meta.initUri()).append("\"");
+                }
+            }
             if (!t.relativeDir().startsWith("video/")) {
                 sb.append(",\"playlist\":\"").append(t.playlistRelativeUri()).append("\"");
             }

@@ -1,5 +1,6 @@
 package com.universe.media.infrastructure.hls;
 
+import com.universe.media.domain.HlsEncodingProfile;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -32,10 +33,15 @@ public class HlsPackagingProperties {
     public static final int MIN_FFMPEG_THREADS = 1;
     public static final int MAX_FFMPEG_THREADS = 32;
     public static final Duration DEFAULT_ENCODE_TIMEOUT = Duration.ofMinutes(60);
+    public static final Duration DEFAULT_EFFICIENT_ENCODE_TIMEOUT_1_TIER = Duration.ofMinutes(300);
+    public static final Duration DEFAULT_EFFICIENT_ENCODE_TIMEOUT_2_TIER = Duration.ofMinutes(360);
+    public static final Duration DEFAULT_EFFICIENT_ENCODE_TIMEOUT_3_TIER = Duration.ofMinutes(420);
+    public static final Duration MAX_ENCODE_TIMEOUT_CEILING = Duration.ofHours(24);
     public static final Duration DEFAULT_PROBE_TIMEOUT = Duration.ofSeconds(60);
     public static final long DEFAULT_MIN_FREE_SCRATCH_BYTES = 512L * 1024L * 1024L;
     public static final int DEFAULT_SEGMENT_DURATION_SECONDS = 6;
     public static final String DEFAULT_X264_PRESET = "veryfast";
+    public static final HlsEncodingProfile DEFAULT_ENCODING_PROFILE = HlsEncodingProfile.COMPAT_H264_V1;
 
     private static final Set<String> ALLOWED_X264_PRESETS = Set.of(
             "ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow"
@@ -52,6 +58,10 @@ public class HlsPackagingProperties {
     private final long minFreeScratchBytes;
     private final String x264Preset;
     private final int defaultSegmentDurationSeconds;
+    private final HlsEncodingProfile defaultEncodingProfile;
+    private final Duration efficientEncodeTimeout1Tier;
+    private final Duration efficientEncodeTimeout2Tier;
+    private final Duration efficientEncodeTimeout3Tier;
 
     @Autowired
     public HlsPackagingProperties(
@@ -65,7 +75,11 @@ public class HlsPackagingProperties {
             @Value("${media.hls.packaging.scratch-root-dir:}") String scratchRootDir,
             @Value("${media.hls.packaging.min-free-scratch-bytes:536870912}") long minFreeScratchBytes,
             @Value("${media.hls.packaging.x264-preset:veryfast}") String x264Preset,
-            @Value("${media.hls.packaging.segment-duration-seconds:6}") int defaultSegmentDurationSeconds
+            @Value("${media.hls.packaging.segment-duration-seconds:6}") int defaultSegmentDurationSeconds,
+            @Value("${media.hls.packaging.profile:compat-h264-v1}") String defaultEncodingProfile,
+            @Value("${media.hls.packaging.efficient-encode-timeout-1-tier:300m}") String efficientEncodeTimeout1Tier,
+            @Value("${media.hls.packaging.efficient-encode-timeout-2-tier:360m}") String efficientEncodeTimeout2Tier,
+            @Value("${media.hls.packaging.efficient-encode-timeout-3-tier:420m}") String efficientEncodeTimeout3Tier
     ) {
         this(
                 enabled,
@@ -78,7 +92,11 @@ public class HlsPackagingProperties {
                 resolveScratchRoot(scratchRootDir),
                 minFreeScratchBytes,
                 x264Preset,
-                defaultSegmentDurationSeconds
+                defaultSegmentDurationSeconds,
+                HlsEncodingProfile.parseRequired(defaultEncodingProfile),
+                DurationStyle.detectAndParse(requireNonBlank(efficientEncodeTimeout1Tier, "media.hls.packaging.efficient-encode-timeout-1-tier")),
+                DurationStyle.detectAndParse(requireNonBlank(efficientEncodeTimeout2Tier, "media.hls.packaging.efficient-encode-timeout-2-tier")),
+                DurationStyle.detectAndParse(requireNonBlank(efficientEncodeTimeout3Tier, "media.hls.packaging.efficient-encode-timeout-3-tier"))
         );
     }
 
@@ -94,6 +112,42 @@ public class HlsPackagingProperties {
             long minFreeScratchBytes,
             String x264Preset,
             int defaultSegmentDurationSeconds
+    ) {
+        this(
+                enabled,
+                ffmpegExecutable,
+                ffprobeExecutable,
+                maxConcurrentEncodes,
+                ffmpegThreads,
+                encodeTimeout,
+                probeTimeout,
+                scratchRootDir,
+                minFreeScratchBytes,
+                x264Preset,
+                defaultSegmentDurationSeconds,
+                DEFAULT_ENCODING_PROFILE,
+                DEFAULT_EFFICIENT_ENCODE_TIMEOUT_1_TIER,
+                DEFAULT_EFFICIENT_ENCODE_TIMEOUT_2_TIER,
+                DEFAULT_EFFICIENT_ENCODE_TIMEOUT_3_TIER
+        );
+    }
+
+    public HlsPackagingProperties(
+            boolean enabled,
+            String ffmpegExecutable,
+            String ffprobeExecutable,
+            int maxConcurrentEncodes,
+            int ffmpegThreads,
+            Duration encodeTimeout,
+            Duration probeTimeout,
+            Path scratchRootDir,
+            long minFreeScratchBytes,
+            String x264Preset,
+            int defaultSegmentDurationSeconds,
+            HlsEncodingProfile defaultEncodingProfile,
+            Duration efficientEncodeTimeout1Tier,
+            Duration efficientEncodeTimeout2Tier,
+            Duration efficientEncodeTimeout3Tier
     ) {
         this.enabled = enabled;
         this.ffmpegExecutable = requireNonBlank(ffmpegExecutable, "media.hls.packaging.ffmpeg-path");
@@ -141,6 +195,27 @@ public class HlsPackagingProperties {
             );
         }
         this.defaultSegmentDurationSeconds = defaultSegmentDurationSeconds;
+        this.defaultEncodingProfile = Objects.requireNonNull(
+                defaultEncodingProfile, "media.hls.packaging.profile cannot be null."
+        );
+        this.efficientEncodeTimeout1Tier = validateBoundedEncodeTimeout(
+                "media.hls.packaging.efficient-encode-timeout-1-tier", efficientEncodeTimeout1Tier
+        );
+        this.efficientEncodeTimeout2Tier = validateBoundedEncodeTimeout(
+                "media.hls.packaging.efficient-encode-timeout-2-tier", efficientEncodeTimeout2Tier
+        );
+        this.efficientEncodeTimeout3Tier = validateBoundedEncodeTimeout(
+                "media.hls.packaging.efficient-encode-timeout-3-tier", efficientEncodeTimeout3Tier
+        );
+    }
+
+    private static Duration validateBoundedEncodeTimeout(String name, Duration value) {
+        if (value == null || value.isNegative() || value.isZero() || value.compareTo(MAX_ENCODE_TIMEOUT_CEILING) > 0) {
+            throw new IllegalArgumentException(
+                    name + " must be > 0 and <= " + MAX_ENCODE_TIMEOUT_CEILING + ", got: " + value
+            );
+        }
+        return value;
     }
 
     public static HlsPackagingProperties localDefaults(Path scratchRootDir) {
@@ -307,5 +382,43 @@ public class HlsPackagingProperties {
 
     public int defaultSegmentDurationSeconds() {
         return defaultSegmentDurationSeconds;
+    }
+
+    public HlsEncodingProfile defaultEncodingProfile() {
+        return defaultEncodingProfile;
+    }
+
+    public Duration efficientEncodeTimeout1Tier() {
+        return efficientEncodeTimeout1Tier;
+    }
+
+    public Duration efficientEncodeTimeout2Tier() {
+        return efficientEncodeTimeout2Tier;
+    }
+
+    public Duration efficientEncodeTimeout3Tier() {
+        return efficientEncodeTimeout3Tier;
+    }
+
+    /**
+     * Resolves a finite, rendition-aware FFmpeg encode timeout budget. Preserves {@link #encodeTimeout()}
+     * for {@link HlsEncodingProfile#COMPAT_H264_V1} and allocates bounded multi-hour budgets for
+     * {@link HlsEncodingProfile#EFFICIENT_H264_V1}.
+     */
+    public Duration resolveEncodeTimeout(HlsEncodingProfile profile, int videoTierCount) {
+        HlsEncodingProfile effective = HlsEncodingProfile.effectiveOrLegacyDefault(profile);
+        if (effective != HlsEncodingProfile.EFFICIENT_H264_V1) {
+            return encodeTimeout;
+        }
+        Duration tierBudget;
+        if (videoTierCount <= 1) {
+            tierBudget = efficientEncodeTimeout1Tier;
+        } else if (videoTierCount == 2) {
+            tierBudget = efficientEncodeTimeout2Tier;
+        } else {
+            tierBudget = efficientEncodeTimeout3Tier;
+        }
+        Duration resolved = encodeTimeout.compareTo(tierBudget) > 0 ? encodeTimeout : tierBudget;
+        return resolved.compareTo(MAX_ENCODE_TIMEOUT_CEILING) > 0 ? MAX_ENCODE_TIMEOUT_CEILING : resolved;
     }
 }

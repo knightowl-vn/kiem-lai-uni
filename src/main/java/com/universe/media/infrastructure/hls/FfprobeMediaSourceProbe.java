@@ -32,8 +32,44 @@ public class FfprobeMediaSourceProbe {
             int sampleRateHz,
             int channels,
             double durationSeconds,
-            int packetCount
+            int packetCount,
+            String profile,
+            int level,
+            double frameRate,
+            int refs,
+            String pixelFormat
     ) {
+        public HlsPlaylistProbe(
+                int streamCount,
+                String codecType,
+                String codecName,
+                int width,
+                int height,
+                int sampleRateHz,
+                int channels,
+                double durationSeconds,
+                int packetCount
+        ) {
+            this(streamCount, codecType, codecName, width, height, sampleRateHz, channels, durationSeconds, packetCount, "", 0, 0.0, 0, "");
+        }
+
+        public HlsPlaylistProbe(
+                int streamCount,
+                String codecType,
+                String codecName,
+                int width,
+                int height,
+                int sampleRateHz,
+                int channels,
+                double durationSeconds,
+                int packetCount,
+                String profile,
+                int level,
+                double frameRate,
+                int refs
+        ) {
+            this(streamCount, codecType, codecName, width, height, sampleRateHz, channels, durationSeconds, packetCount, profile, level, frameRate, refs, "");
+        }
     }
 
     public record ProbedAudioSource(
@@ -245,6 +281,10 @@ public class FfprobeMediaSourceProbe {
         JsonNode s0 = streams.path(0);
         int packetCount = parseInt(s0.path("nb_read_packets").asText(""), -1);
         double duration = parseDouble(root.path("format").path("duration").asText(""), 0.0);
+        double probedFps = parsePositiveFps(s0.path("avg_frame_rate").asText("0/0"));
+        if (probedFps <= 0.0) {
+            probedFps = parsePositiveFps(s0.path("r_frame_rate").asText("0/0"));
+        }
 
         return new HlsPlaylistProbe(
                 streamCount,
@@ -255,7 +295,12 @@ public class FfprobeMediaSourceProbe {
                 parseInt(s0.path("sample_rate").asText(""), 0),
                 s0.path("channels").asInt(0),
                 duration,
-                packetCount
+                packetCount,
+                s0.path("profile").asText(""),
+                s0.path("level").asInt(0),
+                probedFps,
+                s0.path("refs").asInt(0),
+                s0.path("pix_fmt").asText("")
         );
     }
 

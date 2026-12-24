@@ -146,8 +146,85 @@ public interface MediaHlsTrackPackagePort {
             String status,
             Instant createdAt,
             Instant verifiedAt,
-            Instant readyAt
+            Instant readyAt,
+            String encodingProfile,
+            String effectiveX264Preset
     ) {
+        public TrackPackageRecord(
+                UUID id,
+                UUID assetId,
+                UUID sourceVersionId,
+                int sourceVersionNumber,
+                UUID packageUuid,
+                HlsPackageMode packageMode,
+                HlsStorageDestination destination,
+                String storageProviderId,
+                String storageBucketName,
+                String basePrefix,
+                String entryManifestKey,
+                String entryManifestSha256,
+                UUID targetVideoPackageId,
+                int segmentDurationSeconds,
+                Double durationSeconds,
+                Integer sampleRateHz,
+                Integer channels,
+                String renditionsJson,
+                String artifactsManifestJson,
+                long totalSizeBytes,
+                int objectCount,
+                String status,
+                Instant createdAt,
+                Instant verifiedAt,
+                Instant readyAt,
+                String encodingProfile
+        ) {
+            this(
+                    id, assetId, sourceVersionId, sourceVersionNumber, packageUuid,
+                    packageMode, destination, storageProviderId, storageBucketName,
+                    basePrefix, entryManifestKey, entryManifestSha256, targetVideoPackageId,
+                    segmentDurationSeconds, durationSeconds, sampleRateHz, channels,
+                    renditionsJson, artifactsManifestJson, totalSizeBytes, objectCount, status,
+                    createdAt, verifiedAt, readyAt, encodingProfile, null
+            );
+        }
+
+        public TrackPackageRecord(
+                UUID id,
+                UUID assetId,
+                UUID sourceVersionId,
+                int sourceVersionNumber,
+                UUID packageUuid,
+                HlsPackageMode packageMode,
+                HlsStorageDestination destination,
+                String storageProviderId,
+                String storageBucketName,
+                String basePrefix,
+                String entryManifestKey,
+                String entryManifestSha256,
+                UUID targetVideoPackageId,
+                int segmentDurationSeconds,
+                Double durationSeconds,
+                Integer sampleRateHz,
+                Integer channels,
+                String renditionsJson,
+                String artifactsManifestJson,
+                long totalSizeBytes,
+                int objectCount,
+                String status,
+                Instant createdAt,
+                Instant verifiedAt,
+                Instant readyAt
+        ) {
+            this(
+                    id, assetId, sourceVersionId, sourceVersionNumber, packageUuid,
+                    packageMode, destination, storageProviderId, storageBucketName,
+                    basePrefix, entryManifestKey, entryManifestSha256, targetVideoPackageId,
+                    segmentDurationSeconds, durationSeconds, sampleRateHz, channels,
+                    renditionsJson, artifactsManifestJson, totalSizeBytes, objectCount, status,
+                    createdAt, verifiedAt, readyAt, null, null
+            );
+        }
+
         public TrackPackageRecord(
                 UUID id,
                 UUID assetId,
@@ -180,7 +257,7 @@ public interface MediaHlsTrackPackagePort {
                     basePrefix, entryManifestKey, entryManifestSha256, targetVideoPackageId,
                     segmentDurationSeconds, durationSeconds, sampleRateHz, channels,
                     renditionsJson, null, totalSizeBytes, objectCount, status,
-                    createdAt, verifiedAt, readyAt
+                    createdAt, verifiedAt, readyAt, null, null
             );
         }
     }

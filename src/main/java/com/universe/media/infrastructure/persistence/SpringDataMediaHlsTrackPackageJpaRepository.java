@@ -33,6 +33,8 @@ public interface SpringDataMediaHlsTrackPackageJpaRepository extends JpaReposito
         String getEntryManifestSha256();
         String getTargetVideoPackageId();
         int getSegmentDurationSeconds();
+        String getEncodingProfile();
+        String getEffectiveX264Preset();
         Double getDurationSeconds();
         Integer getSampleRateHz();
         Integer getChannels();
@@ -64,6 +66,8 @@ public interface SpringDataMediaHlsTrackPackageJpaRepository extends JpaReposito
                    p.entryManifestSha256 AS entryManifestSha256,
                    p.targetVideoPackageId AS targetVideoPackageId,
                    p.segmentDurationSeconds AS segmentDurationSeconds,
+                   p.encodingProfile AS encodingProfile,
+                   p.effectiveX264Preset AS effectiveX264Preset,
                    p.durationSeconds AS durationSeconds,
                    p.sampleRateHz AS sampleRateHz,
                    p.channels AS channels,
@@ -104,6 +108,8 @@ public interface SpringDataMediaHlsTrackPackageJpaRepository extends JpaReposito
                    p.entryManifestSha256 AS entryManifestSha256,
                    p.targetVideoPackageId AS targetVideoPackageId,
                    p.segmentDurationSeconds AS segmentDurationSeconds,
+                   p.encodingProfile AS encodingProfile,
+                   p.effectiveX264Preset AS effectiveX264Preset,
                    p.durationSeconds AS durationSeconds,
                    p.sampleRateHz AS sampleRateHz,
                    p.channels AS channels,

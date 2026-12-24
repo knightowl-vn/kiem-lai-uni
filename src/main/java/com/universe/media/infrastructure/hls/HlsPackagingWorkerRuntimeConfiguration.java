@@ -80,6 +80,27 @@ public class HlsPackagingWorkerRuntimeConfiguration {
             }
             outputBucket = legacyProps.bucket();
         }
+        if (workerProperties.maxAttemptDuration().compareTo(packagingProperties.encodeTimeout()) < 0) {
+            throw new IllegalStateException(
+                    "media.hls.worker.max-attempt-duration (" + workerProperties.maxAttemptDuration()
+                            + ") cannot be shorter than media.hls.packaging.encode-timeout ("
+                            + packagingProperties.encodeTimeout() + ")."
+            );
+        }
+        java.time.Duration maxEfficientEncodeTimeout = packagingProperties.efficientEncodeTimeout1Tier();
+        if (packagingProperties.efficientEncodeTimeout2Tier().compareTo(maxEfficientEncodeTimeout) > 0) {
+            maxEfficientEncodeTimeout = packagingProperties.efficientEncodeTimeout2Tier();
+        }
+        if (packagingProperties.efficientEncodeTimeout3Tier().compareTo(maxEfficientEncodeTimeout) > 0) {
+            maxEfficientEncodeTimeout = packagingProperties.efficientEncodeTimeout3Tier();
+        }
+        if (workerProperties.efficientMaxAttemptDuration().compareTo(maxEfficientEncodeTimeout) < 0) {
+            throw new IllegalStateException(
+                    "media.hls.worker.efficient-max-attempt-duration (" + workerProperties.efficientMaxAttemptDuration()
+                            + ") cannot be shorter than configured efficient encode timeout ("
+                            + maxEfficientEncodeTimeout + ")."
+            );
+        }
         HlsWorkerSourceLocalityFilter sourceLocalityFilter =
                 workerProperties.sourceLocalityMode().resolveFilter(localFirstEnabled);
         return new HlsWorkerRuntimePolicy(
@@ -97,7 +118,8 @@ public class HlsPackagingWorkerRuntimeConfiguration {
                 outputBucket,
                 packagingProperties.defaultSegmentDurationSeconds(),
                 hybridWorkerEnabled ? MediaVideoPackagingMode.HYBRID : MediaVideoPackagingMode.LEGACY,
-                sourceLocalityFilter
+                sourceLocalityFilter,
+                workerProperties.efficientMaxAttemptDuration()
         );
     }
 

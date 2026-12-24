@@ -19,6 +19,9 @@ public final class MediaVideoPackagingJob {
     private final int sourceVersionNumber;
     private final MediaVideoPackagingMode packagingMode;
     private final String requestedRenditions;
+    private final HlsEncodingProfile encodingProfile;
+    private final Integer effectiveSegmentDurationSeconds;
+    private final String effectiveX264Preset;
     private final Instant createdAt;
 
     private MediaVideoPackagingJobStatus status;
@@ -45,6 +48,9 @@ public final class MediaVideoPackagingJob {
             int sourceVersionNumber,
             MediaVideoPackagingMode packagingMode,
             String requestedRenditions,
+            HlsEncodingProfile encodingProfile,
+            Integer effectiveSegmentDurationSeconds,
+            String effectiveX264Preset,
             MediaVideoPackagingJobStatus status,
             long leaseGeneration,
             UUID currentPackageId,
@@ -73,6 +79,18 @@ public final class MediaVideoPackagingJob {
         this.packagingMode = Objects.requireNonNull(packagingMode, "packagingMode cannot be null.");
         HlsRequestedRenditions validatedRenditions = HlsRequestedRenditions.fromCanonicalCsvOrNull(requestedRenditions);
         this.requestedRenditions = validatedRenditions != null ? validatedRenditions.toCanonicalCsv() : null;
+        this.encodingProfile = encodingProfile;
+        if (effectiveSegmentDurationSeconds != null
+                && (effectiveSegmentDurationSeconds < MediaVideoHlsPackage.MIN_SEGMENT_DURATION_SECONDS
+                        || effectiveSegmentDurationSeconds > MediaVideoHlsPackage.MAX_SEGMENT_DURATION_SECONDS)) {
+            throw new IllegalArgumentException(
+                    "effectiveSegmentDurationSeconds must be between "
+                            + MediaVideoHlsPackage.MIN_SEGMENT_DURATION_SECONDS + " and "
+                            + MediaVideoHlsPackage.MAX_SEGMENT_DURATION_SECONDS + ", got: " + effectiveSegmentDurationSeconds
+            );
+        }
+        this.effectiveSegmentDurationSeconds = effectiveSegmentDurationSeconds;
+        this.effectiveX264Preset = HlsEncodingProfile.validateEffectivePresetForProfile(encodingProfile, effectiveX264Preset);
         this.status = Objects.requireNonNull(status, "Job status cannot be null.");
         if (leaseGeneration < 0) {
             throw new IllegalArgumentException("leaseGeneration cannot be negative: " + leaseGeneration);
@@ -162,6 +180,60 @@ public final class MediaVideoPackagingJob {
             int maxAttempts,
             Instant now
     ) {
+        return createPending(
+                id,
+                assetId,
+                sourceVersionId,
+                sourceVersionNumber,
+                packagingMode,
+                requestedRenditions,
+                null,
+                null,
+                maxAttempts,
+                now
+        );
+    }
+
+    public static MediaVideoPackagingJob createPending(
+            UUID id,
+            UUID assetId,
+            UUID sourceVersionId,
+            int sourceVersionNumber,
+            MediaVideoPackagingMode packagingMode,
+            String requestedRenditions,
+            HlsEncodingProfile encodingProfile,
+            Integer effectiveSegmentDurationSeconds,
+            int maxAttempts,
+            Instant now
+    ) {
+        return createPending(
+                id,
+                assetId,
+                sourceVersionId,
+                sourceVersionNumber,
+                packagingMode,
+                requestedRenditions,
+                encodingProfile,
+                effectiveSegmentDurationSeconds,
+                null,
+                maxAttempts,
+                now
+        );
+    }
+
+    public static MediaVideoPackagingJob createPending(
+            UUID id,
+            UUID assetId,
+            UUID sourceVersionId,
+            int sourceVersionNumber,
+            MediaVideoPackagingMode packagingMode,
+            String requestedRenditions,
+            HlsEncodingProfile encodingProfile,
+            Integer effectiveSegmentDurationSeconds,
+            String effectiveX264Preset,
+            int maxAttempts,
+            Instant now
+    ) {
         return new MediaVideoPackagingJob(
                 id,
                 assetId,
@@ -169,6 +241,9 @@ public final class MediaVideoPackagingJob {
                 sourceVersionNumber,
                 packagingMode,
                 requestedRenditions,
+                encodingProfile,
+                effectiveSegmentDurationSeconds,
+                effectiveX264Preset,
                 MediaVideoPackagingJobStatus.PENDING,
                 0L,
                 null,
@@ -305,6 +380,120 @@ public final class MediaVideoPackagingJob {
             Instant completedAt,
             Long persistenceVersion
     ) {
+        return rehydrate(
+                id,
+                assetId,
+                sourceVersionId,
+                sourceVersionNumber,
+                packagingMode,
+                requestedRenditions,
+                null,
+                null,
+                status,
+                leaseGeneration,
+                currentPackageId,
+                attemptCount,
+                maxAttempts,
+                leaseOwner,
+                leaseExpiresAt,
+                heartbeatAt,
+                progressPhase,
+                progressPercent,
+                progressJson,
+                nextAttemptAt,
+                lastError,
+                createdAt,
+                updatedAt,
+                completedAt,
+                persistenceVersion
+        );
+    }
+
+    public static MediaVideoPackagingJob rehydrate(
+            UUID id,
+            UUID assetId,
+            UUID sourceVersionId,
+            int sourceVersionNumber,
+            MediaVideoPackagingMode packagingMode,
+            String requestedRenditions,
+            HlsEncodingProfile encodingProfile,
+            Integer effectiveSegmentDurationSeconds,
+            MediaVideoPackagingJobStatus status,
+            long leaseGeneration,
+            UUID currentPackageId,
+            int attemptCount,
+            int maxAttempts,
+            String leaseOwner,
+            Instant leaseExpiresAt,
+            Instant heartbeatAt,
+            HlsPackagingProgressPhase progressPhase,
+            Integer progressPercent,
+            String progressJson,
+            Instant nextAttemptAt,
+            String lastError,
+            Instant createdAt,
+            Instant updatedAt,
+            Instant completedAt,
+            Long persistenceVersion
+    ) {
+        return rehydrate(
+                id,
+                assetId,
+                sourceVersionId,
+                sourceVersionNumber,
+                packagingMode,
+                requestedRenditions,
+                encodingProfile,
+                effectiveSegmentDurationSeconds,
+                null,
+                status,
+                leaseGeneration,
+                currentPackageId,
+                attemptCount,
+                maxAttempts,
+                leaseOwner,
+                leaseExpiresAt,
+                heartbeatAt,
+                progressPhase,
+                progressPercent,
+                progressJson,
+                nextAttemptAt,
+                lastError,
+                createdAt,
+                updatedAt,
+                completedAt,
+                persistenceVersion
+        );
+    }
+
+    public static MediaVideoPackagingJob rehydrate(
+            UUID id,
+            UUID assetId,
+            UUID sourceVersionId,
+            int sourceVersionNumber,
+            MediaVideoPackagingMode packagingMode,
+            String requestedRenditions,
+            HlsEncodingProfile encodingProfile,
+            Integer effectiveSegmentDurationSeconds,
+            String effectiveX264Preset,
+            MediaVideoPackagingJobStatus status,
+            long leaseGeneration,
+            UUID currentPackageId,
+            int attemptCount,
+            int maxAttempts,
+            String leaseOwner,
+            Instant leaseExpiresAt,
+            Instant heartbeatAt,
+            HlsPackagingProgressPhase progressPhase,
+            Integer progressPercent,
+            String progressJson,
+            Instant nextAttemptAt,
+            String lastError,
+            Instant createdAt,
+            Instant updatedAt,
+            Instant completedAt,
+            Long persistenceVersion
+    ) {
         return new MediaVideoPackagingJob(
                 id,
                 assetId,
@@ -312,6 +501,9 @@ public final class MediaVideoPackagingJob {
                 sourceVersionNumber,
                 packagingMode,
                 requestedRenditions,
+                encodingProfile,
+                effectiveSegmentDurationSeconds,
+                effectiveX264Preset,
                 status,
                 leaseGeneration,
                 currentPackageId,
@@ -560,6 +752,12 @@ public final class MediaVideoPackagingJob {
     public int getSourceVersionNumber() { return sourceVersionNumber; }
     public MediaVideoPackagingMode getPackagingMode() { return packagingMode; }
     public String getRequestedRenditions() { return requestedRenditions; }
+    public HlsEncodingProfile getEncodingProfile() { return encodingProfile; }
+    public HlsEncodingProfile effectiveEncodingProfile() {
+        return HlsEncodingProfile.effectiveOrLegacyDefault(encodingProfile);
+    }
+    public Integer getEffectiveSegmentDurationSeconds() { return effectiveSegmentDurationSeconds; }
+    public String getEffectiveX264Preset() { return effectiveX264Preset; }
     public MediaVideoPackagingJobStatus getStatus() { return status; }
     public long getLeaseGeneration() { return leaseGeneration; }
     public UUID getCurrentPackageId() { return currentPackageId; }

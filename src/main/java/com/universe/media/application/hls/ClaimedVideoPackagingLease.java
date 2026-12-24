@@ -1,5 +1,6 @@
 package com.universe.media.application.hls;
 
+import com.universe.media.domain.HlsEncodingProfile;
 import com.universe.media.domain.HlsRequestedRenditions;
 import com.universe.media.domain.MediaVideoHlsPackage;
 import com.universe.media.domain.MediaVideoPackagingMode;
@@ -27,7 +28,9 @@ public record ClaimedVideoPackagingLease(
         Instant leaseExpiresAt,
         int segmentDurationSeconds,
         MediaVideoPackagingMode packagingMode,
-        String requestedRenditions
+        String requestedRenditions,
+        HlsEncodingProfile encodingProfile,
+        String effectiveX264Preset
 ) {
 
     public ClaimedVideoPackagingLease {
@@ -63,10 +66,101 @@ public record ClaimedVideoPackagingLease(
         Objects.requireNonNull(packagingMode, "packagingMode cannot be null.");
         HlsRequestedRenditions validated = HlsRequestedRenditions.fromCanonicalCsvOrNull(requestedRenditions);
         requestedRenditions = validated != null ? validated.toCanonicalCsv() : null;
+        effectiveX264Preset = HlsEncodingProfile.validateEffectivePresetForProfile(encodingProfile, effectiveX264Preset);
+    }
+
+    public HlsEncodingProfile effectiveEncodingProfile() {
+        return HlsEncodingProfile.effectiveOrLegacyDefault(encodingProfile);
     }
 
     public List<String> requestedRenditionIdsOrNull() {
         return HlsRequestedRenditions.toCanonicalIdsOrNull(requestedRenditions);
+    }
+
+    /**
+     * Backward-compatible constructor defaulting {@code effectiveX264Preset} to {@code null}.
+     */
+    public ClaimedVideoPackagingLease(
+            UUID jobId,
+            UUID assetId,
+            UUID sourceVersionId,
+            int sourceVersionNumber,
+            UUID packageId,
+            UUID packageUuid,
+            long leaseGeneration,
+            int attemptNumber,
+            StorageProviderId storageProviderId,
+            String storageBucketName,
+            StorageKey basePrefix,
+            StorageKey masterManifestKey,
+            Instant leaseExpiresAt,
+            int segmentDurationSeconds,
+            MediaVideoPackagingMode packagingMode,
+            String requestedRenditions,
+            HlsEncodingProfile encodingProfile
+    ) {
+        this(
+                jobId,
+                assetId,
+                sourceVersionId,
+                sourceVersionNumber,
+                packageId,
+                packageUuid,
+                leaseGeneration,
+                attemptNumber,
+                storageProviderId,
+                storageBucketName,
+                basePrefix,
+                masterManifestKey,
+                leaseExpiresAt,
+                segmentDurationSeconds,
+                packagingMode,
+                requestedRenditions,
+                encodingProfile,
+                null
+        );
+    }
+
+    /**
+     * Backward-compatible constructor defaulting {@code encodingProfile} to {@code null} (legacy compat behavior).
+     */
+    public ClaimedVideoPackagingLease(
+            UUID jobId,
+            UUID assetId,
+            UUID sourceVersionId,
+            int sourceVersionNumber,
+            UUID packageId,
+            UUID packageUuid,
+            long leaseGeneration,
+            int attemptNumber,
+            StorageProviderId storageProviderId,
+            String storageBucketName,
+            StorageKey basePrefix,
+            StorageKey masterManifestKey,
+            Instant leaseExpiresAt,
+            int segmentDurationSeconds,
+            MediaVideoPackagingMode packagingMode,
+            String requestedRenditions
+    ) {
+        this(
+                jobId,
+                assetId,
+                sourceVersionId,
+                sourceVersionNumber,
+                packageId,
+                packageUuid,
+                leaseGeneration,
+                attemptNumber,
+                storageProviderId,
+                storageBucketName,
+                basePrefix,
+                masterManifestKey,
+                leaseExpiresAt,
+                segmentDurationSeconds,
+                packagingMode,
+                requestedRenditions,
+                null
+        );
     }
 
     /**

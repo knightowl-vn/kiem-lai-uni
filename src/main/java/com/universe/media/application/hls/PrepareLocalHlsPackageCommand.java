@@ -1,5 +1,6 @@
 package com.universe.media.application.hls;
 
+import com.universe.media.domain.HlsEncodingProfile;
 import com.universe.media.domain.StorageProviderId;
 
 import java.nio.file.Path;
@@ -18,7 +19,9 @@ public record PrepareLocalHlsPackageCommand(
         StorageProviderId outputProviderId,
         int segmentDurationSeconds,
         int maxObjectCount,
-        long maxSingleObjectBytes
+        long maxSingleObjectBytes,
+        HlsEncodingProfile encodingProfile,
+        String effectiveX264Preset
 ) {
 
     public PrepareLocalHlsPackageCommand {
@@ -36,5 +39,56 @@ public record PrepareLocalHlsPackageCommand(
         if (maxSingleObjectBytes <= 0L) {
             throw new IllegalArgumentException("maxSingleObjectBytes must be > 0, got: " + maxSingleObjectBytes);
         }
+        encodingProfile = HlsEncodingProfile.effectiveOrLegacyDefault(encodingProfile);
+        effectiveX264Preset = HlsEncodingProfile.validateEffectivePresetForProfile(encodingProfile, effectiveX264Preset);
+    }
+
+    public PrepareLocalHlsPackageCommand(
+            Path sourceFile,
+            UUID assetId,
+            int sourceVersionNumber,
+            UUID packageUuid,
+            StorageProviderId outputProviderId,
+            int segmentDurationSeconds,
+            int maxObjectCount,
+            long maxSingleObjectBytes,
+            HlsEncodingProfile encodingProfile
+    ) {
+        this(
+                sourceFile,
+                assetId,
+                sourceVersionNumber,
+                packageUuid,
+                outputProviderId,
+                segmentDurationSeconds,
+                maxObjectCount,
+                maxSingleObjectBytes,
+                encodingProfile,
+                null
+        );
+    }
+
+    public PrepareLocalHlsPackageCommand(
+            Path sourceFile,
+            UUID assetId,
+            int sourceVersionNumber,
+            UUID packageUuid,
+            StorageProviderId outputProviderId,
+            int segmentDurationSeconds,
+            int maxObjectCount,
+            long maxSingleObjectBytes
+    ) {
+        this(
+                sourceFile,
+                assetId,
+                sourceVersionNumber,
+                packageUuid,
+                outputProviderId,
+                segmentDurationSeconds,
+                maxObjectCount,
+                maxSingleObjectBytes,
+                HlsEncodingProfile.COMPAT_H264_V1,
+                null
+        );
     }
 }

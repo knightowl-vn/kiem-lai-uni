@@ -1,5 +1,6 @@
 package com.universe.media.infrastructure.hls;
 
+import com.universe.media.domain.HlsEncodingProfile;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
@@ -46,6 +47,7 @@ public class FfmpegHlsPackager {
     private final int ffmpegThreads;
     private final Duration encodeTimeout;
     private final String x264Preset;
+    private final HlsPackagingProperties packagingProperties;
 
     @Autowired
     public FfmpegHlsPackager(HlsPackagingProperties properties, BoundedSubprocessRunner runner) {
@@ -54,7 +56,8 @@ public class FfmpegHlsPackager {
                 runner,
                 properties.ffmpegThreads(),
                 properties.encodeTimeout(),
-                properties.x264Preset()
+                properties.x264Preset(),
+                properties
         );
     }
 
@@ -64,6 +67,17 @@ public class FfmpegHlsPackager {
             int ffmpegThreads,
             Duration encodeTimeout,
             String x264Preset
+    ) {
+        this(ffmpegExecutable, runner, ffmpegThreads, encodeTimeout, x264Preset, null);
+    }
+
+    private FfmpegHlsPackager(
+            String ffmpegExecutable,
+            BoundedSubprocessRunner runner,
+            int ffmpegThreads,
+            Duration encodeTimeout,
+            String x264Preset,
+            HlsPackagingProperties packagingProperties
     ) {
         if (ffmpegExecutable == null || ffmpegExecutable.isBlank()) {
             throw new IllegalArgumentException("ffmpegExecutable cannot be blank.");
@@ -82,6 +96,24 @@ public class FfmpegHlsPackager {
             throw new IllegalArgumentException("x264Preset cannot be blank.");
         }
         this.x264Preset = x264Preset.trim();
+        this.packagingProperties = packagingProperties;
+    }
+
+    public Duration resolveEffectiveEncodeTimeout(HlsLadderPlanner.HlsPackagingPlan plan) {
+        Objects.requireNonNull(plan, "plan cannot be null.");
+        if (packagingProperties != null) {
+            return packagingProperties.resolveEncodeTimeout(plan.encodingProfile(), plan.videoTiers().size());
+        }
+        if (plan.encodingProfile() != HlsEncodingProfile.EFFICIENT_H264_V1) {
+            return encodeTimeout;
+        }
+        int tiers = plan.videoTiers().size();
+        Duration tierBudget = tiers <= 1
+                ? HlsPackagingProperties.DEFAULT_EFFICIENT_ENCODE_TIMEOUT_1_TIER
+                : (tiers == 2
+                        ? HlsPackagingProperties.DEFAULT_EFFICIENT_ENCODE_TIMEOUT_2_TIER
+                        : HlsPackagingProperties.DEFAULT_EFFICIENT_ENCODE_TIMEOUT_3_TIER);
+        return encodeTimeout.compareTo(tierBudget) > 0 ? encodeTimeout : tierBudget;
     }
 
     public PackagingExecution packageToDirectory(
@@ -116,11 +148,12 @@ public class FfmpegHlsPackager {
         }
 
         boolean emitProgress = progressLineConsumer != null;
+        Duration effectiveTimeout = resolveEffectiveEncodeTimeout(plan);
         List<String> command = buildFfmpegCommand(sourceFile.toAbsolutePath(), plan, emitProgress);
         BoundedSubprocessRunner.ProcessResult result = (emitProgress || cancelRequested != null)
                 ? runner.executeStreaming(
-                        command, outputRoot.toAbsolutePath(), encodeTimeout, 64 * 1024, progressLineConsumer, cancelRequested)
-                : runner.execute(command, outputRoot.toAbsolutePath(), encodeTimeout, 64 * 1024);
+                        command, outputRoot.toAbsolutePath(), effectiveTimeout, 64 * 1024, progressLineConsumer, cancelRequested)
+                : runner.execute(command, outputRoot.toAbsolutePath(), effectiveTimeout, 64 * 1024);
         if (result.exitCode() != 0) {
             throw new IOException("FFmpeg HLS packaging failed (exit=" + result.exitCode() + "): " + result.output());
         }
@@ -298,10 +331,11 @@ public class FfmpegHlsPackager {
             cmd.add("-dn");
         }
 
+        String effectivePreset = plan.resolveEffectiveX264Preset(x264Preset);
         cmd.add("-c:v");
         cmd.add("libx264");
         cmd.add("-preset");
-        cmd.add(x264Preset);
+        cmd.add(effectivePreset);
         cmd.add("-profile:v");
         cmd.add("high");
         cmd.add("-pix_fmt:v");
@@ -319,6 +353,14 @@ public class FfmpegHlsPackager {
             cmd.add(tier.maxrateKbps() + "k");
             cmd.add("-bufsize:v:" + i);
             cmd.add(tier.bufsizeKbps() + "k");
+            if (tier.h264Level() != null && !tier.h264Level().isBlank()) {
+                cmd.add("-level:v:" + i);
+                cmd.add(tier.h264Level());
+            }
+            if (tier.maxRefFrames() != null && tier.maxRefFrames() > 0) {
+                cmd.add("-x264-params:v:" + i);
+                cmd.add("ref=" + tier.maxRefFrames());
+            }
             cmd.add("-g:v:" + i);
             cmd.add(Integer.toString(plan.gopSizeFrames()));
             cmd.add("-keyint_min:v:" + i);

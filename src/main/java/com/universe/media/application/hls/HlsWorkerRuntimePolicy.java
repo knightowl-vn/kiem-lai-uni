@@ -1,6 +1,7 @@
 package com.universe.media.application.hls;
 
 import com.universe.media.application.ports.storage.HlsPackageKeyValidator;
+import com.universe.media.domain.HlsEncodingProfile;
 import com.universe.media.domain.MediaVideoHlsPackage;
 import com.universe.media.domain.MediaVideoPackagingMode;
 import com.universe.media.domain.StorageProviderId;
@@ -24,10 +25,12 @@ public record HlsWorkerRuntimePolicy(
         String outputBucketName,
         int segmentDurationSeconds,
         MediaVideoPackagingMode packagingMode,
-        HlsWorkerSourceLocalityFilter sourceLocalityFilter
+        HlsWorkerSourceLocalityFilter sourceLocalityFilter,
+        Duration efficientMaxAttemptDuration
 ) {
 
     public static final int MAX_CONCURRENT_JOBS = 4;
+    public static final Duration DEFAULT_EFFICIENT_MAX_ATTEMPT_DURATION = Duration.ofMinutes(480);
 
     public HlsWorkerRuntimePolicy {
         workerId = HlsWorkerIdentity.validate(workerId);
@@ -64,6 +67,58 @@ public record HlsWorkerRuntimePolicy(
         }
         Objects.requireNonNull(packagingMode, "packagingMode cannot be null.");
         Objects.requireNonNull(sourceLocalityFilter, "sourceLocalityFilter cannot be null.");
+        efficientMaxAttemptDuration = efficientMaxAttemptDuration != null
+                ? requirePositive("efficientMaxAttemptDuration", efficientMaxAttemptDuration)
+                : maxAttemptDuration;
+    }
+
+    /**
+     * Resolves the finite whole-attempt wall-clock budget for a claimed job's encoding profile.
+     * Preserves {@link #maxAttemptDuration()} for {@link HlsEncodingProfile#COMPAT_H264_V1} and
+     * legacy {@code null} jobs, while granting bounded extended headroom for
+     * {@link HlsEncodingProfile#EFFICIENT_H264_V1}.
+     */
+    public Duration resolveMaxAttemptDuration(HlsEncodingProfile encodingProfile) {
+        if (HlsEncodingProfile.effectiveOrLegacyDefault(encodingProfile) == HlsEncodingProfile.EFFICIENT_H264_V1) {
+            return maxAttemptDuration.compareTo(efficientMaxAttemptDuration) > 0
+                    ? maxAttemptDuration
+                    : efficientMaxAttemptDuration;
+        }
+        return maxAttemptDuration;
+    }
+
+    /**
+     * Backward-compatible constructor defaulting {@code efficientMaxAttemptDuration} to {@code maxAttemptDuration}.
+     */
+    public HlsWorkerRuntimePolicy(
+            String workerId,
+            int maxConcurrentJobs,
+            Duration leaseDuration,
+            Duration heartbeatInterval,
+            Duration leaseSafetyMargin,
+            Duration maxAttemptDuration,
+            Duration shutdownGrace,
+            StorageProviderId outputProviderId,
+            String outputBucketName,
+            int segmentDurationSeconds,
+            MediaVideoPackagingMode packagingMode,
+            HlsWorkerSourceLocalityFilter sourceLocalityFilter
+    ) {
+        this(
+                workerId,
+                maxConcurrentJobs,
+                leaseDuration,
+                heartbeatInterval,
+                leaseSafetyMargin,
+                maxAttemptDuration,
+                shutdownGrace,
+                outputProviderId,
+                outputBucketName,
+                segmentDurationSeconds,
+                packagingMode,
+                sourceLocalityFilter,
+                maxAttemptDuration
+        );
     }
 
     /**

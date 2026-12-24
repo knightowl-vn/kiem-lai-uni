@@ -173,7 +173,10 @@ public class ProcessClaimedHybridHlsPackagingLeaseUseCase implements ClaimedHlsP
                             lease.assetId(),
                             lease.sourceVersionId(),
                             lease.sourceVersionNumber(),
-                            requestedRenditions)) {
+                            requestedRenditions,
+                            lease.effectiveEncodingProfile(),
+                            lease.segmentDurationSeconds(),
+                            lease.effectiveX264Preset())) {
                 videoPkg = existingVideoOpt.get();
             } else {
                 activeSourceScope = videoSourceDownloadPort.downloadVerifiedSource(videoSnapshot);
@@ -219,7 +222,10 @@ public class ProcessClaimedHybridHlsPackagingLeaseUseCase implements ClaimedHlsP
                         videoPublisher,
                         videoStabilityCheck,
                         requestedRenditions,
-                        progressTracker
+                        progressTracker,
+                        lease.effectiveEncodingProfile(),
+                        lease.segmentDurationSeconds(),
+                        lease.effectiveX264Preset()
                 );
 
                 accumulatedCleanupFailure = combineFailures(
@@ -516,13 +522,22 @@ public class ProcessClaimedHybridHlsPackagingLeaseUseCase implements ClaimedHlsP
                         "Lease lost during VIDEO_ONLY READY reconciliation for job [" + lease.jobId() + "]."
                 );
             }
+            HlsRequestedRenditions requestedRenditions =
+                    HlsRequestedRenditions.fromCanonicalCsvOrNull(lease.requestedRenditions());
             return trackPackagePort.findReadyPackage(
                     lease.assetId(),
                     lease.sourceVersionNumber(),
                     HlsPackageMode.VIDEO_ONLY,
                     HlsStorageDestination.PUBLIC_HLS
             ).filter(winner -> CompleteVerifiedHybridHlsPackagingJobUseCase.isCompatibleReadyVideoPackage(
-                    winner, lease.assetId(), lease.sourceVersionId(), lease.sourceVersionNumber()))
+                    winner,
+                    lease.assetId(),
+                    lease.sourceVersionId(),
+                    lease.sourceVersionNumber(),
+                    requestedRenditions,
+                    lease.effectiveEncodingProfile(),
+                    lease.segmentDurationSeconds(),
+                    lease.effectiveX264Preset()))
                     .orElseThrow(() -> raceEx);
         }
     }

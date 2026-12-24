@@ -43,6 +43,15 @@ public class MediaVideoPackagingJobJpaEntity implements Persistable<String> {
     @Column(name = "requested_renditions", updatable = false, length = 32)
     private String requestedRenditions;
 
+    @Column(name = "encoding_profile", updatable = false, length = 40)
+    private String encodingProfile;
+
+    @Column(name = "effective_segment_duration_seconds", updatable = false)
+    private Integer effectiveSegmentDurationSeconds;
+
+    @Column(name = "effective_x264_preset", updatable = false, length = 16)
+    private String effectiveX264Preset;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 20)
     private MediaVideoPackagingJobStatus status;
@@ -134,6 +143,14 @@ public class MediaVideoPackagingJobJpaEntity implements Persistable<String> {
     public void setPackagingMode(MediaVideoPackagingMode packagingMode) { this.packagingMode = packagingMode; }
     public String getRequestedRenditions() { return requestedRenditions; }
     public void setRequestedRenditions(String requestedRenditions) { this.requestedRenditions = requestedRenditions; }
+    public String getEncodingProfile() { return encodingProfile; }
+    public void setEncodingProfile(String encodingProfile) { this.encodingProfile = encodingProfile; }
+    public Integer getEffectiveSegmentDurationSeconds() { return effectiveSegmentDurationSeconds; }
+    public void setEffectiveSegmentDurationSeconds(Integer effectiveSegmentDurationSeconds) {
+        this.effectiveSegmentDurationSeconds = effectiveSegmentDurationSeconds;
+    }
+    public String getEffectiveX264Preset() { return effectiveX264Preset; }
+    public void setEffectiveX264Preset(String effectiveX264Preset) { this.effectiveX264Preset = effectiveX264Preset; }
     public MediaVideoPackagingJobStatus getStatus() { return status; }
     public void setStatus(MediaVideoPackagingJobStatus status) { this.status = status; }
     public long getLeaseGeneration() { return leaseGeneration; }

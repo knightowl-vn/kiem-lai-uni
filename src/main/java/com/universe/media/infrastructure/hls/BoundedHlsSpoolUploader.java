@@ -197,7 +197,13 @@ public final class BoundedHlsSpoolUploader {
             boolean ffprobeVerified,
             int verificationWindowIndex,
             int windowPacketCount,
-            double windowDurationSeconds
+            double windowDurationSeconds,
+            String verifiedProfile,
+            int verifiedLevelIdc,
+            String verifiedPixelFormat,
+            double verifiedFrameRate,
+            int verifiedMaxRefFrames,
+            String verifiedCodecString
     ) {
     }
 
@@ -1003,7 +1009,9 @@ public final class BoundedHlsSpoolUploader {
                         segNames,
                         plan.segmentDurationSeconds(),
                         tierSpec,
-                        windowIdx
+                        windowIdx,
+                        plan.encodingProfile(),
+                        plan.effectiveFps()
                 );
                 ffprobeInvocationCount.incrementAndGet();
                 ffprobeTotalWallMillis.addAndGet(probeEvidence.elapsedMillis());
@@ -1043,7 +1051,13 @@ public final class BoundedHlsSpoolUploader {
                         true,
                         probeEvidence.windowIndex(),
                         probeEvidence.packetCount(),
-                        probeEvidence.durationSeconds()
+                        probeEvidence.durationSeconds(),
+                        probeEvidence.verifiedProfile(),
+                        probeEvidence.verifiedLevelIdc(),
+                        probeEvidence.verifiedPixelFormat(),
+                        probeEvidence.verifiedFrameRate(),
+                        probeEvidence.verifiedMaxRefFrames(),
+                        probeEvidence.verifiedCodecString()
                 );
                 if (!offerToUploadQueueWithBackpressure(queued)) {
                     return false;
@@ -1126,7 +1140,13 @@ public final class BoundedHlsSpoolUploader {
                     true,
                     0,
                     0,
-                    0.0
+                    0.0,
+                    null,
+                    0,
+                    null,
+                    0.0,
+                    0,
+                    null
             );
         }
 
@@ -1227,7 +1247,13 @@ public final class BoundedHlsSpoolUploader {
                             item.ffprobeVerified(),
                             item.verificationWindowIndex(),
                             item.windowPacketCount(),
-                            item.windowDurationSeconds()
+                            item.windowDurationSeconds(),
+                            item.verifiedProfile(),
+                            item.verifiedLevelIdc(),
+                            item.verifiedPixelFormat(),
+                            item.verifiedFrameRate(),
+                            item.verifiedMaxRefFrames(),
+                            item.verifiedCodecString()
                     ));
                     uploadedFiles.incrementAndGet();
                     uploadedBytes.addAndGet(item.descriptor().sizeBytes());

@@ -10,6 +10,7 @@ import com.universe.media.application.ports.storage.MediaHlsTrackPackageBatchRea
 import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort;
 import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort.TrackPackageRecord;
 import com.universe.media.contracts.interfaces.MediaHlsPlaybackContract;
+import com.universe.media.domain.HlsEncodingProfile;
 import com.universe.media.infrastructure.hls.HybridHlsPlaybackProperties;
 import org.springframework.stereotype.Service;
 
@@ -78,7 +79,8 @@ public class MediaHlsPlaybackContractService implements MediaHlsPlaybackContract
             return false;
         }
         TrackPackageRecord videoPkg = videoPkgOpt.get();
-        if (parseVideoVariants(videoPkg.renditionsJson()).isEmpty() || query.audioTracks() == null) {
+        if (parseVideoVariants(videoPkg.renditionsJson(), videoPkg.basePrefix(), videoPkg.encodingProfile(), 0L).isEmpty()
+                || query.audioTracks() == null) {
             return false;
         }
         for (AudioTrackPlaybackInput track : query.audioTracks()) {
@@ -145,7 +147,8 @@ public class MediaHlsPlaybackContractService implements MediaHlsPlaybackContract
             TrackPackageRecord videoPkg = readyVideoByKey.get(
                     new AssetVersionKey(q.videoMediaAssetId(), q.videoSourceVersionNumber())
             );
-            if (videoPkg == null || parseVideoVariants(videoPkg.renditionsJson()).isEmpty()) {
+            if (videoPkg == null
+                    || parseVideoVariants(videoPkg.renditionsJson(), videoPkg.basePrefix(), videoPkg.encodingProfile(), 0L).isEmpty()) {
                 continue;
             }
             boolean hasPublicAudioCandidate = false;
@@ -237,13 +240,10 @@ public class MediaHlsPlaybackContractService implements MediaHlsPlaybackContract
             return Optional.empty();
         }
         TrackPackageRecord videoPkg = videoPkgOpt.get();
-        List<VideoVariant> videoVariants = parseVideoVariants(videoPkg.renditionsJson(), videoPkg.basePrefix());
-        if (videoVariants.isEmpty()) {
-            return Optional.empty();
-        }
-
         Instant now = request.now() != null ? request.now() : Instant.now();
         List<AudioRendition> renditions = new ArrayList<>();
+        long maxSharedAudioBitrateBps = 0L;
+        long maxSharedAudioAvgBitrateBps = 0L;
         if (request.audioTracks() != null) {
             for (AudioTrackPlaybackInput track : request.audioTracks()) {
                 Optional<TrackPackageRecord> audioPkgOpt = resolveCompatibleReadyAudioPackage(
@@ -253,6 +253,8 @@ public class MediaHlsPlaybackContractService implements MediaHlsPlaybackContract
                     continue;
                 }
                 TrackPackageRecord audioPkg = audioPkgOpt.get();
+                maxSharedAudioBitrateBps = Math.max(maxSharedAudioBitrateBps, extractPeakAudioBitrateBps(audioPkg.renditionsJson()));
+                maxSharedAudioAvgBitrateBps = Math.max(maxSharedAudioAvgBitrateBps, extractAverageAudioBitrateBps(audioPkg.renditionsJson()));
                 if (track.entitledPrivate()) {
                     var issued = tokenService.issuePrivateAudioToken(
                             request.viewerUserId(),
@@ -285,6 +287,16 @@ public class MediaHlsPlaybackContractService implements MediaHlsPlaybackContract
             }
         }
         if (renditions.isEmpty()) {
+            return Optional.empty();
+        }
+        List<VideoVariant> videoVariants = parseVideoVariants(
+                videoPkg.renditionsJson(),
+                videoPkg.basePrefix(),
+                videoPkg.encodingProfile(),
+                maxSharedAudioBitrateBps,
+                maxSharedAudioAvgBitrateBps
+        );
+        if (videoVariants.isEmpty()) {
             return Optional.empty();
         }
 
@@ -426,16 +438,45 @@ public class MediaHlsPlaybackContractService implements MediaHlsPlaybackContract
     }
 
     static List<VideoVariant> parseVideoVariants(String renditionsJson) {
-        return parseVideoVariants(renditionsJson, null);
+        return parseVideoVariants(renditionsJson, null, null, 0L);
     }
 
     static List<VideoVariant> parseVideoVariants(String renditionsJson, String videoBasePrefix) {
+        return parseVideoVariants(renditionsJson, videoBasePrefix, null, 0L);
+    }
+
+    static final double LEGACY_AUDIO_PEAK_HEADROOM_MULTIPLIER = 1.15;
+    static final long DEFAULT_CONSERVATIVE_AUDIO_PEAK_BPS =
+            (long) Math.ceil(128_000.0 * LEGACY_AUDIO_PEAK_HEADROOM_MULTIPLIER);
+
+    static List<VideoVariant> parseVideoVariants(
+            String renditionsJson,
+            String videoBasePrefix,
+            String encodingProfileId,
+            long sharedAudioBitrateBps
+    ) {
+        return parseVideoVariants(renditionsJson, videoBasePrefix, encodingProfileId, sharedAudioBitrateBps, 0L);
+    }
+
+    static List<VideoVariant> parseVideoVariants(
+            String renditionsJson,
+            String videoBasePrefix,
+            String encodingProfileId,
+            long sharedAudioPeakBitrateBps,
+            long sharedAudioAvgBitrateBps
+    ) {
         if (renditionsJson == null || renditionsJson.isBlank()) {
             return List.of();
         }
         boolean compactPrefix = videoBasePrefix != null && videoBasePrefix.startsWith("hls/v/");
+        boolean strictProfile = HlsEncodingProfile.EFFICIENT_H264_V1.id().equals(encodingProfileId);
         try {
             JsonNode root = OBJECT_MAPPER.readTree(renditionsJson);
+            if (!strictProfile && root.isObject()) {
+                String jsonProfile = textOrNull(root, "profile");
+                strictProfile = HlsEncodingProfile.EFFICIENT_H264_V1.id().equals(jsonProfile);
+            }
+            boolean hasVerifiedProfileEnvelope = root.isObject() && textOrNull(root, "profile") != null;
             JsonNode arrayNode = root.isArray() ? root : root.path("video");
             if (!arrayNode.isArray()) {
                 return List.of();
@@ -453,23 +494,97 @@ public class MediaHlsPlaybackContractService implements MediaHlsPlaybackContract
                 if (rel == null || rel.isBlank()) {
                     continue;
                 }
-                long bandwidth = item.has("bandwidth") && item.get("bandwidth").isNumber()
-                        ? item.get("bandwidth").asLong()
-                        : defaultBandwidthForLabel(label);
+                boolean hasExplicitBandwidth = item.has("bandwidth") && item.get("bandwidth").isNumber()
+                        && item.get("bandwidth").asLong() > 0L;
+                long bandwidth;
+                Long averageBandwidth = null;
+                if (hasExplicitBandwidth) {
+                    bandwidth = item.get("bandwidth").asLong();
+                    if ((strictProfile || hasVerifiedProfileEnvelope) && sharedAudioPeakBitrateBps > 0L) {
+                        bandwidth += sharedAudioPeakBitrateBps;
+                    }
+                    if (item.has("avgBandwidth") && item.get("avgBandwidth").isNumber()
+                            && item.get("avgBandwidth").asLong() > 0L) {
+                        long avg = item.get("avgBandwidth").asLong();
+                        if ((strictProfile || hasVerifiedProfileEnvelope) && sharedAudioAvgBitrateBps > 0L) {
+                            avg += sharedAudioAvgBitrateBps;
+                        }
+                        averageBandwidth = Math.min(bandwidth, avg);
+                    }
+                } else if (strictProfile) {
+                    // Fail closed: newly verified efficient-h264-v1 packages MUST NOT fall back to stale legacy bitrates
+                    return List.of();
+                } else {
+                    bandwidth = defaultBandwidthForLabel(label);
+                }
                 String res = textOrNull(item, "resolution");
                 if (res == null && item.has("w") && item.has("h")) {
                     res = item.get("w").asInt() + "x" + item.get("h").asInt();
                 }
                 String codecs = textOrNull(item, "codecs");
                 if (codecs == null) {
+                    if (strictProfile) {
+                        // Fail closed: newly verified efficient-h264-v1 packages MUST NOT fabricate avc1.64001f
+                        return List.of();
+                    }
                     codecs = "avc1.64001f";
+                } else if ((strictProfile || hasVerifiedProfileEnvelope)
+                        && sharedAudioPeakBitrateBps > 0L
+                        && !codecs.contains("mp4a.")) {
+                    codecs = codecs + ",mp4a.40.2";
                 }
-                variants.add(new VideoVariant(bandwidth, res, codecs, rel));
+                variants.add(new VideoVariant(bandwidth, res, codecs, rel, averageBandwidth));
             }
             return variants;
         } catch (Exception e) {
             return List.of();
         }
+    }
+
+    /**
+     * Resolves RFC 8216 §4.3.4.2 peak audio bitrate contribution for combined variant {@code BANDWIDTH}.
+     * Uses measured {@code audio.peakBps} when present; for historical AUDIO_ONLY records lacking
+     * {@code peakBps}, applies a conservative +15% peak/fMP4-framing headroom over nominal {@code audio.kbps}
+     * so aggregate {@code BANDWIDTH} never understates peak segment delivery.
+     */
+    public static long extractPeakAudioBitrateBps(String audioRenditionsJson) {
+        if (audioRenditionsJson == null || audioRenditionsJson.isBlank()) {
+            return DEFAULT_CONSERVATIVE_AUDIO_PEAK_BPS;
+        }
+        try {
+            JsonNode audioNode = OBJECT_MAPPER.readTree(audioRenditionsJson).path("audio");
+            JsonNode peakNode = audioNode.path("peakBps");
+            if (peakNode.isNumber() && peakNode.asLong() > 0L) {
+                return peakNode.asLong();
+            }
+            JsonNode kbpsNode = audioNode.path("kbps");
+            if (kbpsNode.isNumber() && kbpsNode.asLong() > 0L) {
+                return (long) Math.ceil(kbpsNode.asLong() * 1_000.0 * LEGACY_AUDIO_PEAK_HEADROOM_MULTIPLIER);
+            }
+        } catch (Exception ignored) {
+            // Fall back to conservative peak-safe 128k AAC-LC headroom when legacy audio summary lacks metadata
+        }
+        return DEFAULT_CONSERVATIVE_AUDIO_PEAK_BPS;
+    }
+
+    static long extractAverageAudioBitrateBps(String audioRenditionsJson) {
+        if (audioRenditionsJson == null || audioRenditionsJson.isBlank()) {
+            return 128_000L;
+        }
+        try {
+            JsonNode audioNode = OBJECT_MAPPER.readTree(audioRenditionsJson).path("audio");
+            JsonNode avgNode = audioNode.path("avgBps");
+            if (avgNode.isNumber() && avgNode.asLong() > 0L) {
+                return avgNode.asLong();
+            }
+            JsonNode kbpsNode = audioNode.path("kbps");
+            if (kbpsNode.isNumber() && kbpsNode.asLong() > 0L) {
+                return kbpsNode.asLong() * 1_000L;
+            }
+        } catch (Exception ignored) {
+            // Fall back to nominal AAC-LC 128 kbps average when legacy audio summary lacks avgBps
+        }
+        return 128_000L;
     }
 
     private static String textOrNull(JsonNode node, String field) {

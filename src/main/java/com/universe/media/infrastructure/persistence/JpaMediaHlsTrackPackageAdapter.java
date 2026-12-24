@@ -275,6 +275,8 @@ public class JpaMediaHlsTrackPackageAdapter implements MediaHlsTrackPackagePort,
                 createdAt
         );
         entity.setEntryManifestSha256(record.entryManifestSha256());
+        entity.setEncodingProfile(record.encodingProfile());
+        entity.setEffectiveX264Preset(record.effectiveX264Preset());
         entity.setDurationSeconds(record.durationSeconds());
         entity.setSampleRateHz(record.sampleRateHz());
         entity.setChannels(record.channels());
@@ -638,7 +640,9 @@ public class JpaMediaHlsTrackPackageAdapter implements MediaHlsTrackPackagePort,
                 p.getStatus(),
                 p.getCreatedAt(),
                 p.getVerifiedAt(),
-                p.getReadyAt()
+                p.getReadyAt(),
+                p.getEncodingProfile(),
+                p.getEffectiveX264Preset()
         );
     }
 
@@ -668,7 +672,9 @@ public class JpaMediaHlsTrackPackageAdapter implements MediaHlsTrackPackagePort,
                 e.getStatus(),
                 e.getCreatedAt(),
                 e.getVerifiedAt(),
-                e.getReadyAt()
+                e.getReadyAt(),
+                e.getEncodingProfile(),
+                e.getEffectiveX264Preset()
         );
     }
 

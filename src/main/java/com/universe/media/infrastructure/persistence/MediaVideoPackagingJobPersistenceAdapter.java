@@ -3,6 +3,7 @@ package com.universe.media.infrastructure.persistence;
 import com.universe.media.application.hls.HlsWorkerSourceLocalityFilter;
 import com.universe.media.application.ports.MediaVideoPackagingJobCandidate;
 import com.universe.media.application.ports.MediaVideoPackagingJobRepositoryPort;
+import com.universe.media.domain.HlsEncodingProfile;
 import com.universe.media.domain.HlsPackagingProgressPhase;
 import com.universe.media.domain.HlsPackagingProgressSnapshot;
 import com.universe.media.domain.MediaVideoPackagingJob;
@@ -41,6 +42,9 @@ public class MediaVideoPackagingJobPersistenceAdapter implements MediaVideoPacka
             entity.setSourceVersionNumber(job.getSourceVersionNumber());
             entity.setPackagingMode(job.getPackagingMode());
             entity.setRequestedRenditions(job.getRequestedRenditions());
+            entity.setEncodingProfile(job.getEncodingProfile() != null ? job.getEncodingProfile().id() : null);
+            entity.setEffectiveSegmentDurationSeconds(job.getEffectiveSegmentDurationSeconds());
+            entity.setEffectiveX264Preset(job.getEffectiveX264Preset());
             entity.setMaxAttempts(job.getMaxAttempts());
             entity.setCreatedAt(job.getCreatedAt());
         } else {
@@ -56,6 +60,27 @@ public class MediaVideoPackagingJobPersistenceAdapter implements MediaVideoPacka
                 throw new IllegalStateException(
                         "Requested renditions are immutable on job [" + id + "]: persisted="
                                 + entity.getRequestedRenditions() + ", attempted=" + job.getRequestedRenditions()
+                );
+            }
+            String attemptedProfileId = job.getEncodingProfile() != null ? job.getEncodingProfile().id() : null;
+            if (!Objects.equals(entity.getEncodingProfile(), attemptedProfileId)) {
+                throw new IllegalStateException(
+                        "Encoding profile is immutable on job [" + id + "]: persisted="
+                                + entity.getEncodingProfile() + ", attempted=" + attemptedProfileId
+                );
+            }
+            if (!Objects.equals(entity.getEffectiveSegmentDurationSeconds(), job.getEffectiveSegmentDurationSeconds())) {
+                throw new IllegalStateException(
+                        "Effective segment duration is immutable on job [" + id + "]: persisted="
+                                + entity.getEffectiveSegmentDurationSeconds() + ", attempted="
+                                + job.getEffectiveSegmentDurationSeconds()
+                );
+            }
+            if (!Objects.equals(entity.getEffectiveX264Preset(), job.getEffectiveX264Preset())) {
+                throw new IllegalStateException(
+                        "Effective x264 preset is immutable on job [" + id + "]: persisted="
+                                + entity.getEffectiveX264Preset() + ", attempted="
+                                + job.getEffectiveX264Preset()
                 );
             }
             if (!Objects.equals(job.getPersistenceVersion(), entity.getPersistenceVersion())) {
@@ -329,6 +354,9 @@ public class MediaVideoPackagingJobPersistenceAdapter implements MediaVideoPacka
                 e.getSourceVersionNumber(),
                 e.getPackagingMode() != null ? e.getPackagingMode() : MediaVideoPackagingMode.LEGACY,
                 e.getRequestedRenditions(),
+                HlsEncodingProfile.fromIdOrNull(e.getEncodingProfile()),
+                e.getEffectiveSegmentDurationSeconds(),
+                e.getEffectiveX264Preset(),
                 e.getStatus(),
                 e.getLeaseGeneration(),
                 e.getCurrentPackageId() != null ? UUID.fromString(e.getCurrentPackageId()) : null,

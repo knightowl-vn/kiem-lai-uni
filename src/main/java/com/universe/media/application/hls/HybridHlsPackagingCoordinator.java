@@ -9,6 +9,7 @@ import com.universe.media.application.ports.storage.HlsTypedPackageUploadCommand
 import com.universe.media.application.ports.storage.HlsTypedPackageVerification;
 import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort;
 import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort.TrackPackageRecord;
+import com.universe.media.domain.HlsEncodingProfile;
 import com.universe.media.domain.HlsRequestedRenditions;
 import com.universe.media.domain.StorageProviderId;
 import com.universe.media.infrastructure.hls.HlsLadderPlanner;
@@ -145,6 +146,72 @@ public class HybridHlsPackagingCoordinator {
             HlsRequestedRenditions requestedRenditions,
             HlsPackagingProgressTracker progressTracker
     ) {
+        return ensureVideoOnlyPackagedOnce(
+                videoAssetId,
+                sourceVersionId,
+                sourceVersionNumber,
+                localVideoSourcePath,
+                leaseToken,
+                leaseCheck,
+                uploadLifecycleObserver,
+                readyPublisher,
+                sourceStabilityCheck,
+                requestedRenditions,
+                progressTracker,
+                HlsEncodingProfile.COMPAT_H264_V1,
+                null
+        );
+    }
+
+    public TrackPackageRecord ensureVideoOnlyPackagedOnce(
+            UUID videoAssetId,
+            UUID sourceVersionId,
+            int sourceVersionNumber,
+            Path localVideoSourcePath,
+            String leaseToken,
+            LeaseFencingCheck leaseCheck,
+            HlsPhysicalUploadLifecycleObserver uploadLifecycleObserver,
+            ReadyTrackPackagePublisher readyPublisher,
+            SourceStabilityCheck sourceStabilityCheck,
+            HlsRequestedRenditions requestedRenditions,
+            HlsPackagingProgressTracker progressTracker,
+            HlsEncodingProfile encodingProfile,
+            Integer segmentDurationSecondsOverride
+    ) {
+        return ensureVideoOnlyPackagedOnce(
+                videoAssetId,
+                sourceVersionId,
+                sourceVersionNumber,
+                localVideoSourcePath,
+                leaseToken,
+                leaseCheck,
+                uploadLifecycleObserver,
+                readyPublisher,
+                sourceStabilityCheck,
+                requestedRenditions,
+                progressTracker,
+                encodingProfile,
+                segmentDurationSecondsOverride,
+                null
+        );
+    }
+
+    public TrackPackageRecord ensureVideoOnlyPackagedOnce(
+            UUID videoAssetId,
+            UUID sourceVersionId,
+            int sourceVersionNumber,
+            Path localVideoSourcePath,
+            String leaseToken,
+            LeaseFencingCheck leaseCheck,
+            HlsPhysicalUploadLifecycleObserver uploadLifecycleObserver,
+            ReadyTrackPackagePublisher readyPublisher,
+            SourceStabilityCheck sourceStabilityCheck,
+            HlsRequestedRenditions requestedRenditions,
+            HlsPackagingProgressTracker progressTracker,
+            HlsEncodingProfile encodingProfile,
+            Integer segmentDurationSecondsOverride,
+            String effectiveX264PresetOverride
+    ) {
         Objects.requireNonNull(videoAssetId, "videoAssetId cannot be null.");
         Objects.requireNonNull(sourceVersionId, "sourceVersionId cannot be null.");
         if (sourceVersionNumber < 1) {
@@ -153,13 +220,27 @@ public class HybridHlsPackagingCoordinator {
         Objects.requireNonNull(localVideoSourcePath, "localVideoSourcePath cannot be null.");
         requireLeaseStillHeld(leaseToken, leaseCheck);
 
+        HlsEncodingProfile effectiveProfile = HlsEncodingProfile.effectiveOrLegacyDefault(encodingProfile);
+        String validatedPresetOverride =
+                HlsEncodingProfile.validateEffectivePresetForProfile(effectiveProfile, effectiveX264PresetOverride);
+        int requestedSegDur = segmentDurationSecondsOverride != null
+                ? segmentDurationSecondsOverride
+                : effectiveProfile.effectiveSegmentDurationSeconds(ClaimMediaVideoPackagingJobUseCase.DEFAULT_SEGMENT_DURATION_SECONDS);
+
         Optional<TrackPackageRecord> existingOpt = trackPackagePort.findReadyPackage(
                 videoAssetId, sourceVersionNumber, HlsPackageMode.VIDEO_ONLY, HlsStorageDestination.PUBLIC_HLS
         );
         if (existingOpt.isPresent()
                 && (readyPublisher == null
                         || CompleteVerifiedHybridHlsPackagingJobUseCase.isCompatibleReadyVideoPackage(
-                                existingOpt.get(), videoAssetId, sourceVersionId, sourceVersionNumber, requestedRenditions))) {
+                                existingOpt.get(),
+                                videoAssetId,
+                                sourceVersionId,
+                                sourceVersionNumber,
+                                requestedRenditions,
+                                effectiveProfile,
+                                segmentDurationSecondsOverride,
+                                validatedPresetOverride))) {
             return existingOpt.get();
         }
 
@@ -172,6 +253,10 @@ public class HybridHlsPackagingCoordinator {
         String renditionsJson;
         String artifactsManifestJson;
         int segDur;
+        String persistedEncodingProfileId = effectiveProfile.id();
+        String persistedEffectivePreset = validatedPresetOverride != null
+                ? validatedPresetOverride
+                : (effectiveProfile == HlsEncodingProfile.EFFICIENT_H264_V1 ? "slow" : null);
         boolean hasActiveLf02Barrier = sourceStabilityCheck != null && sourceStabilityCheck != SourceStabilityCheck.NO_OP;
         boolean useStreamingSpool = spoolUploaderProperties.enabled()
                 && (!hasActiveLf02Barrier || spoolUploaderProperties.allowPreLf02PublicBinaryUpload());
@@ -182,10 +267,35 @@ public class HybridHlsPackagingCoordinator {
                     videoAssetId, sourceVersionNumber
             );
         }
+        boolean useProfileAwareEngine = effectiveProfile != HlsEncodingProfile.COMPAT_H264_V1
+                || segmentDurationSecondsOverride != null
+                || validatedPresetOverride != null;
         if (useStreamingSpool) {
             try {
-                LocalFfmpegHlsPackagingEngine.SpoolVideoPackagingResult spoolRes =
-                        packagingEngine.packageVideoOnlySourceWithSpool(
+                LocalFfmpegHlsPackagingEngine.SpoolVideoPackagingResult spoolRes = useProfileAwareEngine
+                        ? packagingEngine.packageVideoOnlySourceWithSpool(
+                                localVideoSourcePath,
+                                requestedRenditions,
+                                storageKeyFormat,
+                                videoAssetId,
+                                sourceVersionNumber,
+                                packageUuid,
+                                PROVIDER_R2_HLS,
+                                HlsStorageDestination.PUBLIC_HLS,
+                                bucket,
+                                spoolUploaderProperties,
+                                storagePort,
+                                () -> leaseCheck == null || leaseCheck.isLeaseStillHeld(leaseToken),
+                                uploadLifecycleObserver,
+                                sourceStabilityCheck != null ? sourceStabilityCheck::verifySourceUnchanged : null,
+                                effectiveTracker,
+                                null,
+                                null,
+                                requestedSegDur,
+                                effectiveProfile,
+                                validatedPresetOverride
+                        )
+                        : packagingEngine.packageVideoOnlySourceWithSpool(
                                 localVideoSourcePath,
                                 requestedRenditions,
                                 storageKeyFormat,
@@ -206,6 +316,10 @@ public class HybridHlsPackagingCoordinator {
                         );
                 durationSeconds = spoolRes.probedSource().durationSeconds();
                 segDur = spoolRes.plan().segmentDurationSeconds();
+                persistedEncodingProfileId = spoolRes.plan().encodingProfile().id();
+                persistedEffectivePreset = spoolRes.plan().effectiveX264Preset() != null
+                        ? spoolRes.plan().effectiveX264Preset()
+                        : persistedEffectivePreset;
                 var manifest = spoolRes.spoolResult().manifest();
                 renditionsJson = manifest.renditionsSummaryJson();
                 artifactsManifestJson = HlsTypedPackageManifestJsonCodec.serialize(manifest);
@@ -221,17 +335,32 @@ public class HybridHlsPackagingCoordinator {
                 throw new HlsLocalPackagingException("VIDEO_ONLY spool packaging timed out.", ex);
             }
         } else {
-            try (LocalHlsPackagingResult local = (effectiveTracker != null)
+            try (LocalHlsPackagingResult local = useProfileAwareEngine
                     ? packagingEngine.packageVideoOnlySource(
                             localVideoSourcePath,
+                            requestedSegDur,
+                            HlsLadderPlanner.Below720Policy.REJECT_BELOW_720P,
+                            HlsLadderPlanner.HdrPolicy.REJECT_EXPLICIT,
                             requestedRenditions,
                             storageKeyFormat,
                             effectiveTracker,
-                            () -> leaseCheck != null && !leaseCheck.isLeaseStillHeld(leaseToken)
+                            effectiveTracker != null
+                                    ? () -> leaseCheck != null && !leaseCheck.isLeaseStillHeld(leaseToken)
+                                    : null,
+                            effectiveProfile,
+                            validatedPresetOverride
                     )
-                    : ((requestedRenditions != null || storageKeyFormat == HlsStorageKeyFormat.V2)
-                            ? packagingEngine.packageVideoOnlySource(localVideoSourcePath, requestedRenditions, storageKeyFormat)
-                            : packagingEngine.packageVideoOnlySource(localVideoSourcePath))) {
+                    : ((effectiveTracker != null)
+                            ? packagingEngine.packageVideoOnlySource(
+                                    localVideoSourcePath,
+                                    requestedRenditions,
+                                    storageKeyFormat,
+                                    effectiveTracker,
+                                    () -> leaseCheck != null && !leaseCheck.isLeaseStillHeld(leaseToken)
+                            )
+                            : ((requestedRenditions != null || storageKeyFormat == HlsStorageKeyFormat.V2)
+                                    ? packagingEngine.packageVideoOnlySource(localVideoSourcePath, requestedRenditions, storageKeyFormat)
+                                    : packagingEngine.packageVideoOnlySource(localVideoSourcePath)))) {
                 requireLeaseStillHeld(leaseToken, leaseCheck);
                 // LF-02: Re-verify direct local-first source identity & SHA-256 AFTER FFmpeg reads
                 // and BEFORE uploading any artifact to cloud storage or committing READY metadata.
@@ -243,6 +372,10 @@ public class HybridHlsPackagingCoordinator {
                 }
                 durationSeconds = local.probedSource().durationSeconds();
                 segDur = local.plan().segmentDurationSeconds();
+                persistedEncodingProfileId = local.plan().encodingProfile().id();
+                persistedEffectivePreset = local.plan().effectiveX264Preset() != null
+                        ? local.plan().effectiveX264Preset()
+                        : persistedEffectivePreset;
                 var inv = LocalHlsPackageInventory.fromVerifiedVideoResult(
                         local,
                         videoAssetId,
@@ -304,7 +437,9 @@ public class HybridHlsPackagingCoordinator {
                 "READY",
                 now,
                 verification.verifiedAt(),
-                now
+                now,
+                persistedEncodingProfileId,
+                persistedEffectivePreset
         );
         if (readyPublisher != null) {
             return readyPublisher.publish(record);
@@ -314,10 +449,11 @@ public class HybridHlsPackagingCoordinator {
         } catch (DataIntegrityViolationException raceEx) {
             // Reconcile benign duplicate completion race against uq_hls_track_pkg_one_ready ONLY when fully compatible
             requireLeaseStillHeld(leaseToken, leaseCheck);
+            final String expectedWinnerPreset = persistedEffectivePreset;
             return trackPackagePort.findReadyPackage(
                     videoAssetId, sourceVersionNumber, HlsPackageMode.VIDEO_ONLY, HlsStorageDestination.PUBLIC_HLS
             ).filter(winner -> CompleteVerifiedHybridHlsPackagingJobUseCase.isCompatibleReadyVideoPackage(
-                    winner, videoAssetId, sourceVersionId, sourceVersionNumber))
+                    winner, videoAssetId, sourceVersionId, sourceVersionNumber, requestedRenditions, effectiveProfile, segDur, expectedWinnerPreset))
                     .orElseThrow(() -> raceEx);
         }
     }

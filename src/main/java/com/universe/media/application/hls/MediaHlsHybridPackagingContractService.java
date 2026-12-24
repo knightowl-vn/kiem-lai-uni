@@ -18,6 +18,7 @@ import com.universe.media.contracts.exceptions.MediaPackagingModeConflictExcepti
 import com.universe.media.contracts.interfaces.MediaHlsAudioTrackTargetProvider;
 import com.universe.media.contracts.interfaces.MediaHlsAudioTrackTargetProvider.CandidatePackagingFenceAssessment;
 import com.universe.media.contracts.interfaces.MediaHlsHybridPackagingContract;
+import com.universe.media.domain.HlsEncodingProfile;
 import com.universe.media.domain.HlsPackagingProgressSnapshot;
 import com.universe.media.domain.HlsRequestedRenditions;
 import com.universe.media.domain.MediaAsset;
@@ -67,6 +68,9 @@ public class MediaHlsHybridPackagingContractService implements MediaHlsHybridPac
     private final List<MediaHlsAudioTrackTargetProvider> audioTrackTargetProviders;
     private final boolean hybridRequestEnabled;
     private final TransactionTemplate writeTransactionTemplate;
+    private final HlsEncodingProfile defaultEncodingProfile;
+    private final int defaultSegmentDurationSeconds;
+    private final String defaultX264Preset;
 
     public MediaHlsHybridPackagingContractService(
             MediaAssetRepositoryPort mediaAssetRepositoryPort,
@@ -97,7 +101,10 @@ public class MediaHlsHybridPackagingContractService implements MediaHlsHybridPac
             ObjectProvider<CancelOrSupersedeMediaVideoPackagingUseCase> cancelOrSupersedeUseCaseProvider,
             ObjectProvider<MediaHlsAudioTrackTargetProvider> audioTrackTargetProviders,
             @Value("${media.hls.hybrid.request.enabled:false}") boolean hybridRequestEnabled,
-            ObjectProvider<PlatformTransactionManager> transactionManagerProvider
+            ObjectProvider<PlatformTransactionManager> transactionManagerProvider,
+            @Value("${media.hls.packaging.profile:compat-h264-v1}") String defaultEncodingProfile,
+            @Value("${media.hls.packaging.segment-duration-seconds:6}") int defaultSegmentDurationSeconds,
+            @Value("${media.hls.packaging.x264-preset:veryfast}") String defaultX264Preset
     ) {
         this(
                 mediaAssetRepositoryPort,
@@ -108,7 +115,10 @@ public class MediaHlsHybridPackagingContractService implements MediaHlsHybridPac
                 cancelOrSupersedeUseCaseProvider != null ? cancelOrSupersedeUseCaseProvider.getIfAvailable() : null,
                 audioTrackTargetProviders != null ? audioTrackTargetProviders.orderedStream().toList() : List.of(),
                 hybridRequestEnabled,
-                transactionManagerProvider != null ? transactionManagerProvider.getIfAvailable() : null
+                transactionManagerProvider != null ? transactionManagerProvider.getIfAvailable() : null,
+                HlsEncodingProfile.parseRequired(defaultEncodingProfile),
+                defaultSegmentDurationSeconds,
+                HlsEncodingProfile.validateX264PresetRequired(defaultX264Preset)
         );
     }
 
@@ -130,7 +140,10 @@ public class MediaHlsHybridPackagingContractService implements MediaHlsHybridPac
                 null,
                 List.of(),
                 hybridRequestEnabled,
-                transactionManager
+                transactionManager,
+                HlsEncodingProfile.COMPAT_H264_V1,
+                ClaimMediaVideoPackagingJobUseCase.DEFAULT_SEGMENT_DURATION_SECONDS,
+                "veryfast"
         );
     }
 
@@ -144,6 +157,65 @@ public class MediaHlsHybridPackagingContractService implements MediaHlsHybridPac
             List<MediaHlsAudioTrackTargetProvider> audioTrackTargetProviders,
             boolean hybridRequestEnabled,
             PlatformTransactionManager transactionManager
+    ) {
+        this(
+                mediaAssetRepositoryPort,
+                mediaAssetVersionRepositoryPort,
+                packagingJobRepositoryPort,
+                trackPackagePort,
+                createJobUseCase,
+                cancelOrSupersedeUseCase,
+                audioTrackTargetProviders,
+                hybridRequestEnabled,
+                transactionManager,
+                HlsEncodingProfile.COMPAT_H264_V1,
+                ClaimMediaVideoPackagingJobUseCase.DEFAULT_SEGMENT_DURATION_SECONDS,
+                "veryfast"
+        );
+    }
+
+    public MediaHlsHybridPackagingContractService(
+            MediaAssetRepositoryPort mediaAssetRepositoryPort,
+            MediaAssetVersionRepositoryPort mediaAssetVersionRepositoryPort,
+            MediaVideoPackagingJobRepositoryPort packagingJobRepositoryPort,
+            MediaHlsTrackPackagePort trackPackagePort,
+            CreateMediaVideoPackagingJobUseCase createJobUseCase,
+            CancelOrSupersedeMediaVideoPackagingUseCase cancelOrSupersedeUseCase,
+            List<MediaHlsAudioTrackTargetProvider> audioTrackTargetProviders,
+            boolean hybridRequestEnabled,
+            PlatformTransactionManager transactionManager,
+            HlsEncodingProfile defaultEncodingProfile,
+            int defaultSegmentDurationSeconds
+    ) {
+        this(
+                mediaAssetRepositoryPort,
+                mediaAssetVersionRepositoryPort,
+                packagingJobRepositoryPort,
+                trackPackagePort,
+                createJobUseCase,
+                cancelOrSupersedeUseCase,
+                audioTrackTargetProviders,
+                hybridRequestEnabled,
+                transactionManager,
+                defaultEncodingProfile,
+                defaultSegmentDurationSeconds,
+                "veryfast"
+        );
+    }
+
+    public MediaHlsHybridPackagingContractService(
+            MediaAssetRepositoryPort mediaAssetRepositoryPort,
+            MediaAssetVersionRepositoryPort mediaAssetVersionRepositoryPort,
+            MediaVideoPackagingJobRepositoryPort packagingJobRepositoryPort,
+            MediaHlsTrackPackagePort trackPackagePort,
+            CreateMediaVideoPackagingJobUseCase createJobUseCase,
+            CancelOrSupersedeMediaVideoPackagingUseCase cancelOrSupersedeUseCase,
+            List<MediaHlsAudioTrackTargetProvider> audioTrackTargetProviders,
+            boolean hybridRequestEnabled,
+            PlatformTransactionManager transactionManager,
+            HlsEncodingProfile defaultEncodingProfile,
+            int defaultSegmentDurationSeconds,
+            String defaultX264Preset
     ) {
         this.mediaAssetRepositoryPort = Objects.requireNonNull(
                 mediaAssetRepositoryPort, "MediaAssetRepositoryPort cannot be null."
@@ -163,6 +235,10 @@ public class MediaHlsHybridPackagingContractService implements MediaHlsHybridPac
         this.cancelOrSupersedeUseCase = cancelOrSupersedeUseCase;
         this.audioTrackTargetProviders = audioTrackTargetProviders != null ? List.copyOf(audioTrackTargetProviders) : List.of();
         this.hybridRequestEnabled = hybridRequestEnabled;
+        this.defaultEncodingProfile = Objects.requireNonNull(defaultEncodingProfile, "defaultEncodingProfile cannot be null.");
+        ClaimMediaVideoPackagingJobUseCase.validateSegmentDurationSeconds(defaultSegmentDurationSeconds);
+        this.defaultSegmentDurationSeconds = defaultSegmentDurationSeconds;
+        this.defaultX264Preset = HlsEncodingProfile.validateX264PresetRequired(defaultX264Preset);
         if (transactionManager != null) {
             TransactionTemplate tt = new TransactionTemplate(transactionManager);
             tt.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
@@ -319,10 +395,29 @@ public class MediaHlsHybridPackagingContractService implements MediaHlsHybridPac
                                     + ", requested=" + canonicalRequestedRenditions + ")."
                     );
                 }
+                // Preserve safe idempotent replay by durable preallocatedJobId even if global
+                // profile/segment/preset configuration changed after the job was originally created.
                 HybridPackagingStatusDTO status = buildStatusSnapshot(
                         videoAsset, currentVideoVersion, existingJob, safeTracks, false
                 );
-                PackagingRequestOutcome outcome = isFullyReadyForRequestedTracksAndRenditions(status, normalizedRenditions)
+                Optional<TrackPackageRecord> readyVideoRecOpt = trackPackagePort.findReadyPackage(
+                        videoAsset.getId(),
+                        currentVideoVersionNumber,
+                        HlsPackageMode.VIDEO_ONLY,
+                        HlsStorageDestination.PUBLIC_HLS
+                );
+                int jobExpectedSegDur = existingJob.getEffectiveSegmentDurationSeconds() != null
+                        ? existingJob.getEffectiveSegmentDurationSeconds()
+                        : existingJob.effectiveEncodingProfile().effectiveSegmentDurationSeconds(defaultSegmentDurationSeconds);
+                boolean profileCompatible = readyVideoRecOpt.isPresent()
+                        && CompleteVerifiedHybridHlsPackagingJobUseCase.matchesPublishedLegacyOrExactConfiguration(
+                                readyVideoRecOpt.get(),
+                                existingJob.effectiveEncodingProfile(),
+                                jobExpectedSegDur,
+                                existingJob.getEffectiveX264Preset()
+                        );
+                PackagingRequestOutcome outcome = (profileCompatible
+                        && isFullyReadyForRequestedTracksAndRenditions(status, normalizedRenditions))
                         ? PackagingRequestOutcome.ALREADY_READY
                         : PackagingRequestOutcome.REUSED_ACTIVE_JOB;
                 return new HybridPackagingRequestResultDTO(
@@ -366,6 +461,49 @@ public class MediaHlsHybridPackagingContractService implements MediaHlsHybridPac
                                 + activeJob.getRequestedRenditions() + "."
                 );
             }
+            int expectedActiveSegDur = defaultEncodingProfile.effectiveSegmentDurationSeconds(defaultSegmentDurationSeconds);
+            String expectedActivePreset = defaultEncodingProfile.resolveX264Preset(defaultX264Preset);
+            if (activeJob.effectiveEncodingProfile() != defaultEncodingProfile) {
+                throw new MediaPackagingModeConflictException(
+                        videoMediaAssetId,
+                        currentVideoVersion.getId(),
+                        MediaVideoPackagingMode.HYBRID.name(),
+                        activeJob.getPackagingMode().name(),
+                        activeJob.getId(),
+                        "Cannot request HYBRID HLS packaging with encodingProfile=" + defaultEncodingProfile.id()
+                                + " for video asset [" + videoMediaAssetId + "] v" + currentVideoVersionNumber
+                                + ": active HYBRID job [" + activeJob.getId() + "] already running with encodingProfile="
+                                + activeJob.effectiveEncodingProfile().id() + "."
+                );
+            }
+            if (activeJob.getEffectiveSegmentDurationSeconds() != null
+                    && !activeJob.getEffectiveSegmentDurationSeconds().equals(expectedActiveSegDur)) {
+                throw new MediaPackagingModeConflictException(
+                        videoMediaAssetId,
+                        currentVideoVersion.getId(),
+                        MediaVideoPackagingMode.HYBRID.name(),
+                        activeJob.getPackagingMode().name(),
+                        activeJob.getId(),
+                        "Cannot request HYBRID HLS packaging with effectiveSegmentDurationSeconds=" + expectedActiveSegDur
+                                + " for video asset [" + videoMediaAssetId + "] v" + currentVideoVersionNumber
+                                + ": active HYBRID job [" + activeJob.getId() + "] already running with effectiveSegmentDurationSeconds="
+                                + activeJob.getEffectiveSegmentDurationSeconds() + "."
+                );
+            }
+            if (activeJob.getEffectiveX264Preset() != null
+                    && !activeJob.getEffectiveX264Preset().equals(expectedActivePreset)) {
+                throw new MediaPackagingModeConflictException(
+                        videoMediaAssetId,
+                        currentVideoVersion.getId(),
+                        MediaVideoPackagingMode.HYBRID.name(),
+                        activeJob.getPackagingMode().name(),
+                        activeJob.getId(),
+                        "Cannot request HYBRID HLS packaging with effectiveX264Preset=" + expectedActivePreset
+                                + " for video asset [" + videoMediaAssetId + "] v" + currentVideoVersionNumber
+                                + ": active HYBRID job [" + activeJob.getId() + "] already running with effectiveX264Preset="
+                                + activeJob.getEffectiveX264Preset() + "."
+                );
+            }
             HybridPackagingStatusDTO status = buildStatusSnapshot(
                     videoAsset, currentVideoVersion, activeJob, safeTracks, false
             );
@@ -403,16 +541,31 @@ public class MediaHlsHybridPackagingContractService implements MediaHlsHybridPac
             }
         }
 
-        // STEP 3: If VIDEO_ONLY and every expected audio track already have compatible READY packages, avoid redundant job.
+        // STEP 3: If VIDEO_ONLY and every expected audio track already have compatible READY packages
+        // matching requested renditions, encodingProfile, and effective segment duration, avoid redundant job.
         Optional<MediaVideoPackagingJob> latestHybridJobOpt =
                 packagingJobRepositoryPort.findLatestBySourceVersionIdAndPackagingMode(
                         currentVideoVersion.getId(),
                         MediaVideoPackagingMode.HYBRID
                 );
+        Optional<TrackPackageRecord> existingReadyVideoOpt = trackPackagePort.findReadyPackage(
+                videoAsset.getId(),
+                currentVideoVersionNumber,
+                HlsPackageMode.VIDEO_ONLY,
+                HlsStorageDestination.PUBLIC_HLS
+        );
+        int expectedSegDur = defaultEncodingProfile.effectiveSegmentDurationSeconds(defaultSegmentDurationSeconds);
+        String expectedPreset = defaultEncodingProfile.resolveX264Preset(defaultX264Preset);
+        boolean existingVideoMatchesProfileAndSegDur = existingReadyVideoOpt.isPresent()
+                && CompleteVerifiedHybridHlsPackagingJobUseCase.matchesPublishedLegacyOrExactConfiguration(
+                        existingReadyVideoOpt.get(), defaultEncodingProfile, expectedSegDur, expectedPreset
+                );
         HybridPackagingStatusDTO preStatus = buildStatusSnapshot(
                 videoAsset, currentVideoVersion, latestHybridJobOpt.orElse(null), safeTracks, false
         );
-        if (preallocatedJobId == null && isFullyReadyForRequestedTracksAndRenditions(preStatus, normalizedRenditions)) {
+        if (preallocatedJobId == null
+                && existingVideoMatchesProfileAndSegDur
+                && isFullyReadyForRequestedTracksAndRenditions(preStatus, normalizedRenditions)) {
             return new HybridPackagingRequestResultDTO(
                     PackagingRequestOutcome.ALREADY_READY,
                     preStatus.latestJobId(),
@@ -423,15 +576,16 @@ public class MediaHlsHybridPackagingContractService implements MediaHlsHybridPac
             );
         }
 
-        // STEP 3B (Corrective01 R4): Preserve live Video + Audio playback continuity.
-        // Reject rendition-changing in-place repackaging of an actively audio-backed READY VIDEO_ONLY
-        // package and require the existing staged replacement workflow (which creates a fresh
-        // candidate video asset so live playback is never disrupted).
+        // STEP 3B (Corrective01 R4 / OPTIMIZATION03): Preserve live Video + Audio playback continuity.
+        // Reject rendition-changing OR profile/segment-duration-changing in-place repackaging of an
+        // actively audio-backed READY VIDEO_ONLY package and require the existing staged replacement workflow.
+        boolean renditionsDiffer = normalizedRenditions != null
+                && !normalizedRenditions.matchesActualRenditionIds(preStatus.readyVideoRenditions());
+        boolean profileOrSegDurDiffer = preStatus.videoOnlyReady() && !existingVideoMatchesProfileAndSegDur;
         if (preallocatedJobId == null
                 && preStatus.videoOnlyReady()
                 && preStatus.readyVideoPackageId() != null
-                && normalizedRenditions != null
-                && !normalizedRenditions.matchesActualRenditionIds(preStatus.readyVideoRenditions())
+                && (renditionsDiffer || profileOrSegDurDiffer)
                 && (preStatus.hybridPlaybackArtifactsReady()
                         || trackPackagePort.existsReadyAudioPackageTargetingVideoPackage(preStatus.readyVideoPackageId()))) {
             throw new MediaPackagingModeConflictException(
@@ -442,6 +596,7 @@ public class MediaHlsHybridPackagingContractService implements MediaHlsHybridPac
                     preStatus.latestJobId(),
                     "Cannot repackage active READY VIDEO_ONLY package [" + preStatus.readyVideoPackageId()
                             + "] in-place to renditions [" + canonicalRequestedRenditions
+                            + "] / profile [" + defaultEncodingProfile.id()
                             + "] while compatible READY AUDIO_ONLY tracks depend on it; use staged video replacement "
                             + "to preserve live playback continuity."
             );
@@ -460,6 +615,7 @@ public class MediaHlsHybridPackagingContractService implements MediaHlsHybridPac
                         videoMediaAssetId,
                         MediaVideoPackagingMode.HYBRID,
                         canonicalRequestedRenditions,
+                        defaultEncodingProfile,
                         MediaVideoPackagingJob.DEFAULT_MAX_ATTEMPTS
                 );
         PackagingRequestOutcome outcome = (createdJob.getStatus() == MediaVideoPackagingJobStatus.PENDING
