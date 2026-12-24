@@ -417,6 +417,71 @@ test('formatQualityLabel and renderQualityOptions display 4K/1080p/720p + Auto c
     };
     ScreenPlayerHls.renderQualityOptions(doc, container, hls2Tier);
     assert.deepEqual(container.children.map((b) => b.textContent), ['Tự động', '1080p', '4K (2160p)']);
+
+    // OPT05 Case F: Verify remaining combinations (1080p-only, 4K+720p, 1080p+720p)
+    ScreenPlayerHls.renderQualityOptions(doc, container, { currentLevel: 0, levels: [{ width: 1920, height: 1080 }] });
+    assert.deepEqual(container.children.map((b) => b.textContent), ['1080p']);
+    assert.equal(container.children[0].getAttribute('data-quality-single'), 'true');
+
+    ScreenPlayerHls.renderQualityOptions(doc, container, {
+        currentLevel: -1,
+        levels: [{ width: 1280, height: 720 }, { width: 3840, height: 2160 }]
+    });
+    assert.deepEqual(container.children.map((b) => b.textContent), ['Tự động', '720p', '4K (2160p)']);
+
+    ScreenPlayerHls.renderQualityOptions(doc, container, {
+        currentLevel: -1,
+        levels: [{ width: 1280, height: 720 }, { width: 1920, height: 1080 }]
+    });
+    assert.deepEqual(container.children.map((b) => b.textContent), ['Tự động', '720p', '1080p']);
+});
+
+test('OPT05 Case F: unsupported codec or 4K-only decode error fails fast without retry loops and never claims nonexistent 1080p fallback', async () => {
+    const { doc, elements } = makeDoc();
+    elements.screenPlayerWrap.setAttribute('data-video-src', '');
+    elements.screenPlayerWrap.setAttribute('data-hls-only', 'true');
+    const errorCard = makeNode('div', 'screenPlayerError');
+    errorCard.hidden = true;
+    const errorMsg = makeNode('p', 'screenPlayerErrorMessage');
+    elements.screenPlayerError = errorCard;
+    elements.screenPlayerErrorMessage = errorMsg;
+
+    let recoverCalls = 0;
+    const { FakeHls } = buildMockHlsEnv((_ctx, _cfg, cb) => cb.onSuccess({ data: new Uint8Array([1]) }, { total: 1 }, _ctx, null));
+    FakeHls.prototype.recoverMediaError = () => { recoverCalls += 1; };
+
+    const res = await ScreenPlayerHls.init(doc, {
+        fetch: async () => ({
+            ok: true,
+            status: 200,
+            json: async () => ({
+                enabled: true,
+                manifestUrl: `/api/screen/entries/${ENTRY_ID}/playback-manifest.m3u8`,
+                tokenRenewalUrl: null,
+                subtitles: []
+            })
+        }),
+        Hls: FakeHls
+    });
+
+    // Simulate 4K-only single-rendition multi-prefix package encountering unsupported H.264 Level 5.1 codec error
+    res.hls.levels = [{ width: 3840, height: 2160, url: 'https://cdn.kiemlai.vn/objects/hls/renditions/r4k/playlist.m3u8' }];
+    res.hls.emit('hlsManifestParsed');
+    assert.deepEqual(elements.screenPlayerQualityOptions.children.map((b) => b.textContent), ['4K (2160p)']);
+
+    res.hls.emit('hlsError', 'hlsError', {
+        fatal: true,
+        type: 'mediaError',
+        details: 'bufferAddCodecError',
+        reason: 'Codec avc1.640033 is not supported'
+    });
+
+    // Must fail fast with ZERO recoverMediaError retry loops
+    assert.equal(recoverCalls, 0);
+    assert.equal(res.hls.destroyed, true);
+    assert.equal(errorCard.hidden, false);
+    assert.match(errorMsg.textContent, /4K \(2160p\)/);
+    assert.doesNotMatch(errorMsg.textContent, /1080p/);
 });
 
 test('HLS-only entry (blank data-video-src) displays clear unavailable error instead of bogus MP4 fallback on 404 or fatal HLS error', async () => {

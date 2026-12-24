@@ -33,6 +33,20 @@ public interface MediaHlsHybridPackagingContract {
     }
 
     /**
+     * Requests asynchronous Hybrid HLS packaging with optional explicit canonical video renditions
+     * and optional explicit encoding profile ({@code efficient-h264-v1} or {@code compat-h264-v1};
+     * {@code null}/blank preserves the configured backend default for backward compatibility).
+     */
+    default HybridPackagingRequestResultDTO requestHybridPackaging(
+            UUID videoMediaAssetId,
+            List<ExpectedAudioTrackDTO> expectedAudioTracks,
+            List<String> requestedVideoRenditions,
+            String requestedEncodingProfileOrNull
+    ) {
+        return requestHybridPackaging(videoMediaAssetId, expectedAudioTracks, requestedVideoRenditions);
+    }
+
+    /**
      * Durable preallocated-job-ID Hybrid packaging admission and terminal-job reconciliation (CP04-B B4).
      * Reconciles cleanly by {@code preallocatedJobId} primary key even if the job already reached
      * {@code SUCCEEDED}, {@code FAILED}, or {@code CANCELLED}.

@@ -132,7 +132,9 @@ public class AdminScreenEntryLocalFirstController {
                 request.dubbedAudioRelativePath(),
                 request.dubbedAudioLanguage(),
                 request.dubbedAudioLabel(),
-                request.requestedVideoRenditions()
+                request.requestedVideoRenditions(),
+                request.encodingProfile(),
+                request.idempotencyKey()
         ));
         return ResponseEntity.status(HttpStatus.CREATED).body(result);
     }
@@ -332,8 +334,55 @@ public class AdminScreenEntryLocalFirstController {
             String dubbedAudioRelativePath,
             String dubbedAudioLanguage,
             String dubbedAudioLabel,
-            List<String> requestedVideoRenditions
+            List<String> requestedVideoRenditions,
+            String encodingProfile,
+            String idempotencyKey
     ) {
+        public IngestLocalVideoRequest(
+                String relativePath,
+                Boolean replaceExisting,
+                UUID expectedCurrentVideoMediaAssetId,
+                Boolean extractEmbeddedOriginalAudio,
+                String originalAudioLanguage,
+                String originalAudioLabel,
+                Boolean publishOriginalAudioTrack,
+                Boolean enqueueHybridPackaging,
+                String dubbedAudioRelativePath,
+                String dubbedAudioLanguage,
+                String dubbedAudioLabel,
+                List<String> requestedVideoRenditions,
+                String encodingProfile
+        ) {
+            this(
+                    relativePath, replaceExisting, expectedCurrentVideoMediaAssetId,
+                    extractEmbeddedOriginalAudio, originalAudioLanguage, originalAudioLabel,
+                    publishOriginalAudioTrack, enqueueHybridPackaging, dubbedAudioRelativePath,
+                    dubbedAudioLanguage, dubbedAudioLabel, requestedVideoRenditions, encodingProfile, null
+            );
+        }
+
+        public IngestLocalVideoRequest(
+                String relativePath,
+                Boolean replaceExisting,
+                UUID expectedCurrentVideoMediaAssetId,
+                Boolean extractEmbeddedOriginalAudio,
+                String originalAudioLanguage,
+                String originalAudioLabel,
+                Boolean publishOriginalAudioTrack,
+                Boolean enqueueHybridPackaging,
+                String dubbedAudioRelativePath,
+                String dubbedAudioLanguage,
+                String dubbedAudioLabel,
+                List<String> requestedVideoRenditions
+        ) {
+            this(
+                    relativePath, replaceExisting, expectedCurrentVideoMediaAssetId,
+                    extractEmbeddedOriginalAudio, originalAudioLanguage, originalAudioLabel,
+                    publishOriginalAudioTrack, enqueueHybridPackaging, dubbedAudioRelativePath,
+                    dubbedAudioLanguage, dubbedAudioLabel, requestedVideoRenditions, null, null
+            );
+        }
+
         public IngestLocalVideoRequest(
                 String relativePath,
                 Boolean replaceExisting,
@@ -348,18 +397,10 @@ public class AdminScreenEntryLocalFirstController {
                 String dubbedAudioLabel
         ) {
             this(
-                    relativePath,
-                    replaceExisting,
-                    expectedCurrentVideoMediaAssetId,
-                    extractEmbeddedOriginalAudio,
-                    originalAudioLanguage,
-                    originalAudioLabel,
-                    publishOriginalAudioTrack,
-                    enqueueHybridPackaging,
-                    dubbedAudioRelativePath,
-                    dubbedAudioLanguage,
-                    dubbedAudioLabel,
-                    null
+                    relativePath, replaceExisting, expectedCurrentVideoMediaAssetId,
+                    extractEmbeddedOriginalAudio, originalAudioLanguage, originalAudioLabel,
+                    publishOriginalAudioTrack, enqueueHybridPackaging, dubbedAudioRelativePath,
+                    dubbedAudioLanguage, dubbedAudioLabel, null, null, null
             );
         }
     }

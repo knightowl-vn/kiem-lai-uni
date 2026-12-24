@@ -173,10 +173,41 @@ public interface ScreenLocalFirstSourcePort {
             List<LocalVideoTierView> eligibleTiers,
             boolean eligibleForThreeRenditionPolicy,
             String policyRejectionReason,
-            LocalSourceFileFingerprint sourceFingerprint
+            LocalSourceFileFingerprint sourceFingerprint,
+            Double frameRate
     ) {
         public LocalVideoProbeView {
             eligibleTiers = eligibleTiers != null ? List.copyOf(eligibleTiers) : List.of();
+        }
+
+        public LocalVideoProbeView(
+                String relativePath,
+                String filename,
+                long sizeBytes,
+                int rawWidth,
+                int rawHeight,
+                int displayWidth,
+                int displayHeight,
+                double durationSeconds,
+                String videoCodec,
+                boolean hasEmbeddedAudio,
+                int embeddedAudioStreamCount,
+                String embeddedAudioCodec,
+                int embeddedAudioChannels,
+                int embeddedAudioSampleRateHz,
+                String embeddedAudioLanguage,
+                List<LocalVideoTierView> eligibleTiers,
+                boolean eligibleForThreeRenditionPolicy,
+                String policyRejectionReason,
+                LocalSourceFileFingerprint sourceFingerprint
+        ) {
+            this(
+                    relativePath, filename, sizeBytes, rawWidth, rawHeight,
+                    displayWidth, displayHeight, durationSeconds, videoCodec,
+                    hasEmbeddedAudio, embeddedAudioStreamCount, embeddedAudioCodec,
+                    embeddedAudioChannels, embeddedAudioSampleRateHz, embeddedAudioLanguage,
+                    eligibleTiers, eligibleForThreeRenditionPolicy, policyRejectionReason, sourceFingerprint, null
+            );
         }
 
         public LocalVideoProbeView(
@@ -204,7 +235,7 @@ public interface ScreenLocalFirstSourcePort {
                     displayWidth, displayHeight, durationSeconds, videoCodec,
                     hasEmbeddedAudio, embeddedAudioStreamCount, embeddedAudioCodec,
                     embeddedAudioChannels, embeddedAudioSampleRateHz, embeddedAudioLanguage,
-                    eligibleTiers, eligibleForThreeRenditionPolicy, policyRejectionReason, null
+                    eligibleTiers, eligibleForThreeRenditionPolicy, policyRejectionReason, null, null
             );
         }
     }

@@ -430,5 +430,23 @@ class AdminScreenEntryPageControllerTest {
         controller.detailPage(titleId, entryId, disabledModel, null, new RedirectAttributesModelMap());
         assertThat(disabledModel.getAttribute("stagedReplacementEnabled")).isEqualTo(false);
         assertThat(disabledModel.getAttribute("stagedReplacementEligible")).isEqualTo(false);
+        assertThat(disabledModel.getAttribute("incrementalRenditionsEnabled")).isEqualTo(false);
+        assertThat(disabledModel.getAttribute("defaultHlsEncodingProfile")).isEqualTo("compat-h264-v1");
+
+        // OPT05: Incremental renditions flag enabled exposes true + configured default profile cleanly
+        AdminScreenEntryPageController incEnabledController = new AdminScreenEntryPageController(
+                getScreenTitleDetailUseCase,
+                getScreenEntryListUseCase,
+                getScreenEntryDetailUseCase,
+                mediaContract,
+                localFirst,
+                true,
+                true,
+                "efficient-h264-v1"
+        );
+        Model incModel = new ConcurrentModel();
+        incEnabledController.detailPage(titleId, entryId, incModel, null, new RedirectAttributesModelMap());
+        assertThat(incModel.getAttribute("incrementalRenditionsEnabled")).isEqualTo(true);
+        assertThat(incModel.getAttribute("defaultHlsEncodingProfile")).isEqualTo("efficient-h264-v1");
     }
 }

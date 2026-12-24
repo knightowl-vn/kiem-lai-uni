@@ -44,18 +44,38 @@ public class ScreenHybridPackagingAdapter implements ScreenHybridPackagingPort {
             List<AudioTrackPackagingExpectation> expectedAudioTracks,
             List<String> requestedVideoRenditions
     ) {
+        return requestHybridPackaging(videoMediaAssetId, expectedAudioTracks, requestedVideoRenditions, null);
+    }
+
+    @Override
+    public HybridPackagingRequestOutcomeView requestHybridPackaging(
+            UUID videoMediaAssetId,
+            List<AudioTrackPackagingExpectation> expectedAudioTracks,
+            List<String> requestedVideoRenditions,
+            String requestedEncodingProfileOrNull
+    ) {
         HybridPackagingRequestResultDTO res;
+        boolean hasExplicitProfile = requestedEncodingProfileOrNull != null && !requestedEncodingProfileOrNull.isBlank();
         try {
-            res = requestedVideoRenditions != null
-                    ? packagingContract.requestHybridPackaging(
-                            videoMediaAssetId,
-                            mapExpectations(expectedAudioTracks),
-                            requestedVideoRenditions
-                    )
-                    : packagingContract.requestHybridPackaging(
-                            videoMediaAssetId,
-                            mapExpectations(expectedAudioTracks)
-                    );
+            if (hasExplicitProfile) {
+                res = packagingContract.requestHybridPackaging(
+                        videoMediaAssetId,
+                        mapExpectations(expectedAudioTracks),
+                        requestedVideoRenditions,
+                        requestedEncodingProfileOrNull.trim()
+                );
+            } else {
+                res = requestedVideoRenditions != null
+                        ? packagingContract.requestHybridPackaging(
+                                videoMediaAssetId,
+                                mapExpectations(expectedAudioTracks),
+                                requestedVideoRenditions
+                        )
+                        : packagingContract.requestHybridPackaging(
+                                videoMediaAssetId,
+                                mapExpectations(expectedAudioTracks)
+                        );
+            }
         } catch (HybridHlsPackagingDisabledException ex) {
             throw new ScreenHybridPackagingDisabledException(ex.getMessage(), ex);
         } catch (InvalidHlsRenditionSelectionException ex) {

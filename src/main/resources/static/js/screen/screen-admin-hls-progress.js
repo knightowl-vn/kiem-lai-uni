@@ -13,23 +13,36 @@
     'use strict';
 
     var CANONICAL_TIERS = [
-        { id: '2160p', label: '4K (2160p)', shortLabel: '4K', minWidth: 3200, minHeight: 1600, lowMbps: 8.0, highMbps: 16.0 },
-        { id: '1080p', label: 'Full HD (1080p)', shortLabel: '1080p', minWidth: 1600, minHeight: 800, lowMbps: 3.0, highMbps: 6.0 },
-        { id: '720p', label: 'HD (720p)', shortLabel: '720p', minWidth: 1200, minHeight: 600, lowMbps: 1.5, highMbps: 3.0 }
+        { id: '2160p', label: '4K — Chất lượng cao nhất', shortLabel: '4K', minWidth: 3200, minHeight: 1600, lowMbps: 8.0, highMbps: 16.0, efficientLowMbps: 5.5, efficientHighMbps: 11.5 },
+        { id: '1080p', label: '1080p — Phù hợp với điện thoại', shortLabel: '1080p', minWidth: 1600, minHeight: 800, lowMbps: 3.0, highMbps: 6.0, efficientLowMbps: 2.0, efficientHighMbps: 4.2 },
+        { id: '720p', label: '720p — Dành cho mạng yếu', shortLabel: '720p', minWidth: 1200, minHeight: 600, lowMbps: 1.5, highMbps: 3.0, efficientLowMbps: 1.1, efficientHighMbps: 2.2 }
     ];
 
+    var ENCODING_PROFILE_LABELS = {
+        'efficient-h264-v1': 'H.264 — Tối ưu dung lượng',
+        'compat-h264-v1': 'H.264 — Tiêu chuẩn'
+    };
+
     var PHASE_LABELS = {
-        QUEUED: 'Đang chờ worker nhận lệnh',
+        PENDING: 'Đang chờ xử lý',
+        QUEUED: 'Đang chờ xử lý',
         PROBING_SOURCE: 'Đang kiểm tra tệp nguồn',
-        ENCODING_VIDEO: 'Đang mã hóa video HLS',
-        UPLOADING_VIDEO: 'Đang tải tệp HLS lên bộ nhớ',
-        VERIFYING_VIDEO: 'Đang kiểm tra toàn vẹn gói video',
+        VERIFYING_EXISTING: 'Đang kiểm tra dữ liệu hiện có',
+        VERIFYING_REMOTE: 'Đang kiểm tra dữ liệu hiện có',
+        ENCODING_VIDEO: 'Đang mã hóa video',
+        UPLOADING_VIDEO: 'Đang tải dữ liệu lên',
+        VERIFYING_VIDEO: 'Đang xác minh gói HLS',
         PROCESSING_AUDIO: 'Đang xử lý âm thanh',
-        FINALIZING: 'Đang hoàn tất gói phát sóng',
+        ACTIVATING: 'Đang kích hoạt',
+        FINALIZING: 'Đang kích hoạt',
         COMPLETED: 'Đã hoàn tất',
+        SUCCEEDED: 'Hoàn thành',
         FAILED: 'Xử lý thất bại',
         CANCELLED: 'Đã hủy'
     };
+
+    var UNKNOWN_SIZE_MESSAGE = 'Dung lượng thực tế sẽ được cập nhật sau khi xử lý.';
+    var FOUR_K_ONLY_COMPAT_WARNING = 'Lưu ý tương thích: Gói chỉ có 4K (2160p) có thể không phát được trên một số điện thoại hoặc trình duyệt không hỗ trợ giải mã H.264 4K. Nên chọn thêm 1080p nếu muốn tăng khả năng tương thích di động.';
 
     var SAFE_STORAGE_PREFIX_RE = /^(?:objects\/hls\/[a-z0-9/_-]+\/|hls\/[va]\/[A-Za-z0-9_-]{21}[AQgw]\/)$/;
 
@@ -73,20 +86,52 @@
 
         var resLabel = (w > 0 && h > 0) ? (w + '×' + h) : 'Không rõ độ phân giải';
         var durText = dur > 0 ? formatMediaClock(dur) : '';
-        var audioText = probe.hasAudio === false ? 'Không có âm thanh gốc' : 'Có âm thanh gốc';
+        var fps = Number(probe.frameRate || probe.effectiveFps || 0);
+        var fpsText = (isFinite(fps) && fps > 0)
+            ? ((Math.abs(fps - Math.round(fps)) < 0.01 ? String(Math.round(fps)) : fps.toFixed(2)) + ' fps')
+            : '';
+        var audioText = (probe.hasAudio === false || probe.hasEmbeddedAudio === false)
+            ? 'Không có âm thanh gốc'
+            : 'Có âm thanh gốc';
         var summaryParts = ['Nguồn: ' + resLabel];
+        if (fpsText) summaryParts.push(fpsText);
         if (durText) summaryParts.push('Thời lượng ' + durText);
         summaryParts.push(audioText);
+
+        var recommended = computeRecommendedInitialSelection(supported);
 
         return {
             supported: supported,
             defaultSelection: supported.slice(),
+            recommendedSelection: recommended,
             disabledReasons: disabledReasons,
             warnings: warnings,
             sourceSummary: summaryParts.join(' • '),
             durationSeconds: dur > 0 ? dur : null,
+            frameRate: (isFinite(fps) && fps > 0) ? fps : null,
             probed: true
         };
+    }
+
+    function computeRecommendedInitialSelection(supportedTiers) {
+        var norm = normalizeSelectedTiers(supportedTiers);
+        if (norm.indexOf('2160p') >= 0 && norm.indexOf('1080p') >= 0) {
+            return ['2160p', '1080p'];
+        }
+        return norm.slice();
+    }
+
+    function formatEncodingProfileLabel(profileId) {
+        if (!profileId || typeof profileId !== 'string') {
+            return ENCODING_PROFILE_LABELS['compat-h264-v1'];
+        }
+        var key = profileId.trim().toLowerCase();
+        return ENCODING_PROFILE_LABELS[key] || profileId;
+    }
+
+    function isFourKOnlySelection(selectedTiers) {
+        var norm = normalizeSelectedTiers(selectedTiers);
+        return norm.length === 1 && norm[0] === '2160p';
     }
 
     function normalizeSelectedTiers(tiers) {
@@ -102,17 +147,18 @@
         return out;
     }
 
-    function estimateOutputSizeRangeBytes(durationSeconds, selectedTiers) {
+    function estimateOutputSizeRangeBytes(durationSeconds, selectedTiers, encodingProfile) {
         var norm = normalizeSelectedTiers(selectedTiers);
         if (typeof durationSeconds !== 'number' || !isFinite(durationSeconds) || durationSeconds <= 0 || norm.length === 0) {
             return null;
         }
+        var useEfficient = typeof encodingProfile === 'string' && encodingProfile.trim().toLowerCase() === 'efficient-h264-v1';
         var lowMbps = 0.128; // audio baseline
         var highMbps = 0.16;
         CANONICAL_TIERS.forEach(function (t) {
             if (norm.indexOf(t.id) >= 0) {
-                lowMbps += t.lowMbps;
-                highMbps += t.highMbps;
+                lowMbps += useEfficient ? t.efficientLowMbps : t.lowMbps;
+                highMbps += useEfficient ? t.efficientHighMbps : t.highMbps;
             }
         });
         return {
@@ -285,7 +331,8 @@
             }
         }
 
-        if (refs.metricsEl) {
+        var docRef = opts.doc || (typeof document !== 'undefined' ? document : null);
+        if (refs.metricsEl && docRef) {
             refs.metricsEl.replaceChildren();
             if (progress) {
                 var items = [];
@@ -320,7 +367,7 @@
                     items.push('Đang tải song song: ' + progress.inFlightUploads);
                 }
                 items.forEach(function (txt) {
-                    var chip = document.createElement('span');
+                    var chip = docRef.createElement('span');
                     chip.className = 'hls-progress-metric-chip';
                     chip.textContent = txt;
                     refs.metricsEl.appendChild(chip);
@@ -331,13 +378,13 @@
             }
         }
 
-        if (refs.tiersEl) {
+        if (refs.tiersEl && docRef) {
             refs.tiersEl.replaceChildren();
             var tiers = (progress && Array.isArray(progress.tiers)) ? progress.tiers : [];
             if (tiers.length > 0) {
                 tiers.forEach(function (t) {
                     if (!t || !t.id) return;
-                    var pill = document.createElement('span');
+                    var pill = docRef.createElement('span');
                     pill.className = 'hls-tier-progress-pill';
                     var label = t.id === '2160p' ? '4K' : t.id;
                     var hasObservedSegs = typeof t.completedSegments === 'number' && isFinite(t.completedSegments);
@@ -386,8 +433,19 @@
     function bindRenditionSelector(refs, options) {
         var opts = options || {};
         var checkboxes = refs.checkboxes || {};
+        var recommend4kPlus1080p = !!opts.recommend4kPlus1080p;
         var currentProbeInfo = computeSupportedTiersFromProbe(null);
-        var defaultSelection = ['2160p', '1080p', '720p'];
+        var defaultSelection = recommend4kPlus1080p ? ['2160p', '1080p'] : ['2160p', '1080p', '720p'];
+
+        function getActiveProfile() {
+            if (refs.profileSelectEl && refs.profileSelectEl.value) {
+                return refs.profileSelectEl.value;
+            }
+            if (typeof opts.getEncodingProfile === 'function') {
+                return opts.getEncodingProfile();
+            }
+            return 'compat-h264-v1';
+        }
 
         function getSelectedTiers() {
             var selected = [];
@@ -412,8 +470,17 @@
                     refs.errorEl.textContent = '';
                 }
             }
+            if (refs.compatNoticeEl) {
+                if (isFourKOnlySelection(selected)) {
+                    refs.compatNoticeEl.style.display = 'block';
+                    refs.compatNoticeEl.textContent = FOUR_K_ONLY_COMPAT_WARNING;
+                } else {
+                    refs.compatNoticeEl.style.display = 'none';
+                    refs.compatNoticeEl.textContent = '';
+                }
+            }
             if (refs.estimateEl) {
-                var est = estimateOutputSizeRangeBytes(currentProbeInfo.durationSeconds, selected);
+                var est = estimateOutputSizeRangeBytes(currentProbeInfo.durationSeconds, selected, getActiveProfile());
                 if (est) {
                     refs.estimateEl.style.display = 'block';
                     refs.estimateEl.textContent = 'Dung lượng HLS ước lượng sơ bộ: '
@@ -422,7 +489,7 @@
                 } else if (selected.length > 0) {
                     refs.estimateEl.style.display = 'block';
                     refs.estimateEl.textContent = 'Đã chọn: ' + formatRenditionBadgeList(selected)
-                            + '. Thời gian mã hóa (ETA) sẽ được tính sau khi worker bắt đầu xử lý.';
+                            + '. ' + UNKNOWN_SIZE_MESSAGE;
                 } else {
                     refs.estimateEl.style.display = 'none';
                     refs.estimateEl.textContent = '';
@@ -435,13 +502,15 @@
 
         function applyProbe(probe) {
             currentProbeInfo = computeSupportedTiersFromProbe(probe);
-            defaultSelection = currentProbeInfo.defaultSelection.slice();
+            defaultSelection = recommend4kPlus1080p
+                    ? currentProbeInfo.recommendedSelection.slice()
+                    : currentProbeInfo.defaultSelection.slice();
             CANONICAL_TIERS.forEach(function (t) {
                 var cb = checkboxes[t.id];
                 if (!cb) return;
                 var isSupported = currentProbeInfo.supported.indexOf(t.id) >= 0;
                 cb.disabled = !isSupported;
-                cb.checked = isSupported;
+                cb.checked = isSupported && defaultSelection.indexOf(t.id) >= 0;
                 var reason = currentProbeInfo.disabledReasons[t.id] || '';
                 if (refs.reasonEls && refs.reasonEls[t.id]) {
                     refs.reasonEls[t.id].textContent = reason;
@@ -491,6 +560,9 @@
                 cb.addEventListener('change', updateUi);
             }
         });
+        if (refs.profileSelectEl && typeof refs.profileSelectEl.addEventListener === 'function') {
+            refs.profileSelectEl.addEventListener('change', updateUi);
+        }
         if (refs.resetBtn && typeof refs.resetBtn.addEventListener === 'function') {
             refs.resetBtn.addEventListener('click', resetDefaults);
         }
@@ -539,8 +611,14 @@
 
     var exported = {
         CANONICAL_TIERS: CANONICAL_TIERS,
+        ENCODING_PROFILE_LABELS: ENCODING_PROFILE_LABELS,
         PHASE_LABELS: PHASE_LABELS,
+        UNKNOWN_SIZE_MESSAGE: UNKNOWN_SIZE_MESSAGE,
+        FOUR_K_ONLY_COMPAT_WARNING: FOUR_K_ONLY_COMPAT_WARNING,
         computeSupportedTiersFromProbe: computeSupportedTiersFromProbe,
+        computeRecommendedInitialSelection: computeRecommendedInitialSelection,
+        formatEncodingProfileLabel: formatEncodingProfileLabel,
+        isFourKOnlySelection: isFourKOnlySelection,
         normalizeSelectedTiers: normalizeSelectedTiers,
         estimateOutputSizeRangeBytes: estimateOutputSizeRangeBytes,
         formatBytesCompact: formatBytesCompact,

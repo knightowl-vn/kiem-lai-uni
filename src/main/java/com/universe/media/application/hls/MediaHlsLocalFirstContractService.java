@@ -328,6 +328,9 @@ public class MediaHlsLocalFirstContractService implements MediaHlsLocalFirstCont
             rejectionReason = ex.getMessage();
         }
 
+        Double effectiveFrameRate = (Double.isFinite(probed.effectiveFps()) && probed.effectiveFps() > 0.0)
+                ? probed.effectiveFps()
+                : null;
         return new LocalVideoSourceProbeDTO(
                 snapshot.normalizedRelativePath(),
                 filename,
@@ -347,7 +350,8 @@ public class MediaHlsLocalFirstContractService implements MediaHlsLocalFirstCont
                 eligibleTiers,
                 eligible,
                 rejectionReason,
-                snapshot.toFingerprintDto()
+                snapshot.toFingerprintDto(),
+                effectiveFrameRate
         );
     }
 

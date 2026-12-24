@@ -256,10 +256,41 @@ public interface MediaHlsLocalFirstContract {
             List<LocalVideoTierPreviewDTO> eligibleTiers,
             boolean eligibleForThreeRenditionPolicy,
             String policyRejectionReason,
-            LocalSourceFileFingerprintDTO sourceFingerprint
+            LocalSourceFileFingerprintDTO sourceFingerprint,
+            Double frameRate
     ) {
         public LocalVideoSourceProbeDTO {
             eligibleTiers = eligibleTiers != null ? List.copyOf(eligibleTiers) : List.of();
+        }
+
+        public LocalVideoSourceProbeDTO(
+                String relativePath,
+                String filename,
+                long sizeBytes,
+                int rawWidth,
+                int rawHeight,
+                int displayWidth,
+                int displayHeight,
+                double durationSeconds,
+                String videoCodec,
+                boolean hasEmbeddedAudio,
+                int embeddedAudioStreamCount,
+                String embeddedAudioCodec,
+                int embeddedAudioChannels,
+                int embeddedAudioSampleRateHz,
+                String embeddedAudioLanguage,
+                List<LocalVideoTierPreviewDTO> eligibleTiers,
+                boolean eligibleForThreeRenditionPolicy,
+                String policyRejectionReason,
+                LocalSourceFileFingerprintDTO sourceFingerprint
+        ) {
+            this(
+                    relativePath, filename, sizeBytes, rawWidth, rawHeight,
+                    displayWidth, displayHeight, durationSeconds, videoCodec,
+                    hasEmbeddedAudio, embeddedAudioStreamCount, embeddedAudioCodec,
+                    embeddedAudioChannels, embeddedAudioSampleRateHz, embeddedAudioLanguage,
+                    eligibleTiers, eligibleForThreeRenditionPolicy, policyRejectionReason, sourceFingerprint, null
+            );
         }
 
         public LocalVideoSourceProbeDTO(
@@ -287,7 +318,7 @@ public interface MediaHlsLocalFirstContract {
                     displayWidth, displayHeight, durationSeconds, videoCodec,
                     hasEmbeddedAudio, embeddedAudioStreamCount, embeddedAudioCodec,
                     embeddedAudioChannels, embeddedAudioSampleRateHz, embeddedAudioLanguage,
-                    eligibleTiers, eligibleForThreeRenditionPolicy, policyRejectionReason, null
+                    eligibleTiers, eligibleForThreeRenditionPolicy, policyRejectionReason, null, null
             );
         }
     }

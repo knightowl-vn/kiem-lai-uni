@@ -70,7 +70,21 @@ public class ManageScreenEntryHybridPackagingUseCase {
             UUID entryId,
             List<String> requestedVideoRenditions
     ) {
+        return requestHybridPackaging(titleId, entryId, requestedVideoRenditions, null);
+    }
+
+    /**
+     * Requests asynchronous Hybrid HLS packaging with optional explicit video renditions
+     * and optional explicit encoding profile ({@code efficient-h264-v1} or {@code compat-h264-v1}).
+     */
+    public HybridPackagingRequestOutcomeView requestHybridPackaging(
+            UUID titleId,
+            UUID entryId,
+            List<String> requestedVideoRenditions,
+            String requestedEncodingProfileOrNull
+    ) {
         List<String> canonicalRenditions = normalizeRequestedRenditionsOrNull(requestedVideoRenditions);
+        String normalizedProfile = normalizeEncodingProfileOrNull(requestedEncodingProfileOrNull);
         EntryPackagingContext context = loadEntryContext(titleId, entryId);
         if (context.titleStatus() == ScreenPublicationStatus.ARCHIVED
                 || context.entryStatus() == ScreenPublicationStatus.ARCHIVED) {
@@ -83,16 +97,26 @@ public class ManageScreenEntryHybridPackagingUseCase {
                     "ScreenEntry [" + entryId + "] has no attached video media asset for Hybrid HLS packaging."
             );
         }
-        HybridPackagingRequestOutcomeView rawOutcome = canonicalRenditions != null
-                ? hybridPackagingPort.requestHybridPackaging(
-                        context.videoMediaAssetId(),
-                        context.audioExpectations(),
-                        canonicalRenditions
-                )
-                : hybridPackagingPort.requestHybridPackaging(
-                        context.videoMediaAssetId(),
-                        context.audioExpectations()
-                );
+        HybridPackagingRequestOutcomeView rawOutcome;
+        if (normalizedProfile != null) {
+            rawOutcome = hybridPackagingPort.requestHybridPackaging(
+                    context.videoMediaAssetId(),
+                    context.audioExpectations(),
+                    canonicalRenditions,
+                    normalizedProfile
+            );
+        } else {
+            rawOutcome = canonicalRenditions != null
+                    ? hybridPackagingPort.requestHybridPackaging(
+                            context.videoMediaAssetId(),
+                            context.audioExpectations(),
+                            canonicalRenditions
+                    )
+                    : hybridPackagingPort.requestHybridPackaging(
+                            context.videoMediaAssetId(),
+                            context.audioExpectations()
+                    );
+        }
         if (rawOutcome == null || rawOutcome.status() == null) {
             return rawOutcome;
         }
@@ -104,6 +128,19 @@ public class ManageScreenEntryHybridPackagingUseCase {
                 rawOutcome.videoSourceVersionNumber(),
                 enrichWithAuthoritativePublicReadiness(context.allTracks(), rawOutcome.status())
         );
+    }
+
+    private static String normalizeEncodingProfileOrNull(String rawProfile) {
+        if (rawProfile == null || rawProfile.isBlank()) {
+            return null;
+        }
+        String normalized = rawProfile.trim().toLowerCase(java.util.Locale.ROOT);
+        if (!"efficient-h264-v1".equals(normalized) && !"compat-h264-v1".equals(normalized)) {
+            throw new IllegalArgumentException(
+                    "Chế độ mã hóa không được hỗ trợ: " + rawProfile + ". Hỗ trợ: efficient-h264-v1, compat-h264-v1."
+            );
+        }
+        return normalized;
     }
 
     private static List<String> normalizeRequestedRenditionsOrNull(List<String> requestedVideoRenditions) {

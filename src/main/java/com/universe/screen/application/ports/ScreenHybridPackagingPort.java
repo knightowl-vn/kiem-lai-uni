@@ -25,6 +25,15 @@ public interface ScreenHybridPackagingPort {
         return requestHybridPackaging(videoMediaAssetId, expectedAudioTracks);
     }
 
+    default HybridPackagingRequestOutcomeView requestHybridPackaging(
+            UUID videoMediaAssetId,
+            List<AudioTrackPackagingExpectation> expectedAudioTracks,
+            List<String> requestedVideoRenditions,
+            String requestedEncodingProfileOrNull
+    ) {
+        return requestHybridPackaging(videoMediaAssetId, expectedAudioTracks, requestedVideoRenditions);
+    }
+
     default HybridPackagingRequestOutcomeView requestHybridPackagingWithJobId(
             UUID preallocatedJobId,
             UUID videoMediaAssetId,

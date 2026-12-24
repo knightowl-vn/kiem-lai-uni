@@ -51,13 +51,15 @@ public class AdminScreenEntryPageController {
     private final MediaContract mediaContract;
     private final MediaHlsLocalFirstContract mediaHlsLocalFirstContract;
     private final boolean stagedReplacementEnabled;
+    private final boolean incrementalRenditionsEnabled;
+    private final String defaultHlsEncodingProfile;
 
     public AdminScreenEntryPageController(
             GetScreenTitleDetailUseCase getScreenTitleDetailUseCase,
             GetScreenEntryListUseCase getScreenEntryListUseCase,
             GetScreenEntryDetailUseCase getScreenEntryDetailUseCase
     ) {
-        this(getScreenTitleDetailUseCase, getScreenEntryListUseCase, getScreenEntryDetailUseCase, null, null, false);
+        this(getScreenTitleDetailUseCase, getScreenEntryListUseCase, getScreenEntryDetailUseCase, null, null, false, false, "compat-h264-v1");
     }
 
     public AdminScreenEntryPageController(
@@ -66,7 +68,7 @@ public class AdminScreenEntryPageController {
             GetScreenEntryDetailUseCase getScreenEntryDetailUseCase,
             MediaContract mediaContract
     ) {
-        this(getScreenTitleDetailUseCase, getScreenEntryListUseCase, getScreenEntryDetailUseCase, mediaContract, null, false);
+        this(getScreenTitleDetailUseCase, getScreenEntryListUseCase, getScreenEntryDetailUseCase, mediaContract, null, false, false, "compat-h264-v1");
     }
 
     public AdminScreenEntryPageController(
@@ -76,7 +78,18 @@ public class AdminScreenEntryPageController {
             MediaContract mediaContract,
             MediaHlsLocalFirstContract mediaHlsLocalFirstContract
     ) {
-        this(getScreenTitleDetailUseCase, getScreenEntryListUseCase, getScreenEntryDetailUseCase, mediaContract, mediaHlsLocalFirstContract, false);
+        this(getScreenTitleDetailUseCase, getScreenEntryListUseCase, getScreenEntryDetailUseCase, mediaContract, mediaHlsLocalFirstContract, false, false, "compat-h264-v1");
+    }
+
+    public AdminScreenEntryPageController(
+            GetScreenTitleDetailUseCase getScreenTitleDetailUseCase,
+            GetScreenEntryListUseCase getScreenEntryListUseCase,
+            GetScreenEntryDetailUseCase getScreenEntryDetailUseCase,
+            MediaContract mediaContract,
+            MediaHlsLocalFirstContract mediaHlsLocalFirstContract,
+            boolean stagedReplacementEnabled
+    ) {
+        this(getScreenTitleDetailUseCase, getScreenEntryListUseCase, getScreenEntryDetailUseCase, mediaContract, mediaHlsLocalFirstContract, stagedReplacementEnabled, false, "compat-h264-v1");
     }
 
     @Autowired
@@ -86,7 +99,9 @@ public class AdminScreenEntryPageController {
             GetScreenEntryDetailUseCase getScreenEntryDetailUseCase,
             @Autowired(required = false) MediaContract mediaContract,
             @Autowired(required = false) MediaHlsLocalFirstContract mediaHlsLocalFirstContract,
-            @Value("${media.hls.local-first.staged-replacement.enabled:false}") boolean stagedReplacementEnabled
+            @Value("${media.hls.local-first.staged-replacement.enabled:false}") boolean stagedReplacementEnabled,
+            @Value("${media.hls.incremental-renditions.enabled:false}") boolean incrementalRenditionsEnabled,
+            @Value("${media.hls.packaging.profile:compat-h264-v1}") String defaultHlsEncodingProfile
     ) {
         this.getScreenTitleDetailUseCase = Objects.requireNonNull(getScreenTitleDetailUseCase, "GetScreenTitleDetailUseCase cannot be null.");
         this.getScreenEntryListUseCase = Objects.requireNonNull(getScreenEntryListUseCase, "GetScreenEntryListUseCase cannot be null.");
@@ -94,6 +109,10 @@ public class AdminScreenEntryPageController {
         this.mediaContract = mediaContract;
         this.mediaHlsLocalFirstContract = mediaHlsLocalFirstContract;
         this.stagedReplacementEnabled = stagedReplacementEnabled;
+        this.incrementalRenditionsEnabled = incrementalRenditionsEnabled;
+        this.defaultHlsEncodingProfile = (defaultHlsEncodingProfile != null && !defaultHlsEncodingProfile.isBlank())
+                ? defaultHlsEncodingProfile.trim()
+                : "compat-h264-v1";
     }
 
     @GetMapping({"", "/"})
@@ -241,6 +260,8 @@ public class AdminScreenEntryPageController {
             model.addAttribute("localFirstEnabled", localFirstEnabled);
             model.addAttribute("stagedReplacementEnabled", stagedReplacementEnabled);
             model.addAttribute("stagedReplacementEligible", stagedReplacementEligible);
+            model.addAttribute("incrementalRenditionsEnabled", incrementalRenditionsEnabled);
+            model.addAttribute("defaultHlsEncodingProfile", defaultHlsEncodingProfile);
             model.addAttribute("videoIsLocalFirst", videoIsLocalFirst);
             model.addAttribute("videoLocalRelativePath", videoLocalRelativePath);
             model.addAttribute("pageTitle", "Chi tiết Screen Entry - " + entry.title());

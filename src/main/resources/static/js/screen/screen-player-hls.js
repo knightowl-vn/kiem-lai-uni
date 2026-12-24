@@ -908,7 +908,43 @@
         return sharedHlsLoadPromise;
     }
 
-    function restoreProgressiveMp4Fallback(doc, hls, video, wrap, hybridPanel, modeLabel, playerController) {
+    function isUnsupportedCodecOrDecodeError(data) {
+        if (!data || typeof data !== 'object') {
+            return false;
+        }
+        var details = typeof data.details === 'string' ? data.details : '';
+        if (details === 'manifestIncompatibleCodecsError'
+                || details === 'bufferAddCodecError'
+                || details === 'bufferIncompatibleCodecsError'
+                || details === 'fragParsingError') {
+            return true;
+        }
+        var reason = typeof data.reason === 'string' ? data.reason.toLowerCase() : '';
+        return reason.indexOf('codec') !== -1
+                && (reason.indexOf('not supported') !== -1 || reason.indexOf('incompatible') !== -1);
+    }
+
+    function isSingleFourKPackage(hls) {
+        if (!hls || !Array.isArray(hls.levels) || hls.levels.length === 0) {
+            return false;
+        }
+        var choices = buildQualityChoices(hls.levels);
+        return choices.length === 1 && choices[0].label === '4K (2160p)';
+    }
+
+    function buildFatalPlaybackErrorMessage(hls, data) {
+        var codecOrDecode = isUnsupportedCodecOrDecodeError(data);
+        var isMedia = data && data.type === 'mediaError';
+        if ((codecOrDecode || isMedia) && isSingleFourKPackage(hls)) {
+            return 'Thiết bị hoặc trình duyệt hiện tại không hỗ trợ giải mã video 4K (2160p) của tập phim này. Vui lòng thử trên thiết bị hỗ trợ phát 4K hoặc liên hệ quản trị viên.';
+        }
+        if (codecOrDecode) {
+            return 'Thiết bị hoặc trình duyệt hiện tại không hỗ trợ định dạng mã hóa video của tập phim này. Vui lòng thử trình duyệt hoặc thiết bị khác.';
+        }
+        return 'Không thể phát video lúc này. Vui lòng kiểm tra kết nối mạng hoặc bấm Thử lại.';
+    }
+
+    function restoreProgressiveMp4Fallback(doc, hls, video, wrap, hybridPanel, modeLabel, playerController, unavailableMessage) {
         var resumeTime = (video && typeof video.currentTime === 'number' && isFinite(video.currentTime))
             ? video.currentTime
             : 0;
@@ -927,7 +963,7 @@
                 doc,
                 wrap,
                 hybridPanel,
-                'Không thể phát video lúc này. Vui lòng kiểm tra kết nối mạng hoặc bấm Thử lại.',
+                unavailableMessage || 'Không thể phát video lúc này. Vui lòng kiểm tra kết nối mạng hoặc bấm Thử lại.',
                 playerController
             );
         }
@@ -1472,6 +1508,7 @@
                         var errorTypes = HlsCtor.ErrorTypes || { NETWORK_ERROR: 'networkError', MEDIA_ERROR: 'mediaError' };
                         var isNetwork = data.type === errorTypes.NETWORK_ERROR || data.type === 'networkError';
                         var isMedia = data.type === errorTypes.MEDIA_ERROR || data.type === 'mediaError';
+                        var unsupportedCodec = isUnsupportedCodecOrDecodeError(data);
 
                         if (isNetwork && !isAuthDenialError(data) && typeof hls.startLoad === 'function' && networkRetryCount < MAX_NETWORK_RETRIES) {
                             var delayMs = NETWORK_RETRY_BACKOFF_MS[Math.min(networkRetryCount, NETWORK_RETRY_BACKOFF_MS.length - 1)];
@@ -1493,7 +1530,7 @@
                             return;
                         }
 
-                        if (isMedia && typeof hls.recoverMediaError === 'function' && mediaRetryCount < MAX_MEDIA_RETRIES) {
+                        if (!unsupportedCodec && isMedia && typeof hls.recoverMediaError === 'function' && mediaRetryCount < MAX_MEDIA_RETRIES) {
                             mediaRetryCount++;
                             activeRecovering = true;
                             try {
@@ -1510,6 +1547,7 @@
                         fellBackOnFatalError = true;
                         clearRecoveryTimer();
                         activeHls = null;
+                        var fatalErrorMessage = buildFatalPlaybackErrorMessage(hls, data);
                         currentMode = restoreProgressiveMp4Fallback(
                             doc,
                             hls,
@@ -1517,7 +1555,8 @@
                             wrap,
                             hybridPanel,
                             'MP4_FALLBACK_AFTER_HLS_ERROR',
-                            playerController
+                            playerController,
+                            fatalErrorMessage
                         );
                     });
                 }
@@ -1716,6 +1755,8 @@
         MAX_NETWORK_RETRIES: MAX_NETWORK_RETRIES,
         MAX_MEDIA_RETRIES: MAX_MEDIA_RETRIES,
         init: init,
+        isUnsupportedCodecOrDecodeError: isUnsupportedCodecOrDecodeError,
+        buildFatalPlaybackErrorMessage: buildFatalPlaybackErrorMessage,
         formatQualityLabel: formatQualityLabel,
         isAutoQualityEnabled: isAutoQualityEnabled,
         buildQualityChoices: buildQualityChoices,

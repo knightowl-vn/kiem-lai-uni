@@ -386,7 +386,8 @@ public class ScreenLocalFirstSourceAdapter implements ScreenLocalFirstSourcePort
                 tiers,
                 dto.eligibleForThreeRenditionPolicy(),
                 dto.policyRejectionReason(),
-                fingerprint
+                fingerprint,
+                dto.frameRate()
         );
     }
 

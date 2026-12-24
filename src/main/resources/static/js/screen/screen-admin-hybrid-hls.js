@@ -1010,6 +1010,10 @@
         }
         var simpleProbeCache = {};
         var simpleProbeSeq = 0;
+        var incrementalRenditionsEnabled = section.getAttribute('data-incremental-renditions-enabled') === 'true';
+        var simpleInitialIdempotencyKey = null;
+        var simpleInitialSignature = '';
+        var simpleEncodingProfileSelect = document.getElementById('simpleEncodingProfileSelect');
         var simpleRenditionController = null;
         if (HlsProgressUi && typeof HlsProgressUi.bindRenditionSelector === 'function' && document.getElementById('simpleTier1080p')) {
             simpleRenditionController = HlsProgressUi.bindRenditionSelector({
@@ -1026,9 +1030,12 @@
                 sourceSummaryEl: document.getElementById('simpleRenditionSourceSummary'),
                 resetBtn: document.getElementById('simpleRenditionResetBtn'),
                 estimateEl: document.getElementById('simpleRenditionEstimate'),
+                compatNoticeEl: document.getElementById('simpleRenditionCompatNote'),
+                profileSelectEl: simpleEncodingProfileSelect,
                 warningEl: document.getElementById('simpleRenditionWarning'),
                 errorEl: document.getElementById('simpleRenditionError')
             }, {
+                recommend4kPlus1080p: true,
                 onSelectionChange: function (selected) {
                     if (typeof state !== 'undefined' && state && simpleSaveAndProcessBtn && !state.mutating) {
                         simpleSaveAndProcessBtn.disabled = selected.length === 0 || isArchivedReadOnly;
@@ -2016,6 +2023,11 @@
                 renderSimpleAudioSummary();
                 renderAudioTracks();
                 renderSubtitles();
+                if (!isPoll && typeof document !== 'undefined' && typeof document.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+                    document.dispatchEvent(new CustomEvent('screen:hybrid-status-updated', {
+                        detail: { hasVideo: hasVideo, videoMediaAssetId: currentVideoAssetId }
+                    }));
+                }
 
                 if (!tracksOnly) {
                     if (state.lastStatus && isActiveJobStatus(state.lastStatus.latestJobStatus) && !state.featureDisabled) {
@@ -2099,6 +2111,11 @@
                 renderSimpleAudioSummary();
                 renderAudioTracks();
                 renderSubtitles();
+                if (!isPoll && typeof document !== 'undefined' && typeof document.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+                    document.dispatchEvent(new CustomEvent('screen:hybrid-status-updated', {
+                        detail: { hasVideo: hasVideo, videoMediaAssetId: currentVideoAssetId }
+                    }));
+                }
             });
         }
 
@@ -2787,6 +2804,12 @@
             if (Array.isArray(config.requestedVideoRenditions) && config.requestedVideoRenditions.length > 0) {
                 requestBody.requestedVideoRenditions = config.requestedVideoRenditions;
             }
+            if (config.encodingProfile) {
+                requestBody.encodingProfile = config.encodingProfile;
+            }
+            if (config.idempotencyKey) {
+                requestBody.idempotencyKey = config.idempotencyKey;
+            }
 
             fetch(localFirstApi + '/ingest-video', {
                 method: 'POST',
@@ -2841,11 +2864,17 @@
                     }
 
                     var level = 'success';
-                    var msg = config.defaultSuccessMessage || 'Đã lưu video và bắt đầu xử lý tự động.';
+                    var msg = (data && data.packagingStorageLayoutMode === 'SHARED_IMMUTABLE_RENDITIONS')
+                        ? 'Đã lưu video gốc cục bộ và đưa vào hàng đợi tạo gói HLS bất biến (hỗ trợ bổ sung chất lượng về sau).'
+                        : (config.defaultSuccessMessage || 'Đã lưu video và bắt đầu xử lý tự động.');
+                    simpleInitialIdempotencyKey = null;
+                    simpleInitialSignature = '';
                     if (data && data.reconciledExistingVideo) {
                         msg = 'Tệp video này đã được lưu trước đó — hệ thống đã đồng bộ lại các bước còn thiếu mà không tạo trùng lặp.';
                     } else if (data && data.dubbedAudioTrack) {
-                        msg = 'Đã lưu video kèm file lồng tiếng và bắt đầu xử lý tự động.';
+                        msg = (data && data.packagingStorageLayoutMode === 'SHARED_IMMUTABLE_RENDITIONS')
+                            ? 'Đã lưu video kèm file lồng tiếng và đưa vào hàng đợi tạo gói HLS bất biến.'
+                            : 'Đã lưu video kèm file lồng tiếng và bắt đầu xử lý tự động.';
                     }
                     if (data && data.embeddedAudioMissing) {
                         level = 'warning';
@@ -2984,7 +3013,18 @@
             }
         });
         if (simpleRetryPackagingBtn) {
-            simpleRetryPackagingBtn.addEventListener('click', requestHybridPackaging);
+            simpleRetryPackagingBtn.addEventListener('click', function () {
+                var hasReadyVideoPkg = !!(state.lastStatus && state.lastStatus.videoOnlyReady);
+                if (incrementalRenditionsEnabled
+                        && !hasReadyVideoPkg
+                        && root
+                        && root.ScreenAdminIncrementalHlsInstance
+                        && typeof root.ScreenAdminIncrementalHlsInstance.focusOrRetryInitial === 'function') {
+                    root.ScreenAdminIncrementalHlsInstance.focusOrRetryInitial();
+                    return;
+                }
+                requestHybridPackaging();
+            });
         }
         if (simpleVideoIngestForm) {
             simpleVideoIngestForm.addEventListener('submit', function (e) {
@@ -2999,10 +3039,25 @@
                         return;
                     }
                 }
+                var selectedProfile = simpleEncodingProfileSelect ? simpleEncodingProfileSelect.value : null;
+                var intentSig = [
+                    relPath,
+                    optionalDubPath || '',
+                    selectedProfile || '',
+                    Array.isArray(selectedRenditions) ? selectedRenditions.join(',') : ''
+                ].join('|');
+                if (!simpleInitialIdempotencyKey || simpleInitialSignature !== intentSig) {
+                    simpleInitialSignature = intentSig;
+                    simpleInitialIdempotencyKey = (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function')
+                        ? ('init-' + crypto.randomUUID())
+                        : ('init-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10));
+                }
                 submitLocalFirstVideoIngest({
                     relativePath: relPath,
                     dubbedAudioRelativePath: optionalDubPath || null,
                     requestedVideoRenditions: selectedRenditions,
+                    encodingProfile: selectedProfile || null,
+                    idempotencyKey: incrementalRenditionsEnabled ? simpleInitialIdempotencyKey : null,
                     extractEmbeddedOriginalAudio: true,
                     enqueueHybridPackaging: true,
                     submitBtn: simpleSaveAndProcessBtn,

@@ -7,6 +7,7 @@ import com.universe.screen.application.exceptions.ScreenEntryVideoAlreadyAttache
 import com.universe.screen.application.exceptions.ScreenEntryVideoConflictException;
 import com.universe.screen.application.exceptions.ScreenEntryVideoNotAttachedException;
 import com.universe.screen.application.exceptions.ScreenHybridPackagingDisabledException;
+import com.universe.screen.application.exceptions.ScreenIncrementalHlsDisabledException;
 import com.universe.screen.application.exceptions.ScreenInvalidHlsRenditionSelectionException;
 import com.universe.screen.application.exceptions.ScreenLocalFirstDisabledException;
 import com.universe.screen.application.exceptions.ScreenLocalFirstPartialIngestException;
@@ -14,6 +15,9 @@ import com.universe.screen.application.exceptions.ScreenTitleNotFoundException;
 import com.universe.screen.application.ports.ScreenEntryAudioTrackRepositoryPort;
 import com.universe.screen.application.ports.ScreenEntryRepositoryPort;
 import com.universe.screen.application.ports.ScreenHybridPackagingPort.HybridPackagingRequestOutcomeView;
+import com.universe.screen.application.ports.ScreenHybridPackagingPort.HybridPackagingStatusView;
+import com.universe.screen.application.ports.ScreenIncrementalHlsPort;
+import com.universe.screen.application.ports.ScreenIncrementalHlsPort.IncrementalJobRequestOutcomeView;
 import com.universe.screen.application.ports.ScreenLocalFirstSourcePort;
 import com.universe.screen.application.ports.ScreenLocalFirstSourcePort.LocalAudioProbeView;
 import com.universe.screen.application.ports.ScreenLocalFirstSourcePort.LocalFirstAssetSnapshot;
@@ -29,6 +33,7 @@ import com.universe.screen.domain.ScreenRequestedRenditions;
 import com.universe.screen.domain.ScreenTrackAccessMode;
 import com.universe.screen.domain.ScreenTrackKind;
 import com.universe.screen.domain.ScreenTrackPublicationStatus;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -63,6 +68,7 @@ public class ManageScreenEntryLocalFirstIngestUseCase {
     private final ReplaceScreenEntryVideoUseCase replaceVideoUseCase;
     private final ManageScreenEntryTracksUseCase manageTracksUseCase;
     private final ManageScreenEntryHybridPackagingUseCase hybridPackagingUseCase;
+    private final ScreenIncrementalHlsPort incrementalHlsPort;
 
     public ManageScreenEntryLocalFirstIngestUseCase(
             ScreenTitleRepositoryPort titleRepository,
@@ -74,6 +80,31 @@ public class ManageScreenEntryLocalFirstIngestUseCase {
             ManageScreenEntryTracksUseCase manageTracksUseCase,
             ManageScreenEntryHybridPackagingUseCase hybridPackagingUseCase
     ) {
+        this(
+                titleRepository,
+                entryRepository,
+                audioTrackRepository,
+                localFirstSourcePort,
+                attachVideoUseCase,
+                replaceVideoUseCase,
+                manageTracksUseCase,
+                hybridPackagingUseCase,
+                null
+        );
+    }
+
+    @Autowired
+    public ManageScreenEntryLocalFirstIngestUseCase(
+            ScreenTitleRepositoryPort titleRepository,
+            ScreenEntryRepositoryPort entryRepository,
+            ScreenEntryAudioTrackRepositoryPort audioTrackRepository,
+            ScreenLocalFirstSourcePort localFirstSourcePort,
+            AttachScreenEntryVideoUseCase attachVideoUseCase,
+            ReplaceScreenEntryVideoUseCase replaceVideoUseCase,
+            ManageScreenEntryTracksUseCase manageTracksUseCase,
+            ManageScreenEntryHybridPackagingUseCase hybridPackagingUseCase,
+            @Autowired(required = false) ScreenIncrementalHlsPort incrementalHlsPort
+    ) {
         this.titleRepository = Objects.requireNonNull(titleRepository, "titleRepository cannot be null.");
         this.entryRepository = Objects.requireNonNull(entryRepository, "entryRepository cannot be null.");
         this.audioTrackRepository = Objects.requireNonNull(audioTrackRepository, "audioTrackRepository cannot be null.");
@@ -82,6 +113,7 @@ public class ManageScreenEntryLocalFirstIngestUseCase {
         this.replaceVideoUseCase = Objects.requireNonNull(replaceVideoUseCase, "replaceVideoUseCase cannot be null.");
         this.manageTracksUseCase = Objects.requireNonNull(manageTracksUseCase, "manageTracksUseCase cannot be null.");
         this.hybridPackagingUseCase = Objects.requireNonNull(hybridPackagingUseCase, "hybridPackagingUseCase cannot be null.");
+        this.incrementalHlsPort = incrementalHlsPort;
     }
 
     public boolean isLocalFirstEnabled() {
@@ -122,8 +154,9 @@ public class ManageScreenEntryLocalFirstIngestUseCase {
         // =========================================================================
         ScreenEntry existingEntry = validateEntryBelongsToTitle(command.titleId(), command.entryId());
 
-        // 1A.0. Validate optional explicit video renditions syntax fail-fast BEFORE probing/disk I/O
+        // 1A.0. Validate optional explicit video renditions & encoding profile syntax fail-fast BEFORE probing/disk I/O
         List<String> canonicalRequestedRenditions = normalizeRequestedRenditionsOrNull(command.requestedVideoRenditions());
+        String normalizedEncodingProfile = normalizeEncodingProfileOrNull(command.encodingProfile());
 
         // 1A. Fail-fast LF-03 & structural preconditions BEFORE invoking ffprobe
         if (existingEntry.getStatus() == ScreenPublicationStatus.PUBLISHED) {
@@ -568,41 +601,115 @@ public class ManageScreenEntryLocalFirstIngestUseCase {
             }
         }
 
-        // 3E. Enqueue asynchronous Hybrid HLS packaging job (idempotent on retries)
+        // 3E. Enqueue asynchronous HLS packaging job (idempotent on retries).
+        // When media.hls.incremental-renditions.enabled=true, initial creation routes EXCLUSIVELY
+        // through ScreenIncrementalHlsPort.requestInitialImmutablePublication() so an INITIAL_OR_FULL
+        // immutable shared-rendition job is admitted (never creating a duplicate legacy job and never
+        // silently falling back to legacy packaging on failure).
         HybridPackagingRequestOutcomeView packagingOutcome = null;
         String packagingNotice = null;
+        String admittedJobIntent = null;
+        String admittedStorageLayoutMode = null;
         if (command.enqueueHybridPackaging()) {
-            try {
-                packagingOutcome = canonicalRequestedRenditions != null
-                        ? hybridPackagingUseCase.requestHybridPackaging(
+            boolean useImmutableInitialAdmission = incrementalHlsPort != null
+                    && incrementalHlsPort.isIncrementalRenditionsEnabled();
+            if (useImmutableInitialAdmission) {
+                try {
+                    List<String> effectiveInitialRenditions = canonicalRequestedRenditions != null
+                            ? canonicalRequestedRenditions
+                            : resolveEligibleTierNamesFromProbe(effectiveVideoProbe);
+                    IncrementalJobRequestOutcomeView immutableOutcome =
+                            incrementalHlsPort.requestInitialImmutablePublication(
+                                    effectiveVideoAssetId,
+                                    effectiveInitialRenditions,
+                                    normalizedEncodingProfile,
+                                    normalizeIdempotencyKeyOrNull(command.idempotencyKey())
+                            );
+                    HybridPackagingStatusView statusSnapshot = null;
+                    try {
+                        statusSnapshot = hybridPackagingUseCase.getHybridPackagingStatus(
+                                command.titleId(), command.entryId()
+                        );
+                    } catch (RuntimeException ignored) {
+                        // Best-effort status enrichment; admission already committed durably
+                    }
+                    packagingOutcome = new HybridPackagingRequestOutcomeView(
+                            immutableOutcome.outcome(),
+                            immutableOutcome.jobId(),
+                            immutableOutcome.jobStatus(),
+                            immutableOutcome.videoAssetId(),
+                            immutableOutcome.sourceVersionNumber(),
+                            statusSnapshot
+                    );
+                    admittedJobIntent = immutableOutcome.jobIntent() != null
+                            ? immutableOutcome.jobIntent()
+                            : "INITIAL_OR_FULL";
+                    admittedStorageLayoutMode = "SHARED_IMMUTABLE_RENDITIONS";
+                } catch (ScreenIncrementalHlsDisabledException disabledEx) {
+                    packagingNotice = "Đã gắn nguồn Local-First thành công, nhưng hàng đợi xuất bản HLS bất biến đang tắt "
+                            + "(media.hls.incremental-renditions.enabled=false).";
+                } catch (RuntimeException ex) {
+                    throw new ScreenLocalFirstPartialIngestException(
+                            "ENQUEUE_PACKAGING",
+                            videoCommitted,
+                            effectiveVideoAssetId,
+                            originalAudioDone,
+                            dubbedAudioDone,
+                            false,
+                            true,
+                            "Video"
+                                    + (originalAudioDone ? ", âm thanh gốc" : "")
+                                    + (dubbedAudioDone ? " và file lồng tiếng" : "")
+                                    + " đã được lưu vào tập phim, nhưng chưa thể khởi tạo tác vụ xuất bản HLS bất biến: "
+                                    + safeErrorDetail(ex)
+                                    + ". Vui lòng thử lại hoặc dùng mục 'Quản lý chất lượng HLS' (không cần gắn lại tệp gốc).",
+                            ex
+                    );
+                }
+            } else {
+                try {
+                    if (normalizedEncodingProfile != null) {
+                        packagingOutcome = hybridPackagingUseCase.requestHybridPackaging(
                                 command.titleId(),
                                 command.entryId(),
-                                canonicalRequestedRenditions
-                        )
-                        : hybridPackagingUseCase.requestHybridPackaging(
-                                command.titleId(),
-                                command.entryId()
+                                canonicalRequestedRenditions,
+                                normalizedEncodingProfile
                         );
-            } catch (ScreenHybridPackagingDisabledException disabledEx) {
-                packagingNotice = "Đã gắn nguồn Local-First thành công, nhưng hàng đợi đóng gói Hybrid HLS đang tắt "
-                        + "(media.hls.hybrid.request.enabled=false).";
-            } catch (RuntimeException ex) {
-                throw new ScreenLocalFirstPartialIngestException(
-                        "ENQUEUE_PACKAGING",
-                        videoCommitted,
-                        effectiveVideoAssetId,
-                        originalAudioDone,
-                        dubbedAudioDone,
-                        false,
-                        true,
-                        "Video"
-                                + (originalAudioDone ? ", âm thanh gốc" : "")
-                                + (dubbedAudioDone ? " và file lồng tiếng" : "")
-                                + " đã được lưu vào tập phim, nhưng chưa thể đưa vào hàng đợi xử lý nền: "
-                                + safeErrorDetail(ex)
-                                + ". Vui lòng nhấn 'Thử xử lý lại' để bắt đầu xử lý mà không cần chọn lại tệp.",
-                        ex
-                );
+                    } else {
+                        packagingOutcome = canonicalRequestedRenditions != null
+                                ? hybridPackagingUseCase.requestHybridPackaging(
+                                        command.titleId(),
+                                        command.entryId(),
+                                        canonicalRequestedRenditions
+                                )
+                                : hybridPackagingUseCase.requestHybridPackaging(
+                                        command.titleId(),
+                                        command.entryId()
+                                );
+                    }
+                    admittedJobIntent = "LEGACY_HYBRID";
+                    admittedStorageLayoutMode = "LEGACY_EXCLUSIVE_PACKAGE";
+                } catch (ScreenHybridPackagingDisabledException disabledEx) {
+                    packagingNotice = "Đã gắn nguồn Local-First thành công, nhưng hàng đợi đóng gói Hybrid HLS đang tắt "
+                            + "(media.hls.hybrid.request.enabled=false).";
+                } catch (RuntimeException ex) {
+                    throw new ScreenLocalFirstPartialIngestException(
+                            "ENQUEUE_PACKAGING",
+                            videoCommitted,
+                            effectiveVideoAssetId,
+                            originalAudioDone,
+                            dubbedAudioDone,
+                            false,
+                            true,
+                            "Video"
+                                    + (originalAudioDone ? ", âm thanh gốc" : "")
+                                    + (dubbedAudioDone ? " và file lồng tiếng" : "")
+                                    + " đã được lưu vào tập phim, nhưng chưa thể đưa vào hàng đợi xử lý nền: "
+                                    + safeErrorDetail(ex)
+                                    + ". Vui lòng nhấn 'Thử xử lý lại' để bắt đầu xử lý mà không cần chọn lại tệp.",
+                            ex
+                    );
+                }
             }
         }
         if (embeddedAudioMissing) {
@@ -628,7 +735,9 @@ public class ManageScreenEntryLocalFirstIngestUseCase {
                 embeddedAudioMissing,
                 ScreenEntryMediaDisplayNamePolicy.videoDisplayName(existingEntry),
                 reconciledExistingVideo,
-                updatedEntry.durationSeconds()
+                updatedEntry.durationSeconds(),
+                admittedJobIntent,
+                admittedStorageLayoutMode
         );
     }
 
@@ -1200,6 +1309,41 @@ public class ManageScreenEntryLocalFirstIngestUseCase {
         }
     }
 
+    private static String normalizeEncodingProfileOrNull(String rawProfile) {
+        if (rawProfile == null || rawProfile.isBlank()) {
+            return null;
+        }
+        String normalized = rawProfile.trim().toLowerCase(Locale.ROOT);
+        if (!"efficient-h264-v1".equals(normalized) && !"compat-h264-v1".equals(normalized)) {
+            throw new IllegalArgumentException(
+                    "Chế độ mã hóa không được hỗ trợ: " + rawProfile + ". Hỗ trợ: efficient-h264-v1, compat-h264-v1."
+            );
+        }
+        return normalized;
+    }
+
+    private static String normalizeIdempotencyKeyOrNull(String rawKey) {
+        if (rawKey == null || rawKey.isBlank()) {
+            return null;
+        }
+        String trimmed = rawKey.trim();
+        if (trimmed.length() > 128) {
+            throw new IllegalArgumentException("Khóa idempotencyKey vượt quá độ dài tối đa 128 ký tự.");
+        }
+        return trimmed;
+    }
+
+    private static List<String> resolveEligibleTierNamesFromProbe(LocalVideoProbeView probe) {
+        if (probe == null || probe.eligibleTiers() == null || probe.eligibleTiers().isEmpty()) {
+            return List.of("2160p", "1080p", "720p");
+        }
+        List<String> names = probe.eligibleTiers().stream()
+                .map(ScreenLocalFirstSourcePort.LocalVideoTierView::tierName)
+                .filter(Objects::nonNull)
+                .toList();
+        return names.isEmpty() ? List.of("2160p", "1080p", "720p") : names;
+    }
+
     public record IngestLocalVideoCommand(
             UUID titleId,
             UUID entryId,
@@ -1214,8 +1358,59 @@ public class ManageScreenEntryLocalFirstIngestUseCase {
             String dubbedAudioRelativePath,
             String dubbedAudioLanguage,
             String dubbedAudioLabel,
-            List<String> requestedVideoRenditions
+            List<String> requestedVideoRenditions,
+            String encodingProfile,
+            String idempotencyKey
     ) {
+        public IngestLocalVideoCommand(
+                UUID titleId,
+                UUID entryId,
+                String relativePath,
+                boolean replaceExisting,
+                UUID expectedCurrentVideoMediaAssetId,
+                boolean extractEmbeddedOriginalAudio,
+                String originalAudioLanguage,
+                String originalAudioLabel,
+                boolean publishOriginalAudioTrack,
+                boolean enqueueHybridPackaging,
+                String dubbedAudioRelativePath,
+                String dubbedAudioLanguage,
+                String dubbedAudioLabel,
+                List<String> requestedVideoRenditions,
+                String encodingProfile
+        ) {
+            this(
+                    titleId, entryId, relativePath, replaceExisting, expectedCurrentVideoMediaAssetId,
+                    extractEmbeddedOriginalAudio, originalAudioLanguage, originalAudioLabel,
+                    publishOriginalAudioTrack, enqueueHybridPackaging, dubbedAudioRelativePath,
+                    dubbedAudioLanguage, dubbedAudioLabel, requestedVideoRenditions, encodingProfile, null
+            );
+        }
+
+        public IngestLocalVideoCommand(
+                UUID titleId,
+                UUID entryId,
+                String relativePath,
+                boolean replaceExisting,
+                UUID expectedCurrentVideoMediaAssetId,
+                boolean extractEmbeddedOriginalAudio,
+                String originalAudioLanguage,
+                String originalAudioLabel,
+                boolean publishOriginalAudioTrack,
+                boolean enqueueHybridPackaging,
+                String dubbedAudioRelativePath,
+                String dubbedAudioLanguage,
+                String dubbedAudioLabel,
+                List<String> requestedVideoRenditions
+        ) {
+            this(
+                    titleId, entryId, relativePath, replaceExisting, expectedCurrentVideoMediaAssetId,
+                    extractEmbeddedOriginalAudio, originalAudioLanguage, originalAudioLabel,
+                    publishOriginalAudioTrack, enqueueHybridPackaging, dubbedAudioRelativePath,
+                    dubbedAudioLanguage, dubbedAudioLabel, requestedVideoRenditions, null, null
+            );
+        }
+
         public IngestLocalVideoCommand(
                 UUID titleId,
                 UUID entryId,
@@ -1232,20 +1427,10 @@ public class ManageScreenEntryLocalFirstIngestUseCase {
                 String dubbedAudioLabel
         ) {
             this(
-                    titleId,
-                    entryId,
-                    relativePath,
-                    replaceExisting,
-                    expectedCurrentVideoMediaAssetId,
-                    extractEmbeddedOriginalAudio,
-                    originalAudioLanguage,
-                    originalAudioLabel,
-                    publishOriginalAudioTrack,
-                    enqueueHybridPackaging,
-                    dubbedAudioRelativePath,
-                    dubbedAudioLanguage,
-                    dubbedAudioLabel,
-                    null
+                    titleId, entryId, relativePath, replaceExisting, expectedCurrentVideoMediaAssetId,
+                    extractEmbeddedOriginalAudio, originalAudioLanguage, originalAudioLabel,
+                    publishOriginalAudioTrack, enqueueHybridPackaging, dubbedAudioRelativePath,
+                    dubbedAudioLanguage, dubbedAudioLabel, null, null, null
             );
         }
 
@@ -1262,20 +1447,9 @@ public class ManageScreenEntryLocalFirstIngestUseCase {
                 boolean enqueueHybridPackaging
         ) {
             this(
-                    titleId,
-                    entryId,
-                    relativePath,
-                    replaceExisting,
-                    expectedCurrentVideoMediaAssetId,
-                    extractEmbeddedOriginalAudio,
-                    originalAudioLanguage,
-                    originalAudioLabel,
-                    publishOriginalAudioTrack,
-                    enqueueHybridPackaging,
-                    null,
-                    null,
-                    null,
-                    null
+                    titleId, entryId, relativePath, replaceExisting, expectedCurrentVideoMediaAssetId,
+                    extractEmbeddedOriginalAudio, originalAudioLanguage, originalAudioLabel,
+                    publishOriginalAudioTrack, enqueueHybridPackaging, null, null, null, null, null, null
             );
         }
     }
@@ -1305,8 +1479,34 @@ public class ManageScreenEntryLocalFirstIngestUseCase {
             boolean embeddedAudioMissing,
             String videoDisplayName,
             boolean reconciledExistingVideo,
-            Long updatedDurationSeconds
+            Long updatedDurationSeconds,
+            String packagingJobIntent,
+            String packagingStorageLayoutMode
     ) {
+        public LocalFirstVideoIngestResult(
+                UUID entryId,
+                UUID videoMediaAssetId,
+                String relativePath,
+                String originalFilename,
+                long sizeBytes,
+                LocalVideoProbeView probe,
+                ScreenEntryAudioTrackDTO embeddedOriginalAudioTrack,
+                HybridPackagingRequestOutcomeView packagingOutcome,
+                String packagingNotice,
+                ScreenEntryAudioTrackDTO dubbedAudioTrack,
+                boolean embeddedAudioMissing,
+                String videoDisplayName,
+                boolean reconciledExistingVideo,
+                Long updatedDurationSeconds
+        ) {
+            this(
+                    entryId, videoMediaAssetId, relativePath, originalFilename, sizeBytes, probe,
+                    embeddedOriginalAudioTrack, packagingOutcome, packagingNotice, dubbedAudioTrack,
+                    embeddedAudioMissing, videoDisplayName, reconciledExistingVideo, updatedDurationSeconds,
+                    null, null
+            );
+        }
+
         public LocalFirstVideoIngestResult(
                 UUID entryId,
                 UUID videoMediaAssetId,
@@ -1323,20 +1523,9 @@ public class ManageScreenEntryLocalFirstIngestUseCase {
                 boolean reconciledExistingVideo
         ) {
             this(
-                    entryId,
-                    videoMediaAssetId,
-                    relativePath,
-                    originalFilename,
-                    sizeBytes,
-                    probe,
-                    embeddedOriginalAudioTrack,
-                    packagingOutcome,
-                    packagingNotice,
-                    dubbedAudioTrack,
-                    embeddedAudioMissing,
-                    videoDisplayName,
-                    reconciledExistingVideo,
-                    null
+                    entryId, videoMediaAssetId, relativePath, originalFilename, sizeBytes, probe,
+                    embeddedOriginalAudioTrack, packagingOutcome, packagingNotice, dubbedAudioTrack,
+                    embeddedAudioMissing, videoDisplayName, reconciledExistingVideo, null, null, null
             );
         }
         public LocalFirstVideoIngestResult(

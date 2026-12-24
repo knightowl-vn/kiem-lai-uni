@@ -1651,3 +1651,159 @@ test('WORKFLOW-ORG01: human duration formatter, consistent audio track-type defa
         assert.equal(openManualBtn.getAttribute('aria-expanded'), 'true');
     });
 });
+
+test('OPT05-FIX01: simpleVideoIngestForm sends encodingProfile, 4K-only renditions, and stable idempotencyKey when incremental mode is enabled, preserves legacy when disabled, and routes retry button to initial immutable panel', async () => {
+    const progressMod = await import('../../../main/resources/static/js/screen/screen-admin-hls-progress.js');
+    const prevProgress = globalThis.ScreenAdminHlsProgress;
+    const prevIncInst = globalThis.ScreenAdminIncrementalHlsInstance;
+    globalThis.ScreenAdminHlsProgress = progressMod.default || progressMod;
+
+    try {
+        // 1. Feature enabled: sends encodingProfile + 4K-only + stable idempotencyKey across network-drop retry
+        const harness = createFakeDomHarness();
+        harness.section.setAttribute('data-has-video', 'false');
+        harness.section.setAttribute('data-current-video-asset-id', '');
+        harness.section.setAttribute('data-video-is-local-first', 'false');
+        harness.section.setAttribute('data-local-first-enabled', 'true');
+        harness.section.setAttribute('data-incremental-renditions-enabled', 'true');
+        harness.section.setAttribute('data-local-first-api', '/admin/screen/titles/t1/entries/e1/local-first');
+
+        const extraElements = new Map();
+        const origGetById = harness.doc.getElementById.bind(harness.doc);
+        harness.doc.getElementById = (id) => extraElements.get(id) || origGetById(id);
+        const addEl = (id, tag = 'div') => {
+            const el = harness.doc.createElement(tag);
+            el.id = id;
+            extraElements.set(id, el);
+            return el;
+        };
+
+        const simpleAlert = addEl('simpleMediaAlert', 'div');
+        const videoForm = addEl('simpleVideoIngestForm', 'form');
+        const videoSelect = addEl('simpleVideoSelect', 'select');
+        const saveVideoBtn = addEl('simpleSaveAndProcessBtn', 'button');
+        const profileSelect = addEl('simpleEncodingProfileSelect', 'select');
+        profileSelect.value = 'efficient-h264-v1';
+        const cb2160 = addEl('simpleTier2160p', 'input');
+        cb2160.checked = true;
+        const cb1080 = addEl('simpleTier1080p', 'input');
+        cb1080.checked = false;
+        const cb720 = addEl('simpleTier720p', 'input');
+        cb720.checked = false;
+        const retryBtn = addEl('simpleRetryPackagingBtn', 'button');
+
+        let focusOrRetryInitialCalls = 0;
+        globalThis.ScreenAdminIncrementalHlsInstance = {
+            focusOrRetryInitial() {
+                focusOrRetryInitialCalls += 1;
+            }
+        };
+
+        const ingestBodies = [];
+        let attempt = 0;
+        const fetchImpl = (url, opts = {}) => {
+            const method = opts.method || 'GET';
+            if (method === 'POST' && url.endsWith('/local-first/ingest-video')) {
+                attempt += 1;
+                ingestBodies.push(JSON.parse(opts.body));
+                if (attempt === 1) {
+                    return Promise.reject(new Error('Simulated network reset'));
+                }
+                return Promise.resolve(makeJsonResponse(200, {
+                    videoMediaAssetId: VIDEO_ID,
+                    videoDisplayName: 'Tập 01 - Video',
+                    embeddedAudioMissing: false,
+                    packagingJobIntent: 'INITIAL_OR_FULL',
+                    packagingStorageLayoutMode: 'SHARED_IMMUTABLE_RENDITIONS',
+                    packagingOutcome: { outcome: 'ENQUEUED', jobId: JOB_ID, jobStatus: 'PENDING' }
+                }));
+            }
+            if (url.endsWith('/hybrid-packaging/status')) {
+                return Promise.resolve(makeJsonResponse(200, backendStatusPayload({
+                    latestJobStatus: attempt >= 2 ? 'PENDING' : 'NONE',
+                    videoOnlyReady: false
+                })));
+            }
+            return Promise.resolve(makeJsonResponse(200, { audioTracks: [], subtitles: [] }));
+        };
+
+        await withDomEnvironment(harness, fetchImpl, async () => {
+            adminHls.initHybridHlsAdmin();
+            await harness.flushMicrotasks();
+
+            videoSelect.value = 'KiemLai_Ep01_4K.mp4';
+            videoForm.dispatch('submit', { preventDefault() {} });
+            await harness.flushMicrotasks();
+
+            // Retry same selection after simulated network reset
+            videoForm.dispatch('submit', { preventDefault() {} });
+            await harness.flushMicrotasks();
+
+            assert.equal(ingestBodies.length, 2);
+            assert.equal(ingestBodies[0].encodingProfile, 'efficient-h264-v1');
+            assert.deepEqual(ingestBodies[0].requestedVideoRenditions, ['2160p']);
+            assert.match(ingestBodies[0].idempotencyKey, /^init-/);
+            assert.equal(ingestBodies[1].idempotencyKey, ingestBodies[0].idempotencyKey,
+                'Retry of identical initial immutable intent must reuse the exact same idempotencyKey');
+            assert.match(simpleAlert.textContent, /gói HLS bất biến/);
+
+            // Clicking simpleRetryPackagingBtn while incremental mode enabled & no ready video delegates to incremental initial panel
+            retryBtn.dispatch('click');
+            assert.equal(focusOrRetryInitialCalls, 1);
+
+            harness.win.dispatch('pagehide');
+        });
+
+        // 2. Feature disabled: preserves legacy payload without idempotencyKey
+        const legacyHarness = createFakeDomHarness();
+        legacyHarness.section.setAttribute('data-has-video', 'false');
+        legacyHarness.section.setAttribute('data-current-video-asset-id', '');
+        legacyHarness.section.setAttribute('data-video-is-local-first', 'false');
+        legacyHarness.section.setAttribute('data-local-first-enabled', 'true');
+        legacyHarness.section.setAttribute('data-incremental-renditions-enabled', 'false');
+        legacyHarness.section.setAttribute('data-local-first-api', '/admin/screen/titles/t1/entries/e1/local-first');
+
+        const legacyEls = new Map();
+        const origLegacyGet = legacyHarness.doc.getElementById.bind(legacyHarness.doc);
+        legacyHarness.doc.getElementById = (id) => legacyEls.get(id) || origLegacyGet(id);
+        const addLegacyEl = (id, tag = 'div') => {
+            const el = legacyHarness.doc.createElement(tag);
+            el.id = id;
+            legacyEls.set(id, el);
+            return el;
+        };
+        const legacyForm = addLegacyEl('simpleVideoIngestForm', 'form');
+        const legacySelect = addLegacyEl('simpleVideoSelect', 'select');
+        const legacyBodies = [];
+        const legacyFetch = (url, opts = {}) => {
+            if ((opts.method || 'GET') === 'POST' && url.endsWith('/local-first/ingest-video')) {
+                legacyBodies.push(JSON.parse(opts.body));
+                return Promise.resolve(makeJsonResponse(200, {
+                    videoMediaAssetId: VIDEO_ID,
+                    packagingJobIntent: 'LEGACY_HYBRID',
+                    packagingStorageLayoutMode: 'LEGACY_EXCLUSIVE_PACKAGE',
+                    packagingOutcome: { outcome: 'ENQUEUED', jobId: JOB_ID, jobStatus: 'PENDING' }
+                }));
+            }
+            if (url.endsWith('/hybrid-packaging/status')) {
+                return Promise.resolve(makeJsonResponse(200, backendStatusPayload({ latestJobStatus: 'PENDING' })));
+            }
+            return Promise.resolve(makeJsonResponse(200, { audioTracks: [], subtitles: [] }));
+        };
+
+        await withDomEnvironment(legacyHarness, legacyFetch, async () => {
+            adminHls.initHybridHlsAdmin();
+            await legacyHarness.flushMicrotasks();
+            legacySelect.value = 'Legacy_Ep01.mp4';
+            legacyForm.dispatch('submit', { preventDefault() {} });
+            await legacyHarness.flushMicrotasks();
+
+            assert.equal(legacyBodies.length, 1);
+            assert.equal(legacyBodies[0].idempotencyKey, undefined);
+            legacyHarness.win.dispatch('pagehide');
+        });
+    } finally {
+        globalThis.ScreenAdminHlsProgress = prevProgress;
+        globalThis.ScreenAdminIncrementalHlsInstance = prevIncInst;
+    }
+});
