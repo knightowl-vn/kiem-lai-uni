@@ -1423,3 +1423,24 @@ test('local-first sources contract: populates 4 MP4 videos, handles empty source
         });
     }
 });
+
+test('OPT05B: buildStagePayload forwards explicit encodingProfile and requestedVideoRenditions (including 4K-only)', () => {
+    const withProfile = stagedRepl.buildStagePayload({
+        idempotencyKey: 'stage-opt05b-1',
+        candidateVideoRelativePath: 'kiem-lai/ep01-4k.mp4',
+        originalAudioLabel: 'Âm thanh gốc',
+        requestedVideoRenditions: ['2160p'],
+        encodingProfile: 'efficient-h264-v1'
+    });
+    assert.deepEqual(withProfile.requestedVideoRenditions, ['2160p']);
+    assert.equal(withProfile.encodingProfile, 'efficient-h264-v1');
+
+    const withoutProfile = stagedRepl.buildStagePayload({
+        idempotencyKey: 'stage-opt05b-2',
+        candidateVideoRelativePath: 'kiem-lai/ep01-4k.mp4',
+        originalAudioLabel: 'Âm thanh gốc',
+        requestedVideoRenditions: ['2160p', '1080p'],
+        encodingProfile: '   '
+    });
+    assert.equal('encodingProfile' in withoutProfile, false);
+});

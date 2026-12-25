@@ -850,7 +850,7 @@ class HybridHlsRuntimeIntegrationTest {
 
             // Stub coordinator delegating final publication to the REAL atomic ReadyTrackPackagePublisher
             HybridHlsPackagingCoordinator coordinator = mock(HybridHlsPackagingCoordinator.class);
-            when(coordinator.ensureVideoOnlyPackagedOnce(any(), any(), anyInt(), any(), anyString(), any(), any(), any(), any(), any(), any()))
+            when(coordinator.ensureVideoOnlyPackagedOnce(any(), any(), anyInt(), any(), anyString(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
                     .thenAnswer(inv -> {
                         UUID assetId = inv.getArgument(0);
                         UUID versionId = inv.getArgument(1);
@@ -873,14 +873,21 @@ class HybridHlsRuntimeIntegrationTest {
                         UUID pkgUuid = UUID.randomUUID();
                         String prefix = HlsPackageKeyValidator
                                 .buildCanonicalPrefix(HlsPackageMode.VIDEO_ONLY, assetId, verNum, pkgUuid).value();
+                        com.universe.media.domain.HlsEncodingProfile effectiveProfile = inv.getArgument(11);
+                        Integer effectiveSegDur = inv.getArgument(12);
+                        String effectivePreset = inv.getArgument(13);
                         Instant now = clock.now();
                         TrackPackageRecord rec = new TrackPackageRecord(
                                 pkgId, assetId, versionId, verNum, pkgUuid,
                                 HlsPackageMode.VIDEO_ONLY, HlsStorageDestination.PUBLIC_HLS,
                                 HLS_PROVIDER.value(), PUBLIC_BUCKET, prefix, prefix + "master.m3u8",
-                                HASH_MANIFEST.value(), null, 6, 12.0, null, null,
+                                HASH_MANIFEST.value(), null, effectiveSegDur != null ? effectiveSegDur : 6, 12.0, null, null,
                                 "[{\"tier\":\"720p\",\"playlist\":\"video/720p/playlist.m3u8\"}]", "{}",
-                                4096L, 5, "READY", now, now, now
+                                4096L, 5, "READY", now, now, now,
+                                effectiveProfile != null ? effectiveProfile.id() : "compat-h264-v1",
+                                effectivePreset,
+                                com.universe.media.domain.HlsTrackPackageStorageLayout.EXCLUSIVE_PACKAGE_PREFIX,
+                                1L
                         );
                         return publisher != null ? publisher.publish(rec) : trackPkgStore.saveNewReadyPackage(rec);
                     });
@@ -1375,5 +1382,15 @@ class HybridHlsRuntimeIntegrationTest {
         @Override public boolean markOutboxAcknowledgedIfClaimHeld(UUID id, Instant e, Long v, Instant a) { return false; }
         @Override public boolean markOutboxRetryOrFailedIfClaimHeld(UUID id, Instant e, Long v, int c, Instant na, boolean tf, String err, Instant n) { return false; }
         @Override public boolean areTrackAndEntryRevocationsSynchronized(UUID t, UUID e, long ep) { return false; }
+        @Override public TrackPackageRecord saveNewProcessingPackage(TrackPackageRecord record) { throw new UnsupportedOperationException(); }
+        @Override public TrackPackageRecord sealVerifiedProcessingPackage(UUID packageId, TrackPackageRecord verifiedProcessingState, Instant lockedNow) { throw new UnsupportedOperationException(); }
+        @Override public List<TrackPackageRecord> findProcessingPackagesByAssetAndSourceVersion(UUID assetId, UUID sourceVersionId, HlsPackageMode packageMode, HlsStorageDestination destination) { return List.of(); }
+        @Override public TrackPackageRecord activateProcessingPackageToReady(UUID packageId, TrackPackageRecord verifiedReadyState, Instant lockedNow) { throw new UnsupportedOperationException(); }
+        @Override public TrackPackageRecord restoreSupersededPackageToReady(UUID packageId, Instant restoredAt) { throw new UnsupportedOperationException(); }
+        @Override public List<TrackPackageRecord> findReadyAudioPackagesTargetingVideoPackageForUpdateOrderByIdAsc(UUID targetVideoPackageId) { return List.of(); }
+        @Override public List<TrackPackageRecord> findReadyAudioPackagesTargetingVideoPackage(UUID targetVideoPackageId) { return List.of(); }
+        @Override public List<TrackPackageRecord> findSupersededVideoPackagesByAssetAndSourceVersion(UUID assetId, UUID sourceVersionId) { return List.of(); }
+        @Override public void rebindAudioPackageTargetVideo(UUID audioPackageId, UUID expectedFromVideoPackageId, UUID toVideoPackageId, String transitionType, UUID jobId, Instant transitionedAt) { throw new UnsupportedOperationException(); }
+        @Override public List<AudioBindingHistoryRecord> findAudioBindingHistoryByToVideoPackageId(UUID toVideoPackageId) { return List.of(); }
     }
 }

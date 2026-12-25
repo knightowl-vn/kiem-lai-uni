@@ -462,6 +462,73 @@ public class HlsRenditionOwnershipService {
     }
 
     /**
+     * Atomically transfers {@code IN_PROGRESS_PUBLICATION} reference ownership on a resumable
+     * {@code PROCESSING} candidate package to a newer lease generation's reservation token
+     * (e.g., after worker restart or lease reclaim), immediately fencing out any prior stale worker.
+     */
+    @Transactional
+    public int transferInProgressPublicationReservation(
+            UUID assetId,
+            UUID packageId,
+            String requiredCurrentTokenPrefix,
+            String newReservationToken
+    ) {
+        Objects.requireNonNull(assetId, "assetId cannot be null.");
+        Objects.requireNonNull(packageId, "packageId cannot be null.");
+        if (requiredCurrentTokenPrefix == null || requiredCurrentTokenPrefix.isBlank()) {
+            throw new IllegalArgumentException("requiredCurrentTokenPrefix cannot be blank.");
+        }
+        if (newReservationToken == null || newReservationToken.isBlank()) {
+            throw new IllegalArgumentException("newReservationToken cannot be blank.");
+        }
+        String normalizedPrefix = requiredCurrentTokenPrefix.trim();
+        String normalizedNewToken = newReservationToken.trim();
+
+        MediaAsset asset = mediaAssetRepositoryPort.findByIdForUpdate(assetId)
+                .orElseThrow(() -> new MediaAssetNotFoundException(assetId));
+        TrackPackageRecord pkg = trackPackagePort.findByAssetIdForUpdateOrderByIdAsc(asset.getId()).stream()
+                .filter(p -> packageId.equals(p.id()))
+                .findFirst()
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "Track package [" + packageId + "] not found under MediaAsset [" + assetId + "]."
+                ));
+        KnownTrackPackageStatus pkgStatus = KnownTrackPackageStatus.parseRequired(pkg.status());
+        if (pkgStatus != KnownTrackPackageStatus.PROCESSING) {
+            throw new IllegalStateException(
+                    "Cannot transfer IN_PROGRESS_PUBLICATION reservation on non-PROCESSING package [" + packageId
+                            + "] (status=" + pkgStatus + ")."
+            );
+        }
+
+        List<MediaHlsPackageRenditionRef> existingRefs =
+                renditionPort.findRefsByPackageIdForUpdateOrderBySortOrderAsc(packageId);
+        if (existingRefs.isEmpty()) {
+            throw new IllegalStateException(
+                    "Candidate package [" + packageId + "] has no IN_PROGRESS_PUBLICATION references to adopt."
+            );
+        }
+        for (MediaHlsPackageRenditionRef ref : existingRefs) {
+            if (ref.refRole() != HlsPackageRenditionRefRole.IN_PROGRESS_PUBLICATION) {
+                throw new IllegalStateException(
+                        "Candidate package [" + packageId + "] reference [" + ref.id()
+                                + "] has unexpected role " + ref.refRole() + " (expected IN_PROGRESS_PUBLICATION)."
+                );
+            }
+            if (ref.reservationToken() == null || !ref.reservationToken().startsWith(normalizedPrefix)) {
+                throw new IllegalStateException(
+                        "Candidate package [" + packageId + "] reference [" + ref.id()
+                                + "] reservation token does not belong to job prefix '" + normalizedPrefix + "'."
+                );
+            }
+        }
+        return renditionPort.updateRefRoleForPackage(
+                packageId,
+                HlsPackageRenditionRefRole.IN_PROGRESS_PUBLICATION,
+                normalizedNewToken
+        );
+    }
+
+    /**
      * Releases package-to-rendition reference rows ONLY with explicit lifecycle-matched authorization.
      *
      * <p><strong>Rollback Protection Guarantee:</strong> {@code SUPERSEDED} alone NEVER unlocks

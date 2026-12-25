@@ -5,9 +5,11 @@ import com.universe.media.application.hls.RollbackHlsVideoPackageUseCase.Rollbac
 import com.universe.media.application.ports.MediaAssetRepositoryPort;
 import com.universe.media.application.ports.MediaVideoHlsPackageRepositoryPort;
 import com.universe.media.application.ports.MediaVideoPackagingJobRepositoryPort;
+import com.universe.media.application.ports.storage.HlsArtifactStreamSource;
 import com.universe.media.application.ports.storage.HlsDualDestinationStoragePort;
 import com.universe.media.application.ports.storage.HlsPackageKeyValidator;
 import com.universe.media.application.ports.storage.HlsPackageMode;
+import com.universe.media.application.ports.storage.HlsRemoteIntegrityProof;
 import com.universe.media.application.ports.storage.HlsRenditionStorageContracts.HlsRemoteRenditionInspection;
 import com.universe.media.application.ports.storage.HlsRenditionStorageContracts.HlsRemoteRenditionInspectionCommand;
 import com.universe.media.application.ports.storage.HlsRenditionStorageContracts.HlsRenditionUploadCommand;
@@ -24,7 +26,9 @@ import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort;
 import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort.AudioBindingHistoryRecord;
 import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort.TrackPackageRecord;
 import com.universe.media.application.ports.storage.MediaHlsVideoRenditionPort;
+import com.universe.media.contracts.interfaces.MediaHlsAudioTrackTargetProvider;
 import com.universe.media.domain.ContentHash;
+import com.universe.media.domain.ContentHashStatus;
 import com.universe.media.domain.HlsEncodingProfile;
 import com.universe.media.domain.HlsIncrementalJobIntent;
 import com.universe.media.domain.HlsPackageRenditionRefRole;
@@ -41,6 +45,7 @@ import com.universe.media.domain.MediaVideoPackagingMode;
 import com.universe.media.domain.MediaVisibility;
 import com.universe.media.domain.MimeType;
 import com.universe.media.domain.StorageKey;
+import com.universe.media.domain.StorageProviderId;
 import com.universe.media.infrastructure.hls.BoundedSubprocessRunner;
 import com.universe.media.infrastructure.hls.FfmpegHlsPackager;
 import com.universe.media.infrastructure.hls.FfprobeMediaSourceProbe;
@@ -399,6 +404,201 @@ class HlsIncrementalSyntheticFfmpegE2ETest {
                 + " rollback_gets=" + rollbackRes.remoteVerificationGetRequests());
     }
 
+    @Test
+    @DisplayName("FIX02 Real FFmpeg E2E: Staged 4K-only initial + Stage 2 audio failure & safe retry (zero duplicate 4K encode/PUT/COPY) + fresh audio + subsequent 1080p zero-copy + FFmpeg decode")
+    void stagedAtomic4kInitialWithStage2FailureRetryAnd1080pZeroCopyWithRealFfmpeg() throws Exception {
+        Assumptions.assumeTrue(ffmpegAvailable, "Local ffmpeg/ffprobe unavailable on PATH.");
+
+        java.util.concurrent.atomic.AtomicReference<Instant> clock =
+                new java.util.concurrent.atomic.AtomicReference<>(Instant.parse("2026-12-25T14:00:00Z"));
+        HlsPackagingProperties props = new HlsPackagingProperties(
+                true, "ffmpeg", "ffprobe", 1, 2,
+                Duration.ofMinutes(10), Duration.ofSeconds(60),
+                scratchRoot, 0L, "veryfast", 4,
+                HlsEncodingProfile.EFFICIENT_H264_V1,
+                Duration.ofMinutes(30), Duration.ofMinutes(30), Duration.ofMinutes(30)
+        );
+        BoundedSubprocessRunner subprocessRunner = new BoundedSubprocessRunner();
+        FfprobeMediaSourceProbe probe = new FfprobeMediaSourceProbe(props, subprocessRunner);
+        LocalFfmpegHlsPackagingEngine engine = new LocalFfmpegHlsPackagingEngine(
+                props,
+                new HlsFfmpegExecutionGate(props),
+                probe,
+                new FfmpegHlsPackager(props, subprocessRunner),
+                new LocalHlsPackageVerifier(probe)
+        );
+
+        IsolatedFakeDualStorage fakeStorage = new IsolatedFakeDualStorage("pub-bucket", "priv-bucket");
+        E2EState state = new E2EState(engine, fakeStorage, clock::get);
+
+        UUID videoAssetId = UUID.randomUUID();
+        UUID audioAssetId = UUID.randomUUID();
+        UUID videoVerId = UUID.randomUUID();
+        UUID audioVerId = UUID.randomUUID();
+        state.assets.put(videoAssetId, MediaAsset.registerInitial(videoAssetId, MediaType.VIDEO, MediaVisibility.PUBLIC, "fix02-e2e-vid", clock.get()));
+        state.assets.put(audioAssetId, MediaAsset.registerInitial(audioAssetId, MediaType.AUDIO, MediaVisibility.PUBLIC, "fix02-e2e-aud", clock.get()));
+
+        ResolveMediaVideoSourceSnapshotUseCase resolveVideo = mock(ResolveMediaVideoSourceSnapshotUseCase.class);
+        when(resolveVideo.resolve(any())).thenReturn(new MediaVideoSourceSnapshot(
+                videoAssetId, videoVerId, 1, StorageProviderId.of("local-source"),
+                StorageKey.of("local/synthetic-4k-master.mp4"), masterSha256,
+                ContentHashStatus.SERVER_COMPUTED, Files.size(synthetic4kMaster), MimeType.of("video/mp4")
+        ));
+        ResolveMediaAudioSourceSnapshotUseCase resolveAudio = mock(ResolveMediaAudioSourceSnapshotUseCase.class);
+        when(resolveAudio.resolveCurrentForDestination(audioAssetId, HlsStorageDestination.PUBLIC_HLS)).thenReturn(
+                new MediaAudioSourceSnapshot(
+                        audioAssetId, audioVerId, 1, MediaVisibility.PUBLIC,
+                        StorageProviderId.of("local-source"), StorageKey.of("local/synthetic-4k-master.mp4"),
+                        masterSha256, ContentHashStatus.SERVER_COMPUTED, Files.size(synthetic4kMaster), MimeType.of("video/mp4")
+                )
+        );
+
+        MediaVideoSourceDownloadPort videoDl = snap -> new LocalNoDeleteSourceScope(synthetic4kMaster, snap, masterSha256);
+        MediaAudioSourceDownloadPort audioDl = snap -> new LocalNoDeleteSourceScope(synthetic4kMaster, snap.toDownloadMetadataSnapshot(), masterSha256);
+        MediaHlsAudioTrackTargetProvider audioProvider = new MediaHlsAudioTrackTargetProvider() {
+            @Override
+            public List<AudioTrackPackagingTarget> findAudioTrackTargetsForVideoAsset(UUID vidId) {
+                return videoAssetId.equals(vidId)
+                        ? List.of(new AudioTrackPackagingTarget(audioAssetId, "PUBLIC", false))
+                        : List.of();
+            }
+
+            @Override
+            public AudioTrackReferenceAssessment assessAudioTrackReferencesForPublication(
+                    UUID vidId, UUID jobId, String clientTag, UUID audId, String accessMode
+            ) {
+                return new AudioTrackReferenceAssessment(
+                        videoAssetId.equals(vidId) && audioAssetId.equals(audId), false, false
+                );
+            }
+        };
+
+        HybridHlsPackagingCoordinator hybridCoord = new HybridHlsPackagingCoordinator(
+                engine, fakeStorage, state.trackPort, HlsStorageKeyFormat.V2, null
+        );
+        CompleteVerifiedHybridHlsPackagingJobUseCase completeHybrid = new CompleteVerifiedHybridHlsPackagingJobUseCase(
+                state.assetRepo, null, state.jobRepo, state.legacyPkgRepo, state.trackPort, clock::get
+        );
+        FailMediaVideoPackagingJobUseCase failJob = new FailMediaVideoPackagingJobUseCase(
+                state.assetRepo, state.jobRepo, state.legacyPkgRepo, clock::get
+        );
+        ProcessClaimedHybridHlsPackagingLeaseUseCase processor = new ProcessClaimedHybridHlsPackagingLeaseUseCase(
+                resolveVideo, resolveAudio, videoDl, audioDl, hybridCoord, state.trackPort,
+                List.of(audioProvider), completeHybrid, failJob,
+                HlsPackageKeyValidator.REQUIRED_PROVIDER_ID, "pub-bucket",
+                HlsPackagingArtifactLimits.defaults(), state.coordinator, true
+        );
+        HlsPackagingLeaseGuard liveGuard = new HlsPackagingLeaseGuard() {
+            @Override public boolean isCancelled() { return false; }
+            @Override public boolean isLeaseConsideredLive() { return true; }
+            @Override public Optional<String> cancellationReason() { return Optional.empty(); }
+        };
+
+        // 1. Initial 4K-only job: Stage 1 encodes real 4K + seals PROCESSING; Stage 2 fresh audio upload fails transiently!
+        ClaimedVideoPackagingLease lease1 = state.createAndClaimLease(
+                videoAssetId, videoVerId, "2160p", HlsEncodingProfile.EFFICIENT_H264_V1, 4, "slow",
+                HlsPackagingJobIntent.INITIAL_OR_FULL, null, null, null, "fix02-e2e-init-4k"
+        );
+        fakeStorage.resetOpCounters();
+        fakeStorage.failNextTypedUploads.set(1);
+        HlsPackagingAttemptOutcome attempt1 = processor.process(lease1, "worker-e2e", liveGuard);
+        assertThat(attempt1.status()).isEqualTo(HlsPackagingOutcomeStatus.TRANSIENT_FAILURE);
+        assertThat(state.trackPort.findReadyPackage(videoAssetId, 1, HlsPackageMode.VIDEO_ONLY, HlsStorageDestination.PUBLIC_HLS))
+                .as("No READY video package may be exposed while Stage 2 audio failed")
+                .isEmpty();
+        assertThat(state.renditions).hasSize(1);
+        MediaHlsVideoRendition r4k = state.renditions.values().iterator().next();
+        Map<String, String> r4kHashesAfterAttempt1 = fakeStorage.snapshotSha256UnderPrefix(r4k.getRenditionPrefix().value());
+        assertThat(r4kHashesAfterAttempt1).hasSize(r4k.getObjectCount());
+
+        // 2. Retry (lease g2): MUST adopt verified 4K candidate with ZERO duplicate 4K encode/PUT/COPY + publish fresh real FFmpeg audio atomically!
+        MediaVideoPackagingJob job = state.jobs.get(lease1.jobId());
+        clock.set(job.getNextAttemptAt().plusSeconds(1));
+        ClaimedVideoPackagingLease lease2 = state.reclaimExistingJob(lease1.jobId(), "worker-e2e-2");
+        fakeStorage.resetOpCounters();
+        HlsPackagingAttemptOutcome attempt2 = processor.process(lease2, "worker-e2e-2", liveGuard);
+        assertThat(attempt2.status()).as("Retry outcome=" + attempt2).isEqualTo(HlsPackagingOutcomeStatus.SUCCESS);
+        assertThat(state.renditions).as("Retry MUST NOT create/encode a second 4K rendition").hasSize(1);
+        assertThat(fakeStorage.putKeysThisPhase)
+                .as("Retry MUST NOT re-PUT any 4K rendition objects")
+                .noneMatch(k -> k.startsWith(r4k.getRenditionPrefix().value()));
+        assertThat(fakeStorage.copyCount.get()).isZero();
+        assertThat(fakeStorage.snapshotSha256UnderPrefix(r4k.getRenditionPrefix().value())).isEqualTo(r4kHashesAfterAttempt1);
+
+        TrackPackageRecord p1 = state.trackPort.findReadyPackage(videoAssetId, 1, HlsPackageMode.VIDEO_ONLY, HlsStorageDestination.PUBLIC_HLS).orElseThrow();
+        TrackPackageRecord a1 = state.trackPort.findReadyPackage(audioAssetId, 1, HlsPackageMode.AUDIO_ONLY, HlsStorageDestination.PUBLIC_HLS).orElseThrow();
+        assertThat(a1.targetVideoPackageId()).isEqualTo(p1.id());
+        assertThat(a1.segmentDurationSeconds()).isEqualTo(4);
+        assertThat(state.jobs.get(lease1.jobId()).getStatus()).isEqualTo(MediaVideoPackagingJobStatus.SUCCEEDED);
+
+        // 3. Subsequent zero-copy 1080p addition via ProcessClaimedHybridHlsPackagingLeaseUseCase!
+        Map<String, String> a1HashesBefore1080 = fakeStorage.snapshotSha256UnderPrefix(a1.basePrefix());
+        HlsIncrementalJobIntent add1080Intent = new HlsIncrementalJobIntent(
+                List.of("1080p"), List.of("2160p", "1080p"), Map.of("2160p", r4k.getId()), List.of("1080p"), "fix02:add1080"
+        );
+        ClaimedVideoPackagingLease leaseAdd = state.createAndClaimLease(
+                videoAssetId, videoVerId, "2160p,1080p", HlsEncodingProfile.EFFICIENT_H264_V1, 4, "slow",
+                HlsPackagingJobIntent.INCREMENTAL_ADD_RENDITIONS, p1.id(), p1.persistenceVersion(),
+                add1080Intent.toCanonicalJson(), "fix02-e2e-add-1080"
+        );
+        fakeStorage.resetOpCounters();
+        HlsPackagingAttemptOutcome addOut = processor.process(leaseAdd, "worker-e2e", liveGuard);
+        assertThat(addOut.status()).as("1080p add outcome=" + addOut).isEqualTo(HlsPackagingOutcomeStatus.SUCCESS);
+
+        TrackPackageRecord p2 = state.trackPort.findReadyPackage(videoAssetId, 1, HlsPackageMode.VIDEO_ONLY, HlsStorageDestination.PUBLIC_HLS).orElseThrow();
+        assertThat(p2.id()).isNotEqualTo(p1.id());
+        assertThat(state.packages.get(a1.id()).targetVideoPackageId()).isEqualTo(p2.id());
+        assertThat(fakeStorage.copyCount.get()).isZero();
+        assertThat(fakeStorage.deleteCount.get()).isZero();
+        assertThat(fakeStorage.putKeysThisPhase).noneMatch(k -> k.startsWith(r4k.getRenditionPrefix().value()));
+        assertThat(fakeStorage.putKeysThisPhase).noneMatch(k -> k.startsWith(a1.basePrefix()));
+        assertThat(fakeStorage.snapshotSha256UnderPrefix(r4k.getRenditionPrefix().value())).isEqualTo(r4kHashesAfterAttempt1);
+        assertThat(fakeStorage.snapshotSha256UnderPrefix(a1.basePrefix())).isEqualTo(a1HashesBefore1080);
+
+        // 4. Verify multi-prefix master manifest & decode BOTH P2 video (4K+1080p) AND fresh real FFmpeg audio A1!
+        Path decodeDir = tempWorkspace.resolve("decode-verify-fix02-staged");
+        fakeStorage.materializeAllToDirectory(decodeDir);
+        String p2MasterText = Files.readString(decodeDir.resolve(p2.entryManifestKey()), StandardCharsets.UTF_8);
+        assertThat(p2MasterText)
+                .contains("#EXT-X-INDEPENDENT-SEGMENTS")
+                .contains("RESOLUTION=3840x1608")
+                .contains("RESOLUTION=1920x804");
+        assertFfmpegDecodesCleanly(decodeDir.resolve(p2.entryManifestKey()));
+        assertFfmpegDecodesCleanly(decodeDir.resolve(a1.entryManifestKey()));
+
+        System.out.println("FIX02_REAL_FFMPEG_E2E_EVIDENCE:"
+                + " r4kPrefix=" + r4k.getRenditionPrefix().value()
+                + " r4kBytes=" + r4k.getTotalSizeBytes()
+                + " audioPrefix=" + a1.basePrefix()
+                + " audioBytes=" + a1.totalSizeBytes()
+                + " p2MasterKey=" + p2.entryManifestKey()
+                + " retryDuplicate4kPuts=0"
+                + " add1080CopyCount=0"
+                + " decodedVideoAndAudio=PASS");
+    }
+
+    private static final class LocalNoDeleteSourceScope implements DownloadedSourceScope {
+        private final Path file;
+        private final MediaVideoSourceSnapshot snapshot;
+        private final ContentHash sha;
+        private boolean closed = false;
+
+        LocalNoDeleteSourceScope(Path file, MediaVideoSourceSnapshot snapshot, ContentHash sha) {
+            this.file = file;
+            this.snapshot = snapshot;
+            this.sha = sha;
+        }
+
+        @Override public Path sourceFile() { return file; }
+        @Override public MediaVideoSourceSnapshot snapshot() { return snapshot; }
+        @Override public ContentHash verifiedSha256() { return sha; }
+        @Override public long verifiedSizeBytes() {
+            try { return Files.size(file); } catch (IOException e) { throw new RuntimeException(e); }
+        }
+        @Override public boolean isClosed() { return closed; }
+        @Override public void close() { closed = true; }
+    }
+
     private static void assertFfmpegDecodesCleanly(Path masterM3u8) throws Exception {
         ProcessBuilder pb = new ProcessBuilder(
                 "ffmpeg", "-v", "error", "-allowed_extensions", "ALL",
@@ -450,6 +650,7 @@ class HlsIncrementalSyntheticFfmpegE2ETest {
         final List<String> putKeysThisPhase = new ArrayList<>();
         final AtomicInteger copyCount = new AtomicInteger();
         final AtomicInteger deleteCount = new AtomicInteger();
+        final AtomicInteger failNextTypedUploads = new AtomicInteger();
 
         IsolatedFakeDualStorage(String publicBucket, String privateBucket) {
             this.publicBucket = publicBucket;
@@ -501,7 +702,38 @@ class HlsIncrementalSyntheticFfmpegE2ETest {
 
         @Override
         public HlsTypedPackageVerification uploadAndVerifyTypedPackage(HlsTypedPackageUploadCommand command) {
-            throw new UnsupportedOperationException("Not used in immutable rendition E2E.");
+            if (failNextTypedUploads.getAndUpdate(v -> v > 0 ? v - 1 : 0) > 0) {
+                throw new RuntimeException("Simulated transient R2 503 during Stage 2 audio upload");
+            }
+            var manifest = command.expectedManifest();
+            HlsArtifactStreamSource src = command.artifactSource();
+            try (var pin = src.openUploadScope()) {
+                for (var art : manifest.orderedArtifacts()) {
+                    try (InputStream in = src.openArtifactStream(art.objectKey())) {
+                        byte[] bytes = in.readAllBytes();
+                        String key = art.objectKey().value();
+                        if (objects.containsKey(key)) {
+                            throw new IllegalStateException("Immutable overwrite attempted on " + key);
+                        }
+                        objects.put(key, bytes);
+                        putKeysThisPhase.add(key);
+                    }
+                }
+            } catch (IOException e) {
+                throw new RuntimeException(e);
+            }
+            return HlsTypedPackageVerification.fromRemoteVerification(
+                    command.bucketName(),
+                    manifest,
+                    new HlsTypedPackageVerification.RemoteVerificationEvidence(
+                            HlsRemoteIntegrityProof.STREAMED_GET_MANIFESTS_AND_INITS_WITH_EXACT_LISTING,
+                            true, true, true, 2,
+                            manifest.entryManifestSha256(),
+                            manifest.totalSizeBytes(),
+                            manifest.objectCount(),
+                            Instant.now()
+                    )
+            );
         }
 
         @Override
@@ -631,18 +863,27 @@ class HlsIncrementalSyntheticFfmpegE2ETest {
         final Map<UUID, MediaHlsVideoRendition> renditions = new LinkedHashMap<>();
         final List<MediaHlsPackageRenditionRef> refs = new ArrayList<>();
         final List<AudioBindingHistoryRecord> history = new ArrayList<>();
-        final Instant now;
+        final java.util.function.Supplier<Instant> clockSupplier;
+        final MediaAssetRepositoryPort assetRepo;
+        final MediaVideoPackagingJobRepositoryPort jobRepo;
+        final MediaVideoHlsPackageRepositoryPort legacyPkgRepo;
+        final MediaHlsTrackPackagePort trackPort;
         final IncrementalHlsRenditionCoordinator coordinator;
         final RollbackHlsVideoPackageUseCase rollbackUseCase;
 
         E2EState(LocalFfmpegHlsPackagingEngine engine, IsolatedFakeDualStorage storage, Instant now) {
-            this.now = now;
-            MediaAssetRepositoryPort assetRepo = mock(MediaAssetRepositoryPort.class);
+            this(engine, storage, () -> now);
+        }
+
+        E2EState(LocalFfmpegHlsPackagingEngine engine, IsolatedFakeDualStorage storage, java.util.function.Supplier<Instant> clockSupplier) {
+            this.clockSupplier = clockSupplier;
+            this.assetRepo = mock(MediaAssetRepositoryPort.class);
             when(assetRepo.findByIdForUpdate(any())).thenAnswer(inv -> Optional.ofNullable(assets.get(inv.getArgument(0))));
             when(assetRepo.findById(any())).thenAnswer(inv -> Optional.ofNullable(assets.get(inv.getArgument(0))));
 
-            MediaVideoPackagingJobRepositoryPort jobRepo = mock(MediaVideoPackagingJobRepositoryPort.class);
+            this.jobRepo = mock(MediaVideoPackagingJobRepositoryPort.class);
             when(jobRepo.findByIdForUpdate(any())).thenAnswer(inv -> Optional.ofNullable(jobs.get(inv.getArgument(0))));
+            when(jobRepo.findById(any())).thenAnswer(inv -> Optional.ofNullable(jobs.get(inv.getArgument(0))));
             when(jobRepo.findActiveBySourceVersionIdForUpdate(any())).thenAnswer(inv -> {
                 UUID verId = inv.getArgument(0);
                 return jobs.values().stream()
@@ -657,7 +898,7 @@ class HlsIncrementalSyntheticFfmpegE2ETest {
                 return j;
             });
 
-            MediaVideoHlsPackageRepositoryPort legacyPkgRepo = mock(MediaVideoHlsPackageRepositoryPort.class);
+            this.legacyPkgRepo = mock(MediaVideoHlsPackageRepositoryPort.class);
             when(legacyPkgRepo.findByIdForUpdate(any())).thenAnswer(inv -> Optional.ofNullable(legacyAttemptPackages.get(inv.getArgument(0))));
             when(legacyPkgRepo.save(any())).thenAnswer(inv -> {
                 MediaVideoHlsPackage p = inv.getArgument(0);
@@ -665,7 +906,7 @@ class HlsIncrementalSyntheticFfmpegE2ETest {
                 return p;
             });
 
-            MediaHlsTrackPackagePort trackPort = mock(MediaHlsTrackPackagePort.class);
+            this.trackPort = mock(MediaHlsTrackPackagePort.class);
             when(trackPort.findById(any())).thenAnswer(inv -> Optional.ofNullable(packages.get(inv.getArgument(0))));
             when(trackPort.findByAssetIdForUpdateOrderByIdAsc(any())).thenAnswer(inv -> {
                 UUID aid = inv.getArgument(0);
@@ -689,11 +930,33 @@ class HlsIncrementalSyntheticFfmpegE2ETest {
                 packages.put(rec.id(), rec);
                 return rec;
             });
+            when(trackPort.sealVerifiedProcessingPackage(any(), any(), any())).thenAnswer(inv -> {
+                UUID id = inv.getArgument(0);
+                TrackPackageRecord state = inv.getArgument(1);
+                TrackPackageRecord sealed = copyWith(state, "PROCESSING", state.targetVideoPackageId());
+                packages.put(id, sealed);
+                return sealed;
+            });
+            when(trackPort.findProcessingPackagesByAssetAndSourceVersion(any(), any(), any(), any())).thenAnswer(inv -> {
+                UUID aid = inv.getArgument(0);
+                UUID svId = inv.getArgument(1);
+                HlsPackageMode mode = inv.getArgument(2);
+                HlsStorageDestination dest = inv.getArgument(3);
+                return packages.values().stream()
+                        .filter(p -> aid.equals(p.assetId())
+                                && svId.equals(p.sourceVersionId())
+                                && p.packageMode() == mode
+                                && p.destination() == dest
+                                && "PROCESSING".equals(p.status()))
+                        .sorted(Comparator.comparing(TrackPackageRecord::createdAt, Comparator.nullsLast(Comparator.reverseOrder())))
+                        .toList();
+            });
             when(trackPort.activateProcessingPackageToReady(any(), any(), any())).thenAnswer(inv -> {
                 UUID id = inv.getArgument(0);
                 TrackPackageRecord ready = inv.getArgument(1);
-                packages.put(id, ready);
-                return ready;
+                TrackPackageRecord activated = copyWith(ready, "READY", ready.targetVideoPackageId());
+                packages.put(id, activated);
+                return activated;
             });
             when(trackPort.restoreSupersededPackageToReady(any(), any())).thenAnswer(inv -> {
                 UUID id = inv.getArgument(0);
@@ -772,16 +1035,16 @@ class HlsIncrementalSyntheticFfmpegE2ETest {
                 return before - refs.size();
             });
 
-            HlsRenditionRemoteVerificationService remoteVerifier = new HlsRenditionRemoteVerificationService(storage, () -> now);
-            HlsRenditionOwnershipService ownership = new HlsRenditionOwnershipService(assetRepo, trackPort, rndPort, () -> now);
+            HlsRenditionRemoteVerificationService remoteVerifier = new HlsRenditionRemoteVerificationService(storage, clockSupplier::get);
+            HlsRenditionOwnershipService ownership = new HlsRenditionOwnershipService(assetRepo, trackPort, rndPort, clockSupplier::get);
             CompleteVerifiedIncrementalHlsPublicationUseCase pubUseCase = new CompleteVerifiedIncrementalHlsPublicationUseCase(
-                    assetRepo, null, jobRepo, legacyPkgRepo, trackPort, rndPort, ownership, remoteVerifier, () -> now
+                    assetRepo, null, jobRepo, legacyPkgRepo, trackPort, rndPort, ownership, remoteVerifier, clockSupplier::get
             );
             this.coordinator = new IncrementalHlsRenditionCoordinator(
-                    engine, storage, trackPort, rndPort, remoteVerifier, pubUseCase, () -> now, HlsStorageKeyFormat.V2
+                    engine, storage, trackPort, rndPort, remoteVerifier, pubUseCase, clockSupplier::get, HlsStorageKeyFormat.V2
             );
             this.rollbackUseCase = new RollbackHlsVideoPackageUseCase(
-                    assetRepo, jobRepo, trackPort, rndPort, ownership, remoteVerifier, () -> now, null
+                    assetRepo, jobRepo, trackPort, rndPort, ownership, remoteVerifier, clockSupplier::get, null
             );
         }
 
@@ -791,6 +1054,7 @@ class HlsIncrementalSyntheticFfmpegE2ETest {
                 HlsPackagingJobIntent intent, UUID expectedActivePkgId, Long expectedActivePkgVer,
                 String incrementalIntentJson, String idempotencyKey
         ) {
+            Instant now = clockSupplier.get();
             UUID jobId = UUID.randomUUID();
             UUID attemptPkgId = UUID.randomUUID();
             UUID attemptPkgUuid = UUID.randomUUID();
@@ -816,6 +1080,30 @@ class HlsIncrementalSyntheticFfmpegE2ETest {
                     HlsPackageKeyValidator.REQUIRED_PROVIDER_ID, "pub-bucket", legacyPfx, legacyMaster,
                     now.plus(Duration.ofMinutes(30)), segDur, MediaVideoPackagingMode.HYBRID,
                     requestedCsv, profile, preset, intent, expectedActivePkgId, expectedActivePkgVer, incrementalIntentJson
+            );
+        }
+
+        ClaimedVideoPackagingLease reclaimExistingJob(UUID jobId, String workerId) {
+            Instant now = clockSupplier.get();
+            MediaVideoPackagingJob job = jobs.get(jobId);
+            UUID attemptPkgId = UUID.randomUUID();
+            UUID attemptPkgUuid = UUID.randomUUID();
+            StorageKey legacyPfx = HlsPackageKeyValidator.buildCanonicalPrefix(job.getAssetId(), 1, attemptPkgUuid);
+            StorageKey legacyMaster = StorageKey.of(legacyPfx.value() + "master.m3u8");
+            MediaVideoHlsPackage attemptPkg = MediaVideoHlsPackage.startProcessing(
+                    attemptPkgId, job.getAssetId(), job.getSourceVersionId(), 1, attemptPkgUuid, job.getAttemptCount() + 1,
+                    HlsPackageKeyValidator.REQUIRED_PROVIDER_ID, "pub-bucket", legacyPfx, job.getEffectiveSegmentDurationSeconds(), now
+            );
+            legacyAttemptPackages.put(attemptPkgId, attemptPkg);
+            job.claimOrReclaimLease(workerId, attemptPkgId, Duration.ofMinutes(30), now);
+            return new ClaimedVideoPackagingLease(
+                    jobId, job.getAssetId(), job.getSourceVersionId(), 1,
+                    attemptPkgId, attemptPkgUuid, job.getLeaseGeneration(), job.getAttemptCount(),
+                    HlsPackageKeyValidator.REQUIRED_PROVIDER_ID, "pub-bucket", legacyPfx, legacyMaster,
+                    job.getLeaseExpiresAt(), job.getEffectiveSegmentDurationSeconds(), MediaVideoPackagingMode.HYBRID,
+                    job.getRequestedRenditions(), job.effectiveEncodingProfile(), job.getEffectiveX264Preset(),
+                    job.effectiveJobIntent(), job.getExpectedActiveVideoPackageId(), job.getExpectedActiveVideoPackageVersion(),
+                    job.getIncrementalIntentJson()
             );
         }
 

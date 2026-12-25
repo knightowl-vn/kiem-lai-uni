@@ -6,6 +6,7 @@ import com.universe.media.application.hls.ClaimedVideoPackagingLease;
 import com.universe.media.application.hls.CompleteVerifiedIncrementalHlsPublicationUseCase;
 import com.universe.media.application.hls.CompleteVerifiedIncrementalHlsPublicationUseCase.ActivationResult;
 import com.universe.media.application.hls.CompleteVerifiedIncrementalHlsPublicationUseCase.AudioDependencyLockSetChangedException;
+import com.universe.media.application.hls.FailMediaVideoPackagingJobUseCase;
 import com.universe.media.application.hls.HlsRenditionOwnershipService;
 import com.universe.media.application.hls.HlsRenditionOwnershipService.RenditionAttachmentSpec;
 import com.universe.media.application.hls.HlsRenditionRemoteVerificationService;
@@ -56,6 +57,7 @@ import com.universe.media.domain.MediaVideoPackagingJob;
 import com.universe.media.domain.MediaVideoPackagingJobStatus;
 import com.universe.media.domain.MediaVideoPackagingMode;
 import com.universe.media.domain.MimeType;
+import com.universe.media.domain.PackagingFailureDisposition;
 import com.universe.media.domain.StorageKey;
 import com.universe.shared.time.ClockPort;
 import com.universe.test.TestDatabaseSupport;
@@ -143,7 +145,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @Timeout(value = 300, unit = TimeUnit.SECONDS)
-@DisplayName("MS08-VIDEO-OPTIMIZATION04B Real MySQL 8.0 Acceptance Suite (Cases A-G, kiemlai_test)")
+@DisplayName("MS08-VIDEO-OPTIMIZATION04B+FIX02 Real MySQL 8.0 Acceptance Suite (Cases A-H, kiemlai_test)")
 class HlsIncrementalPublicationMySqlAcceptanceTest {
 
     private static final String OPT04B_ENV = "MS08_OPT04B_MYSQL_ENABLED";
@@ -608,6 +610,7 @@ class HlsIncrementalPublicationMySqlAcceptanceTest {
     @Autowired private ClaimMediaVideoPackagingJobUseCase claimJobUseCase;
     @Autowired private CompleteVerifiedIncrementalHlsPublicationUseCase publicationUseCase;
     @Autowired private RollbackHlsVideoPackageUseCase rollbackUseCase;
+    @Autowired private FailMediaVideoPackagingJobUseCase failJobUseCase;
     @Autowired private MediaHlsPlaybackContractService playbackContractService;
     @Autowired private IsolatedFakeStoragePort fakeStorage;
 
@@ -1574,6 +1577,382 @@ class HlsIncrementalPublicationMySqlAcceptanceTest {
                 f.videoAssetId.toString());
 
         System.out.println("OPT04B_CASE_G_REGRESSION_ACCOUNTING_EXPLAIN: PASS (legacy preserved, unique=2.4GB dedupSaved=1.7GB, 5 bounded accounting SQL, 4 EXPLAIN plans verified)");
+    }
+
+    // =========================================================================
+    // CASE H — FIX02 Real MySQL Staged Atomic Video + Audio Publication,
+    //          Lease-Reclaim Candidate Adoption, Stale-Worker Fencing, & Rollback
+    // =========================================================================
+
+    @Test
+    @Order(8)
+    @DisplayName("CASE H (FIX02): Real MySQL staged atomic video+audio cutover, lease reclaim adoption, stale-worker fencing, forced post-DML rollback, and EXPLAIN verification")
+    void caseHFix02StagedAtomicVideoAndAudioPublicationMySqlAcceptance() throws Exception {
+        UUID videoAssetId = UUID.randomUUID();
+        UUID videoVerId = UUID.randomUUID();
+        seedAssetVersion(videoAssetId, videoVerId, "VIDEO", "PUBLIC", SOURCE_SHA, "fix02-caseH-vid");
+
+        UUID audioAssetId = UUID.randomUUID();
+        UUID audioVerId = UUID.randomUUID();
+        seedAssetVersion(audioAssetId, audioVerId, "AUDIO", "PUBLIC", AUDIO_SHA, "fix02-caseH-aud");
+
+        // 1. Seed historical legacy READY video + READY audio (6s segments)
+        UUID legacyVidPkgId = UUID.randomUUID();
+        UUID legVidUuid = UUID.randomUUID();
+        StorageKey legVidPfx = HlsPackageKeyValidator.buildCanonicalPrefix(
+                HlsPackageMode.VIDEO_ONLY, videoAssetId, 1, legVidUuid, HlsStorageKeyFormat.V1
+        );
+        trackPackageAdapter.saveNewReadyPackage(new TrackPackageRecord(
+                legacyVidPkgId, videoAssetId, videoVerId, 1, legVidUuid,
+                HlsPackageMode.VIDEO_ONLY, HlsStorageDestination.PUBLIC_HLS, "r2-hls", "kiemlai-hls-public",
+                legVidPfx.value(), legVidPfx.value() + "master.m3u8", "a".repeat(64), null, 6, 21.64,
+                null, null,
+                "{\"profile\":\"compat-h264-v1\",\"segDur\":6,\"video\":[{\"tier\":\"2160p\",\"playlist\":\"video/2160p/playlist.m3u8\",\"w\":3840,\"h\":1608,\"codecs\":\"avc1.640033\",\"bandwidth\":12000000}]}",
+                "{}", 900L, 12, "READY", T0.minusSeconds(3600), T0.minusSeconds(3600), T0.minusSeconds(3600),
+                null, null, HlsTrackPackageStorageLayout.EXCLUSIVE_PACKAGE_PREFIX, 0L
+        ));
+        TrackPackageRecord legacyVid = trackPackageAdapter.findById(legacyVidPkgId).orElseThrow();
+        UUID legacyAudPkgId = insertAudioTrackPackageRaw(audioAssetId, audioVerId, "PUBLIC_HLS", legacyVidPkgId, 21.64, 6, 1_500_000L);
+
+        // 2. Enqueue EXPLICIT_DELIVERY_RECOVERY job (4K-only, 8s, efficient-h264-v1) & claim lease g1
+        String idempKey = "fix02-caseH-rec-" + UUID.randomUUID().toString().substring(0, 8);
+        var recReq = contractService.requestExplicitDeliveryRecovery(
+                new com.universe.media.contracts.interfaces.MediaHlsIncrementalRenditionContract.ExplicitDeliveryRecoveryRequest(
+                        videoAssetId,
+                        videoVerId,
+                        List.of("2160p"),
+                        com.universe.media.domain.HlsEncodingProfile.EFFICIENT_H264_V1.id(),
+                        idempKey
+                )
+        );
+        assertThat(recReq.outcome()).isEqualTo(IncrementalRequestOutcome.ENQUEUED);
+
+        ClaimedVideoPackagingLease lease1 = claimJobUseCase.claimNext(
+                "worker-fix02-1", Duration.ofMinutes(15),
+                HlsPackageKeyValidator.REQUIRED_PROVIDER_ID, "kiemlai-hls-public",
+                8, MediaVideoPackagingMode.HYBRID
+        ).orElseThrow();
+        assertThat(lease1.jobId()).isEqualTo(recReq.jobId());
+        assertThat(lease1.leaseGeneration()).isEqualTo(1L);
+
+        // 3. Stage verified 4K rendition + sealed PROCESSING VIDEO_ONLY candidate + staged PROCESSING AUDIO_ONLY candidate
+        MediaHlsVideoRendition r4k = saveVerifiedRendition(videoAssetId, videoVerId, "2160p", 1_700_000_000L);
+        fakeStorage.seedRenditionObjects(r4k, r4k.parsedAuthoritativeInventory().orElseThrow());
+        ReceiptProductionResult r4kReceiptRes = remoteVerificationService.produceReceipt(r4k, false, () -> false);
+        assertThat(r4kReceiptRes.isVerified()).isTrue();
+
+        UUID candVidId = UUID.randomUUID();
+        UUID candVidUuid = UUID.randomUUID();
+        StorageKey candVidPfx = HlsPackageKeyValidator.buildCanonicalPrefix(
+                HlsPackageMode.VIDEO_ONLY, videoAssetId, 1, candVidUuid, HlsStorageKeyFormat.V2
+        );
+        String tokG1 = "job:" + recReq.jobId() + ":g1";
+        TrackPackageRecord candVidProcessing = new TrackPackageRecord(
+                candVidId, videoAssetId, videoVerId, 1, candVidUuid, HlsPackageMode.VIDEO_ONLY, HlsStorageDestination.PUBLIC_HLS,
+                "r2-hls", "kiemlai-hls-public", candVidPfx.value(), candVidPfx.value() + "master.m3u8", null,
+                null, 8, null, null, null, null, null, 0L, 0, "PROCESSING", T0, null, null,
+                "efficient-h264-v1", "slow", HlsTrackPackageStorageLayout.SHARED_IMMUTABLE_RENDITIONS, 0L
+        );
+        publicationUseCase.stageCandidatePackageAndProtectReusableRenditions(
+                videoAssetId, recReq.jobId(), lease1.packageId(), "worker-fix02-1", 1L,
+                videoVerId, 1, candVidProcessing, List.of(new RenditionAttachmentSpec(r4k.getId(), 0)), tokG1, List.of()
+        );
+        TrackPackageRecord sealedVidState = new TrackPackageRecord(
+                candVidId, videoAssetId, videoVerId, 1, candVidUuid, HlsPackageMode.VIDEO_ONLY, HlsStorageDestination.PUBLIC_HLS,
+                "r2-hls", "kiemlai-hls-public", candVidPfx.value(), candVidPfx.value() + "master.m3u8", "d".repeat(64),
+                null, 8, 21.64, null, null,
+                buildSharedRenditionsJson(HlsEncodingProfile.EFFICIENT_H264_V1, 8, "slow", List.of(r4k)),
+                "{\"jobId\":\"" + recReq.jobId() + "\"}", 512L, 1 + r4k.getObjectCount(), "PROCESSING", T0, T0.plusSeconds(10), null,
+                "efficient-h264-v1", "slow", HlsTrackPackageStorageLayout.SHARED_IMMUTABLE_RENDITIONS, 0L
+        );
+        publicationUseCase.sealVerifiedCandidateVideoPackage(
+                videoAssetId, recReq.jobId(), lease1.packageId(), "worker-fix02-1", 1L,
+                videoVerId, 1, candVidId, sealedVidState, List.of(new RenditionAttachmentSpec(r4k.getId(), 0)), tokG1, List.of()
+        );
+
+        UUID candAudId = UUID.randomUUID();
+        UUID candAudUuid = UUID.randomUUID();
+        StorageKey candAudPfx = HlsPackageKeyValidator.buildCanonicalPrefix(
+                HlsPackageMode.AUDIO_ONLY, audioAssetId, 1, candAudUuid, HlsStorageKeyFormat.V2
+        );
+        TrackPackageRecord candAudStaged = new TrackPackageRecord(
+                candAudId, audioAssetId, audioVerId, 1, candAudUuid, HlsPackageMode.AUDIO_ONLY, HlsStorageDestination.PUBLIC_HLS,
+                "r2-hls", "kiemlai-hls-public", candAudPfx.value(), candAudPfx.value() + "playlist.m3u8", "e".repeat(64),
+                candVidId, 8, 21.64, 48000, 2, "{\"audio\":{\"bandwidth\":128000}}", "{}", 1_600_000L, 5, "PROCESSING",
+                T0, T0.plusSeconds(15), null, null, null, HlsTrackPackageStorageLayout.EXCLUSIVE_PACKAGE_PREFIX, 0L
+        );
+        publicationUseCase.stageVerifiedCandidateAudioPackage(
+                videoAssetId, recReq.jobId(), lease1.packageId(), "worker-fix02-1", 1L,
+                videoVerId, 1, candVidId, audioAssetId, audioVerId, 1,
+                HlsStorageDestination.PUBLIC_HLS, candAudStaged, List.of()
+        );
+
+        // Concurrent playback visibility & candidate reference protection check:
+        // legacy READY video + legacy READY audio MUST still be active & playable, and R4K MUST be protected by IN_PROGRESS_PUBLICATION ref!
+        UUID playbackEntryId = UUID.randomUUID();
+        UUID playbackTrackId = UUID.randomUUID();
+        MasterPlaylistCompositionRequest playbackReq = new MasterPlaylistCompositionRequest(
+                playbackEntryId, videoAssetId, 1, null,
+                List.of(new AudioTrackPlaybackInput(
+                        playbackTrackId, audioAssetId, 1, "zh", "Original", true, false, 1L
+                )),
+                T0
+        );
+        inFreshTransaction(() -> {
+            assertThat(trackPackageAdapter.findById(legacyVidPkgId).orElseThrow().status()).isEqualTo("READY");
+            assertThat(trackPackageAdapter.findById(legacyAudPkgId).orElseThrow().status()).isEqualTo("READY");
+            assertThat(trackPackageAdapter.findById(candVidId).orElseThrow().status()).isEqualTo("PROCESSING");
+            assertThat(trackPackageAdapter.findById(candAudId).orElseThrow().status()).isEqualTo("PROCESSING");
+            assertThat(trackPackageAdapter.findProcessingPackagesByAssetAndSourceVersion(
+                    videoAssetId, videoVerId, HlsPackageMode.VIDEO_ONLY, HlsStorageDestination.PUBLIC_HLS
+            )).extracting(TrackPackageRecord::id).containsExactly(candVidId);
+        });
+        assertThat(playbackContractService.composeAuthorizedMasterPlaylist(playbackReq))
+                .as("Playback while staged candidate is PROCESSING MUST still serve legacy READY video + audio")
+                .isPresent()
+                .get()
+                .asString()
+                .contains(legVidPfx.value())
+                .contains(trackPackageAdapter.findById(legacyAudPkgId).orElseThrow().entryManifestKey());
+        assertThatThrownBy(() -> ownershipService.reserveUnreferencedRenditionForDeletion(
+                videoAssetId, r4k.getId(), "fix02-caseH-del-check", Duration.ofMinutes(5)
+        )).as("Candidate IN_PROGRESS_PUBLICATION ref MUST protect R4K from deletion reservation")
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("protect it");
+
+        // 4. Real Stage 2 transient failure via FailMediaVideoPackagingJobUseCase -> PENDING -> reclaim with worker-fix02-2 (g2) -> adopt candidate (g1 -> g2)
+        MediaVideoPackagingJob failedTransient = failJobUseCase.execute(
+                videoAssetId, recReq.jobId(), "worker-fix02-1", 1L,
+                MediaVideoPackagingMode.HYBRID, PackagingFailureDisposition.TRANSIENT_RETRYABLE,
+                "Simulated Stage 2 transient R2 503", Duration.ofSeconds(30)
+        );
+        assertThat(failedTransient.getStatus()).isEqualTo(MediaVideoPackagingJobStatus.PENDING);
+        TEST_CLOCK.set(T0.plusSeconds(45));
+        ClaimedVideoPackagingLease lease2 = claimJobUseCase.claimNext(
+                "worker-fix02-2", Duration.ofMinutes(15),
+                HlsPackageKeyValidator.REQUIRED_PROVIDER_ID, "kiemlai-hls-public",
+                8, MediaVideoPackagingMode.HYBRID
+        ).orElseThrow();
+        assertThat(lease2.jobId()).isEqualTo(recReq.jobId());
+        assertThat(lease2.leaseGeneration()).isEqualTo(2L);
+
+        String tokG2 = "job:" + recReq.jobId() + ":g2";
+        publicationUseCase.adoptVerifiedCandidateVideoPackageForLease(
+                videoAssetId, recReq.jobId(), lease2.packageId(), "worker-fix02-2", 2L,
+                videoVerId, 1, candVidId, tokG1, tokG2, Map.of(r4k.getId(), r4kReceiptRes.receipt()), List.of()
+        );
+
+        // 5. Stale worker g1 MUST NOT abandon adopted candidate OR activate it!
+        assertThatThrownBy(() -> publicationUseCase.releaseFailedCandidateAttempt(videoAssetId, candVidId, tokG1, "stale-worker-g1"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Stale publication attempt");
+        assertThat(trackPackageAdapter.findById(candVidId).orElseThrow().status()).isEqualTo("PROCESSING");
+        assertThat(renditionAdapter.findRefsByPackageIdOrderBySortOrderAsc(candVidId))
+                .singleElement()
+                .extracting(MediaHlsPackageRenditionRef::reservationToken)
+                .isEqualTo(tokG2);
+
+        List<CompleteVerifiedIncrementalHlsPublicationUseCase.StagedAudioCandidate> stagedAudios = List.of(
+                new CompleteVerifiedIncrementalHlsPublicationUseCase.StagedAudioCandidate(
+                        candAudId, audioAssetId, audioVerId, 1, HlsStorageDestination.PUBLIC_HLS, candAudStaged
+                )
+        );
+        List<com.universe.media.contracts.interfaces.MediaHlsAudioTrackTargetProvider> audioOwnershipProviders = List.of(
+                new com.universe.media.contracts.interfaces.MediaHlsAudioTrackTargetProvider() {
+                    @Override
+                    public List<AudioTrackPackagingTarget> findAudioTrackTargetsForVideoAsset(UUID vidId) {
+                        return videoAssetId.equals(vidId)
+                                ? List.of(new AudioTrackPackagingTarget(audioAssetId, "PUBLIC", false))
+                                : List.of();
+                    }
+
+                    @Override
+                    public AudioTrackReferenceAssessment assessAudioTrackReferencesForPublication(
+                            UUID vidId, UUID jId, String clientTag, UUID audId, String accessMode
+                    ) {
+                        return new AudioTrackReferenceAssessment(
+                                videoAssetId.equals(vidId) && audioAssetId.equals(audId), false, false
+                        );
+                    }
+                }
+        );
+        assertThatThrownBy(() -> publicationUseCase.activateStagedVideoAndAudioPackagesAtomically(
+                videoAssetId, recReq.jobId(), lease1.packageId(), "worker-fix02-1", 1L,
+                videoVerId, 1, legacyVidPkgId, legacyVid.persistenceVersion(), candVidId, sealedVidState,
+                List.of(new RenditionAttachmentSpec(r4k.getId(), 0)),
+                Map.of(r4k.getId(), r4kReceiptRes.receipt()), tokG1, stagedAudios, audioOwnershipProviders
+        )).isInstanceOf(StalePackagingLeaseException.class);
+
+        // 6. Forced post-DML rollback of activateStagedVideoAndAudioPackagesAtomically proves ZERO torn cutover!
+        TransactionTemplate requiredTx = new TransactionTemplate(transactionManager);
+        requiredTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
+        assertThatThrownBy(() -> requiredTx.executeWithoutResult(status -> {
+            ActivationResult inTx = publicationUseCase.activateStagedVideoAndAudioPackagesAtomically(
+                    videoAssetId, recReq.jobId(), lease2.packageId(), "worker-fix02-2", 2L,
+                    videoVerId, 1, legacyVidPkgId, legacyVid.persistenceVersion(), candVidId, sealedVidState,
+                    List.of(new RenditionAttachmentSpec(r4k.getId(), 0)),
+                    Map.of(r4k.getId(), r4kReceiptRes.receipt()), tokG2, stagedAudios, audioOwnershipProviders
+            );
+            assertThat(inTx.activeVideoPackage().status()).isEqualTo("READY");
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT status FROM media_hls_track_packages WHERE id = ?", String.class, candAudId.toString()))
+                    .isEqualTo("READY");
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT status FROM media_hls_track_packages WHERE id = ?", String.class, legacyVidPkgId.toString()))
+                    .isEqualTo("SUPERSEDED");
+            throw new IllegalStateException("Deterministic FIX02 post-DML rollback injection");
+        })).isInstanceOf(IllegalStateException.class);
+
+        inFreshTransaction(() -> {
+            assertThat(trackPackageAdapter.findById(legacyVidPkgId).orElseThrow().status()).isEqualTo("READY");
+            assertThat(trackPackageAdapter.findById(legacyAudPkgId).orElseThrow().status()).isEqualTo("READY");
+            assertThat(trackPackageAdapter.findById(candVidId).orElseThrow().status()).isEqualTo("PROCESSING");
+            assertThat(trackPackageAdapter.findById(candAudId).orElseThrow().status()).isEqualTo("PROCESSING");
+            assertThat(jobAdapter.findById(recReq.jobId()).orElseThrow().getStatus())
+                    .isEqualTo(MediaVideoPackagingJobStatus.LEASED);
+        });
+
+        // 7. Real multi-threaded concurrent playback snapshot consistency across final atomic commit!
+        // Verify Spring AOP proxy wraps MediaHlsPlaybackContractService in @Transactional(readOnly = true) so
+        // InnoDB REPEATABLE READ guarantees EVERY playback manifest read sees EITHER (legacyVid + legacyAud)
+        // OR (candVid + candAud), NEVER a torn read / empty Optional!
+        assertThat(org.springframework.aop.support.AopUtils.isAopProxy(playbackContractService))
+                .as("MediaHlsPlaybackContractService MUST be Spring-proxied for @Transactional(readOnly=true) snapshot consistency")
+                .isTrue();
+        String legacyAudManifestKey = trackPackageAdapter.findById(legacyAudPkgId).orElseThrow().entryManifestKey();
+        String candAudManifestKey = candAudStaged.entryManifestKey();
+        ExecutorService playbackPool = Executors.newFixedThreadPool(2);
+        ActivationResult committed;
+        try {
+            CyclicBarrier cutoverBarrier = new CyclicBarrier(2);
+            Future<List<Optional<String>>> readerFuture = playbackPool.submit(() -> {
+                List<Optional<String>> observed = new ArrayList<>();
+                cutoverBarrier.await(5, TimeUnit.SECONDS);
+                for (int i = 0; i < 20; i++) {
+                    observed.add(playbackContractService.composeAuthorizedMasterPlaylist(playbackReq));
+                }
+                return observed;
+            });
+            Future<ActivationResult> writerFuture = playbackPool.submit(() -> {
+                cutoverBarrier.await(5, TimeUnit.SECONDS);
+                return publicationUseCase.activateStagedVideoAndAudioPackagesAtomically(
+                        videoAssetId, recReq.jobId(), lease2.packageId(), "worker-fix02-2", 2L,
+                        videoVerId, 1, legacyVidPkgId, legacyVid.persistenceVersion(), candVidId, sealedVidState,
+                        List.of(new RenditionAttachmentSpec(r4k.getId(), 0)),
+                        Map.of(r4k.getId(), r4kReceiptRes.receipt()), tokG2, stagedAudios, audioOwnershipProviders
+                );
+            });
+            committed = writerFuture.get(30, TimeUnit.SECONDS);
+            List<Optional<String>> concurrentManifests = readerFuture.get(30, TimeUnit.SECONDS);
+            assertThat(concurrentManifests).hasSize(20);
+            for (Optional<String> mOpt : concurrentManifests) {
+                assertThat(mOpt)
+                        .as("Concurrent playback across atomic cutover MUST NEVER suffer a torn read / 404")
+                        .isPresent();
+                String m = mOpt.get();
+                boolean isConsistentLegacy = m.contains(legVidPfx.value()) && m.contains(legacyAudManifestKey);
+                boolean isConsistentNew = m.contains(r4k.getRenditionPrefix().value()) && m.contains(candAudManifestKey);
+                assertThat(isConsistentLegacy ^ isConsistentNew)
+                        .as("Every concurrent playback manifest MUST pair video+audio from the exact same atomic snapshot")
+                        .isTrue();
+            }
+        } finally {
+            playbackPool.shutdownNow();
+            playbackPool.awaitTermination(5, TimeUnit.SECONDS);
+        }
+        assertThat(committed.activeVideoPackage().id()).isEqualTo(candVidId);
+        assertThat(committed.supersededVideoPackageId()).isEqualTo(legacyVidPkgId);
+
+        // Verify post-cutover playback serves ONLY the new immutable video + new verified audio
+        assertThat(playbackContractService.composeAuthorizedMasterPlaylist(playbackReq))
+                .isPresent()
+                .get()
+                .asString()
+                .contains(r4k.getRenditionPrefix().value())
+                .contains(candAudManifestKey);
+
+        inFreshTransaction(() -> {
+            assertThat(trackPackageAdapter.findById(legacyVidPkgId).orElseThrow().status()).isEqualTo("SUPERSEDED");
+            assertThat(trackPackageAdapter.findById(legacyAudPkgId).orElseThrow().status()).isEqualTo("SUPERSEDED");
+            assertThat(trackPackageAdapter.findById(candVidId).orElseThrow().status()).isEqualTo("READY");
+            assertThat(trackPackageAdapter.findById(candAudId).orElseThrow().status()).isEqualTo("READY");
+            assertThat(trackPackageAdapter.findById(candAudId).orElseThrow().targetVideoPackageId()).isEqualTo(candVidId);
+            assertThat(renditionAdapter.findRefsByPackageIdOrderBySortOrderAsc(candVidId))
+                    .singleElement()
+                    .extracting(MediaHlsPackageRenditionRef::refRole)
+                    .isEqualTo(HlsPackageRenditionRefRole.ACTIVE_PACKAGE);
+            assertThat(jobAdapter.findById(recReq.jobId()).orElseThrow().getStatus())
+                    .isEqualTo(MediaVideoPackagingJobStatus.SUCCEEDED);
+        });
+
+        // 8. Real MySQL cancellation & retention cleanup verification:
+        // Stage a fresh recovery candidate on a second episode, cancel via contractService.cancelActiveIncrementalJob,
+        // and verify staged candidate transitions to ABANDONED, IN_PROGRESS_PUBLICATION ref is deleted (allowing
+        // subsequent deletion reservation with 0 leak), and prior READY video + audio remain untouched!
+        UUID cancelVidAssetId = UUID.randomUUID();
+        UUID cancelVidVerId = UUID.randomUUID();
+        seedAssetVersion(cancelVidAssetId, cancelVidVerId, "VIDEO", "PUBLIC", SOURCE_SHA, "fix02-caseH-cancel-vid");
+        UUID cancelPriorVidId = UUID.randomUUID();
+        UUID cancelPriorUuid = UUID.randomUUID();
+        StorageKey cancelPriorPfx = HlsPackageKeyValidator.buildCanonicalPrefix(
+                HlsPackageMode.VIDEO_ONLY, cancelVidAssetId, 1, cancelPriorUuid, HlsStorageKeyFormat.V1
+        );
+        trackPackageAdapter.saveNewReadyPackage(new TrackPackageRecord(
+                cancelPriorVidId, cancelVidAssetId, cancelVidVerId, 1, cancelPriorUuid,
+                HlsPackageMode.VIDEO_ONLY, HlsStorageDestination.PUBLIC_HLS, "r2-hls", "kiemlai-hls-public",
+                cancelPriorPfx.value(), cancelPriorPfx.value() + "master.m3u8", "a".repeat(64), null, 6, 21.64,
+                null, null,
+                "{\"profile\":\"compat-h264-v1\",\"segDur\":6,\"video\":[{\"tier\":\"2160p\",\"playlist\":\"video/2160p/playlist.m3u8\",\"w\":3840,\"h\":1608,\"codecs\":\"avc1.640033\",\"bandwidth\":12000000}]}",
+                "{}", 900L, 12, "READY", T0.minusSeconds(3600), T0.minusSeconds(3600), T0.minusSeconds(3600),
+                null, null, HlsTrackPackageStorageLayout.EXCLUSIVE_PACKAGE_PREFIX, 0L
+        ));
+        var cancelReq = contractService.requestExplicitDeliveryRecovery(
+                new com.universe.media.contracts.interfaces.MediaHlsIncrementalRenditionContract.ExplicitDeliveryRecoveryRequest(
+                        cancelVidAssetId, cancelVidVerId, List.of("2160p"),
+                        HlsEncodingProfile.EFFICIENT_H264_V1.id(), "fix02-caseH-cancel-" + UUID.randomUUID().toString().substring(0, 8)
+                )
+        );
+        ClaimedVideoPackagingLease cancelLease = claimJobUseCase.claimNext(
+                "worker-fix02-cancel", Duration.ofMinutes(15),
+                HlsPackageKeyValidator.REQUIRED_PROVIDER_ID, "kiemlai-hls-public",
+                8, MediaVideoPackagingMode.HYBRID
+        ).orElseThrow();
+        assertThat(cancelLease.jobId()).isEqualTo(cancelReq.jobId());
+        MediaHlsVideoRendition r4kCancel = saveVerifiedRendition(cancelVidAssetId, cancelVidVerId, "2160p", 1_700_000_000L);
+        UUID cancelCandId = UUID.randomUUID();
+        UUID cancelCandUuid = UUID.randomUUID();
+        StorageKey cancelCandPfx = HlsPackageKeyValidator.buildCanonicalPrefix(
+                HlsPackageMode.VIDEO_ONLY, cancelVidAssetId, 1, cancelCandUuid, HlsStorageKeyFormat.V2
+        );
+        String cancelTok = "job:" + cancelReq.jobId() + ":g1";
+        publicationUseCase.stageCandidatePackageAndProtectReusableRenditions(
+                cancelVidAssetId, cancelReq.jobId(), cancelLease.packageId(), "worker-fix02-cancel", 1L,
+                cancelVidVerId, 1,
+                new TrackPackageRecord(
+                        cancelCandId, cancelVidAssetId, cancelVidVerId, 1, cancelCandUuid, HlsPackageMode.VIDEO_ONLY,
+                        HlsStorageDestination.PUBLIC_HLS, "r2-hls", "kiemlai-hls-public", cancelCandPfx.value(),
+                        cancelCandPfx.value() + "master.m3u8", null, null, 8, null, null, null, null,
+                        "{\"jobId\":\"" + cancelReq.jobId() + "\"}", 0L, 0, "PROCESSING", T0, null, null,
+                        "efficient-h264-v1", "slow", HlsTrackPackageStorageLayout.SHARED_IMMUTABLE_RENDITIONS, 0L
+                ),
+                List.of(new RenditionAttachmentSpec(r4kCancel.getId(), 0)), cancelTok, List.of()
+        );
+        assertThat(contractService.cancelActiveIncrementalJob(cancelVidAssetId, cancelReq.jobId(), "caseH cancel cleanup")).isTrue();
+        inFreshTransaction(() -> {
+            assertThat(jobAdapter.findById(cancelReq.jobId()).orElseThrow().getStatus()).isEqualTo(MediaVideoPackagingJobStatus.CANCELLED);
+            assertThat(trackPackageAdapter.findById(cancelPriorVidId).orElseThrow().status()).isEqualTo("READY");
+            assertThat(trackPackageAdapter.findById(cancelCandId).orElseThrow().status()).isEqualTo("ABANDONED");
+            assertThat(renditionAdapter.findRefsByPackageIdOrderBySortOrderAsc(cancelCandId)).isEmpty();
+        });
+        assertThat(ownershipService.reserveUnreferencedRenditionForDeletion(
+                cancelVidAssetId, r4kCancel.getId(), "fix02-caseH-post-cancel-purge", Duration.ofMinutes(5)
+        ).renditionId()).isEqualTo(r4kCancel.getId());
+
+        printAndAssertExplain("FIX02_FIND_PROCESSING_CANDIDATES",
+                "EXPLAIN SELECT * FROM media_hls_track_packages WHERE asset_id = ? AND source_version_id = ? AND package_mode = 'VIDEO_ONLY' AND storage_destination = 'PUBLIC_HLS' AND status = 'PROCESSING' ORDER BY created_at DESC",
+                videoAssetId.toString(), videoVerId.toString());
+
+        System.out.println("FIX02_CASE_H_STAGED_ATOMIC_PUBLICATION: PASS (staged PROCESSING video+audio, ref protection, Stage2 transient fail->reclaim g1->g2, stale worker fenced, forced post-DML rollback intact, 20/20 concurrent playback reads consistent across atomic cutover, cancel cleanup releases refs)");
     }
 
     // =========================================================================

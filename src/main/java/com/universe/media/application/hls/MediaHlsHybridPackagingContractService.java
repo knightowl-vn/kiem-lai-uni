@@ -302,6 +302,20 @@ public class MediaHlsHybridPackagingContractService implements MediaHlsHybridPac
         return doRequestHybridPackaging(preallocatedJobId, videoMediaAssetId, expectedAudioTracks, requestedVideoRenditions, null);
     }
 
+    @Override
+    public HybridPackagingRequestResultDTO requestHybridPackagingWithJobId(
+            UUID preallocatedJobId,
+            UUID videoMediaAssetId,
+            List<ExpectedAudioTrackDTO> expectedAudioTracks,
+            List<String> requestedVideoRenditions,
+            String requestedEncodingProfileOrNull
+    ) {
+        Objects.requireNonNull(preallocatedJobId, "preallocatedJobId cannot be null.");
+        return doRequestHybridPackaging(
+                preallocatedJobId, videoMediaAssetId, expectedAudioTracks, requestedVideoRenditions, requestedEncodingProfileOrNull
+        );
+    }
+
     private HybridPackagingRequestResultDTO doRequestHybridPackaging(
             UUID preallocatedJobId,
             UUID videoMediaAssetId,

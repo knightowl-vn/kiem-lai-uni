@@ -232,6 +232,9 @@
         if (Array.isArray(opts.requestedVideoRenditions) && opts.requestedVideoRenditions.length > 0) {
             payload.requestedVideoRenditions = opts.requestedVideoRenditions;
         }
+        if (opts.encodingProfile && typeof opts.encodingProfile === 'string' && opts.encodingProfile.trim()) {
+            payload.encodingProfile = opts.encodingProfile.trim();
+        }
         return payload;
     }
 
@@ -450,6 +453,7 @@
         var form = document.getElementById('stagedReplacementForm');
         var videoSelect = document.getElementById('stagedReplVideoSelect');
         var selectedVideoMeta = document.getElementById('stagedReplSelectedVideoMeta');
+        var encodingProfileSelect = document.getElementById('stagedReplEncodingProfile');
         var dubSelect = document.getElementById('stagedReplDubSelect');
         var selectedDubMeta = document.getElementById('stagedReplSelectedDubMeta');
         var startBtn = document.getElementById('stagedReplStartBtn');
@@ -486,11 +490,14 @@
                     '720p': document.getElementById('stagedReplTier720pReason')
                 },
                 sourceSummaryEl: document.getElementById('stagedReplRenditionSourceSummary'),
+                profileSelectEl: encodingProfileSelect,
+                compatNoticeEl: document.getElementById('stagedReplRenditionCompatNote'),
                 resetBtn: document.getElementById('stagedReplRenditionResetBtn'),
                 estimateEl: document.getElementById('stagedReplRenditionEstimate'),
                 warningEl: document.getElementById('stagedReplRenditionWarning'),
                 errorEl: document.getElementById('stagedReplRenditionError')
             }, {
+                recommend4kPlus1080p: true,
                 onSelectionChange: function (selected) {
                     if (typeof state !== 'undefined' && state) {
                         resetStageIdempotencyKey();
@@ -589,6 +596,15 @@
             }
         }
 
+        function syncSectionVisibility() {
+            if (!section) return;
+            var drawerOpen = !!(drawer && drawer.style.display !== 'none');
+            var hasDetail = !!(state.currentReplacement);
+            var hasAlert = !!(alertBox && alertBox.style.display !== 'none' && alertBox.textContent);
+            var hasError = !!(errorBanner && errorBanner.style.display !== 'none' && errorBanner.textContent);
+            section.style.display = (drawerOpen || hasDetail || hasAlert || hasError) ? '' : 'none';
+        }
+
         function setDrawerOpen(open) {
             if (drawer) {
                 drawer.style.display = open ? 'block' : 'none';
@@ -596,6 +612,7 @@
             if (openBtn) {
                 openBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
             }
+            syncSectionVisibility();
             if (open && !state.sourcesLoaded && !state.sourcesLoading) {
                 loadLocalSources({ force: false });
             }
@@ -986,10 +1003,12 @@
                 if (recoverBtn) recoverBtn.style.display = 'none';
                 if (retryBtn) retryBtn.style.display = 'none';
                 if (cancelBtn) cancelBtn.style.display = 'none';
+                syncSectionVisibility();
                 return;
             }
 
             if (statusCard) statusCard.style.display = 'block';
+            syncSectionVisibility();
 
             if (candidateFileEl) {
                 var fileText = detail.candidateVideoRelativePath
@@ -1352,7 +1371,14 @@
             renderState();
 
             var renditionSig = Array.isArray(selectedRenditions) ? selectedRenditions.join(',') : '';
-            var idempotencyKey = getOrCreateStageIdempotencyKey(videoPath, dubPath + '|' + renditionSig, null);
+            var selectedEncodingProfile = (encodingProfileSelect && encodingProfileSelect.value)
+                ? encodingProfileSelect.value
+                : null;
+            var idempotencyKey = getOrCreateStageIdempotencyKey(
+                videoPath,
+                dubPath + '|' + renditionSig + '|' + (selectedEncodingProfile || ''),
+                null
+            );
             var payload = buildStagePayload({
                 idempotencyKey: idempotencyKey,
                 candidateVideoRelativePath: videoPath,
@@ -1362,7 +1388,8 @@
                 dubbedAudioLanguage: 'vi',
                 dubbedAudioLabel: defaultDubbedAudioName,
                 archiveSupersededOriginalAudio: true,
-                requestedVideoRenditions: selectedRenditions
+                requestedVideoRenditions: selectedRenditions,
+                encodingProfile: selectedEncodingProfile
             });
 
             var headers = getCsrfHeaders();

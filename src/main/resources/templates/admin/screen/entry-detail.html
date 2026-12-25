@@ -336,18 +336,18 @@
                          th:with="isArchived=${entry.status.name() == 'ARCHIVED' or title.status.name() == 'ARCHIVED'},
                                   canDraftLocalFirst=${localFirstEnabled == true and entry.status.name() == 'DRAFT' and !isArchived and stagedReplacementEligible != true}">
 
-                    <!-- Main Active Video & Contextual Action Card -->
+                    <!-- Main Video & Source Card -->
                     <div class="screen-card" id="videoSection">
                         <div class="screen-card-head">
-                            <div>
-                                <div id="activeVideoEyebrow"
-                                     th:if="${entry.videoMediaAssetId != null}"
-                                     class="screen-card-eyebrow">Video đang phát</div>
+                            <div class="screen-video-heading-group">
                                 <h3>Video phát sóng</h3>
+                                <span id="activeVideoEyebrow"
+                                      th:if="${entry.videoMediaAssetId != null}"
+                                      class="screen-video-subtle-tag">Video đang phát</span>
                             </div>
                             <span id="simpleProcessingBadge"
                                   th:class="${entry.videoMediaAssetId != null} ? 'hls-badge hls-badge-neutral' : 'hls-badge hls-badge-muted'"
-                                  th:text="${entry.videoMediaAssetId != null} ? 'Đang tải trạng thái...' : 'Chưa có video'">
+                                  th:text="${entry.videoMediaAssetId != null} ? 'Đang tải...' : 'Chưa có video'">
                                 Chưa có video
                             </span>
                         </div>
@@ -356,19 +356,19 @@
                         <div id="simpleArchivedReadOnlyNotice"
                              th:if="${isArchived}"
                              class="hls-alert hls-alert-warning"
-                             style="margin-bottom: 14px;">
-                            Tập phim hoặc tựa phim đang ở trạng thái <strong>Đã lưu trữ</strong>. Không thể gắn, thay thế video hoặc bổ sung âm thanh mới trên bản ghi đã lưu trữ.
+                             style="margin-bottom: 12px;">
+                            Tập phim hoặc tựa phim đã lưu trữ. Không thể thay đổi video.
                         </div>
 
                         <!-- Compact Empty Video State (No video attached yet) -->
                         <div id="simpleEmptyVideoState"
                              class="screen-empty-video"
                              th:style="${entry.videoMediaAssetId != null} ? 'display: none;' : 'display: block;'">
-                            <div class="screen-empty-video-title" id="simpleVideoEmptyTitle">Chưa có video phát sóng</div>
+                            <div class="screen-empty-video-title" id="simpleVideoEmptyTitle">Chưa có video</div>
                             <p class="screen-empty-video-sub" id="simpleProcessingSubtextEmpty">
-                                <span th:if="${canDraftLocalFirst}">Chọn video gốc từ máy tính để hệ thống kiểm tra và đóng gói Hybrid HLS phát trực tuyến.</span>
-                                <span th:if="${!canDraftLocalFirst and !isArchived}">Đăng video mới yêu cầu quy trình Hybrid HLS (Local-First) được bật trên máy Admin cục bộ.</span>
-                                <span th:if="${isArchived}">Tập phim hiện ở trạng thái đã lưu trữ và không cho phép gắn video mới.</span>
+                                <span th:if="${canDraftLocalFirst}">Chọn video gốc tại máy để xử lý và tải lên R2.</span>
+                                <span th:if="${!canDraftLocalFirst and !isArchived}">Đăng video mới yêu cầu bật Hybrid HLS (Local-First) trên máy Admin cục bộ.</span>
+                                <span th:if="${isArchived}">Tập phim đã lưu trữ.</span>
                             </p>
                         </div>
 
@@ -389,6 +389,7 @@
                                 <div class="screen-video-summary">
                                     <div class="screen-video-name-row">
                                         <span id="simpleVideoDisplayName" class="screen-video-filename" th:text="${videoDisplayName}">Tập 01 - Video</span>
+                                        <span id="incHlsSourceFilename" class="screen-source-filename-pill" th:if="${videoLocalRelativePath != null}" th:text="${videoLocalRelativePath}"></span>
                                     </div>
 
                                     <div class="screen-video-facts">
@@ -404,40 +405,36 @@
                                                     <span th:if="${hrs == 0 and mins == 0}"
                                                           th:text="${secs} + ' giây'">45 giây</span>
                                                 </th:block>
-                                                <span th:unless="${entry.durationSeconds != null and entry.durationSeconds > 0}">Chưa thiết lập</span>
+                                                <span th:unless="${entry.durationSeconds != null and entry.durationSeconds > 0}">Chưa có</span>
                                             </strong>
                                         </span>
                                         <span class="screen-video-fact">
                                             <span>Định dạng:</span>
-                                            <strong id="videoCardFormatText" th:if="${videoIsLocalFirst == true}">HLS (tối đa 4K / 1080p / 720p)</strong>
-                                            <strong id="videoCardFormatText" th:unless="${videoIsLocalFirst == true}">MP4 trực tiếp</strong>
+                                            <strong id="videoCardFormatText" th:if="${videoIsLocalFirst == true}">HLS</strong>
+                                            <strong id="videoCardFormatText" th:unless="${videoIsLocalFirst == true}">MP4</strong>
                                         </span>
                                         <span class="screen-video-fact" id="simpleLocalFirstSummaryBox"
                                               th:style="${videoIsLocalFirst == true} ? 'display: inline-flex;' : 'display: none;'">
                                             <span>Nguồn:</span>
-                                            <strong>Local-First (tệp gốc tại máy)</strong>
+                                            <strong>Tệp gốc tại máy</strong>
                                         </span>
+                                        <span id="incHlsSourceMeta" class="screen-video-fact"></span>
                                     </div>
 
-                                    <div id="simpleProcessingSubtext" class="hls-subtext" style="margin-top: 0;">
-                                        <span th:if="${entry.videoMediaAssetId == null}">
-                                            Chọn video gốc để chuẩn bị phát sóng cho tập phim.
-                                        </span>
-                                        <span th:if="${entry.videoMediaAssetId != null}">
-                                            Đang kiểm tra trạng thái phát sóng...
-                                        </span>
-                                    </div>
+                                    <div id="simpleProcessingSubtext" class="hls-subtext" style="margin-top: 0;"></div>
                                 </div>
                             </div>
                         </div>
 
-                        <!-- Contextual Primary & Secondary Video Actions (All directly inside Video tab) -->
-                        <div id="simplePrimaryActions" class="screen-video-actions" style="margin-top: 14px;">
-                            <!-- Method A1: PUBLISHED + Staged Replacement Eligible (Primary = Thay video) -->
+                        <!-- Primary & Secondary Video Actions -->
+                        <div id="simplePrimaryActions" class="screen-video-actions" style="margin-top: 12px;">
+                            <!-- Method A1: PUBLISHED + Staged Replacement Eligible (swap to a DIFFERENT local MP4 file) -->
                             <button type="button"
                                     id="openStagedReplacementBtn"
+                                    th:class="${incrementalRenditionsEnabled == true} ? 'admin-secondary-button' : 'admin-primary-button'"
                                     class="admin-primary-button"
                                     th:if="${stagedReplacementEligible == true}"
+                                    title="Chọn tệp MP4 khác thay cho tệp gốc hiện tại"
                                     aria-expanded="false"
                                     aria-controls="stagedReplacementDrawer">
                                 Thay video
@@ -454,13 +451,14 @@
                                 Chọn video
                             </button>
 
-                            <!-- Watch Live Page (Secondary, when publicly watchable) -->
+                            <!-- Watch Live Page -->
                             <a id="simplePublicWatchLink"
                                th:if="${entry.videoMediaAssetId != null and (videoVisibility == 'PUBLIC' or videoIsLocalFirst == true) and title.status.name() == 'PUBLISHED' and entry.status.name() == 'PUBLISHED'}"
                                th:href="@{/screen/{titleSlug}/watch/{entrySlug}(titleSlug=${title.slug}, entrySlug=${entry.slug})}"
                                target="_blank"
+                               rel="noopener noreferrer"
                                class="admin-secondary-button">
-                                Xem trang phát sóng ↗
+                                Phát thử ↗
                             </a>
 
                             <!-- Contextual Retry / Refresh (hidden unless active/failed) -->
@@ -468,40 +466,45 @@
                                     id="simpleRetryPackagingBtn"
                                     class="admin-secondary-button hls-btn-warn"
                                     style="display: none;">
-                                Thử xử lý lại
+                                Thử lại
                             </button>
                             <button type="button"
                                     id="simpleManualRefreshBtn"
                                     class="admin-secondary-button"
                                     style="display: none;">
-                                Kiểm tra lại trạng thái
+                                Làm mới
                             </button>
                         </div>
 
-                        <!-- Truthful Concise Notice when Local-First is Disabled (HLS-only workflow; no direct MP4 fallback) -->
+                        <!-- Truthful Concise Notice when Local-First is Disabled -->
                         <div id="simpleLocalFirstDisabledNotice"
                              th:if="${localFirstEnabled != true and !isArchived}"
                              class="hls-subtext screen-inline-note"
                              style="margin-top: 10px;">
-                            Chức năng đăng hoặc thay thế video chỉ hỗ trợ quy trình <strong>Hybrid HLS (Local-First)</strong>. Hiện Local-First chưa được bật trên máy chủ này; video đang phát hiện tại (nếu có) vẫn được giữ nguyên.
+                            Đăng hoặc thay thế video yêu cầu bật <strong>Hybrid HLS (Local-First)</strong> trên máy cục bộ.
                         </div>
 
-                        <!-- Truthful Notice when PUBLISHED & Local-First Enabled, but Staged Replacement is Disabled/Ineligible -->
+                        <!-- Truthful Concise Notice when PUBLISHED & Staged Replacement is Disabled -->
                         <div id="simplePublishedReplacementNotice"
                              th:if="${localFirstEnabled == true and entry.status.name() == 'PUBLISHED' and title.status.name() != 'ARCHIVED' and stagedReplacementEligible != true}"
-                             class="hls-alert hls-alert-warning"
-                             style="margin-top: 12px;">
-                            Tập phim đang ở trạng thái <strong>Đã xuất bản</strong>. Hiện chưa hỗ trợ thay thế trực tiếp video Local-First trên tập đã xuất bản để tránh gián đoạn người xem; video hiện tại vẫn được giữ nguyên.
+                             class="hls-subtext screen-inline-note"
+                             style="margin-top: 10px;">
+                            <span th:if="${incrementalRenditionsEnabled == true}">
+                                Chưa hỗ trợ thay thế trực tiếp video Local-First sang tệp khác; bạn có thể tạo lại gói HLS từ tệp gốc bên dưới.
+                            </span>
+                            <span th:unless="${incrementalRenditionsEnabled == true}">
+                                Tập phim đang ở trạng thái Đã xuất bản — chưa hỗ trợ thay thế trực tiếp video Local-First.
+                            </span>
                         </div>
 
-                        <!-- Live Processing Progress (DRAFT / Active Packaging — Determinate when real progress reported, Indeterminate otherwise) -->
+                        <!-- Live Processing Progress (fallback when incremental job card is not active) -->
                         <div id="simpleProcessingProgressWrap"
                              class="simple-progress-wrap"
                              style="display: none;"
                              role="status"
                              aria-live="polite">
-                            <div id="simpleProgressMessage" style="font-size: 13px; font-weight: 700; color: #1967d2;">
-                                Đang xử lý video và âm thanh...
+                            <div id="simpleProgressMessage" class="inc-progress-msg" style="margin-top: 0;">
+                                Đang xử lý video...
                             </div>
                             <div id="simpleProgressTrack" class="simple-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100">
                                 <div id="simpleProgressBar" class="simple-progress-bar"></div>
@@ -512,74 +515,70 @@
                             <div id="simplePollingNote" class="hls-subtext" style="margin-top: 6px;"></div>
                         </div>
 
-                        <div id="simpleDubStatusBanner" style="display: none; margin-top: 12px;" role="status" aria-live="polite"></div>
-                        <div id="simpleMediaAlert" style="display: none; margin-top: 12px;" role="status" aria-live="polite"></div>
-                        <div id="simpleErrorBanner" class="hls-alert hls-alert-error" style="display: none; margin-top: 12px;" role="alert"></div>
+                        <div id="simpleDubStatusBanner" style="display: none; margin-top: 10px;" role="status" aria-live="polite"></div>
+                        <div id="simpleMediaAlert" style="display: none; margin-top: 10px;" role="status" aria-live="polite"></div>
+                        <div id="simpleErrorBanner" class="hls-alert hls-alert-error" style="display: none; margin-top: 10px;" role="alert"></div>
 
-                        <!-- Method A Contextual Panel: DRAFT Local-First Selection (Video gốc, Audio lồng tiếng, Bắt đầu xử lý) -->
+                        <!-- DRAFT Source Selection & Initial HLS Configuration -->
                         <div id="simpleVideoWorkflowPanel"
                              th:if="${canDraftLocalFirst}"
                              class="screen-contextual-panel"
                              style="display: none;">
                             <div class="screen-contextual-panel-head">
-                                <h4 class="screen-contextual-panel-title"
-                                    th:text="${incrementalRenditionsEnabled == true} ? 'Tạo gói HLS bất biến (Local-First — hỗ trợ bổ sung chất lượng)' : 'Tạo gói HLS (Local-First — chế độ tiêu chuẩn)'">
-                                    Tạo gói HLS (Local-First — tệp gốc giữ tại máy)
-                                </h4>
+                                <h4 class="screen-contextual-panel-title">Chọn nguồn video</h4>
                                 <button type="button" id="simpleRefreshSourcesBtn" class="admin-secondary-button hls-btn-sm">
-                                    Làm mới danh sách
+                                    Làm mới
                                 </button>
                             </div>
 
                             <form id="simpleVideoIngestForm" class="screen-form-stack">
                                 <div id="simpleSourcesStatusText" class="hls-subtext" style="margin-top: 0;"></div>
 
-                                <div class="screen-field">
-                                    <label for="simpleVideoSelect">Video gốc (.mp4)</label>
-                                    <select id="simpleVideoSelect" required>
-                                        <option value="">-- Đang tải danh sách video... --</option>
-                                    </select>
-                                    <div id="simpleSelectedVideoMeta" class="screen-field-meta" style="display: none;"></div>
-                                </div>
+                                <div class="screen-form-row">
+                                    <div class="screen-field">
+                                        <label for="simpleVideoSelect">Video gốc (.mp4)</label>
+                                        <select id="simpleVideoSelect" required>
+                                            <option value="">-- Đang tải danh sách --</option>
+                                        </select>
+                                        <div id="simpleSelectedVideoMeta" class="screen-field-meta" style="display: none;"></div>
+                                    </div>
 
-                                <div class="screen-field">
-                                    <label for="simpleEncodingProfileSelect">Chế độ mã hóa</label>
-                                    <select id="simpleEncodingProfileSelect">
-                                        <option value="efficient-h264-v1" selected>H.264 — Tối ưu dung lượng (Khuyên dùng)</option>
-                                        <option value="compat-h264-v1">H.264 — Tiêu chuẩn</option>
-                                    </select>
-                                    <div class="hls-subtext" style="margin-top: 4px;">
-                                        Tệp video gốc luôn được giữ cục bộ tại máy; chỉ các tệp phát sóng HLS sau khi mã hóa mới được tải lên R2.
+                                    <div class="screen-field">
+                                        <label for="simpleEncodingProfileSelect">Mã hóa</label>
+                                        <select id="simpleEncodingProfileSelect">
+                                            <option value="efficient-h264-v1" selected>H.264 — Tối ưu dung lượng</option>
+                                            <option value="compat-h264-v1">H.264 — Tiêu chuẩn</option>
+                                        </select>
                                     </div>
                                 </div>
 
                                 <fieldset id="simpleRenditionFieldset" class="hls-rendition-fieldset">
-                                    <legend>Mức chất lượng HLS đầu ra</legend>
+                                    <legend>Chất lượng</legend>
                                     <div class="hls-rendition-head">
                                         <span id="simpleRenditionSourceSummary" class="hls-subtext" style="margin-top: 0; display: none;"></span>
                                         <button type="button" id="simpleRenditionResetBtn" class="admin-secondary-button hls-btn-sm">
-                                            Khôi phục mặc định
+                                            Mặc định
                                         </button>
                                     </div>
                                     <div class="hls-rendition-options">
                                         <label class="hls-rendition-option" for="simpleTier2160p">
                                             <span class="hls-rendition-option-top">
                                                 <input type="checkbox" id="simpleTier2160p" value="2160p" checked>
-                                                <span>4K — Chất lượng cao nhất</span>
+                                                <span>4K</span>
                                             </span>
                                             <span id="simpleTier2160pReason" class="hls-rendition-reason" style="display: none;"></span>
                                         </label>
                                         <label class="hls-rendition-option" for="simpleTier1080p">
                                             <span class="hls-rendition-option-top">
                                                 <input type="checkbox" id="simpleTier1080p" value="1080p" checked>
-                                                <span>1080p — Phù hợp với điện thoại</span>
+                                                <span>1080p</span>
                                             </span>
                                             <span id="simpleTier1080pReason" class="hls-rendition-reason" style="display: none;"></span>
                                         </label>
                                         <label class="hls-rendition-option" for="simpleTier720p">
                                             <span class="hls-rendition-option-top">
                                                 <input type="checkbox" id="simpleTier720p" value="720p">
-                                                <span>720p — Dành cho mạng yếu</span>
+                                                <span>720p</span>
                                             </span>
                                             <span id="simpleTier720pReason" class="hls-rendition-reason" style="display: none;"></span>
                                         </label>
@@ -590,16 +589,21 @@
                                     <div id="simpleRenditionError" class="hls-alert hls-alert-error" style="display: none; margin-top: 6px;" role="alert"></div>
                                 </fieldset>
 
-                                <div class="screen-field">
-                                    <label for="simpleOptionalDubSelect">Audio lồng tiếng (không bắt buộc)</label>
-                                    <select id="simpleOptionalDubSelect">
-                                        <option value="">Không thêm audio lồng tiếng lúc này</option>
-                                    </select>
-                                </div>
+                                <details class="screen-inline-advanced">
+                                    <summary>Âm thanh lồng tiếng (tùy chọn)</summary>
+                                    <div class="screen-inline-advanced-body">
+                                        <div class="screen-field">
+                                            <label for="simpleOptionalDubSelect">Tệp âm thanh</label>
+                                            <select id="simpleOptionalDubSelect">
+                                                <option value="">Không thêm lúc này</option>
+                                            </select>
+                                        </div>
+                                    </div>
+                                </details>
 
                                 <div class="screen-form-actions">
                                     <button type="submit" id="simpleSaveAndProcessBtn" class="admin-primary-button">
-                                        Bắt đầu xử lý
+                                        Xử lý &amp; tải lên R2
                                     </button>
                                     <button type="button" id="cancelSimpleVideoBtn" class="admin-secondary-button">
                                         Đóng
@@ -608,7 +612,7 @@
                             </form>
                         </div>
 
-                        <!-- Compact Staged Published-Video Replacement Panel (Only when eligible) -->
+                        <!-- Staged Published-Video Replacement Panel (Only when eligible) -->
                         <section id="stagedReplacementSection"
                                  th:if="${stagedReplacementEligible == true}"
                                  class="staged-repl-panel"
@@ -629,14 +633,14 @@
                                         <span id="stagedReplStatusBadge" class="hls-badge hls-badge-muted">Không có bản thay thế</span>
                                     </div>
                                     <div id="stagedReplLiveSafetyHint" class="staged-repl-subtitle">
-                                        Video đang phát vẫn giữ nguyên cho người xem cho đến khi bạn xác nhận chuyển sang video mới.
+                                        Video hiện tại giữ nguyên cho đến khi bạn xác nhận chuyển đổi.
                                     </div>
                                 </div>
                                 <button type="button"
                                         id="stagedReplManualRefreshBtn"
                                         class="admin-secondary-button hls-btn-sm"
                                         style="display: none;">
-                                    Kiểm tra lại trạng thái
+                                    Làm mới
                                 </button>
                             </div>
 
@@ -646,70 +650,86 @@
                             <!-- Contextual Staged Replacement Selection Form -->
                             <div id="stagedReplacementDrawer" class="screen-contextual-panel" style="display: none;">
                                 <div class="screen-contextual-panel-head">
-                                    <h5 class="screen-contextual-panel-title">Chọn video từ máy tính (Thay thế có kiểm soát)</h5>
+                                    <h5 class="screen-contextual-panel-title">Chọn video thay thế</h5>
                                     <button type="button" id="stagedReplRefreshSourcesBtn" class="admin-secondary-button hls-btn-sm">
-                                        Làm mới danh sách
+                                        Làm mới
                                     </button>
                                 </div>
 
                                 <form id="stagedReplacementForm" class="screen-form-stack">
                                     <div id="stagedReplSourcesStatusText" class="hls-subtext" style="margin-top: 0;"></div>
 
-                                    <div class="screen-field">
-                                        <label for="stagedReplVideoSelect">Video gốc (.mp4)</label>
-                                        <select id="stagedReplVideoSelect" required>
-                                            <option value="">-- Đang tải danh sách video... --</option>
-                                        </select>
-                                        <div id="stagedReplSelectedVideoMeta" class="screen-field-meta" style="display: none;"></div>
+                                    <div class="screen-form-row">
+                                        <div class="screen-field">
+                                            <label for="stagedReplVideoSelect">Video gốc (.mp4)</label>
+                                            <select id="stagedReplVideoSelect" required>
+                                                <option value="">-- Đang tải danh sách --</option>
+                                            </select>
+                                            <div id="stagedReplSelectedVideoMeta" class="screen-field-meta" style="display: none;"></div>
+                                        </div>
+
+                                        <div class="screen-field">
+                                            <label for="stagedReplEncodingProfile">Mã hóa</label>
+                                            <select id="stagedReplEncodingProfile">
+                                                <option value="efficient-h264-v1" selected>H.264 — Tối ưu dung lượng</option>
+                                                <option value="compat-h264-v1">H.264 — Tiêu chuẩn</option>
+                                            </select>
+                                        </div>
                                     </div>
 
                                     <fieldset id="stagedReplRenditionFieldset" class="hls-rendition-fieldset">
-                                        <legend>Mức chất lượng HLS đầu ra</legend>
+                                        <legend>Chất lượng</legend>
                                         <div class="hls-rendition-head">
                                             <span id="stagedReplRenditionSourceSummary" class="hls-subtext" style="margin-top: 0; display: none;"></span>
                                             <button type="button" id="stagedReplRenditionResetBtn" class="admin-secondary-button hls-btn-sm">
-                                                Khôi phục mặc định
+                                                Mặc định
                                             </button>
                                         </div>
                                         <div class="hls-rendition-options">
                                             <label class="hls-rendition-option" for="stagedReplTier2160p">
                                                 <span class="hls-rendition-option-top">
                                                     <input type="checkbox" id="stagedReplTier2160p" value="2160p" checked>
-                                                    <span>4K (2160p)</span>
+                                                    <span>4K</span>
                                                 </span>
                                                 <span id="stagedReplTier2160pReason" class="hls-rendition-reason" style="display: none;"></span>
                                             </label>
                                             <label class="hls-rendition-option" for="stagedReplTier1080p">
                                                 <span class="hls-rendition-option-top">
                                                     <input type="checkbox" id="stagedReplTier1080p" value="1080p" checked>
-                                                    <span>Full HD (1080p)</span>
+                                                    <span>1080p</span>
                                                 </span>
                                                 <span id="stagedReplTier1080pReason" class="hls-rendition-reason" style="display: none;"></span>
                                             </label>
                                             <label class="hls-rendition-option" for="stagedReplTier720p">
                                                 <span class="hls-rendition-option-top">
-                                                    <input type="checkbox" id="stagedReplTier720p" value="720p" checked>
-                                                    <span>HD (720p)</span>
+                                                    <input type="checkbox" id="stagedReplTier720p" value="720p">
+                                                    <span>720p</span>
                                                 </span>
                                                 <span id="stagedReplTier720pReason" class="hls-rendition-reason" style="display: none;"></span>
                                             </label>
                                         </div>
                                         <div id="stagedReplRenditionEstimate" class="hls-subtext" style="display: none; margin-top: 6px;"></div>
+                                        <div id="stagedReplRenditionCompatNote" class="hls-alert hls-alert-warning" style="display: none; margin-top: 6px;" role="status" aria-live="polite"></div>
                                         <div id="stagedReplRenditionWarning" class="hls-alert hls-alert-warning" style="display: none; margin-top: 6px;"></div>
                                         <div id="stagedReplRenditionError" class="hls-alert hls-alert-error" style="display: none; margin-top: 6px;" role="alert"></div>
                                     </fieldset>
 
-                                    <div class="screen-field">
-                                        <label for="stagedReplDubSelect">Audio lồng tiếng (không bắt buộc)</label>
-                                        <select id="stagedReplDubSelect">
-                                            <option value="">Không thêm audio lồng tiếng lúc này</option>
-                                        </select>
-                                        <div id="stagedReplSelectedDubMeta" class="screen-field-meta" style="display: none;"></div>
-                                    </div>
+                                    <details class="screen-inline-advanced">
+                                        <summary>Âm thanh lồng tiếng (tùy chọn)</summary>
+                                        <div class="screen-inline-advanced-body">
+                                            <div class="screen-field">
+                                                <label for="stagedReplDubSelect">Tệp âm thanh</label>
+                                                <select id="stagedReplDubSelect">
+                                                    <option value="">Không thêm lúc này</option>
+                                                </select>
+                                                <div id="stagedReplSelectedDubMeta" class="screen-field-meta" style="display: none;"></div>
+                                            </div>
+                                        </div>
+                                    </details>
 
                                     <div class="screen-form-actions">
                                         <button type="submit" id="stagedReplStartBtn" class="admin-primary-button">
-                                            Bắt đầu xử lý
+                                            Xử lý &amp; tải lên R2
                                         </button>
                                         <button type="button" id="stagedReplCancelDrawerBtn" class="admin-secondary-button">
                                             Đóng
@@ -725,8 +745,8 @@
                                 <div id="stagedReplCandidateMeta" class="hls-subtext" style="margin-top: 4px;"></div>
 
                                 <div id="stagedReplProgressWrap" class="simple-progress-wrap" style="display: none;" role="status" aria-live="polite">
-                                    <div id="stagedReplProgressMessage" style="font-size: 13px; font-weight: 700; color: #1967d2;">
-                                        Đang xử lý bản video thay thế...
+                                    <div id="stagedReplProgressMessage" class="inc-progress-msg" style="margin-top: 0;">
+                                        Đang xử lý bản thay thế...
                                     </div>
                                     <div id="stagedReplProgressTrack" class="simple-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100">
                                         <div id="stagedReplProgressBar" class="simple-progress-bar"></div>
@@ -740,7 +760,7 @@
                                 <div id="stagedReplDubNotice" style="display: none; margin-top: 10px;" role="status" aria-live="polite"></div>
 
                                 <div id="stagedReplWarningsBox" class="staged-repl-warnings" style="display: none;">
-                                    <strong>Lưu ý trước khi chuyển sang video mới:</strong>
+                                    <strong>Lưu ý trước khi chuyển đổi:</strong>
                                     <ul id="stagedReplWarningsList" style="margin: 6px 0 0; padding-left: 18px;"></ul>
                                 </div>
 
@@ -752,15 +772,15 @@
                                         Khôi phục xử lý
                                     </button>
                                     <button type="button" id="stagedReplRetryBtn" class="admin-primary-button" style="display: none;">
-                                        Thử lại với bản mới
+                                        Thử lại
                                     </button>
                                     <button type="button" id="stagedReplCancelBtn" class="admin-secondary-button hls-btn-warn" style="display: none;">
-                                        Hủy bản thay thế
+                                        Hủy
                                     </button>
                                 </div>
 
                                 <details id="stagedReplTechnicalDetails" class="staged-repl-tech-details">
-                                    <summary>Chi tiết kỹ thuật bản thay thế</summary>
+                                    <summary>Chi tiết kỹ thuật</summary>
                                     <div id="stagedReplTechGrid" class="staged-repl-tech-grid"></div>
                                 </details>
                             </div>
@@ -774,13 +794,13 @@
                                  hidden>
                                 <div class="staged-repl-modal">
                                     <h4 id="stagedReplCutoverDialogTitle">Xác nhận chuyển sang video mới?</h4>
-                                    <p style="margin: 0 0 10px; font-size: 13px; color: #3c4043; line-height: 1.5;">
-                                        Hệ thống sẽ chuyển tập phim sang phát bản video mới ngay sau khi bạn xác nhận.
-                                        <strong>Tập phim, đường dẫn (slug), bình luận và phụ đề hiện có sẽ được giữ nguyên.</strong>
+                                    <p style="margin: 0 0 10px; font-size: 13px; color: var(--text-secondary, #3c4043); line-height: 1.5;">
+                                        Tập phim sẽ chuyển sang phát video mới ngay sau khi xác nhận.
+                                        <strong>Đường dẫn, bình luận, phụ đề và tiến độ xem được giữ nguyên.</strong>
                                     </p>
                                     <div id="stagedReplCutoverSummary" class="hls-alert hls-alert-info"></div>
                                     <div id="stagedReplCutoverWarningsWrap" class="staged-repl-warnings" style="display: none;">
-                                        <strong>Lưu ý cần kiểm tra:</strong>
+                                        <strong>Lưu ý:</strong>
                                         <ul id="stagedReplCutoverWarnings" style="margin: 6px 0 0; padding-left: 18px;"></ul>
                                     </div>
                                     <label class="staged-repl-duration-option" for="stagedReplUpdateDurationCheckbox">
@@ -795,7 +815,7 @@
                                             Hủy
                                         </button>
                                         <button type="button" id="stagedReplConfirmCutoverBtn" class="admin-primary-button">
-                                            Xác nhận chuyển sang video mới
+                                            Xác nhận chuyển đổi
                                         </button>
                                     </div>
                                 </div>
@@ -803,24 +823,23 @@
                         </section>
                     </div>
 
-                    <!-- Integrated Incremental HLS Rendition Management Card (MS08-VIDEO-OPTIMIZATION05) -->
+                    <!-- Unified HLS Quality, Processing Progress & Storage Card -->
                     <section id="incrementalHlsSection"
                              class="screen-card inc-hls-card"
                              aria-labelledby="incrementalHlsHeading"
                              th:data-incremental-hls-api="@{/admin/screen/titles/{titleId}/entries/{entryId}/hls/incremental(titleId=${title.id}, entryId=${entry.id})}">
                         <div class="screen-card-head">
-                            <div>
-                                <div class="screen-card-eyebrow">Gói HLS &amp; Tái sử dụng Zero-Copy</div>
-                                <h3 id="incrementalHlsHeading">Quản lý chất lượng HLS</h3>
-                                <p class="screen-card-subtitle">
-                                    Theo dõi trạng thái xác minh từng mức chất lượng, bổ sung chất lượng còn thiếu không mã hóa lại bản cũ, kiểm tra dung lượng lưu trữ và khôi phục gói trước an toàn.
-                                </p>
+                            <div class="screen-video-heading-group">
+                                <h3 id="incrementalHlsHeading">Chất lượng HLS</h3>
+                                <span id="incHlsProfileBadge" class="inc-badge inc-badge-neutral" style="display: none;">H.264 — Tối ưu dung lượng</span>
+                                <span id="incHlsLayoutBadge" class="inc-badge inc-badge-muted" style="display: none;">Chưa có gói</span>
                             </div>
                             <div class="inc-hls-head-actions">
-                                <span id="incHlsProfileBadge" class="inc-badge inc-badge-neutral">Chế độ: H.264 — Tiêu chuẩn</span>
-                                <span id="incHlsLayoutBadge" class="inc-badge inc-badge-muted">Chưa có gói</span>
                                 <button type="button" id="incHlsVerifyRemoteBtn" class="admin-secondary-button hls-btn-sm" style="display: none;">
-                                    Kiểm tra tệp trên lưu trữ
+                                    Kiểm tra lưu trữ
+                                </button>
+                                <button type="button" id="incHlsOpenRebuildBtn" class="admin-secondary-button hls-btn-sm" style="display: none;" aria-expanded="false">
+                                    Đóng gói lại
                                 </button>
                                 <button type="button" id="incHlsRefreshBtn" class="admin-secondary-button hls-btn-sm">
                                     Làm mới
@@ -832,157 +851,182 @@
                              class="hls-alert hls-alert-warning"
                              th:style="${incrementalRenditionsEnabled == true} ? 'display: none;' : 'display: block;'"
                              role="status">
-                            Tính năng bổ sung chất lượng HLS độc lập và khôi phục gói trước hiện đang tắt trên máy chủ (<code>media.hls.incremental-renditions.enabled=false</code>). Các quy trình quản lý video hiện có vẫn hoạt động bình thường.
+                            Tính năng quản lý chất lượng HLS hiện đang tắt trên máy chủ.
                         </div>
 
-                        <div id="incHlsAlert" style="display: none; margin-bottom: 12px;" role="status" aria-live="polite"></div>
+                        <div id="incHlsAlert" style="display: none;" role="status" aria-live="polite"></div>
 
-                        <!-- Authoritative Availability & Empty-R2 Honest Status Banner -->
+                        <!-- Compact Status Strip -->
                         <div id="incHlsAvailabilityBanner" class="inc-availability-banner inc-availability-neutral" role="status" aria-live="polite">
-                            <div id="incHlsAvailabilityTitle" class="inc-availability-title">○ Đang tải trạng thái gói HLS...</div>
-                            <div id="incHlsAvailabilityMessage" class="inc-availability-message">
-                                Hệ thống không tự quét lưu trữ R2 khi mở trang để giữ hiệu năng ổn định.
-                            </div>
+                            <div id="incHlsAvailabilityTitle" class="inc-availability-title">○ Đang tải trạng thái...</div>
+                            <div id="incHlsAvailabilityMessage" class="inc-availability-message"></div>
                         </div>
 
-                        <!-- Active / Recent Incremental Job Progress -->
-                        <div id="incHlsActiveJobCard" class="inc-subpanel" style="display: none;" role="status" aria-live="polite">
+                        <!-- Single Compact Current-Operation Card -->
+                        <div id="incHlsActiveJobCard" class="inc-section-block inc-job-block" style="display: none;" role="status" aria-live="polite">
                             <div class="inc-subpanel-head">
-                                <div>
-                                    <strong id="incHlsJobTitle">Tác vụ xử lý HLS</strong>
-                                    <span id="incHlsJobStatusBadge" class="inc-badge inc-badge-info" style="margin-left: 8px;">Đang chờ xử lý</span>
+                                <div class="inc-job-title-row">
+                                    <strong id="incHlsJobTitle">Xử lý video HLS</strong>
+                                    <span id="incHlsJobStatusBadge" class="inc-badge inc-badge-info">Đang chờ</span>
                                 </div>
-                                <button type="button" id="incHlsCancelJobBtn" class="admin-secondary-button hls-btn-sm hls-btn-warn" style="display: none;">
-                                    Hủy tác vụ
-                                </button>
+                                <div class="inc-job-actions">
+                                    <button type="button" id="incHlsRetryJobBtn" class="admin-secondary-button hls-btn-sm" style="display: none;">
+                                        Thử lại
+                                    </button>
+                                    <button type="button" id="incHlsCancelJobBtn" class="admin-secondary-button hls-btn-sm hls-btn-warn" style="display: none;">
+                                        Hủy
+                                    </button>
+                                </div>
                             </div>
-                            <div id="incHlsJobMeta" class="hls-subtext" style="margin-top: 4px;"></div>
+                            <div id="incHlsJobMeta" class="hls-subtext inc-tabular" style="margin-top: 2px;"></div>
                             <div id="incHlsProgressMessage" class="inc-progress-msg">Đang chờ xử lý...</div>
                             <div id="incHlsProgressTrack" class="simple-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100">
                                 <div id="incHlsProgressBar" class="simple-progress-bar"></div>
                             </div>
-                            <div id="incHlsProgressMetrics" class="hls-progress-metrics" style="display: none;"></div>
-                            <div id="incHlsProgressTiers" class="hls-tier-progress-row" style="display: none;"></div>
+                            <div id="incHlsProgressMetrics" class="hls-progress-metrics inc-tabular" style="display: none;"></div>
+                            <div id="incHlsProgressTiers" class="hls-tier-progress-row inc-tabular" style="display: none;"></div>
                             <div id="incHlsProgressStaleNote" class="hls-stale-heartbeat-note" style="display: none;"></div>
+                            <div id="incHlsJobErrorText" class="hls-alert hls-alert-error" style="display: none; margin-top: 8px;" role="alert"></div>
                             <div id="incHlsPollingNote" class="hls-subtext" style="margin-top: 6px;"></div>
+                            <details id="incHlsJobTechDetails" class="inc-inline-details">
+                                <summary>Chi tiết kỹ thuật</summary>
+                                <div id="incHlsJobTechContent" class="hls-subtext inc-tabular" style="margin-top: 6px;"></div>
+                            </details>
                         </div>
 
-                        <!-- Per-Tier Authoritative Availability Table -->
-                        <div class="inc-table-wrap">
+                        <!-- Unified Initial Publication Form (Attached source, no active package yet) -->
+                        <div id="incHlsInitialPanel" class="inc-section-block inc-action-block" style="display: none;">
+                            <div class="inc-subpanel-head">
+                                <h4>Tạo gói HLS</h4>
+                            </div>
+                            <div class="inc-config-row">
+                                <div class="inc-config-group">
+                                    <span class="inc-field-label">Chất lượng</span>
+                                    <div id="incHlsInitialCheckboxes" class="inc-pill-group" role="group" aria-label="Chọn chất lượng">
+                                        <label class="inc-tier-pill is-selected" for="incInitialTier2160p">
+                                            <input type="checkbox" id="incInitialTier2160p" value="2160p" data-inc-init-tier="2160p" checked>
+                                            <span>4K</span>
+                                        </label>
+                                        <label class="inc-tier-pill is-selected" for="incInitialTier1080p">
+                                            <input type="checkbox" id="incInitialTier1080p" value="1080p" data-inc-init-tier="1080p" checked>
+                                            <span>1080p</span>
+                                        </label>
+                                        <label class="inc-tier-pill" for="incInitialTier720p">
+                                            <input type="checkbox" id="incInitialTier720p" value="720p" data-inc-init-tier="720p">
+                                            <span>720p</span>
+                                        </label>
+                                    </div>
+                                </div>
+                                <div class="inc-config-group">
+                                    <label for="incHlsInitialProfile" class="inc-field-label">Mã hóa</label>
+                                    <select id="incHlsInitialProfile" class="inc-compact-select">
+                                        <option value="efficient-h264-v1" selected>H.264 — Tối ưu dung lượng</option>
+                                        <option value="compat-h264-v1">H.264 — Tiêu chuẩn</option>
+                                    </select>
+                                </div>
+                                <div class="inc-config-cta">
+                                    <button type="button" id="incHlsInitialSubmitBtn" class="admin-primary-button">
+                                        Xử lý &amp; tải lên R2
+                                    </button>
+                                </div>
+                            </div>
+                            <div id="incHlsInitialCompatNote" class="hls-alert hls-alert-warning" style="display: none; margin-top: 10px;" role="status" aria-live="polite"></div>
+                        </div>
+
+                        <!-- Unified Explicit Rebuild / Recovery Form (Published legacy, missing R2, or explicit rebuild — supports 4K-only!) -->
+                        <div id="incHlsRecoveryPanel" class="inc-section-block inc-action-block" style="display: none;">
+                            <div class="inc-subpanel-head">
+                                <h4 id="incHlsRecoveryHeading">Tạo lại gói HLS từ tệp gốc hiện tại</h4>
+                            </div>
+                            <div class="inc-config-row">
+                                <div class="inc-config-group">
+                                    <span class="inc-field-label">Chất lượng</span>
+                                    <div id="incHlsRecoveryCheckboxes" class="inc-pill-group" role="group" aria-label="Chọn chất lượng tạo lại">
+                                        <label class="inc-tier-pill is-selected" for="incRecoveryTier2160p">
+                                            <input type="checkbox" id="incRecoveryTier2160p" value="2160p" data-inc-rec-tier="2160p" checked>
+                                            <span>4K</span>
+                                        </label>
+                                        <label class="inc-tier-pill is-selected" for="incRecoveryTier1080p">
+                                            <input type="checkbox" id="incRecoveryTier1080p" value="1080p" data-inc-rec-tier="1080p" checked>
+                                            <span>1080p</span>
+                                        </label>
+                                        <label class="inc-tier-pill" for="incRecoveryTier720p">
+                                            <input type="checkbox" id="incRecoveryTier720p" value="720p" data-inc-rec-tier="720p">
+                                            <span>720p</span>
+                                        </label>
+                                    </div>
+                                </div>
+                                <div class="inc-config-group">
+                                    <label for="incHlsRecoveryProfile" class="inc-field-label">Mã hóa</label>
+                                    <select id="incHlsRecoveryProfile" class="inc-compact-select">
+                                        <option value="efficient-h264-v1" selected>H.264 — Tối ưu dung lượng</option>
+                                        <option value="compat-h264-v1">H.264 — Tiêu chuẩn</option>
+                                    </select>
+                                </div>
+                                <div class="inc-config-cta">
+                                    <button type="button" id="incHlsRecoverySubmitBtn" class="admin-primary-button">
+                                        Xử lý &amp; tải lên R2
+                                    </button>
+                                </div>
+                            </div>
+                            <div id="incHlsRecoveryCompatNote" class="hls-alert hls-alert-warning" style="display: none; margin-top: 10px;" role="status" aria-live="polite"></div>
+                            <div id="incHlsRecoveryErrorNote" class="hls-alert hls-alert-error" style="display: none; margin-top: 10px;" role="alert"></div>
+                        </div>
+
+                        <!-- Compact Quality List -->
+                        <div id="incHlsTiersTableWrap" class="inc-table-wrap">
                             <table class="inc-tiers-table" aria-label="Danh sách chất lượng HLS">
                                 <thead>
                                     <tr>
-                                        <th>Mức chất lượng</th>
-                                        <th>Trạng thái xác minh</th>
-                                        <th>Thông tin ghi nhận</th>
+                                        <th>Chất lượng</th>
+                                        <th>Trạng thái</th>
+                                        <th>Dung lượng</th>
+                                        <th class="inc-col-action">Thao tác</th>
                                     </tr>
                                 </thead>
                                 <tbody id="incHlsTiersBody">
                                     <tr>
-                                        <td colspan="3" class="hls-subtext">Đang tải danh sách mức chất lượng...</td>
+                                        <td colspan="4" class="hls-subtext">Đang tải...</td>
                                     </tr>
                                 </tbody>
                             </table>
                         </div>
 
-                        <!-- Initial Immutable Publication Panel (Shown when video is attached, incremental flag enabled, and no active package exists yet) -->
-                        <div id="incHlsInitialPanel" class="inc-subpanel" style="display: none;">
-                            <div class="inc-subpanel-head">
-                                <h4>Tạo gói HLS ban đầu (Bất biến — hỗ trợ bổ sung chất lượng)</h4>
-                            </div>
-                            <p class="hls-subtext" style="margin: 0 0 10px;">
-                                Tập phim đã có video nguồn cục bộ nhưng chưa có gói HLS hoạt động. Khởi tạo gói HLS bất biến cho các mức chất lượng bạn chọn để có thể bổ sung chất lượng còn thiếu về sau mà không mã hóa lại.
-                            </p>
-                            <div class="inc-recovery-controls" style="margin-bottom: 10px;">
-                                <label for="incHlsInitialProfile" class="inc-inline-label">Chế độ mã hóa:</label>
-                                <select id="incHlsInitialProfile">
-                                    <option value="efficient-h264-v1" selected>H.264 — Tối ưu dung lượng (Khuyên dùng)</option>
-                                    <option value="compat-h264-v1">H.264 — Tiêu chuẩn</option>
-                                </select>
-                            </div>
-                            <div id="incHlsInitialCheckboxes" class="inc-add-tier-grid" role="group" aria-label="Chọn chất lượng tạo gói HLS ban đầu">
-                                <label class="inc-add-tier-option" for="incInitialTier2160p">
-                                    <input type="checkbox" id="incInitialTier2160p" value="2160p" data-inc-init-tier="2160p" checked>
-                                    <span>4K — Chất lượng cao nhất</span>
-                                </label>
-                                <label class="inc-add-tier-option" for="incInitialTier1080p">
-                                    <input type="checkbox" id="incInitialTier1080p" value="1080p" data-inc-init-tier="1080p" checked>
-                                    <span>1080p — Phù hợp với điện thoại</span>
-                                </label>
-                                <label class="inc-add-tier-option" for="incInitialTier720p">
-                                    <input type="checkbox" id="incInitialTier720p" value="720p" data-inc-init-tier="720p">
-                                    <span>720p — Dành cho mạng yếu</span>
-                                </label>
-                            </div>
-                            <div id="incHlsInitialCompatNote" class="hls-alert hls-alert-warning" style="display: none; margin-bottom: 10px;" role="status" aria-live="polite"></div>
-                            <div class="screen-form-actions">
-                                <button type="button" id="incHlsInitialSubmitBtn" class="admin-primary-button">
-                                    Tạo gói HLS
-                                </button>
-                            </div>
-                        </div>
-
-                        <!-- Add Missing Renditions Panel -->
-                        <div id="incHlsAddPanel" class="inc-subpanel" style="display: none;">
+                        <!-- Compact Add Missing Renditions Bar -->
+                        <div id="incHlsAddPanel" class="inc-section-block inc-action-block" style="display: none;">
                             <div class="inc-subpanel-head">
                                 <h4>Bổ sung chất lượng</h4>
                             </div>
-                            <p class="hls-subtext" style="margin: 0 0 10px;">
-                                Chọn các mức chất lượng còn thiếu để mã hóa bổ sung từ tệp gốc tại máy. Các chất lượng hiện có sẽ được giữ nguyên khi máy chủ xác minh đủ điều kiện tái sử dụng.
-                            </p>
-                            <div id="incHlsAddCheckboxes" class="inc-add-tier-grid" role="group" aria-label="Chọn chất lượng cần bổ sung"></div>
-                            <div class="inc-summary-box">
-                                <div class="inc-summary-title">Tóm tắt thao tác dự kiến</div>
-                                <ul id="incHlsAddSummaryList" class="inc-summary-list"></ul>
+                            <div class="inc-config-row">
+                                <div class="inc-config-group">
+                                    <span class="inc-field-label">Chọn thêm</span>
+                                    <div id="incHlsAddCheckboxes" class="inc-pill-group" role="group" aria-label="Chọn chất lượng cần bổ sung"></div>
+                                </div>
+                                <div class="inc-config-cta">
+                                    <button type="button" id="incHlsAddSubmitBtn" class="admin-primary-button" disabled>
+                                        Xử lý &amp; tải lên R2
+                                    </button>
+                                </div>
                             </div>
-                            <div class="screen-form-actions" style="margin-top: 12px;">
-                                <button type="button" id="incHlsAddSubmitBtn" class="admin-primary-button" disabled>
-                                    Bổ sung chất lượng
-                                </button>
-                            </div>
+                            <ul id="incHlsAddSummaryList" class="inc-summary-inline"></ul>
                         </div>
 
-                        <!-- Explicit Delivery Recovery Panel (Only shown when missing objects / legacy rebuild eligible) -->
-                        <div id="incHlsRecoveryPanel" class="inc-subpanel inc-subpanel-warn" style="display: none;">
-                            <div class="inc-subpanel-head">
-                                <h4>Khôi phục gói HLS từ nguồn gốc (thao tác riêng biệt)</h4>
+                        <!-- Compact Storage Summary Strip (Primary unique physical bytes + Collapsed breakdown) -->
+                        <div class="inc-storage-strip">
+                            <div class="inc-storage-strip-main">
+                                <span class="inc-storage-strip-label">Dung lượng</span>
+                                <strong id="incHlsStoragePrimaryValue" class="inc-storage-strip-value inc-tabular">
+                                    Dung lượng thực tế sẽ được cập nhật sau khi xử lý.
+                                </strong>
                             </div>
-                            <p class="hls-subtext" style="margin: 0 0 10px;">
-                                Hệ thống không tự động mã hóa lại toàn bộ khi phát hiện thiếu tệp trên lưu trữ R2. Nếu tệp video gốc tại máy vẫn hợp lệ, bạn có thể chủ động đóng gói lại đầy đủ cho cùng phiên bản nguồn (giữ nguyên tập phim, phụ đề và tiến độ xem).
-                            </p>
-                            <div class="inc-recovery-controls">
-                                <label for="incHlsRecoveryProfile" class="inc-inline-label">Chế độ mã hóa khôi phục:</label>
-                                <select id="incHlsRecoveryProfile">
-                                    <option value="efficient-h264-v1" selected>H.264 — Tối ưu dung lượng</option>
-                                    <option value="compat-h264-v1">H.264 — Tiêu chuẩn</option>
-                                </select>
-                                <button type="button" id="incHlsRecoverySubmitBtn" class="admin-secondary-button hls-btn-warn">
-                                    Đóng gói lại đầy đủ từ nguồn gốc
-                                </button>
-                            </div>
-                        </div>
-
-                        <!-- Bounded Storage Information Panel -->
-                        <div class="inc-subpanel">
-                            <div class="inc-subpanel-head">
-                                <h4>Thông tin dung lượng HLS</h4>
-                            </div>
-                            <div id="incHlsStorageGrid" class="inc-storage-grid" style="display: none;"></div>
-                            <div id="incHlsStorageEmptyNote" class="hls-subtext" style="margin-top: 4px;">
+                            <div id="incHlsStorageEmptyNote" class="hls-subtext" style="display: none;">
                                 Dung lượng thực tế sẽ được cập nhật sau khi xử lý.
                             </div>
-                            <div id="incHlsStorageBasisNote" class="hls-subtext" style="display: none; margin-top: 8px;"></div>
-                        </div>
-
-                        <!-- Protected Rollback Panel -->
-                        <div id="incHlsRollbackPanel" class="inc-subpanel" style="display: none;">
-                            <div class="inc-subpanel-head">
-                                <h4>Khôi phục gói trước (không mã hóa lại)</h4>
-                            </div>
-                            <p class="hls-subtext" style="margin: 0 0 10px;">
-                                Chuyển quyền phát sóng về gói HLS trước đã được giữ tham chiếu bảo vệ (không chạy FFmpeg, không sao chép hay xóa tệp R2, tự động liên kết lại âm thanh tương thích).
-                            </p>
-                            <div id="incHlsRollbackList" class="inc-rollback-list"></div>
+                            <details id="incHlsStorageDetails" class="inc-inline-details" style="display: none;">
+                                <summary>Chi tiết dung lượng</summary>
+                                <div id="incHlsStorageGrid" class="inc-storage-grid inc-tabular" style="display: none; margin-top: 10px;"></div>
+                                <div id="incHlsStorageBasisNote" class="hls-subtext" style="display: none; margin-top: 8px;"></div>
+                            </details>
                         </div>
 
                         <!-- Accessible Rollback Confirmation Modal -->
@@ -994,53 +1038,33 @@
                              aria-describedby="incRollbackDialogSummary"
                              hidden>
                             <div class="staged-repl-modal">
-                                <h4 id="incRollbackDialogTitle" style="margin: 0 0 8px;">Xác nhận khôi phục gói HLS trước</h4>
+                                <h4 id="incRollbackDialogTitle" style="margin: 0 0 8px;">Khôi phục gói trước?</h4>
                                 <p id="incRollbackDialogSummary" class="hls-subtext" style="margin: 0 0 14px; line-height: 1.55;"></p>
                                 <div class="staged-repl-modal-actions">
                                     <button type="button" id="incRollbackCancelBtn" class="admin-secondary-button">
                                         Hủy
                                     </button>
                                     <button type="button" id="incRollbackConfirmBtn" class="admin-primary-button">
-                                        Xác nhận khôi phục gói trước
+                                        Xác nhận khôi phục
                                     </button>
                                 </div>
                             </div>
                         </div>
                     </section>
 
-                    <!-- Progressive Disclosure 1 in Video Tab: Legacy MP4 Upload Session Recovery (Inspect & Guarded Discard Only; Lazy-loaded on open) -->
-                    <details class="screen-adv-group" id="advRecoveryGroup">
-                        <summary>Phiên tải lên MP4 cũ — Kiểm tra &amp; Hủy an toàn (Legacy)</summary>
-                        <div class="screen-adv-group-body">
-                            <div id="videoRecoveryPanel"
-                                 th:data-title-id="${title.id}"
-                                 th:data-entry-id="${entry.id}"
-                                 th:data-expected-video-asset-id="${entry.videoMediaAssetId}">
-                                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px;">
-                                    <span class="hls-subtext" style="margin: 0;">
-                                        Công cụ kỹ thuật cũ: chỉ dùng để kiểm tra và hủy an toàn các phiên tải lên MP4 chưa gắn còn tồn đọng trước khi chuyển sang Hybrid HLS.
-                                    </span>
-                                    <button type="button" id="refreshRecoveryBtn" class="admin-secondary-button hls-btn-sm">
-                                        Làm mới danh sách ⟳
-                                    </button>
-                                </div>
-                                <div id="recoveryAlertBox" style="display: none; padding: 10px 12px; border-radius: 8px; margin-bottom: 10px; font-size: 13px;"></div>
-                                <div id="recoveryLoadingSpinner" style="display: none; color: #5f6368; font-size: 13px; padding: 8px 0;">
-                                    Đang kiểm tra các phiên tải lên từ máy chủ...
-                                </div>
-                                <div id="recoveryEmptyMessage" style="display: none; color: #5f6368; font-size: 13px; font-style: italic; padding: 10px 12px; background: #fff; border: 1px dashed #d1d5db; border-radius: 8px;">
-                                    Không có phiên tải lên nào cần khôi phục cho tập phim này.
-                                </div>
-                                <div id="recoverySessionList" style="display: flex; flex-direction: column; gap: 10px;"></div>
-                            </div>
-                        </div>
-                    </details>
-
-                    <!-- Progressive Disclosure 2 in Video Tab: Advanced Video Options (Hybrid HLS, ffprobe, Manual Local-First, Detach) -->
+                    <!-- Single Collapsed Advanced Video Disclosure: Rollback, Legacy Recovery, Diagnostics & Protected Detach -->
                     <details class="screen-adv-group" id="videoAdvancedOptionsGroup">
-                        <summary>Tùy chọn video nâng cao (Hybrid HLS, ffprobe &amp; gỡ bỏ)</summary>
+                        <summary>Quản lý nâng cao</summary>
                         <div class="screen-adv-group-body">
                             <div id="hybridTracksAlert" style="display: none;"></div>
+
+                            <!-- Protected Rollback Panel (shown only when eligible) -->
+                            <div id="incHlsRollbackPanel" class="hls-subcard" style="display: none;">
+                                <div class="inc-subpanel-head">
+                                    <h4>Khôi phục gói trước</h4>
+                                </div>
+                                <div id="incHlsRollbackList" class="inc-rollback-list"></div>
+                            </div>
 
                             <!-- Compact Hybrid HLS Packaging Status & Manual Queue -->
                             <div class="hls-subcard" id="hybridPackagingStatusCard">
@@ -1152,9 +1176,37 @@
                                 </form>
                             </div>
 
+                            <!-- Legacy MP4 Upload Session Recovery (Inspect & Guarded Discard Only; Lazy-loaded on open) -->
+                            <details class="screen-inline-advanced" id="advRecoveryGroup">
+                                <summary>Phiên tải lên MP4 cũ — Kiểm tra &amp; Hủy an toàn (Legacy)</summary>
+                                <div class="screen-inline-advanced-body">
+                                    <div id="videoRecoveryPanel"
+                                         th:data-title-id="${title.id}"
+                                         th:data-entry-id="${entry.id}"
+                                         th:data-expected-video-asset-id="${entry.videoMediaAssetId}">
+                                        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px;">
+                                            <span class="hls-subtext" style="margin: 0;">
+                                                Chỉ dùng để kiểm tra và hủy an toàn các phiên tải lên MP4 cũ chưa gắn.
+                                            </span>
+                                            <button type="button" id="refreshRecoveryBtn" class="admin-secondary-button hls-btn-sm">
+                                                Làm mới danh sách ⟳
+                                            </button>
+                                        </div>
+                                        <div id="recoveryAlertBox" style="display: none; padding: 10px 12px; border-radius: 8px; margin-bottom: 10px; font-size: 13px;"></div>
+                                        <div id="recoveryLoadingSpinner" style="display: none; color: #5f6368; font-size: 13px; padding: 8px 0;">
+                                            Đang kiểm tra các phiên tải lên...
+                                        </div>
+                                        <div id="recoveryEmptyMessage" style="display: none; color: #5f6368; font-size: 13px; font-style: italic; padding: 10px 12px; background: #fff; border: 1px dashed #d1d5db; border-radius: 8px;">
+                                            Không có phiên tải lên nào cần khôi phục.
+                                        </div>
+                                        <div id="recoverySessionList" style="display: flex; flex-direction: column; gap: 10px;"></div>
+                                    </div>
+                                </div>
+                            </details>
+
                             <!-- Video-Specific Technical Links & Protected Detach Action -->
                             <div th:if="${entry.videoMediaAssetId != null}" class="hls-subcard" id="videoDangerAndLinksCard">
-                                <h4>Thao tác kỹ thuật &amp; Gỡ bỏ video</h4>
+                                <h4>Gỡ bỏ video</h4>
                                 <div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center;">
                                     <a th:if="${videoIsLocalFirst != true}"
                                        th:href="@{/admin/screen/titles/{titleId}/entries/{entryId}/video/content(titleId=${title.id}, entryId=${entry.id})}"
@@ -1176,7 +1228,7 @@
                                 </div>
 
                                 <div th:if="${entry.status.name() == 'PUBLISHED'}" class="hls-alert hls-alert-info" style="margin-top: 10px;">
-                                    Tập phim đang ở trạng thái PUBLISHED nên không thể gỡ bỏ video trực tiếp. Hãy sử dụng thao tác thay thế video ở phía trên.
+                                    Tập phim đang ở trạng thái PUBLISHED nên không thể gỡ bỏ video trực tiếp.
                                 </div>
                             </div>
                         </div>

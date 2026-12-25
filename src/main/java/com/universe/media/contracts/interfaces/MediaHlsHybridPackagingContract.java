@@ -72,6 +72,22 @@ public interface MediaHlsHybridPackagingContract {
     }
 
     /**
+     * Durable preallocated-job-ID Hybrid packaging admission with optional explicit video renditions
+     * and optional explicit encoding profile ({@code efficient-h264-v1} or {@code compat-h264-v1}).
+     */
+    default HybridPackagingRequestResultDTO requestHybridPackagingWithJobId(
+            UUID preallocatedJobId,
+            UUID videoMediaAssetId,
+            List<ExpectedAudioTrackDTO> expectedAudioTracks,
+            List<String> requestedVideoRenditions,
+            String requestedEncodingProfileOrNull
+    ) {
+        return requestHybridPackagingWithJobId(
+                preallocatedJobId, videoMediaAssetId, expectedAudioTracks, requestedVideoRenditions
+        );
+    }
+
+    /**
      * Read-only lookup of a specific packaging job by durable primary key (including terminal states).
      */
     default Optional<PackagingJobSnapshotDTO> findPackagingJobById(UUID jobId) {

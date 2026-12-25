@@ -688,9 +688,11 @@ public class R2HlsPackageStorageAdapter implements HlsPackageArtifactStoragePort
             for (RenditionObjectToUpload bin : binaries) {
                 uploadSingleRenditionFileCreateOnly(trustedBucket, bin, effectiveAbort);
                 putCount++;
+                command.onObjectUploaded().accept(bin.relativePath(), bin.sizeBytes());
             }
             uploadSingleRenditionFileCreateOnly(trustedBucket, playlistObj, effectiveAbort);
             putCount++;
+            command.onObjectUploaded().accept(playlistObj.relativePath(), playlistObj.sizeBytes());
 
             HlsRemoteRenditionInspection inspection = inspectRemoteRenditionInternal(
                     trustedBucket,

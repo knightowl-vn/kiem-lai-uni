@@ -6,7 +6,10 @@ import com.universe.media.application.ports.MediaVideoHlsPackageRepositoryPort;
 import com.universe.media.application.ports.MediaVideoPackagingJobRepositoryPort;
 import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort;
 import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort.TrackPackageRecord;
+import com.universe.media.application.ports.storage.MediaHlsVideoRenditionPort;
+import com.universe.media.domain.HlsPackageRenditionRefRole;
 import com.universe.media.domain.MediaAsset;
+import com.universe.media.domain.MediaHlsPackageRenditionRef;
 import com.universe.media.domain.MediaVideoHlsPackage;
 import com.universe.media.domain.MediaVideoHlsPackageStatus;
 import com.universe.media.domain.MediaVideoPackagingJob;
@@ -37,6 +40,7 @@ public class CancelOrSupersedeMediaVideoPackagingUseCase {
     private final MediaVideoPackagingJobRepositoryPort packagingJobRepositoryPort;
     private final MediaVideoHlsPackageRepositoryPort hlsPackageRepositoryPort;
     private final MediaHlsTrackPackagePort trackPackagePort;
+    private final MediaHlsVideoRenditionPort renditionPort;
     private final ClockPort clockPort;
 
     @Autowired
@@ -45,13 +49,25 @@ public class CancelOrSupersedeMediaVideoPackagingUseCase {
             MediaVideoPackagingJobRepositoryPort packagingJobRepositoryPort,
             MediaVideoHlsPackageRepositoryPort hlsPackageRepositoryPort,
             MediaHlsTrackPackagePort trackPackagePort,
+            @Autowired(required = false) MediaHlsVideoRenditionPort renditionPort,
             ClockPort clockPort
     ) {
         this.mediaAssetRepositoryPort = Objects.requireNonNull(mediaAssetRepositoryPort, "MediaAssetRepositoryPort cannot be null.");
         this.packagingJobRepositoryPort = Objects.requireNonNull(packagingJobRepositoryPort, "MediaVideoPackagingJobRepositoryPort cannot be null.");
         this.hlsPackageRepositoryPort = Objects.requireNonNull(hlsPackageRepositoryPort, "MediaVideoHlsPackageRepositoryPort cannot be null.");
         this.trackPackagePort = trackPackagePort;
+        this.renditionPort = renditionPort;
         this.clockPort = Objects.requireNonNull(clockPort, "ClockPort cannot be null.");
+    }
+
+    public CancelOrSupersedeMediaVideoPackagingUseCase(
+            MediaAssetRepositoryPort mediaAssetRepositoryPort,
+            MediaVideoPackagingJobRepositoryPort packagingJobRepositoryPort,
+            MediaVideoHlsPackageRepositoryPort hlsPackageRepositoryPort,
+            MediaHlsTrackPackagePort trackPackagePort,
+            ClockPort clockPort
+    ) {
+        this(mediaAssetRepositoryPort, packagingJobRepositoryPort, hlsPackageRepositoryPort, trackPackagePort, null, clockPort);
     }
 
     public CancelOrSupersedeMediaVideoPackagingUseCase(
@@ -60,7 +76,7 @@ public class CancelOrSupersedeMediaVideoPackagingUseCase {
             MediaVideoHlsPackageRepositoryPort hlsPackageRepositoryPort,
             ClockPort clockPort
     ) {
-        this(mediaAssetRepositoryPort, packagingJobRepositoryPort, hlsPackageRepositoryPort, null, clockPort);
+        this(mediaAssetRepositoryPort, packagingJobRepositoryPort, hlsPackageRepositoryPort, null, null, clockPort);
     }
 
     /**
@@ -267,6 +283,7 @@ public class CancelOrSupersedeMediaVideoPackagingUseCase {
                         now,
                         abandonPurgeAfter
                 );
+                releaseInProgressRefsForAbandonedTrackPackage(trackPkg.id());
             }
         }
     }
@@ -285,12 +302,24 @@ public class CancelOrSupersedeMediaVideoPackagingUseCase {
                     now,
                     abandonPurgeAfter
             );
+            releaseInProgressRefsForAbandonedTrackPackage(trackPkg.id());
         } else if ("READY".equals(trackPkg.status())) {
             trackPackagePort.markSupersededWithoutRemoteDelete(
                     trackPkg.id(),
                     now,
                     supersedePurgeAfter
             );
+        }
+    }
+
+    private void releaseInProgressRefsForAbandonedTrackPackage(UUID packageId) {
+        if (renditionPort == null || packageId == null) {
+            return;
+        }
+        List<MediaHlsPackageRenditionRef> refs =
+                renditionPort.findRefsByPackageIdForUpdateOrderBySortOrderAsc(packageId);
+        if (!refs.isEmpty() && refs.stream().allMatch(r -> r.refRole() == HlsPackageRenditionRefRole.IN_PROGRESS_PUBLICATION)) {
+            renditionPort.deleteRefsByPackageId(packageId);
         }
     }
 

@@ -97,7 +97,8 @@ public class AdminScreenEntryVideoReplacementController {
                 request.updateDurationOnCutover(),
                 request.supersedesReplacementId(),
                 resolvePrincipalId(authentication),
-                request.requestedVideoRenditions()
+                request.requestedVideoRenditions(),
+                request.encodingProfile()
         ));
         if (result.inProgressAccepted()) {
             return ResponseEntity.status(HttpStatus.ACCEPTED).body(result);
@@ -308,8 +309,38 @@ public class AdminScreenEntryVideoReplacementController {
             Boolean archiveSupersededOriginalAudio,
             Boolean updateDurationOnCutover,
             UUID supersedesReplacementId,
-            List<String> requestedVideoRenditions
+            List<String> requestedVideoRenditions,
+            String encodingProfile
     ) {
+        public StageVideoReplacementRequest(
+                String idempotencyKey,
+                String candidateVideoRelativePath,
+                String originalAudioLanguage,
+                String originalAudioLabel,
+                String candidateDubbedAudioRelativePath,
+                String dubbedAudioLanguage,
+                String dubbedAudioLabel,
+                Boolean archiveSupersededOriginalAudio,
+                Boolean updateDurationOnCutover,
+                UUID supersedesReplacementId,
+                List<String> requestedVideoRenditions
+        ) {
+            this(
+                    idempotencyKey,
+                    candidateVideoRelativePath,
+                    originalAudioLanguage,
+                    originalAudioLabel,
+                    candidateDubbedAudioRelativePath,
+                    dubbedAudioLanguage,
+                    dubbedAudioLabel,
+                    archiveSupersededOriginalAudio,
+                    updateDurationOnCutover,
+                    supersedesReplacementId,
+                    requestedVideoRenditions,
+                    null
+            );
+        }
+
         public StageVideoReplacementRequest(
                 String idempotencyKey,
                 String candidateVideoRelativePath,
@@ -333,6 +364,7 @@ public class AdminScreenEntryVideoReplacementController {
                     archiveSupersededOriginalAudio,
                     updateDurationOnCutover,
                     supersedesReplacementId,
+                    null,
                     null
             );
         }

@@ -336,13 +336,87 @@ public class JpaMediaHlsTrackPackageAdapter implements MediaHlsTrackPackagePort,
                 "PROCESSING",
                 createdAt
         );
+        entity.setEntryManifestSha256(record.entryManifestSha256());
         entity.setEncodingProfile(record.encodingProfile());
         entity.setEffectiveX264Preset(record.effectiveX264Preset());
         entity.setStorageLayout(record.storageLayout() != null ? record.storageLayout().name() : null);
         entity.setDurationSeconds(record.durationSeconds());
+        entity.setSampleRateHz(record.sampleRateHz());
+        entity.setChannels(record.channels());
         entity.setRenditionsJson(record.renditionsJson());
+        entity.setArtifactsManifestJson(record.artifactsManifestJson());
+        if (record.totalSizeBytes() > 0L) {
+            entity.setTotalSizeBytes(record.totalSizeBytes());
+        }
+        if (record.objectCount() > 0) {
+            entity.setObjectCount(record.objectCount());
+        }
+        entity.setVerifiedAt(toDbMicros(record.verifiedAt()));
         entity.setUpdatedAt(createdAt);
         return toRecord(packageRepository.saveAndFlush(entity));
+    }
+
+    @Override
+    @Transactional
+    public TrackPackageRecord sealVerifiedProcessingPackage(
+            UUID packageId,
+            TrackPackageRecord verifiedProcessingState,
+            Instant lockedNow
+    ) {
+        Objects.requireNonNull(packageId, "packageId cannot be null.");
+        Objects.requireNonNull(verifiedProcessingState, "verifiedProcessingState cannot be null.");
+        Objects.requireNonNull(lockedNow, "lockedNow cannot be null.");
+        Instant nowMicros = toDbMicros(lockedNow);
+        Instant verifiedMicros = toDbMicros(
+                verifiedProcessingState.verifiedAt() != null ? verifiedProcessingState.verifiedAt() : lockedNow
+        );
+
+        String idStr = packageId.toString();
+        evictSingleTrackPackageFromL1BeforeCurrentRead(idStr);
+        MediaHlsTrackPackageJpaEntity entity = packageRepository.findByIdForUpdate(idStr)
+                .orElseThrow(() -> new IllegalStateException("Track package not found for verified staging: " + packageId));
+        if (!"PROCESSING".equals(entity.getStatus())) {
+            throw new IllegalStateException(
+                    "Only PROCESSING track package may be sealed as verified candidate; package [" + packageId
+                            + "] has status=" + entity.getStatus() + "."
+            );
+        }
+        entity.setEntryManifestSha256(verifiedProcessingState.entryManifestSha256());
+        entity.setDurationSeconds(verifiedProcessingState.durationSeconds());
+        if (verifiedProcessingState.sampleRateHz() != null) {
+            entity.setSampleRateHz(verifiedProcessingState.sampleRateHz());
+        }
+        if (verifiedProcessingState.channels() != null) {
+            entity.setChannels(verifiedProcessingState.channels());
+        }
+        entity.setRenditionsJson(verifiedProcessingState.renditionsJson());
+        entity.setArtifactsManifestJson(verifiedProcessingState.artifactsManifestJson());
+        entity.setTotalSizeBytes(verifiedProcessingState.totalSizeBytes());
+        entity.setObjectCount(verifiedProcessingState.objectCount());
+        entity.setVerifiedAt(verifiedMicros);
+        entity.setFailureReason(null);
+        entity.setUpdatedAt(nowMicros);
+        return toRecord(packageRepository.saveAndFlush(entity));
+    }
+
+    @Override
+    public List<TrackPackageRecord> findProcessingPackagesByAssetAndSourceVersion(
+            UUID assetId,
+            UUID sourceVersionId,
+            HlsPackageMode packageMode,
+            HlsStorageDestination destination
+    ) {
+        if (assetId == null || sourceVersionId == null || packageMode == null || destination == null) {
+            return List.of();
+        }
+        return packageRepository.findProcessingPackagesByAssetAndSourceVersion(
+                        assetId.toString(),
+                        sourceVersionId.toString(),
+                        packageMode.name(),
+                        destination.name()
+                ).stream()
+                .map(JpaMediaHlsTrackPackageAdapter::toRecord)
+                .toList();
     }
 
     @Override
@@ -370,6 +444,12 @@ public class JpaMediaHlsTrackPackageAdapter implements MediaHlsTrackPackagePort,
         }
         entity.setEntryManifestSha256(verifiedReadyState.entryManifestSha256());
         entity.setDurationSeconds(verifiedReadyState.durationSeconds());
+        if (verifiedReadyState.sampleRateHz() != null) {
+            entity.setSampleRateHz(verifiedReadyState.sampleRateHz());
+        }
+        if (verifiedReadyState.channels() != null) {
+            entity.setChannels(verifiedReadyState.channels());
+        }
         entity.setRenditionsJson(verifiedReadyState.renditionsJson());
         entity.setArtifactsManifestJson(verifiedReadyState.artifactsManifestJson());
         entity.setTotalSizeBytes(verifiedReadyState.totalSizeBytes());

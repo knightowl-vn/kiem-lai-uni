@@ -413,6 +413,37 @@ class MediaV107RenditionAndProgressContractTest {
         assertThat(succeededProgress.encodePercent()).isEqualTo(100);
     }
 
+    @Test
+    @DisplayName("OPT05B: HlsPackagingProgressTracker emits truthful batch upload, verify, and finalizing snapshots without fabricating overallPercent")
+    void opt05bProgressTrackerEmitsBatchUploadAndPhaseTelemetry() {
+        java.util.List<HlsPackagingProgressSnapshot> emitted = new java.util.ArrayList<>();
+        com.universe.media.infrastructure.hls.HlsPackagingProgressTracker tracker =
+                new com.universe.media.infrastructure.hls.HlsPackagingProgressTracker(
+                        List.of("2160p"),
+                        emitted::add,
+                        () -> T0.toEpochMilli()
+                );
+
+        tracker.beginVideoEncode(1200.0, List.of("2160p"));
+        tracker.recordBatchUploadProgress(12, 120_000_000L, 8, 80_000_000L, "2160p", 12, 20);
+        HlsPackagingProgressSnapshot uploadSnap = emitted.get(emitted.size() - 1);
+        assertThat(uploadSnap.phase()).isEqualTo(HlsPackagingProgressPhase.UPLOADING_VIDEO);
+        assertThat(uploadSnap.overallPercent()).isNull();
+        assertThat(uploadSnap.uploadedFiles()).isEqualTo(12);
+        assertThat(uploadSnap.uploadedBytes()).isEqualTo(120_000_000L);
+        assertThat(uploadSnap.spoolPendingFiles()).isEqualTo(8);
+        assertThat(uploadSnap.spoolPendingBytes()).isEqualTo(80_000_000L);
+        assertThat(uploadSnap.toBoundedJson().length()).isLessThanOrEqualTo(HlsPackagingProgressSnapshot.MAX_JSON_LENGTH);
+
+        tracker.markVerifyingVideo(true);
+        assertThat(emitted.get(emitted.size() - 1).phase()).isEqualTo(HlsPackagingProgressPhase.VERIFYING_VIDEO);
+        assertThat(emitted.get(emitted.size() - 1).overallPercent()).isNull();
+
+        tracker.markFinalizing();
+        assertThat(emitted.get(emitted.size() - 1).phase()).isEqualTo(HlsPackagingProgressPhase.FINALIZING);
+        assertThat(emitted.get(emitted.size() - 1).overallPercent()).isNull();
+    }
+
     private static MediaVideoPackagingJob rehydrateTerminalJob(
             UUID jobId,
             UUID assetId,

@@ -51,6 +51,18 @@ public interface ScreenHybridPackagingPort {
         return requestHybridPackagingWithJobId(preallocatedJobId, videoMediaAssetId, expectedAudioTracks);
     }
 
+    default HybridPackagingRequestOutcomeView requestHybridPackagingWithJobId(
+            UUID preallocatedJobId,
+            UUID videoMediaAssetId,
+            List<AudioTrackPackagingExpectation> expectedAudioTracks,
+            List<String> requestedVideoRenditions,
+            String requestedEncodingProfileOrNull
+    ) {
+        return requestHybridPackagingWithJobId(
+                preallocatedJobId, videoMediaAssetId, expectedAudioTracks, requestedVideoRenditions
+        );
+    }
+
     default java.util.Optional<PackagingJobView> findPackagingJobById(UUID jobId) {
         return java.util.Optional.empty();
     }

@@ -74,79 +74,86 @@ public interface MediaHlsTrackPackagePort {
 
     /**
      * Persists a newly staged {@code PROCESSING} track package so {@code IN_PROGRESS_PUBLICATION}
-     * rendition references can protect reused renditions prior to atomic activation.
+     * rendition references or staged verified audio candidates can be durably tracked prior to
+     * final atomic activation.
      */
-    default TrackPackageRecord saveNewProcessingPackage(TrackPackageRecord record) {
-        throw new UnsupportedOperationException("saveNewProcessingPackage must be implemented.");
-    }
+    TrackPackageRecord saveNewProcessingPackage(TrackPackageRecord record);
+
+    /**
+     * Updates a locked {@code PROCESSING} candidate track package with its verified manifest,
+     * digest, rendition metadata, and storage size while keeping {@code status = 'PROCESSING'}
+     * so playback never observes an incomplete package before final atomic cutover.
+     */
+    TrackPackageRecord sealVerifiedProcessingPackage(
+            UUID packageId,
+            TrackPackageRecord verifiedProcessingState,
+            Instant lockedNow
+    );
+
+    /**
+     * Non-locking discovery of staged {@code PROCESSING} candidate packages for an exact
+     * {@code (assetId, sourceVersionId, packageMode, destination)} ordered newest first.
+     */
+    List<TrackPackageRecord> findProcessingPackagesByAssetAndSourceVersion(
+            UUID assetId,
+            UUID sourceVersionId,
+            HlsPackageMode packageMode,
+            HlsStorageDestination destination
+    );
 
     /**
      * Atomically promotes a locked {@code PROCESSING} track package to {@code READY} inside the
      * enclosing activation transaction.
      */
-    default TrackPackageRecord activateProcessingPackageToReady(
+    TrackPackageRecord activateProcessingPackageToReady(
             UUID packageId,
             TrackPackageRecord verifiedReadyState,
             Instant lockedNow
-    ) {
-        throw new UnsupportedOperationException("activateProcessingPackageToReady must be implemented.");
-    }
+    );
 
     /**
      * Atomically restores a locked rollback-retained {@code SUPERSEDED} track package back to
      * {@code READY} inside the enclosing rollback transaction.
      */
-    default TrackPackageRecord restoreSupersededPackageToReady(UUID packageId, Instant restoredAt) {
-        throw new UnsupportedOperationException("restoreSupersededPackageToReady must be implemented.");
-    }
+    TrackPackageRecord restoreSupersededPackageToReady(UUID packageId, Instant restoredAt);
 
     /**
      * Locking current-read lookup of all {@code READY AUDIO_ONLY} track packages currently bound
      * to {@code targetVideoPackageId}, ordered deterministically by {@code id ASC}.
      */
-    default List<TrackPackageRecord> findReadyAudioPackagesTargetingVideoPackageForUpdateOrderByIdAsc(
+    List<TrackPackageRecord> findReadyAudioPackagesTargetingVideoPackageForUpdateOrderByIdAsc(
             UUID targetVideoPackageId
-    ) {
-        return List.of();
-    }
+    );
 
     /**
      * Non-locking discovery of {@code READY AUDIO_ONLY} packages bound to {@code targetVideoPackageId},
      * used strictly to pre-collect audio {@code MediaAsset} IDs for deterministic T1 lock ordering.
      */
-    default List<TrackPackageRecord> findReadyAudioPackagesTargetingVideoPackage(UUID targetVideoPackageId) {
-        return List.of();
-    }
+    List<TrackPackageRecord> findReadyAudioPackagesTargetingVideoPackage(UUID targetVideoPackageId);
 
     /**
      * Read-only lookup of {@code SUPERSEDED VIDEO_ONLY} packages for {@code (assetId, sourceVersionId)},
      * ordered most-recently superseded first, for rollback availability inspection.
      */
-    default List<TrackPackageRecord> findSupersededVideoPackagesByAssetAndSourceVersion(
+    List<TrackPackageRecord> findSupersededVideoPackagesByAssetAndSourceVersion(
             UUID assetId,
             UUID sourceVersionId
-    ) {
-        return List.of();
-    }
+    );
 
     /**
      * Atomically rebinds a locked {@code READY AUDIO_ONLY} package from {@code expectedFromVideoPackageId}
      * to {@code toVideoPackageId} and appends an immutable row to {@code media_hls_audio_binding_history}.
      */
-    default void rebindAudioPackageTargetVideo(
+    void rebindAudioPackageTargetVideo(
             UUID audioPackageId,
             UUID expectedFromVideoPackageId,
             UUID toVideoPackageId,
             String transitionType,
             UUID jobId,
             Instant transitionedAt
-    ) {
-        throw new UnsupportedOperationException("rebindAudioPackageTargetVideo must be implemented.");
-    }
+    );
 
-    default List<AudioBindingHistoryRecord> findAudioBindingHistoryByToVideoPackageId(UUID toVideoPackageId) {
-        return List.of();
-    }
+    List<AudioBindingHistoryRecord> findAudioBindingHistoryByToVideoPackageId(UUID toVideoPackageId);
 
     void markSupersededWithoutRemoteDelete(UUID packageId, Instant supersededAt, Instant purgeAfter);
 

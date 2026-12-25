@@ -15,6 +15,7 @@ import com.universe.media.domain.HlsEncodingProfile;
 import com.universe.media.domain.StorageKey;
 import com.universe.media.infrastructure.hls.HybridHlsPlaybackProperties;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -64,6 +65,7 @@ public class MediaHlsPlaybackContractService implements MediaHlsPlaybackContract
     }
 
     @Override
+    @Transactional(readOnly = true)
     public boolean evaluatePlaybackReadiness(PlaybackReadinessQuery query) {
         Objects.requireNonNull(query, "query cannot be null.");
         if (!properties.isEnabled()) {
@@ -94,6 +96,7 @@ public class MediaHlsPlaybackContractService implements MediaHlsPlaybackContract
     }
 
     @Override
+    @Transactional(readOnly = true)
     public Set<UUID> evaluateBatchPublicPlaybackReadiness(List<PlaybackReadinessQuery> queries) {
         if (queries == null || queries.isEmpty() || !properties.isEnabled()) {
             return Set.of();
@@ -224,6 +227,7 @@ public class MediaHlsPlaybackContractService implements MediaHlsPlaybackContract
     }
 
     @Override
+    @Transactional(readOnly = true)
     public Optional<String> composeAuthorizedMasterPlaylist(MasterPlaylistCompositionRequest request) {
         Objects.requireNonNull(request, "request cannot be null.");
         if (!properties.isEnabled()) {
@@ -311,6 +315,7 @@ public class MediaHlsPlaybackContractService implements MediaHlsPlaybackContract
     }
 
     @Override
+    @Transactional(readOnly = true)
     public Optional<IssuedAudioTokenDTO> issuePrivateAudioToken(AudioTokenIssueRequest request) {
         Objects.requireNonNull(request, "request cannot be null.");
         if (!properties.isEnabled()) {

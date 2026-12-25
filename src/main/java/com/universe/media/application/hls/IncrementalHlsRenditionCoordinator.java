@@ -32,6 +32,7 @@ import com.universe.media.domain.HlsRenditionReusePolicy.ReuseTarget;
 import com.universe.media.domain.HlsRenditionVisibilityScope;
 import com.universe.media.domain.HlsRequestedRenditions;
 import com.universe.media.domain.HlsTrackPackageStorageLayout;
+import com.universe.media.domain.MediaHlsPackageRenditionRef;
 import com.universe.media.domain.MediaHlsVideoRendition;
 import com.universe.media.domain.MediaHlsVideoRendition.VerifiedRenditionEvidence;
 import com.universe.media.domain.StorageKey;
@@ -68,9 +69,13 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 
 /**
@@ -203,6 +208,702 @@ public class IncrementalHlsRenditionCoordinator {
     ) {
     }
 
+    public record StagedVideoCandidateOutcome(
+            TrackPackageRecord processingVideoPackage,
+            TrackPackageRecord verifiedReadyState,
+            List<MediaHlsVideoRendition> verifiedRenditions,
+            List<RenditionAttachmentSpec> attachments,
+            Map<UUID, RemoteVerificationReceipt> verifiedReceipts,
+            String reservationToken,
+            boolean adoptedExistingCandidate
+    ) {
+    }
+
+    public static String buildJobReservationPrefix(UUID jobId) {
+        Objects.requireNonNull(jobId, "jobId cannot be null.");
+        return "job:" + jobId + ":g";
+    }
+
+    public static String buildJobLeaseReservationToken(UUID jobId, long leaseGeneration) {
+        String token = buildJobReservationPrefix(jobId) + leaseGeneration;
+        if (token.length() > 64) {
+            throw new IllegalStateException("Job lease reservation token exceeds 64 chars: " + token);
+        }
+        return token;
+    }
+
+    /**
+     * Stages (or safely adopts on retry/reclaim) a verified {@code PROCESSING} immutable
+     * {@code VIDEO_ONLY} candidate package WITHOUT exposing it as {@code READY}.
+     *
+     * <p>Guarantees:
+     * <ul>
+     *     <li>On retry or worker lease reclaim, checks for a verified {@code PROCESSING} candidate
+     *         owned by THIS exact {@code jobId}, remotely verifies its {@code master.m3u8} AND every
+     *         referenced rendition via {@link HlsRenditionRemoteVerificationService}, and rotates
+     *         {@code IN_PROGRESS_PUBLICATION} reservation ownership to the new lease generation so
+     *         stale workers are fenced out and verified 4K video is NEVER re-encoded.</li>
+     *     <li>If any candidate object is missing or corrupted remotely, marks the rendition
+     *         {@code MISSING_UNVERIFIED}, abandons the broken candidate cleanly, and fails closed
+     *         without silent reuse.</li>
+     *     <li>Otherwise encodes, uploads, verifies, and seals a new {@code PROCESSING} candidate
+     *         while leaving any existing {@code READY} package untouched for viewers.</li>
+     * </ul>
+     */
+    public StagedVideoCandidateOutcome stageOrAdoptInitialImmutableVideoOnly(
+            ClaimedVideoPackagingLease lease,
+            String workerId,
+            ContentHash verifiedSourceSha256,
+            Path localVideoSourcePath,
+            HybridHlsPackagingCoordinator.LeaseFencingCheck leaseCheck,
+            HybridHlsPackagingCoordinator.SourceStabilityCheck sourceStabilityCheck,
+            HlsPackagingProgressTracker progressTracker,
+            List<MediaHlsAudioTrackTargetProvider> audioTrackTargetProviders
+    ) {
+        assertOutsideTransaction("stageOrAdoptInitialImmutableVideoOnly");
+        Objects.requireNonNull(lease, "lease cannot be null.");
+        Objects.requireNonNull(verifiedSourceSha256, "verifiedSourceSha256 cannot be null.");
+        Objects.requireNonNull(localVideoSourcePath, "localVideoSourcePath cannot be null.");
+
+        String leaseToken = workerId.trim() + ":" + lease.jobId() + ":g" + lease.leaseGeneration();
+        requireLeaseHeld(leaseToken, leaseCheck);
+
+        HlsRequestedRenditions requestedRenditions =
+                HlsRequestedRenditions.fromCanonicalCsvOrNull(lease.requestedRenditions());
+        HlsEncodingProfile effectiveProfile = HlsEncodingProfile.effectiveOrLegacyDefault(lease.effectiveEncodingProfile());
+        int effectiveSegDur = lease.segmentDurationSeconds();
+        String effectivePreset = lease.effectiveX264Preset() != null
+                ? lease.effectiveX264Preset()
+                : effectiveProfile.resolveX264Preset("veryfast");
+        String jobTokenPrefix = buildJobReservationPrefix(lease.jobId());
+        String reservationToken = buildJobLeaseReservationToken(lease.jobId(), lease.leaseGeneration());
+        BooleanSupplier cancelCheck = () -> leaseCheck != null && !leaseCheck.isLeaseStillHeld(leaseToken);
+
+        // 1. Attempt safe adoption of an already-verified PROCESSING candidate owned by THIS exact jobId!
+        Optional<TrackPackageRecord> resumableOpt = findResumableVerifiedVideoCandidate(
+                lease, requestedRenditions, effectiveProfile, effectiveSegDur, effectivePreset
+        );
+        if (resumableOpt.isPresent()) {
+            TrackPackageRecord candidate = resumableOpt.get();
+            if (progressTracker != null) {
+                progressTracker.markVerifyingVideo(true);
+            }
+            return verifyAndAdoptResumableVideoCandidate(
+                    lease, workerId, verifiedSourceSha256, candidate,
+                    requestedRenditions, effectiveProfile, effectiveSegDur, effectivePreset,
+                    jobTokenPrefix, reservationToken, leaseToken, leaseCheck, cancelCheck, audioTrackTargetProviders
+            );
+        }
+
+        // 2. Encode, upload, verify, and seal a fresh PROCESSING candidate (without activating to READY!)
+        String bucket = storagePort.configuredBucketFor(HlsStorageDestination.PUBLIC_HLS);
+        UUID candidatePkgId = UUID.randomUUID();
+        UUID candidatePkgUuid = UUID.randomUUID();
+        StorageKey packagePrefix = HlsPackageKeyValidator.buildCanonicalPrefix(
+                HlsPackageMode.VIDEO_ONLY, lease.assetId(), lease.sourceVersionNumber(), candidatePkgUuid, storageKeyFormat
+        );
+        StorageKey masterManifestKey = HlsPackageKeyValidator.buildAndValidateObjectKey(
+                HlsPackageMode.VIDEO_ONLY, packagePrefix, "master.m3u8"
+        );
+
+        List<UUID> createdStagingRenditionIds = new ArrayList<>();
+        boolean candidatePackageStaged = false;
+        boolean candidateSealed = false;
+
+        try {
+            Instant stageNow = clockPort.now();
+            TrackPackageRecord processingPkg = buildProcessingCandidateRecord(
+                    candidatePkgId, lease, candidatePkgUuid, bucket, packagePrefix, masterManifestKey,
+                    effectiveProfile, effectiveSegDur, effectivePreset, stageNow
+            );
+            publicationUseCase.stageCandidatePackageAndProtectReusableRenditions(
+                    lease.assetId(),
+                    lease.jobId(),
+                    lease.packageId(),
+                    workerId,
+                    lease.leaseGeneration(),
+                    lease.sourceVersionId(),
+                    lease.sourceVersionNumber(),
+                    processingPkg,
+                    List.of(),
+                    reservationToken,
+                    audioTrackTargetProviders
+            );
+            candidatePackageStaged = true;
+
+            List<MediaHlsVideoRendition> verifiedRenditions = new ArrayList<>();
+            double verifiedDurationSeconds;
+
+            try (LocalHlsPackagingResult local = packagingEngine.packageVideoOnlySource(
+                    localVideoSourcePath,
+                    effectiveSegDur,
+                    HlsLadderPlanner.Below720Policy.REJECT_BELOW_720P,
+                    HlsLadderPlanner.HdrPolicy.REJECT_EXPLICIT,
+                    requestedRenditions,
+                    storageKeyFormat,
+                    progressTracker,
+                    cancelCheck,
+                    effectiveProfile,
+                    effectivePreset
+            )) {
+                requireLeaseHeld(leaseToken, leaseCheck);
+                if (sourceStabilityCheck != null) {
+                    sourceStabilityCheck.verifySourceUnchanged();
+                }
+                verifiedDurationSeconds = local.probedSource().durationSeconds();
+
+                List<ExtractedRenditionMetadata> extractedList = new ArrayList<>();
+                for (HlsLadderPlanner.VideoTierSpec tierSpec : local.plan().videoTiers()) {
+                    requireLeaseHeld(leaseToken, leaseCheck);
+                    Path tierDir = resolveTierDirectory(local.packageRoot(), tierSpec.label(), storageKeyFormat);
+                    extractedList.add(HlsMediaTimelineEvidenceExtractor.extractFromVerifiedTierDirectory(
+                            tierDir,
+                            tierSpec,
+                            local.probedSource(),
+                            local.plan().encodingProfile(),
+                            packagingEngine.sourceProbe()
+                    ));
+                }
+
+                int totalBatchFiles = 1 + extractedList.stream()
+                        .mapToInt(e -> e.objectInventory().objectCount())
+                        .sum();
+                long totalBatchBytes = extractedList.stream()
+                        .mapToLong(e -> e.objectInventory().totalSizeBytes())
+                        .sum();
+                AtomicInteger batchUploadedFiles = new AtomicInteger(0);
+                AtomicLong batchUploadedBytes = new AtomicLong(0L);
+                if (progressTracker != null) {
+                    progressTracker.recordBatchUploadProgress(0, 0L, totalBatchFiles, totalBatchBytes, null, 0, null);
+                }
+
+                for (ExtractedRenditionMetadata extracted : extractedList) {
+                    requireLeaseHeld(leaseToken, leaseCheck);
+                    AtomicInteger tierUploadedSegs = new AtomicInteger(0);
+                    int tierTotalSegs = extracted.segmentCount();
+                    BiConsumer<String, Long> uploadObserver = (relPath, sizeBytes) -> {
+                        int doneFiles = batchUploadedFiles.incrementAndGet();
+                        long doneBytes = batchUploadedBytes.addAndGet(Math.max(0L, sizeBytes));
+                        int tierDone = relPath != null && relPath.endsWith(".m4s")
+                                ? tierUploadedSegs.incrementAndGet()
+                                : tierUploadedSegs.get();
+                        if (progressTracker != null) {
+                            progressTracker.recordBatchUploadProgress(
+                                    doneFiles,
+                                    doneBytes,
+                                    Math.max(0, totalBatchFiles - doneFiles),
+                                    Math.max(0L, totalBatchBytes - doneBytes),
+                                    extracted.qualityTier(),
+                                    tierDone,
+                                    tierTotalSegs
+                            );
+                        }
+                    };
+                    UploadedRenditionBundle bundle = persistUploadAndVerifyNewRendition(
+                            lease,
+                            verifiedSourceSha256,
+                            bucket,
+                            local.plan().encodingProfile(),
+                            local.plan().effectiveX264Preset() != null ? local.plan().effectiveX264Preset() : effectivePreset,
+                            local.plan().segmentDurationSeconds(),
+                            extracted,
+                            cancelCheck,
+                            createdStagingRenditionIds,
+                            uploadObserver
+                    );
+                    verifiedRenditions.add(bundle.verifiedRendition());
+                }
+            }
+
+            verifiedRenditions.sort(Comparator.comparingInt(r -> tierRank(r.getQualityTier())));
+            String masterManifestText = composeMasterManifestForSharedRenditions(
+                    packagePrefix.value(), verifiedRenditions, true
+            );
+            byte[] masterBytes = masterManifestText.getBytes(StandardCharsets.UTF_8);
+            ContentHash masterSha256 = sha256Bytes(masterBytes);
+
+            storagePort.putImmutablePublicTextArtifact(
+                    masterManifestKey,
+                    masterBytes,
+                    HlsPackageKeyValidator.MIME_HLS_PLAYLIST,
+                    R2HlsDualDestinationStorageAdapter.PUBLIC_IMMUTABLE_CACHE_CONTROL
+            );
+
+            if (progressTracker != null) {
+                progressTracker.markVerifyingVideo(true);
+            }
+            RemoteObjectDigestResult masterVerify = storagePort.inspectRemoteObjectDigest(
+                    HlsStorageDestination.PUBLIC_HLS, bucket, masterManifestKey, masterSha256
+            );
+            if (!masterVerify.present() || !masterSha256.equals(masterVerify.observedSha256())) {
+                throw new IllegalStateException(
+                        "Uploaded shared VIDEO_ONLY master.m3u8 failed remote digest verification: "
+                                + masterVerify.diagnosticDetail()
+                );
+            }
+
+            String renditionsJson = buildSharedRenditionsJson(
+                    effectiveProfile, effectiveSegDur, effectivePreset, verifiedRenditions
+            );
+            int logicalObjectCount = 1 + verifiedRenditions.stream()
+                    .mapToInt(r -> r.getObjectCount() != null ? r.getObjectCount() : 0)
+                    .sum();
+            Instant verifiedNow = clockPort.now();
+            String artifactsJson = buildSharedPackageArtifactsJson(
+                    lease.jobId(), masterManifestKey.value(), masterBytes.length, masterSha256.value(), verifiedRenditions
+            );
+            TrackPackageRecord verifiedProcessingState = new TrackPackageRecord(
+                    candidatePkgId,
+                    lease.assetId(),
+                    lease.sourceVersionId(),
+                    lease.sourceVersionNumber(),
+                    candidatePkgUuid,
+                    HlsPackageMode.VIDEO_ONLY,
+                    HlsStorageDestination.PUBLIC_HLS,
+                    HlsPackageKeyValidator.REQUIRED_PROVIDER_ID.value(),
+                    bucket,
+                    packagePrefix.value(),
+                    masterManifestKey.value(),
+                    masterSha256.value(),
+                    null,
+                    effectiveSegDur,
+                    verifiedDurationSeconds,
+                    null,
+                    null,
+                    renditionsJson,
+                    artifactsJson,
+                    masterBytes.length,
+                    logicalObjectCount,
+                    "PROCESSING",
+                    stageNow,
+                    verifiedNow,
+                    null,
+                    effectiveProfile.id(),
+                    effectivePreset,
+                    HlsTrackPackageStorageLayout.SHARED_IMMUTABLE_RENDITIONS,
+                    null
+            );
+            TrackPackageRecord verifiedReadyState = new TrackPackageRecord(
+                    candidatePkgId,
+                    lease.assetId(),
+                    lease.sourceVersionId(),
+                    lease.sourceVersionNumber(),
+                    candidatePkgUuid,
+                    HlsPackageMode.VIDEO_ONLY,
+                    HlsStorageDestination.PUBLIC_HLS,
+                    HlsPackageKeyValidator.REQUIRED_PROVIDER_ID.value(),
+                    bucket,
+                    packagePrefix.value(),
+                    masterManifestKey.value(),
+                    masterSha256.value(),
+                    null,
+                    effectiveSegDur,
+                    verifiedDurationSeconds,
+                    null,
+                    null,
+                    renditionsJson,
+                    artifactsJson,
+                    masterBytes.length,
+                    logicalObjectCount,
+                    "READY",
+                    stageNow,
+                    verifiedNow,
+                    verifiedNow,
+                    effectiveProfile.id(),
+                    effectivePreset,
+                    HlsTrackPackageStorageLayout.SHARED_IMMUTABLE_RENDITIONS,
+                    null
+            );
+
+            List<RenditionAttachmentSpec> attachments = buildSortedAttachmentSpecs(verifiedRenditions);
+            TrackPackageRecord sealed = publicationUseCase.sealVerifiedCandidateVideoPackage(
+                    lease.assetId(),
+                    lease.jobId(),
+                    lease.packageId(),
+                    workerId,
+                    lease.leaseGeneration(),
+                    lease.sourceVersionId(),
+                    lease.sourceVersionNumber(),
+                    candidatePkgId,
+                    verifiedProcessingState,
+                    attachments,
+                    reservationToken,
+                    audioTrackTargetProviders
+            );
+            candidateSealed = true;
+
+            return new StagedVideoCandidateOutcome(
+                    sealed,
+                    verifiedReadyState,
+                    List.copyOf(verifiedRenditions),
+                    attachments,
+                    Map.of(),
+                    reservationToken,
+                    false
+            );
+        } catch (HlsLadderPlanner.UnsupportedHlsSourceException ex) {
+            cleanupFailedAttempt(lease.assetId(), candidatePackageStaged ? candidatePkgId : null,
+                    reservationToken, createdStagingRenditionIds, ex.getMessage());
+            throw new UnsupportedHlsSourceMediaException("Unsupported VIDEO_ONLY HLS source: " + ex.getMessage(), ex);
+        } catch (IOException ex) {
+            cleanupFailedAttempt(lease.assetId(), candidatePackageStaged ? candidatePkgId : null,
+                    reservationToken, createdStagingRenditionIds, ex.getMessage());
+            throw new HlsLocalPackagingException("Staged immutable HLS packaging failed: " + ex.getMessage(), ex);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            cleanupFailedAttempt(lease.assetId(), candidatePackageStaged ? candidatePkgId : null,
+                    reservationToken, createdStagingRenditionIds, ex.getMessage());
+            throw new HlsLocalPackagingException("Staged immutable HLS packaging interrupted.", ex);
+        } catch (TimeoutException ex) {
+            cleanupFailedAttempt(lease.assetId(), candidatePackageStaged ? candidatePkgId : null,
+                    reservationToken, createdStagingRenditionIds, ex.getMessage());
+            throw new HlsLocalPackagingException("Staged immutable HLS packaging timed out.", ex);
+        } catch (RuntimeException ex) {
+            if (!candidateSealed) {
+                cleanupFailedAttempt(lease.assetId(), candidatePackageStaged ? candidatePkgId : null,
+                        reservationToken, createdStagingRenditionIds, ex.getMessage());
+            }
+            throw ex;
+        }
+    }
+
+    public TrackPackageRecord stageVerifiedCandidateAudioPackage(
+            ClaimedVideoPackagingLease lease,
+            String workerId,
+            UUID targetProcessingVideoPackageId,
+            MediaAudioSourceSnapshot audioSnapshot,
+            HlsStorageDestination destination,
+            TrackPackageRecord candidateAudioRecord,
+            List<MediaHlsAudioTrackTargetProvider> audioTrackTargetProviders
+    ) {
+        assertOutsideTransaction("stageVerifiedCandidateAudioPackage");
+        return publicationUseCase.stageVerifiedCandidateAudioPackage(
+                lease.assetId(),
+                lease.jobId(),
+                lease.packageId(),
+                workerId,
+                lease.leaseGeneration(),
+                lease.sourceVersionId(),
+                lease.sourceVersionNumber(),
+                targetProcessingVideoPackageId,
+                audioSnapshot.assetId(),
+                audioSnapshot.sourceVersionId(),
+                audioSnapshot.sourceVersionNumber(),
+                destination,
+                candidateAudioRecord,
+                audioTrackTargetProviders
+        );
+    }
+
+    public boolean verifyStagedAudioRemoteManifest(TrackPackageRecord stagedAudio) {
+        if (stagedAudio == null || stagedAudio.entryManifestKey() == null || stagedAudio.entryManifestSha256() == null) {
+            return false;
+        }
+        ContentHash expectedSha = ContentHash.of(stagedAudio.entryManifestSha256());
+        RemoteObjectDigestResult check = storagePort.inspectRemoteObjectDigest(
+                stagedAudio.destination(),
+                stagedAudio.storageBucketName(),
+                StorageKey.of(stagedAudio.entryManifestKey()),
+                expectedSha
+        );
+        return check.present() && expectedSha.equals(check.observedSha256());
+    }
+
+    public void abandonStagedAudioCandidate(UUID audioAssetId, UUID audioPackageId, String reason) {
+        publicationUseCase.abandonStagedAudioCandidate(audioAssetId, audioPackageId, reason);
+    }
+
+    public void abandonCandidatesOnPermanentJobFailure(
+            UUID videoAssetId,
+            UUID candidateVideoPkgId,
+            String reservationToken,
+            List<CompleteVerifiedIncrementalHlsPublicationUseCase.StagedAudioCandidate> stagedAudios,
+            String reason
+    ) {
+        if (candidateVideoPkgId != null && reservationToken != null) {
+            try {
+                publicationUseCase.releaseFailedCandidateAttempt(videoAssetId, candidateVideoPkgId, reservationToken, reason);
+            } catch (RuntimeException ex) {
+                log.warn("Could not release failed candidate video [{}] on permanent failure: {}",
+                        candidateVideoPkgId, ex.getMessage());
+            }
+        }
+        if (stagedAudios != null) {
+            for (var aud : stagedAudios) {
+                try {
+                    publicationUseCase.abandonStagedAudioCandidate(aud.audioAssetId(), aud.audioPackageId(), reason);
+                } catch (RuntimeException ex) {
+                    log.warn("Could not abandon staged audio [{}] on permanent failure: {}",
+                            aud.audioPackageId(), ex.getMessage());
+                }
+            }
+        }
+    }
+
+    public ActivationResult activateStagedVideoAndAudioAtomically(
+            ClaimedVideoPackagingLease lease,
+            String workerId,
+            StagedVideoCandidateOutcome stagedVideo,
+            List<CompleteVerifiedIncrementalHlsPublicationUseCase.StagedAudioCandidate> stagedAudios,
+            List<MediaHlsAudioTrackTargetProvider> audioTrackTargetProviders
+    ) {
+        assertOutsideTransaction("activateStagedVideoAndAudioAtomically");
+        return CompleteVerifiedIncrementalHlsPublicationUseCase.executeWithBoundedLockRetry(
+                CompleteVerifiedIncrementalHlsPublicationUseCase.DEFAULT_MAX_DEADLOCK_RETRIES,
+                () -> publicationUseCase.activateStagedVideoAndAudioPackagesAtomically(
+                        lease.assetId(),
+                        lease.jobId(),
+                        lease.packageId(),
+                        workerId,
+                        lease.leaseGeneration(),
+                        lease.sourceVersionId(),
+                        lease.sourceVersionNumber(),
+                        lease.expectedActiveVideoPackageId(),
+                        lease.expectedActiveVideoPackageVersion(),
+                        stagedVideo.processingVideoPackage().id(),
+                        stagedVideo.verifiedReadyState(),
+                        stagedVideo.attachments(),
+                        stagedVideo.verifiedReceipts(),
+                        stagedVideo.reservationToken(),
+                        stagedAudios,
+                        audioTrackTargetProviders
+                )
+        );
+    }
+
+    private Optional<TrackPackageRecord> findResumableVerifiedVideoCandidate(
+            ClaimedVideoPackagingLease lease,
+            HlsRequestedRenditions requestedRenditions,
+            HlsEncodingProfile effectiveProfile,
+            int effectiveSegDur,
+            String effectivePreset
+    ) {
+        List<TrackPackageRecord> processingList = trackPackagePort.findProcessingPackagesByAssetAndSourceVersion(
+                lease.assetId(),
+                lease.sourceVersionId(),
+                HlsPackageMode.VIDEO_ONLY,
+                HlsStorageDestination.PUBLIC_HLS
+        );
+        String expectedJobMarker = "\"jobId\":\"" + lease.jobId() + "\"";
+        for (TrackPackageRecord cand : processingList) {
+            if (!"PROCESSING".equals(cand.status())) continue;
+            if (cand.effectiveStorageLayout() != HlsTrackPackageStorageLayout.SHARED_IMMUTABLE_RENDITIONS) continue;
+            if (cand.verifiedAt() == null || cand.entryManifestSha256() == null || cand.entryManifestSha256().isBlank()) {
+                continue;
+            }
+            if (cand.artifactsManifestJson() == null || !cand.artifactsManifestJson().contains(expectedJobMarker)) {
+                continue;
+            }
+            if (cand.sourceVersionNumber() != lease.sourceVersionNumber()) continue;
+            if (!CompleteVerifiedHybridHlsPackagingJobUseCase.matchesEncodingProfileAndSegmentDuration(
+                    cand, effectiveProfile, effectiveSegDur, effectivePreset)) {
+                continue;
+            }
+            if (requestedRenditions != null) {
+                List<String> actualTiers =
+                        MediaHlsHybridPackagingContractService.extractReadyVideoRenditionIds(cand.renditionsJson());
+                if (!requestedRenditions.matchesActualRenditionIds(actualTiers)) {
+                    continue;
+                }
+            }
+            return Optional.of(cand);
+        }
+        return Optional.empty();
+    }
+
+    private StagedVideoCandidateOutcome verifyAndAdoptResumableVideoCandidate(
+            ClaimedVideoPackagingLease lease,
+            String workerId,
+            ContentHash verifiedSourceSha256,
+            TrackPackageRecord candidate,
+            HlsRequestedRenditions requestedRenditions,
+            HlsEncodingProfile effectiveProfile,
+            int effectiveSegDur,
+            String effectivePreset,
+            String jobTokenPrefix,
+            String newReservationToken,
+            String leaseToken,
+            HybridHlsPackagingCoordinator.LeaseFencingCheck leaseCheck,
+            BooleanSupplier cancelCheck,
+            List<MediaHlsAudioTrackTargetProvider> audioTrackTargetProviders
+    ) {
+        requireLeaseHeld(leaseToken, leaseCheck);
+        // 1. Remotely verify candidate's entry master.m3u8 digest strictly OUTSIDE any DB transaction
+        ContentHash expectedMasterSha = ContentHash.of(candidate.entryManifestSha256());
+        RemoteObjectDigestResult masterCheck = remoteVerificationService.inspectEntryManifestObject(
+                HlsStorageDestination.PUBLIC_HLS,
+                candidate.storageBucketName(),
+                StorageKey.of(candidate.entryManifestKey()),
+                expectedMasterSha
+        );
+        if (!masterCheck.present() || !expectedMasterSha.equals(masterCheck.observedSha256())) {
+            publicationUseCase.abandonInvalidCandidateForActiveLease(
+                    lease.assetId(), lease.jobId(), lease.packageId(), workerId, lease.leaseGeneration(),
+                    lease.sourceVersionId(), lease.sourceVersionNumber(), candidate.id(),
+                    jobTokenPrefix, newReservationToken,
+                    "Candidate master.m3u8 missing or digest-mismatched on retry: " + masterCheck.diagnosticDetail()
+            );
+            throw new IncrementalRenditionReuseBlockedException(
+                    "CANDIDATE_MASTER_MISSING_OR_MISMATCHED",
+                    true,
+                    "Staged candidate video package [" + candidate.id()
+                            + "] master.m3u8 failed remote verification on retry (refusing silent reuse): "
+                            + masterCheck.diagnosticDetail()
+            );
+        }
+
+        // 2. Remotely verify EVERY rendition referenced by this candidate
+        List<MediaHlsPackageRenditionRef> refs =
+                renditionPort.findRefsByPackageIdOrderBySortOrderAsc(candidate.id());
+        if (refs.isEmpty()) {
+            publicationUseCase.abandonInvalidCandidateForActiveLease(
+                    lease.assetId(), lease.jobId(), lease.packageId(), workerId, lease.leaseGeneration(),
+                    lease.sourceVersionId(), lease.sourceVersionNumber(), candidate.id(),
+                    jobTokenPrefix, newReservationToken,
+                    "Candidate package has no rendition references."
+            );
+            throw new IncrementalRenditionReuseBlockedException(
+                    "CANDIDATE_RENDITION_REFS_MISSING",
+                    true,
+                    "Staged candidate video package [" + candidate.id() + "] has no rendition references."
+            );
+        }
+
+        List<MediaHlsVideoRendition> verifiedRenditions = new ArrayList<>(refs.size());
+        Map<UUID, RemoteVerificationReceipt> receipts = new LinkedHashMap<>(refs.size());
+        for (MediaHlsPackageRenditionRef ref : refs) {
+            requireLeaseHeld(leaseToken, leaseCheck);
+            MediaHlsVideoRendition hydrated = renditionPort.findById(ref.renditionId())
+                    .orElseThrow(() -> new IncrementalRenditionReuseBlockedException(
+                            "CANDIDATE_RENDITION_NOT_FOUND",
+                            true,
+                            "Candidate rendition [" + ref.renditionId() + "] no longer exists."
+                    ));
+            if (!verifiedSourceSha256.equals(hydrated.getSourceContentSha256())
+                    || hydrated.getEncodingProfile() != effectiveProfile
+                    || hydrated.getEffectiveSegmentDurationSeconds() != effectiveSegDur
+                    || !Objects.equals(hydrated.getEffectiveX264Preset(), effectivePreset)) {
+                publicationUseCase.abandonInvalidCandidateForActiveLease(
+                        lease.assetId(), lease.jobId(), lease.packageId(), workerId, lease.leaseGeneration(),
+                        lease.sourceVersionId(), lease.sourceVersionNumber(), candidate.id(),
+                        jobTokenPrefix, newReservationToken,
+                        "Candidate rendition metadata diverged from locked job contract."
+                );
+                throw new IncrementalRenditionReuseBlockedException(
+                        "CANDIDATE_RENDITION_INCOMPATIBLE",
+                        true,
+                        "Staged candidate rendition [" + hydrated.getId() + "] metadata mismatches job contract."
+                );
+            }
+            ReceiptProductionResult receiptRes = remoteVerificationService.produceReceipt(hydrated, false, cancelCheck);
+            if (!receiptRes.isVerified()) {
+                if (receiptRes.status() == ReceiptProductionStatus.MISSING_REMOTE_OBJECTS
+                        || receiptRes.status() == ReceiptProductionStatus.CONTENT_OR_INVENTORY_MISMATCH) {
+                    publicationUseCase.markRenditionMissingUnverified(
+                            lease.assetId(),
+                            hydrated.getId(),
+                            "Remote verification failed for staged candidate on retry: " + receiptRes.detail()
+                    );
+                    publicationUseCase.abandonInvalidCandidateForActiveLease(
+                            lease.assetId(), lease.jobId(), lease.packageId(), workerId, lease.leaseGeneration(),
+                            lease.sourceVersionId(), lease.sourceVersionNumber(), candidate.id(),
+                            jobTokenPrefix, newReservationToken,
+                            "Candidate rendition missing or corrupted in remote storage: " + receiptRes.detail()
+                    );
+                    throw new IncrementalRenditionReuseBlockedException(
+                            "CANDIDATE_REMOTE_OBJECTS_MISSING",
+                            true,
+                            "Staged candidate rendition [" + hydrated.getId() + "] (" + hydrated.getQualityTier()
+                                    + ") failed remote verification on retry (refusing silent reuse): " + receiptRes.detail()
+                    );
+                }
+                throw new IncrementalRenditionReuseBlockedException(
+                        "REMOTE_VERIFICATION_FAILED_" + receiptRes.status().name(),
+                        false,
+                        "Transient remote verification failure for staged candidate rendition [" + hydrated.getId()
+                                + "]: " + receiptRes.detail()
+                );
+            }
+            verifiedRenditions.add(hydrated);
+            receipts.put(hydrated.getId(), receiptRes.receipt());
+        }
+
+        if (requestedRenditions != null) {
+            List<String> actualTiers = verifiedRenditions.stream().map(MediaHlsVideoRendition::getQualityTier).toList();
+            if (!requestedRenditions.matchesActualRenditionIds(actualTiers)) {
+                publicationUseCase.abandonInvalidCandidateForActiveLease(
+                        lease.assetId(), lease.jobId(), lease.packageId(), workerId, lease.leaseGeneration(),
+                        lease.sourceVersionId(), lease.sourceVersionNumber(), candidate.id(),
+                        jobTokenPrefix, newReservationToken,
+                        "Candidate renditions " + actualTiers + " do not match requested renditions."
+                );
+                throw new IncrementalRenditionReuseBlockedException(
+                        "CANDIDATE_TIERS_MISMATCH",
+                        true,
+                        "Staged candidate renditions " + actualTiers + " mismatch requested renditions."
+                );
+            }
+        }
+
+        // 3. Adopt candidate under new lease generation's reservation token (fencing out prior stale workers!)
+        TrackPackageRecord adopted = publicationUseCase.adoptVerifiedCandidateVideoPackageForLease(
+                lease.assetId(),
+                lease.jobId(),
+                lease.packageId(),
+                workerId,
+                lease.leaseGeneration(),
+                lease.sourceVersionId(),
+                lease.sourceVersionNumber(),
+                candidate.id(),
+                jobTokenPrefix,
+                newReservationToken,
+                receipts,
+                audioTrackTargetProviders
+        );
+        verifiedRenditions.sort(Comparator.comparingInt(r -> tierRank(r.getQualityTier())));
+        Instant readyNow = clockPort.now();
+        TrackPackageRecord verifiedReadyState = new TrackPackageRecord(
+                adopted.id(),
+                adopted.assetId(),
+                adopted.sourceVersionId(),
+                adopted.sourceVersionNumber(),
+                adopted.packageUuid(),
+                adopted.packageMode(),
+                adopted.destination(),
+                adopted.storageProviderId(),
+                adopted.storageBucketName(),
+                adopted.basePrefix(),
+                adopted.entryManifestKey(),
+                adopted.entryManifestSha256(),
+                null,
+                adopted.segmentDurationSeconds(),
+                adopted.durationSeconds(),
+                null,
+                null,
+                adopted.renditionsJson(),
+                adopted.artifactsManifestJson(),
+                adopted.totalSizeBytes(),
+                adopted.objectCount(),
+                "READY",
+                adopted.createdAt(),
+                adopted.verifiedAt(),
+                readyNow,
+                adopted.encodingProfile(),
+                adopted.effectiveX264Preset(),
+                HlsTrackPackageStorageLayout.SHARED_IMMUTABLE_RENDITIONS,
+                adopted.persistenceVersion()
+        );
+        return new StagedVideoCandidateOutcome(
+                adopted,
+                verifiedReadyState,
+                List.copyOf(verifiedRenditions),
+                buildSortedAttachmentSpecs(verifiedRenditions),
+                Map.copyOf(receipts),
+                newReservationToken,
+                true
+        );
+    }
+
     /**
      * Initial immutable shared-rendition publication (and explicit delivery recovery when
      * {@code expectedActiveVideoPackageId != null}): encodes ONLY the selected renditions,
@@ -298,22 +999,56 @@ public class IncrementalHlsRenditionCoordinator {
                 if (sourceStabilityCheck != null) {
                     sourceStabilityCheck.verifySourceUnchanged();
                 }
-                if (progressTracker != null) {
-                    progressTracker.markUploadingVideo();
-                }
                 ffmpegCmd = local.ffmpegCommand();
                 verifiedDurationSeconds = local.probedSource().durationSeconds();
 
+                List<ExtractedRenditionMetadata> extractedList = new ArrayList<>();
                 for (HlsLadderPlanner.VideoTierSpec tierSpec : local.plan().videoTiers()) {
                     requireLeaseHeld(leaseToken, leaseCheck);
                     Path tierDir = resolveTierDirectory(local.packageRoot(), tierSpec.label(), storageKeyFormat);
-                    ExtractedRenditionMetadata extracted = HlsMediaTimelineEvidenceExtractor.extractFromVerifiedTierDirectory(
+                    extractedList.add(HlsMediaTimelineEvidenceExtractor.extractFromVerifiedTierDirectory(
                             tierDir,
                             tierSpec,
                             local.probedSource(),
                             local.plan().encodingProfile(),
                             packagingEngine.sourceProbe()
-                    );
+                    ));
+                }
+
+                int totalBatchFiles = 1 + extractedList.stream()
+                        .mapToInt(e -> e.objectInventory().objectCount())
+                        .sum();
+                long totalBatchBytes = extractedList.stream()
+                        .mapToLong(e -> e.objectInventory().totalSizeBytes())
+                        .sum();
+                AtomicInteger batchUploadedFiles = new AtomicInteger(0);
+                AtomicLong batchUploadedBytes = new AtomicLong(0L);
+                if (progressTracker != null) {
+                    progressTracker.recordBatchUploadProgress(0, 0L, totalBatchFiles, totalBatchBytes, null, 0, null);
+                }
+
+                for (ExtractedRenditionMetadata extracted : extractedList) {
+                    requireLeaseHeld(leaseToken, leaseCheck);
+                    AtomicInteger tierUploadedSegs = new AtomicInteger(0);
+                    int tierTotalSegs = extracted.segmentCount();
+                    BiConsumer<String, Long> uploadObserver = (relPath, sizeBytes) -> {
+                        int doneFiles = batchUploadedFiles.incrementAndGet();
+                        long doneBytes = batchUploadedBytes.addAndGet(Math.max(0L, sizeBytes));
+                        int tierDone = relPath != null && relPath.endsWith(".m4s")
+                                ? tierUploadedSegs.incrementAndGet()
+                                : tierUploadedSegs.get();
+                        if (progressTracker != null) {
+                            progressTracker.recordBatchUploadProgress(
+                                    doneFiles,
+                                    doneBytes,
+                                    Math.max(0, totalBatchFiles - doneFiles),
+                                    Math.max(0L, totalBatchBytes - doneBytes),
+                                    extracted.qualityTier(),
+                                    tierDone,
+                                    tierTotalSegs
+                            );
+                        }
+                    };
                     UploadedRenditionBundle bundle = persistUploadAndVerifyNewRendition(
                             lease,
                             verifiedSourceSha256,
@@ -323,10 +1058,11 @@ public class IncrementalHlsRenditionCoordinator {
                             local.plan().segmentDurationSeconds(),
                             extracted,
                             cancelCheck,
-                            createdStagingRenditionIds
+                            createdStagingRenditionIds,
+                            uploadObserver
                     );
                     verifiedRenditions.add(bundle.verifiedRendition());
-                    encodedTiers.add(tierSpec.label());
+                    encodedTiers.add(extracted.qualityTier());
                     putCount += bundle.uploadResult().putRequestCount();
                     listCount += bundle.uploadResult().listRequestCount();
                     getCount += bundle.uploadResult().getRequestCount();
@@ -351,6 +1087,9 @@ public class IncrementalHlsRenditionCoordinator {
             );
             putCount++;
 
+            if (progressTracker != null) {
+                progressTracker.markVerifyingVideo(true);
+            }
             RemoteObjectDigestResult masterVerify = storagePort.inspectRemoteObjectDigest(
                     HlsStorageDestination.PUBLIC_HLS, bucket, masterManifestKey, masterSha256
             );
@@ -404,6 +1143,9 @@ public class IncrementalHlsRenditionCoordinator {
             List<RenditionAttachmentSpec> attachments = buildSortedAttachmentSpecs(verifiedRenditions);
 
             // Atomic activation with deterministic T1 audio asset discovery & bounded deadlock retry
+            if (progressTracker != null) {
+                progressTracker.markFinalizing();
+            }
             ActivationResult activation = executeAtomicActivationWithRetry(
                     lease,
                     workerId,
@@ -525,6 +1267,9 @@ public class IncrementalHlsRenditionCoordinator {
         Map<String, MediaHlsVideoRendition> reusableByTier = new LinkedHashMap<>();
         Map<UUID, RemoteVerificationReceipt> receiptsByRenditionId = new LinkedHashMap<>();
 
+        if (progressTracker != null) {
+            progressTracker.markVerifyingVideo(true);
+        }
         for (Map.Entry<String, UUID> entry : intent.expectedReusableRenditionIds().entrySet()) {
             requireLeaseHeld(leaseToken, leaseCheck);
             String tier = entry.getKey();
@@ -738,11 +1483,39 @@ public class IncrementalHlsRenditionCoordinator {
                 }
 
                 // 5. Upload ONLY the newly encoded tier(s) to isolated immutable rendition prefixes!
+                int totalMissingFiles = 1 + extractedNewList.stream()
+                        .mapToInt(e -> e.objectInventory().objectCount())
+                        .sum();
+                long totalMissingBytes = extractedNewList.stream()
+                        .mapToLong(e -> e.objectInventory().totalSizeBytes())
+                        .sum();
+                AtomicInteger missingUploadedFiles = new AtomicInteger(0);
+                AtomicLong missingUploadedBytes = new AtomicLong(0L);
                 if (progressTracker != null) {
-                    progressTracker.markUploadingVideo();
+                    progressTracker.recordBatchUploadProgress(0, 0L, totalMissingFiles, totalMissingBytes, null, 0, null);
                 }
                 for (ExtractedRenditionMetadata extracted : extractedNewList) {
                     requireLeaseHeld(leaseToken, leaseCheck);
+                    AtomicInteger tierUploadedSegs = new AtomicInteger(0);
+                    int tierTotalSegs = extracted.segmentCount();
+                    BiConsumer<String, Long> uploadObserver = (relPath, sizeBytes) -> {
+                        int doneFiles = missingUploadedFiles.incrementAndGet();
+                        long doneBytes = missingUploadedBytes.addAndGet(Math.max(0L, sizeBytes));
+                        int tierDone = relPath != null && relPath.endsWith(".m4s")
+                                ? tierUploadedSegs.incrementAndGet()
+                                : tierUploadedSegs.get();
+                        if (progressTracker != null) {
+                            progressTracker.recordBatchUploadProgress(
+                                    doneFiles,
+                                    doneBytes,
+                                    Math.max(0, totalMissingFiles - doneFiles),
+                                    Math.max(0L, totalMissingBytes - doneBytes),
+                                    extracted.qualityTier(),
+                                    tierDone,
+                                    tierTotalSegs
+                            );
+                        }
+                    };
                     UploadedRenditionBundle bundle = persistUploadAndVerifyNewRendition(
                             lease,
                             verifiedSourceSha256,
@@ -752,7 +1525,8 @@ public class IncrementalHlsRenditionCoordinator {
                             effectiveSegDur,
                             extracted,
                             cancelCheck,
-                            createdStagingRenditionIds
+                            createdStagingRenditionIds,
+                            uploadObserver
                     );
                     newlyVerifiedRenditions.add(bundle.verifiedRendition());
                     encodedTiers.add(extracted.qualityTier());
@@ -784,6 +1558,9 @@ public class IncrementalHlsRenditionCoordinator {
             );
             putCount++;
 
+            if (progressTracker != null) {
+                progressTracker.markVerifyingVideo(true);
+            }
             RemoteObjectDigestResult masterVerify = storagePort.inspectRemoteObjectDigest(
                     HlsStorageDestination.PUBLIC_HLS, bucket, masterManifestKey, masterSha256
             );
@@ -838,6 +1615,9 @@ public class IncrementalHlsRenditionCoordinator {
 
             // 8. Execute fenced atomic cutover (P1 -> SUPERSEDED/ROLLBACK_RETAINED, P2 -> READY/ACTIVE_PACKAGE,
             //    dependent AUDIO_ONLY packages rebound P1 -> P2 with history audit, optional atomic job completion)
+            if (progressTracker != null) {
+                progressTracker.markFinalizing();
+            }
             ActivationResult activation = executeAtomicActivationWithRetry(
                     lease,
                     workerId,
@@ -961,7 +1741,8 @@ public class IncrementalHlsRenditionCoordinator {
             int effectiveSegDur,
             ExtractedRenditionMetadata extracted,
             BooleanSupplier cancelCheck,
-            List<UUID> createdStagingRenditionIds
+            List<UUID> createdStagingRenditionIds,
+            BiConsumer<String, Long> onObjectUploaded
     ) {
         UUID renditionId = UUID.randomUUID();
         UUID renditionUuid = UUID.randomUUID();
@@ -1032,7 +1813,8 @@ public class IncrementalHlsRenditionCoordinator {
                         attemptFenceToken,
                         inventory,
                         objects,
-                        cancelCheck
+                        cancelCheck,
+                        onObjectUploaded
                 )
         );
 
@@ -1147,8 +1929,22 @@ public class IncrementalHlsRenditionCoordinator {
             String masterSha256,
             List<MediaHlsVideoRendition> renditions
     ) {
+        return buildSharedPackageArtifactsJson(null, masterManifestKey, masterSizeBytes, masterSha256, renditions);
+    }
+
+    private static String buildSharedPackageArtifactsJson(
+            UUID jobId,
+            String masterManifestKey,
+            long masterSizeBytes,
+            String masterSha256,
+            List<MediaHlsVideoRendition> renditions
+    ) {
         StringBuilder sb = new StringBuilder(256);
-        sb.append("{\"layout\":\"SHARED_IMMUTABLE_RENDITIONS\",\"masterManifest\":{\"key\":\"")
+        sb.append("{\"layout\":\"SHARED_IMMUTABLE_RENDITIONS\"");
+        if (jobId != null) {
+            sb.append(",\"jobId\":\"").append(jobId).append('"');
+        }
+        sb.append(",\"masterManifest\":{\"key\":\"")
                 .append(masterManifestKey)
                 .append("\",\"sizeBytes\":").append(masterSizeBytes)
                 .append(",\"sha256\":\"").append(masterSha256)

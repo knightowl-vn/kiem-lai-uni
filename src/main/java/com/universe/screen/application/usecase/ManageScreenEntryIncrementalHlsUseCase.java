@@ -98,6 +98,13 @@ public class ManageScreenEntryIncrementalHlsUseCase {
         boolean localFirstEnabled = localFirstSourcePort != null && localFirstSourcePort.isLocalFirstEnabled();
         boolean featureEnabled = incrementalHlsPort.isIncrementalRenditionsEnabled();
 
+        String publicWatchUrl = (ctx.titleStatus() == ScreenPublicationStatus.PUBLISHED
+                && ctx.entryStatus() == ScreenPublicationStatus.PUBLISHED
+                && ctx.titleSlug() != null && !ctx.titleSlug().isBlank()
+                && ctx.entrySlug() != null && !ctx.entrySlug().isBlank())
+                ? ("/screen/" + ctx.titleSlug() + "/watch/" + ctx.entrySlug())
+                : null;
+
         if (ctx.videoMediaAssetId() == null) {
             return new EntryIncrementalHlsStatusView(
                     ctx.titleId(),
@@ -145,7 +152,11 @@ public class ManageScreenEntryIncrementalHlsUseCase {
                             "Tập phim chưa gắn video gốc."
                     ),
                     List.of(),
-                    null
+                    null,
+                    null,
+                    null,
+                    ctx.entryDurationSeconds(),
+                    publicWatchUrl
             );
         }
 
@@ -157,6 +168,8 @@ public class ManageScreenEntryIncrementalHlsUseCase {
 
         boolean videoIsLocalFirst = false;
         String localSourceFilename = null;
+        String localSourceRelativePath = null;
+        Long localSourceSizeBytes = null;
         boolean localSourceAvailable = false;
         if (localFirstSourcePort != null) {
             Optional<LocalFirstAssetSnapshot> localSnap =
@@ -164,6 +177,8 @@ public class ManageScreenEntryIncrementalHlsUseCase {
             if (localSnap.isPresent()) {
                 videoIsLocalFirst = true;
                 localSourceFilename = localSnap.get().originalFilename();
+                localSourceRelativePath = localSnap.get().relativePath();
+                localSourceSizeBytes = localSnap.get().sizeBytes() > 0 ? localSnap.get().sizeBytes() : null;
                 localSourceAvailable = localFirstEnabled
                         && localSnap.get().relativePath() != null
                         && !localSnap.get().relativePath().isBlank();
@@ -203,7 +218,11 @@ public class ManageScreenEntryIncrementalHlsUseCase {
                 status.recordedStorageReport(),
                 status.recoveryAssessment(),
                 status.rollbackCandidates(),
-                status.controlledConflictOrRecoveryReason()
+                status.controlledConflictOrRecoveryReason(),
+                localSourceRelativePath,
+                localSourceSizeBytes,
+                ctx.entryDurationSeconds(),
+                publicWatchUrl
         );
     }
 
@@ -342,6 +361,9 @@ public class ManageScreenEntryIncrementalHlsUseCase {
                 entryId,
                 title.getStatus(),
                 entry.getStatus(),
+                title.getSlug(),
+                entry.getSlug(),
+                entry.getDurationSeconds(),
                 entry.getVideoMediaAssetId(),
                 activeAudioCount
         );
@@ -390,6 +412,9 @@ public class ManageScreenEntryIncrementalHlsUseCase {
             UUID entryId,
             ScreenPublicationStatus titleStatus,
             ScreenPublicationStatus entryStatus,
+            String titleSlug,
+            String entrySlug,
+            Long entryDurationSeconds,
             UUID videoMediaAssetId,
             int activeAudioTrackCount
     ) {
@@ -428,7 +453,60 @@ public class ManageScreenEntryIncrementalHlsUseCase {
             RecordedStorageSummaryView recordedStorageReport,
             DeliveryRecoveryAssessmentView recoveryAssessment,
             List<RollbackCandidateView> rollbackCandidates,
-            String controlledConflictOrRecoveryReason
+            String controlledConflictOrRecoveryReason,
+            String localSourceRelativePath,
+            Long localSourceSizeBytes,
+            Long entryDurationSeconds,
+            String publicWatchUrl
     ) {
+        public EntryIncrementalHlsStatusView(
+                UUID titleId,
+                UUID entryId,
+                UUID videoMediaAssetId,
+                String titleStatus,
+                String entryStatus,
+                boolean hasVideo,
+                boolean incrementalFeatureEnabled,
+                boolean localFirstEnabled,
+                boolean videoIsLocalFirst,
+                String localSourceFilename,
+                boolean localSourceAvailable,
+                String defaultEncodingProfile,
+                String recommendedEncodingProfile,
+                int activeAudioTrackCount,
+                UUID sourceVersionId,
+                Integer sourceVersionNumber,
+                boolean sourceIdentityVerified,
+                UUID activeVideoPackageId,
+                Long activeVideoPackageVersion,
+                String activeStorageLayout,
+                String encodingProfile,
+                Integer effectiveSegmentDurationSeconds,
+                String effectiveX264Preset,
+                List<String> currentAvailableTiers,
+                List<String> missingStandardTiers,
+                List<TierReuseEligibilityView> tierEligibilities,
+                ActiveIncrementalJobView activeJob,
+                Map<String, Long> estimatedAdditionalBytesByMissingTier,
+                String additionalStorageEstimateBasis,
+                RecordedStorageSummaryView recordedStorageReport,
+                DeliveryRecoveryAssessmentView recoveryAssessment,
+                List<RollbackCandidateView> rollbackCandidates,
+                String controlledConflictOrRecoveryReason
+        ) {
+            this(
+                    titleId, entryId, videoMediaAssetId, titleStatus, entryStatus, hasVideo,
+                    incrementalFeatureEnabled, localFirstEnabled, videoIsLocalFirst,
+                    localSourceFilename, localSourceAvailable, defaultEncodingProfile,
+                    recommendedEncodingProfile, activeAudioTrackCount, sourceVersionId,
+                    sourceVersionNumber, sourceIdentityVerified, activeVideoPackageId,
+                    activeVideoPackageVersion, activeStorageLayout, encodingProfile,
+                    effectiveSegmentDurationSeconds, effectiveX264Preset, currentAvailableTiers,
+                    missingStandardTiers, tierEligibilities, activeJob,
+                    estimatedAdditionalBytesByMissingTier, additionalStorageEstimateBasis,
+                    recordedStorageReport, recoveryAssessment, rollbackCandidates,
+                    controlledConflictOrRecoveryReason, null, null, null, null
+            );
+        }
     }
 }

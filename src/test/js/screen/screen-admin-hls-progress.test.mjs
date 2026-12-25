@@ -239,3 +239,94 @@ test('CP06-E2: safe storage prefix validator accepts canonical V1/V2 prefixes an
     assert.equal(progressUi.isSafeStoragePrefix('E:\\KiemLaiSS1\\movie.mp4'), false);
     assert.equal(progressUi.isSafeStoragePrefix('hls/v/noncanonical-token-00/'), false);
 });
+
+test('OPT05B: CANCELLED and FAILED hide progress bar without indeterminate animation; UPLOADING_VIDEO computes measured upload ratio', () => {
+    const prevDoc = globalThis.document;
+    globalThis.document = { createElement: (tag) => createFakeEl(tag) };
+    try {
+        const refs = {
+            messageEl: createFakeEl('div'),
+            trackEl: createFakeEl('div'),
+            barEl: createFakeEl('div'),
+            metricsEl: createFakeEl('div'),
+            tiersEl: createFakeEl('div'),
+            staleEl: createFakeEl('div')
+        };
+
+        // 1. UPLOADING_VIDEO with measured uploadedBytes + spoolPendingBytes -> determinate upload %
+        progressUi.renderProgressTelemetry(refs, {
+            phase: 'UPLOADING_VIDEO',
+            overallPercent: null,
+            encodePercent: 100,
+            uploadedFiles: 62,
+            uploadedBytes: 620_000_000,
+            spoolPendingFiles: 38,
+            spoolPendingBytes: 380_000_000,
+            updatedAtEpochMs: 1_700_000_000_000
+        }, { active: true, nowEpochMs: 1_700_000_005_000 });
+        assert.equal(refs.trackEl.style.display, '');
+        assert.equal(refs.barEl.classList.contains('is-stopped'), false);
+        assert.equal(refs.barEl.classList.contains('is-determinate'), true);
+        assert.equal(refs.barEl.style.width, '62%');
+        assert.equal(refs.trackEl.getAttribute('aria-valuenow'), '62');
+        assert.match(refs.messageEl.textContent, /Đang tải dữ liệu lên — 62%/);
+        const uploadMetrics = refs.metricsEl.children.map((c) => c.textContent);
+        assert.ok(uploadMetrics.some((t) => t.includes('62/100 tệp')));
+
+        // 2. CANCELLED MUST hide trackEl, add is-stopped, remove is-determinate, no trailing ellipsis
+        progressUi.renderProgressTelemetry(refs, {
+            phase: 'CANCELLED',
+            overallPercent: null,
+            encodePercent: 35,
+            updatedAtEpochMs: 1_700_000_010_000
+        }, { active: false, nowEpochMs: 1_700_000_015_000 });
+        assert.equal(refs.trackEl.style.display, 'none');
+        assert.equal(refs.barEl.classList.contains('is-stopped'), true);
+        assert.equal(refs.barEl.classList.contains('is-determinate'), false);
+        assert.equal(refs.trackEl.getAttribute('aria-valuenow'), null);
+        assert.equal(refs.messageEl.textContent, 'Đã hủy');
+
+        // 3. FAILED MUST hide trackEl, add is-stopped, never animate
+        progressUi.renderProgressTelemetry(refs, {
+            phase: 'FAILED',
+            overallPercent: null,
+            encodePercent: 40,
+            updatedAtEpochMs: 1_700_000_020_000
+        }, { active: false, nowEpochMs: 1_700_000_025_000 });
+        assert.equal(refs.trackEl.style.display, 'none');
+        assert.equal(refs.barEl.classList.contains('is-stopped'), true);
+        assert.equal(refs.barEl.classList.contains('is-determinate'), false);
+        assert.equal(refs.messageEl.textContent, 'Xử lý thất bại');
+
+        // 4. Exported phase predicates
+        assert.equal(progressUi.isTerminalStoppedPhase('CANCELLED'), true);
+        assert.equal(progressUi.isTerminalStoppedPhase('FAILED'), true);
+        assert.equal(progressUi.isTerminalStoppedPhase('ENCODING_VIDEO'), false);
+        assert.equal(progressUi.isTerminalCompletedPhase('COMPLETED'), true);
+
+        // 5. FIX02: Audio-stage retry (reusing verified 4K candidate, encodePercent=null) MUST show
+        // truthful Vietnamese phase labels without fabricating 0% encode progress or premature "Sẵn sàng"
+        progressUi.renderProgressTelemetry(refs, {
+            phase: 'PROCESSING_AUDIO',
+            overallPercent: null,
+            encodePercent: null,
+            updatedAtEpochMs: 1_700_000_030_000
+        }, { active: true, nowEpochMs: 1_700_000_032_000 });
+        assert.equal(refs.trackEl.style.display, '');
+        assert.equal(refs.barEl.classList.contains('is-determinate'), false);
+        assert.equal(refs.messageEl.textContent, 'Đang xử lý âm thanh...');
+        assert.ok(!refs.messageEl.textContent.includes('0%'));
+        assert.ok(!refs.messageEl.textContent.includes('Sẵn sàng'));
+
+        progressUi.renderProgressTelemetry(refs, {
+            phase: 'FINALIZING',
+            overallPercent: null,
+            encodePercent: null,
+            updatedAtEpochMs: 1_700_000_035_000
+        }, { active: true, nowEpochMs: 1_700_000_036_000 });
+        assert.equal(refs.messageEl.textContent, 'Đang kích hoạt...');
+        assert.ok(!refs.messageEl.textContent.includes('Sẵn sàng'));
+    } finally {
+        globalThis.document = prevDoc;
+    }
+});

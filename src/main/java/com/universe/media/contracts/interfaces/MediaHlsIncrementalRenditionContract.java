@@ -53,8 +53,32 @@ public interface MediaHlsIncrementalRenditionContract {
             boolean cancellable,
             PackagingProgressDTO progress,
             Instant createdAt,
-            Instant updatedAt
+            Instant updatedAt,
+            String lastError,
+            Instant heartbeatAt
     ) {
+        public ActivePackagingJobDTO(
+                UUID jobId,
+                String jobIntent,
+                String status,
+                List<String> requestedRenditions,
+                String encodingProfile,
+                Integer effectiveSegmentDurationSeconds,
+                String effectiveX264Preset,
+                int attemptCount,
+                int maxAttempts,
+                boolean cancellable,
+                PackagingProgressDTO progress,
+                Instant createdAt,
+                Instant updatedAt
+        ) {
+            this(
+                    jobId, jobIntent, status, requestedRenditions, encodingProfile,
+                    effectiveSegmentDurationSeconds, effectiveX264Preset,
+                    attemptCount, maxAttempts, cancellable, progress,
+                    createdAt, updatedAt, null, null
+            );
+        }
     }
 
     record RollbackCandidateDTO(

@@ -113,20 +113,44 @@ public class ScreenHybridPackagingAdapter implements ScreenHybridPackagingPort {
             List<AudioTrackPackagingExpectation> expectedAudioTracks,
             List<String> requestedVideoRenditions
     ) {
+        return requestHybridPackagingWithJobId(
+                preallocatedJobId, videoMediaAssetId, expectedAudioTracks, requestedVideoRenditions, null
+        );
+    }
+
+    @Override
+    public HybridPackagingRequestOutcomeView requestHybridPackagingWithJobId(
+            UUID preallocatedJobId,
+            UUID videoMediaAssetId,
+            List<AudioTrackPackagingExpectation> expectedAudioTracks,
+            List<String> requestedVideoRenditions,
+            String requestedEncodingProfileOrNull
+    ) {
         HybridPackagingRequestResultDTO res;
+        boolean hasExplicitProfile = requestedEncodingProfileOrNull != null && !requestedEncodingProfileOrNull.isBlank();
         try {
-            res = requestedVideoRenditions != null
-                    ? packagingContract.requestHybridPackagingWithJobId(
-                            preallocatedJobId,
-                            videoMediaAssetId,
-                            mapExpectations(expectedAudioTracks),
-                            requestedVideoRenditions
-                    )
-                    : packagingContract.requestHybridPackagingWithJobId(
-                            preallocatedJobId,
-                            videoMediaAssetId,
-                            mapExpectations(expectedAudioTracks)
-                    );
+            if (hasExplicitProfile) {
+                res = packagingContract.requestHybridPackagingWithJobId(
+                        preallocatedJobId,
+                        videoMediaAssetId,
+                        mapExpectations(expectedAudioTracks),
+                        requestedVideoRenditions,
+                        requestedEncodingProfileOrNull.trim()
+                );
+            } else {
+                res = requestedVideoRenditions != null
+                        ? packagingContract.requestHybridPackagingWithJobId(
+                                preallocatedJobId,
+                                videoMediaAssetId,
+                                mapExpectations(expectedAudioTracks),
+                                requestedVideoRenditions
+                        )
+                        : packagingContract.requestHybridPackagingWithJobId(
+                                preallocatedJobId,
+                                videoMediaAssetId,
+                                mapExpectations(expectedAudioTracks)
+                        );
+            }
         } catch (HybridHlsPackagingDisabledException ex) {
             throw new ScreenHybridPackagingDisabledException(ex.getMessage(), ex);
         } catch (InvalidHlsRenditionSelectionException ex) {

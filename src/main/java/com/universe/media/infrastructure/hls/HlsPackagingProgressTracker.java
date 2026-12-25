@@ -134,6 +134,40 @@ public final class HlsPackagingProgressTracker {
         emit();
     }
 
+    /**
+     * Records real, observed per-object batch upload progress (e.g. immutable rendition upload to R2).
+     * Never fabricates overall job percentages; exposes exact uploaded/remaining files and bytes
+     * through the existing bounded V107 snapshot fields.
+     */
+    public synchronized void recordBatchUploadProgress(
+            int uploadedFiles,
+            long uploadedBytes,
+            int remainingFiles,
+            long remainingBytes,
+            String activeTierId,
+            int tierUploadedSegments,
+            Integer tierTotalSegments
+    ) {
+        this.phase = HlsPackagingProgressPhase.UPLOADING_VIDEO;
+        this.uploadedFiles = Math.max(0, uploadedFiles);
+        this.uploadedBytes = Math.max(0L, uploadedBytes);
+        this.spoolPendingFiles = Math.max(0, remainingFiles);
+        this.spoolPendingBytes = Math.max(0L, remainingBytes);
+        this.inFlightUploads = remainingFiles > 0 ? 1 : 0;
+        if (activeTierId != null && !activeTierId.isBlank()) {
+            Map<String, Integer> nextUploaded = new LinkedHashMap<>(this.uploadedSegmentsByTier);
+            nextUploaded.put(activeTierId, Math.max(0, tierUploadedSegments));
+            this.uploadedSegmentsByTier = nextUploaded;
+            if (tierTotalSegments != null && tierTotalSegments >= 0) {
+                Map<String, Integer> nextObserved = new LinkedHashMap<>(this.observedFinalizedSegmentsByTier);
+                nextObserved.put(activeTierId, Math.max(tierUploadedSegments, tierTotalSegments));
+                this.observedFinalizedSegmentsByTier = nextObserved;
+                this.hasObservedSpoolSegments = true;
+            }
+        }
+        emit();
+    }
+
     public synchronized void markVerifyingVideo(boolean sourceFenced) {
         this.phase = HlsPackagingProgressPhase.VERIFYING_VIDEO;
         this.sourceFenced = sourceFenced;

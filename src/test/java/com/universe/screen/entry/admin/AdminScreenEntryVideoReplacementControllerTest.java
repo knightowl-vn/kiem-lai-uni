@@ -215,6 +215,44 @@ class AdminScreenEntryVideoReplacementControllerTest {
         assertThat(conflict.getBody().message()).doesNotContain("C:\\Users").contains("[local-media]");
     }
 
+    @Test
+    @DisplayName("OPT05B: POST stage forwards explicit encodingProfile and 4K-only requestedVideoRenditions to use case")
+    void opt05bPostStageForwardsEncodingProfileAndFourKOnlyRenditions() throws Exception {
+        UUID titleId = UUID.randomUUID();
+        UUID entryId = UUID.randomUUID();
+        UUID replId = UUID.randomUUID();
+        String body = """
+                {
+                  "idempotencyKey": "idem-opt05b-4k",
+                  "candidateVideoRelativePath": "kiem-lai/ep01-4k.mp4",
+                  "originalAudioLanguage": "zh",
+                  "originalAudioLabel": "Âm thanh gốc",
+                  "archiveSupersededOriginalAudio": true,
+                  "updateDurationOnCutover": false,
+                  "requestedVideoRenditions": ["2160p"],
+                  "encodingProfile": "efficient-h264-v1"
+                }
+                """;
+        when(useCase.stageReplacement(any())).thenReturn(
+                new ReplacementOperationResult(false, sampleDetail(replId, entryId, "PACKAGING"))
+        );
+
+        mockMvc.perform(post("/admin/screen/titles/{titleId}/entries/{entryId}/video-replacements", titleId, entryId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body)
+                        .principal(new TestingAuthenticationToken("owner", "n/a"))
+                        .with(req -> {
+                            req.setRemoteAddr("127.0.0.1");
+                            return req;
+                        }))
+                .andExpect(status().isCreated());
+
+        var captor = org.mockito.ArgumentCaptor.forClass(ManageScreenEntryVideoReplacementUseCase.StageVideoReplacementCommand.class);
+        verify(useCase).stageReplacement(captor.capture());
+        assertThat(captor.getValue().requestedVideoRenditions()).containsExactly("2160p");
+        assertThat(captor.getValue().encodingProfile()).isEqualTo("efficient-h264-v1");
+    }
+
     private static ReplacementDetailView sampleDetail(UUID replId, UUID entryId, String status) {
         return new ReplacementDetailView(
                 replId, entryId, "idem-1", null, 1L, status,

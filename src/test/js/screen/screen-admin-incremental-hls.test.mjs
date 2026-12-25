@@ -58,6 +58,10 @@ function buildIncrementalDom({ featureEnabled = true } = {}) {
         'incHlsCancelJobBtn', 'incHlsAddPanel', 'incHlsAddCheckboxes', 'incHlsAddSummaryList',
         'incHlsAddSubmitBtn', 'incHlsStorageGrid', 'incHlsStorageBasisNote', 'incHlsStorageEmptyNote',
         'incHlsRecoveryPanel', 'incHlsRecoveryProfile', 'incHlsRecoverySubmitBtn',
+        'incRecoveryTier2160p', 'incRecoveryTier1080p', 'incRecoveryTier720p',
+        'incHlsRecoveryCompatNote', 'incHlsOpenRebuildBtn', 'incHlsRetryJobBtn',
+        'incHlsJobErrorText', 'incHlsJobTechDetails', 'incHlsJobTechContent',
+        'incHlsSourceFilename', 'incHlsSourceMeta', 'incHlsStoragePrimaryValue', 'incHlsStorageDetails',
         'incHlsRollbackPanel', 'incHlsRollbackList', 'incrementalRollbackDialog',
         'incRollbackDialogSummary', 'incRollbackConfirmBtn', 'incRollbackCancelBtn',
         'incHlsInitialPanel', 'incHlsInitialProfile', 'incInitialTier2160p',
@@ -68,6 +72,9 @@ function buildIncrementalDom({ featureEnabled = true } = {}) {
     ids.forEach((id) => { byId[id] = createEl('div', id); });
     byId.incrementalRollbackDialog.hidden = true;
     byId.incHlsRecoveryProfile.value = 'efficient-h264-v1';
+    byId.incRecoveryTier2160p.checked = true;
+    byId.incRecoveryTier1080p.checked = true;
+    byId.incRecoveryTier720p.checked = false;
     byId.incHlsInitialProfile.value = 'efficient-h264-v1';
     byId.incInitialTier2160p.checked = true;
     byId.incInitialTier1080p.checked = true;
@@ -351,7 +358,7 @@ test('OPT05 Case D: Protected rollback opens accessible confirmation dialog, rej
     const rbBtn = byId.incHlsRollbackList.children[0].children[1];
     rbBtn.click();
     assert.equal(byId.incrementalRollbackDialog.hidden, false);
-    assert.match(byId.incRollbackDialogSummary.textContent, /không mã hóa lại video/);
+    assert.match(byId.incRollbackDialogSummary.textContent, /không mã hóa lại video/i);
 
     // 1. Stale 409 -> honest warning, NOT false success
     await ctrl.executeConfirmedRollback();
@@ -499,7 +506,200 @@ test('OPT05-FIX01: Initial immutable panel invokes POST /hls/incremental/initial
     assert.deepEqual(postCalls[0].body.selectedRenditions, ['2160p']);
     assert.equal(postCalls[0].body.encodingProfile, 'efficient-h264-v1');
     assert.equal(postCalls[0].body.idempotencyKey, postCalls[1].body.idempotencyKey);
-    assert.match(byId.incHlsAlert.textContent, /tạo gói HLS bất biến/);
+    assert.match(byId.incHlsAlert.textContent, /Đã bắt đầu xử lý \(4K, H\.264 — Tối ưu dung lượng\)/);
+    ctrl.destroy();
+});
+
+test('OPT05B: Published episode with legacy HLS / missing R2 exposes explicit quality selection and submits 4K-only without inheriting 3 legacy tiers', async () => {
+    const { doc, byId } = buildIncrementalDom({ featureEnabled: true });
+    const postCalls = [];
+    let recoverAttempt = 0;
+
+    const publishedLegacyMissing = {
+        hasVideo: true,
+        incrementalFeatureEnabled: true,
+        localFirstEnabled: true,
+        localSourceAvailable: true,
+        localSourceFilename: 'kiem-lai-ep01-4k.mp4',
+        localSourceSizeBytes: 2_200_000_000,
+        entryDurationSeconds: 1320,
+        publicWatchUrl: '/screen/kiem-lai/tap-1',
+        sourceVersionId: 'sv-legacy-1',
+        activeVideoPackageId: 'pkg-legacy-3tier',
+        activeVideoPackageVersion: 1,
+        activeStorageLayout: 'LEGACY_PREFIX_PACKAGE',
+        encodingProfile: 'compat-h264-v1',
+        recommendedEncodingProfile: 'efficient-h264-v1',
+        currentAvailableTiers: ['2160p', '1080p', '720p'],
+        missingStandardTiers: [],
+        tierEligibilities: [],
+        activeJob: {
+            jobId: 'job-old-cancel',
+            jobIntent: 'EXPLICIT_DELIVERY_RECOVERY',
+            status: 'CANCELLED',
+            requestedRenditions: ['2160p', '1080p', '720p'],
+            encodingProfile: 'efficient-h264-v1',
+            attemptCount: 1,
+            maxAttempts: 3,
+            cancellable: false,
+            progress: { phase: 'CANCELLED', overallPercent: null, encodePercent: null, updatedAtEpochMs: Date.now() }
+        },
+        rollbackCandidates: [],
+        recoveryAssessment: {
+            historicalMetadataState: 'READY_LEGACY_PACKAGE',
+            physicalAvailabilityState: 'MISSING_IN_REMOTE_STORAGE',
+            decision: 'EXPLICIT_DELIVERY_REBUILD_REQUIRED',
+            safeForZeroCopyReuse: false,
+            eligibleForExplicitDeliveryRebuild: true,
+            sourceReplacementRequired: false
+        }
+    };
+
+    const fetchMock = async (url, init = {}) => {
+        if (url.includes('/status')) {
+            return { ok: true, status: 200, text: async () => JSON.stringify(publishedLegacyMissing) };
+        }
+        if (url.endsWith('/recover-delivery')) {
+            recoverAttempt += 1;
+            postCalls.push({ url, body: JSON.parse(init.body), headers: init.headers });
+            if (recoverAttempt === 1) throw new Error('temporary drop');
+            return {
+                ok: true,
+                status: 202,
+                text: async () => JSON.stringify({
+                    outcome: 'ENQUEUED',
+                    jobId: 'job-recover-4k',
+                    jobIntent: 'INITIAL_OR_FULL',
+                    targetRenditions: ['2160p']
+                })
+            };
+        }
+        return { ok: false, status: 404, text: async () => '{}' };
+    };
+
+    const ctrl = incrementalUi.initIncrementalHlsAdmin(doc, { fetch: fetchMock, HlsProgressUi: progressUi });
+    await new Promise((r) => setTimeout(r, 0));
+
+    // Published episode with legacy HLS shows recovery/rebuild panel with explicit quality controls
+    assert.equal(byId.incHlsRecoveryPanel.style.display, 'block');
+    assert.equal(byId.incHlsSourceFilename.textContent, 'kiem-lai-ep01-4k.mp4');
+    assert.equal(byId.incHlsSourceMeta.textContent, '2.05 GB • Sẵn sàng');
+    assert.equal(byId.incHlsRecoveryProfile.value, 'efficient-h264-v1');
+    // Competing retry button inside CANCELLED job card is hidden when recovery panel is already open
+    assert.equal(byId.incHlsRetryJobBtn.style.display, 'none');
+    // Per-row redundant "Thiếu tệp trên R2." subtext is omitted (badge + banner already state it)
+    const row4kNote = byId.incHlsTiersBody.children[0].children[1].children[1];
+    assert.equal(row4kNote, undefined);
+
+    // Owner explicitly deselects 1080p -> 4K-only (MUST NOT inherit historical [2160p, 1080p, 720p]!)
+    byId.incRecoveryTier1080p.checked = false;
+    byId.incRecoveryTier1080p.dispatchEvent({ type: 'change' });
+    assert.equal(byId.incHlsRecoveryCompatNote.style.display, 'block');
+    assert.match(byId.incHlsRecoveryCompatNote.textContent, /4K \(2160p\)/);
+
+    // Retry after transient network drop preserves idempotencyKey and sends ONLY ["2160p"]
+    await ctrl.submitExplicitRecovery();
+    await ctrl.submitExplicitRecovery();
+    assert.equal(postCalls.length, 2);
+    assert.equal(postCalls[0].url, '/admin/screen/titles/t1/entries/e1/hls/incremental/recover-delivery');
+    assert.equal(postCalls[0].body.expectedSourceVersionId, 'sv-legacy-1');
+    assert.deepEqual(postCalls[0].body.targetRenditions, ['2160p']);
+    assert.equal(postCalls[0].body.encodingProfile, 'efficient-h264-v1');
+    assert.equal(postCalls[0].body.idempotencyKey, postCalls[1].body.idempotencyKey);
+    ctrl.destroy();
+});
+
+test('OPT05B: Terminal CANCELLED and FAILED jobs never show active progress bar, display error + Retry; post-publication row actions work', async () => {
+    const { doc, byId } = buildIncrementalDom({ featureEnabled: true });
+    let statusMode = 'CANCELLED';
+    const postCalls = [];
+
+    const baseStatus = {
+        hasVideo: true,
+        incrementalFeatureEnabled: true,
+        localFirstEnabled: true,
+        localSourceAvailable: true,
+        localSourceFilename: 'kiem-lai-ep01-4k.mp4',
+        publicWatchUrl: '/screen/kiem-lai/tap-1',
+        sourceVersionId: 'sv-1',
+        activeVideoPackageId: 'pkg-4k',
+        activeVideoPackageVersion: 2,
+        activeStorageLayout: 'SHARED_IMMUTABLE_RENDITIONS',
+        encodingProfile: 'efficient-h264-v1',
+        currentAvailableTiers: ['2160p'],
+        missingStandardTiers: ['1080p', '720p'],
+        tierEligibilities: [
+            { qualityTier: '2160p', renditionId: 'r4k', dbStatus: 'VERIFIED_AVAILABLE', reusableCandidate: true, recordedBytes: 717_225_984, segmentCount: 220 }
+        ],
+        recordedStorageReport: {
+            verifiedUniqueRenditionBytes: 717_225_984,
+            totalUniqueRecordedNonPurgedBytes: 717_225_984,
+            logicalPackageReferencedBytes: 717_225_984,
+            deduplicatedSavedBytes: 0,
+            rollbackOnlyUniqueRenditionBytes: 0,
+            missingUnverifiedRenditionBytes: 0,
+            containsUnknownStagingBytes: false
+        },
+        recoveryAssessment: {
+            historicalMetadataState: 'READY_SHARED_IMMUTABLE',
+            physicalAvailabilityState: 'VERIFIED_PRESENT',
+            decision: 'SAFE_TO_REUSE_FOR_INCREMENTAL',
+            safeForZeroCopyReuse: true,
+            renditionDetails: [{ qualityTier: '2160p', physicalState: 'VERIFIED_PRESENT', missingObjectCount: 0 }]
+        },
+        rollbackCandidates: []
+    };
+
+    const fetchMock = async (url, init = {}) => {
+        if (url.includes('/status')) {
+            const job = statusMode === 'CANCELLED'
+                ? { jobId: 'job-c1', jobIntent: 'INCREMENTAL_ADD_RENDITIONS', status: 'CANCELLED', requestedRenditions: ['2160p', '1080p'], encodingProfile: 'efficient-h264-v1', attemptCount: 1, maxAttempts: 3, cancellable: false, lastError: 'Cancelled by owner', progress: { phase: 'CANCELLED', overallPercent: null, encodePercent: 20, updatedAtEpochMs: Date.now() } }
+                : statusMode === 'FAILED'
+                    ? { jobId: 'job-f1', jobIntent: 'INITIAL_OR_FULL', status: 'FAILED', requestedRenditions: ['2160p'], encodingProfile: 'efficient-h264-v1', attemptCount: 3, maxAttempts: 3, cancellable: false, lastError: 'FFmpeg failed at C:\\secret\\x.mp4', progress: { phase: 'FAILED', overallPercent: null, encodePercent: 40, updatedAtEpochMs: Date.now() } }
+                    : null;
+            return { ok: true, status: 200, text: async () => JSON.stringify({ ...baseStatus, activeJob: job }) };
+        }
+        if (url.endsWith('/add-renditions')) {
+            postCalls.push(JSON.parse(init.body));
+            return { ok: true, status: 202, text: async () => JSON.stringify({ outcome: 'ENQUEUED', jobId: 'job-add-1080', encodeOnlyTiers: ['1080p'], reuseTiers: ['2160p'] }) };
+        }
+        return { ok: false, status: 404, text: async () => '{}' };
+    };
+
+    const ctrl = incrementalUi.initIncrementalHlsAdmin(doc, { fetch: fetchMock, HlsProgressUi: progressUi });
+    await new Promise((r) => setTimeout(r, 0));
+
+    // 1. CANCELLED -> track hidden, bar marked stopped, retry button visible, compact primary storage shown
+    assert.equal(byId.incHlsProgressTrack.style.display, 'none');
+    assert.equal(byId.incHlsProgressBar.classList.contains('is-stopped'), true);
+    assert.equal(byId.incHlsRetryJobBtn.style.display, 'inline-flex');
+    assert.match(byId.incHlsStoragePrimaryValue.textContent, /684\.0 MB/);
+
+    // 2. FAILED -> track hidden, error note sanitized (no host C:\ path), retry visible
+    statusMode = 'FAILED';
+    await ctrl.loadStatus(false);
+    assert.equal(byId.incHlsProgressTrack.style.display, 'none');
+    assert.equal(byId.incHlsProgressBar.classList.contains('is-stopped'), true);
+    assert.equal(byId.incHlsJobErrorText.style.display, 'block');
+    assert.doesNotMatch(byId.incHlsJobErrorText.textContent, /C:\\secret/);
+    assert.equal(byId.incHlsRetryJobBtn.style.display, 'inline-flex');
+
+    // 3. Ready state -> 4K row has "Phát thử" link to publicWatchUrl, 1080p row has direct "Bổ sung" button
+    statusMode = 'IDLE';
+    await ctrl.loadStatus(false);
+    const row4k = byId.incHlsTiersBody.children[0];
+    const row1080 = byId.incHlsTiersBody.children[1];
+    assert.equal(row4k.children[3].children[0].textContent, 'Phát thử');
+    assert.equal(row4k.children[3].children[0].getAttribute('href'), '/screen/kiem-lai/tap-1');
+    assert.equal(row4k.children[3].children[0].getAttribute('rel'), 'noopener noreferrer');
+    const add1080Btn = row1080.children[3].children[0];
+    assert.equal(add1080Btn.textContent, 'Bổ sung');
+    add1080Btn.click();
+    assert.deepEqual(ctrl.state.selectedAdditions, ['1080p']);
+    assert.equal(byId.incHlsAddSubmitBtn.disabled, false);
+    await ctrl.submitAddRenditions();
+    assert.equal(postCalls.length, 1);
+    assert.deepEqual(postCalls[0].requestedAdditions, ['1080p']);
     ctrl.destroy();
 });
 

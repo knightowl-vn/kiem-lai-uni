@@ -1,24 +1,25 @@
 /**
- * Admin Screen UI Controller for Incremental HLS Rendition Management (MS08-VIDEO-OPTIMIZATION05):
- * - Displays authoritative per-tier availability states (never assumes remote presence from READY DB alone)
- * - Supports explicit bounded remote verification (?verifyRemote=true) without polling scans
- * - Supports zero-copy incremental addition ("Bổ sung chất lượng") with operation summary, idempotency key,
- *   and expected-active-package/version fencing
- * - Displays bounded database-recorded storage accounting (unique vs logical vs reused vs estimated)
- * - Displays honest Empty-R2 / missing-object recovery states with explicit rebuild action (never silent fallback)
- * - Exposes protected rollback ("Khôi phục gói trước") with accessible confirmation modal
- * - Manages bounded polling with backoff, single-timer guard, reload recovery, and job cancellation
+ * Admin Screen UI Controller for Unified HLS Video & Incremental Rendition Management
+ * (MS08-VIDEO-OPTIMIZATION05 / 05B):
+ * - Unified Vietnamese workflow supporting Draft, Published Legacy, Missing-R2, and Healthy Immutable episodes
+ * - Explicit quality selection (4K / 1080p / 720p, including 4K-only) for initial creation & explicit rebuild
+ * - Never silently inherits historical 3-tier selection or silently falls back to full re-encoding
+ * - Authoritative per-tier availability states with explicit bounded remote verification (?verifyRemote=true)
+ * - Zero-copy incremental addition ("Bổ sung") with idempotency key & expected-active-package/version fencing
+ * - Truthful current-operation progress card: real encode & upload telemetry, zero active/animated bar on
+ *   CANCELLED, FAILED, or terminal SUCCEEDED states
+ * - Compact storage summary (primary unique physical bytes + collapsed breakdown) & accessible rollback dialog
  *
  * Security & Accessibility Invariants:
  * - Strict textContent / createElement rendering (zero innerHTML)
  * - Never exposes absolute host paths, credentials, bucket secrets, or raw stack traces
- * - Never communicates status by color alone (text + symbol + ARIA labels)
+ * - Never communicates status by color alone (symbol + text + ARIA labels)
  */
 (function (root) {
     'use strict';
 
     var TIER_META = [
-        { id: '2160p', label: '4K — Chất lượng cao nhất', shortLabel: '4K (2160p)' },
+        { id: '2160p', label: '4K — Chất lượng cao nhất', shortLabel: '4K' },
         { id: '1080p', label: '1080p — Phù hợp với điện thoại', shortLabel: '1080p' },
         { id: '720p', label: '720p — Dành cho mạng yếu', shortLabel: '720p' }
     ];
@@ -34,17 +35,17 @@
     };
 
     var JOB_STATUS_LABELS = {
-        PENDING: 'Đang chờ xử lý',
+        PENDING: 'Đang chờ',
         LEASED: 'Đang xử lý',
         SUCCEEDED: 'Hoàn thành',
-        FAILED: 'Xử lý thất bại',
+        FAILED: 'Thất bại',
         CANCELLED: 'Đã hủy'
     };
 
     var JOB_INTENT_LABELS = {
-        INITIAL_OR_FULL: 'Tạo gói HLS đầy đủ',
-        INCREMENTAL_ADD_RENDITIONS: 'Bổ sung chất lượng HLS',
-        EXPLICIT_DELIVERY_RECOVERY: 'Khôi phục gói HLS từ nguồn gốc'
+        INITIAL_OR_FULL: 'Tạo gói HLS',
+        INCREMENTAL_ADD_RENDITIONS: 'Bổ sung chất lượng',
+        EXPLICIT_DELIVERY_RECOVERY: 'Tạo lại gói HLS'
     };
 
     function isActiveJobStatus(status) {
@@ -62,7 +63,7 @@
     }
 
     function formatTierShortLabel(tierId) {
-        if (tierId === '2160p') return '4K (2160p)';
+        if (tierId === '2160p') return '4K';
         return tierId || '—';
     }
 
@@ -77,6 +78,31 @@
         if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
         if (bytes < 1024 * 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
         return (bytes / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
+    }
+
+    function formatDurationShort(seconds) {
+        if (typeof seconds !== 'number' || !isFinite(seconds) || seconds <= 0) return '';
+        var total = Math.round(seconds);
+        var hrs = Math.floor(total / 3600);
+        var mins = Math.floor((total % 3600) / 60);
+        var secs = total % 60;
+        var pad = function (n) { return n < 10 ? '0' + n : String(n); };
+        return hrs > 0 ? (hrs + ':' + pad(mins) + ':' + pad(secs)) : (pad(mins) + ':' + pad(secs));
+    }
+
+    function formatElapsed(createdIso, updatedIso, nowMs) {
+        if (!createdIso) return '';
+        var start = Date.parse(createdIso);
+        var end = updatedIso ? Date.parse(updatedIso) : (typeof nowMs === 'number' ? nowMs : Date.now());
+        if (!isFinite(start) || !isFinite(end) || end < start) return '';
+        var sec = Math.floor((end - start) / 1000);
+        if (sec < 60) return sec + ' giây';
+        var mins = Math.floor(sec / 60);
+        var remSec = sec % 60;
+        if (mins < 60) return mins + ' phút ' + (remSec > 0 ? (remSec + ' giây') : '');
+        var hrs = Math.floor(mins / 60);
+        var remMin = mins % 60;
+        return hrs + ' giờ ' + remMin + ' phút';
     }
 
     function formatTimestamp(iso) {
@@ -140,6 +166,8 @@
         });
 
         var physicalGlobal = assessment ? assessment.physicalAvailabilityState : 'NOT_CHECKED';
+        var isSharedLayout = !!(status && status.activeStorageLayout === 'SHARED_IMMUTABLE_RENDITIONS');
+        var missingGlobal = physicalGlobal === 'MISSING_IN_REMOTE_STORAGE' || physicalGlobal === 'PARTIALLY_MISSING';
 
         return TIER_META.map(function (meta) {
             var id = meta.id;
@@ -151,16 +179,17 @@
             var failedInJob = jobFailed && jobRequested.indexOf(id) >= 0 && !inCurrent;
 
             var stateKey = 'ELIGIBLE_TO_ADD';
-            var symbol = '+';
-            var badgeText = 'Có thể bổ sung';
-            var badgeClass = 'inc-badge inc-badge-neutral';
+            var symbol = '○';
+            var badgeText = 'Chưa có';
+            var badgeClass = 'inc-badge inc-badge-muted';
             var note = '';
             var canSelectToAdd = false;
+            var playable = false;
 
             if (unsupportedReason && !inCurrent) {
                 stateKey = 'UNSUPPORTED_SOURCE';
                 symbol = '—';
-                badgeText = 'Không hỗ trợ cho nguồn này';
+                badgeText = 'Không hỗ trợ';
                 badgeClass = 'inc-badge inc-badge-muted';
                 note = unsupportedReason;
             } else if (inActiveJob) {
@@ -168,61 +197,64 @@
                 symbol = '↻';
                 badgeText = 'Đang xử lý';
                 badgeClass = 'inc-badge inc-badge-info';
-                note = 'Đang được mã hóa trong tác vụ hiện tại.';
+                note = '';
             } else if (inCurrent) {
                 var tierPhysical = avail ? avail.physicalState : physicalGlobal;
                 if (tierPhysical === 'MISSING_IN_REMOTE_STORAGE' || tierPhysical === 'PARTIALLY_MISSING') {
                     stateKey = 'MISSING_REMOTE';
                     symbol = '✕';
-                    badgeText = 'Thiếu tệp trên lưu trữ';
+                    badgeText = 'Thiếu tệp';
                     badgeClass = 'inc-badge inc-badge-danger';
-                    note = avail && avail.missingObjectCount > 0
-                        ? ('Phát hiện thiếu ' + avail.missingObjectCount + ' tệp phân đoạn/manifest trên lưu trữ R2.')
-                        : 'Không tìm thấy tệp phát sóng trên lưu trữ R2 — không thể tái sử dụng zero-copy.';
+                    note = (avail && avail.missingObjectCount > 0)
+                        ? ('Thiếu ' + avail.missingObjectCount + ' tệp')
+                        : '';
                 } else if (tierPhysical === 'VERIFIED_PRESENT' && elig && elig.reusableCandidate) {
                     stateKey = 'AVAILABLE_VERIFIED';
                     symbol = '✓';
-                    badgeText = 'Sẵn sàng & đã xác minh';
+                    badgeText = 'Sẵn sàng';
                     badgeClass = 'inc-badge inc-badge-success';
-                    note = 'Đủ điều kiện giữ nguyên không cần mã hóa lại khi bổ sung chất lượng khác.';
+                    note = '';
+                    playable = true;
                 } else if (tierPhysical === 'VERIFIED_PRESENT') {
                     stateKey = 'AVAILABLE_VERIFIED';
                     symbol = '✓';
-                    badgeText = 'Hiện có trên lưu trữ';
+                    badgeText = 'Sẵn sàng';
                     badgeClass = 'inc-badge inc-badge-success';
                     note = status && status.activeStorageLayout === 'LEGACY_EXCLUSIVE_PACKAGE'
-                        ? 'Gói HLS định dạng cũ; cần kiểm tra tương thích trước khi tái sử dụng.'
-                        : 'Đã xác nhận có tệp trên lưu trữ.';
+                        ? 'Gói cũ'
+                        : '';
+                    playable = true;
                 } else {
                     stateKey = 'RECORDED_UNVERIFIED';
                     symbol = '◌';
-                    badgeText = 'Đã ghi nhận (chưa xác minh từ xa)';
+                    badgeText = 'Chưa xác minh';
                     badgeClass = 'inc-badge inc-badge-warning';
-                    note = 'Chỉ mới có bản ghi cơ sở dữ liệu; hãy nhấn "Kiểm tra tệp trên lưu trữ" để xác nhận tệp R2 còn tồn tại.';
+                    note = '';
+                    playable = true;
                 }
             } else if (failedInJob) {
                 stateKey = 'FAILED';
                 symbol = '!';
                 badgeText = 'Thất bại';
                 badgeClass = 'inc-badge inc-badge-danger';
-                note = 'Tác vụ gần nhất thất bại. Gói đang phát hiện tại vẫn được giữ nguyên.';
-                canSelectToAdd = !!(status && status.activeVideoPackageId && status.incrementalFeatureEnabled);
+                note = '';
+                canSelectToAdd = !!(status && status.activeVideoPackageId && status.incrementalFeatureEnabled && isSharedLayout && !missingGlobal);
             } else if (!status || !status.hasVideo || !status.activeVideoPackageId) {
                 stateKey = 'NOT_CREATED';
                 symbol = '○';
-                badgeText = 'Chưa tạo';
+                badgeText = 'Chưa có';
                 badgeClass = 'inc-badge inc-badge-muted';
-                note = 'Tạo gói HLS ban đầu để xuất bản mức chất lượng này.';
+                note = '';
             } else {
                 stateKey = 'ELIGIBLE_TO_ADD';
-                symbol = '+';
-                badgeText = 'Có thể bổ sung';
-                badgeClass = 'inc-badge inc-badge-neutral';
+                symbol = '○';
+                badgeText = 'Chưa có';
+                badgeClass = 'inc-badge inc-badge-muted';
                 var estBytes = estimates[id];
                 note = (typeof estBytes === 'number' && isFinite(estBytes) && estBytes > 0)
-                    ? ('Ước lượng bổ sung sơ bộ: ~' + formatBytes(estBytes) + ' (tùy nội dung video).')
-                    : UNKNOWN_SIZE_TEXT;
-                canSelectToAdd = !!(status.incrementalFeatureEnabled && !jobActive);
+                    ? ('Ước tính ~' + formatBytes(estBytes))
+                    : '';
+                canSelectToAdd = !!(status.incrementalFeatureEnabled && !jobActive && isSharedLayout && !missingGlobal);
             }
 
             return {
@@ -233,18 +265,19 @@
                 symbol: symbol,
                 badgeText: badgeText,
                 badgeClass: badgeClass,
-                recordedBytes: elig && typeof elig.recordedBytes === 'number' ? elig.recordedBytes : null,
+                recordedBytes: (elig && typeof elig.recordedBytes === 'number' && stateKey !== 'MISSING_REMOTE') ? elig.recordedBytes : null,
                 segmentCount: elig && typeof elig.segmentCount === 'number' ? elig.segmentCount : null,
                 codec: elig && elig.actualCodecString ? elig.actualCodecString : null,
                 level: elig && elig.actualH264Level ? elig.actualH264Level : null,
                 note: note,
-                canSelectToAdd: canSelectToAdd
+                canSelectToAdd: canSelectToAdd,
+                playable: playable
             };
         });
     }
 
     /**
-     * Classifies honest availability & Empty-R2 / recovery banner state.
+     * Classifies honest availability & missing-object / rebuild status concisely in Vietnamese.
      */
     function resolveAvailabilityBanner(status) {
         if (!status || !status.hasVideo) {
@@ -252,8 +285,8 @@
                 key: 'NO_VIDEO',
                 level: 'neutral',
                 symbol: '○',
-                title: 'Chưa tạo gói HLS nào',
-                message: 'Tập phim chưa có video gốc. Chọn video Local-First để tạo gói HLS đầu tiên (tệp gốc giữ tại máy, không tải lên R2).',
+                title: 'Chưa có video',
+                message: 'Chọn tệp video gốc tại máy để xử lý và tải lên R2.',
                 canExplicitRebuild: false
             };
         }
@@ -263,23 +296,23 @@
                 key: 'NO_PACKAGE_YET',
                 level: 'neutral',
                 symbol: '○',
-                title: 'Chưa có gói HLS nào được xuất bản',
+                title: 'Chưa có gói HLS',
                 message: status.localSourceAvailable
-                    ? 'Video nguồn cục bộ sẵn sàng. Bạn có thể tạo gói HLS mới với các mức chất lượng mong muốn.'
-                    : 'Video nguồn cục bộ hiện không khả dụng trên máy chủ này để đóng gói mới.',
+                    ? 'Chọn chất lượng bên dưới và nhấn "Xử lý & tải lên R2".'
+                    : 'Không tìm thấy tệp gốc trên máy chủ này.',
                 canExplicitRebuild: false
             };
         }
         if (a.physicalAvailabilityState === 'MISSING_IN_REMOTE_STORAGE' || a.physicalAvailabilityState === 'PARTIALLY_MISSING') {
             var localNote = status.localSourceAvailable
-                ? 'Tệp video gốc tại máy vẫn khả dụng — bạn có thể chọn "Đóng gói lại đầy đủ từ nguồn gốc" để khôi phục rõ ràng.'
-                : 'Tệp video gốc cục bộ hiện không khả dụng trên máy chủ này; khôi phục cần thực hiện trên máy Local-First hoặc quy trình khôi phục ở giai đoạn tiếp theo (OPTIMIZATION06).';
+                ? 'Chọn chất lượng bên dưới để xử lý lại từ tệp gốc tại máy.'
+                : 'Không có tệp gốc tại máy chủ này (cần xử lý trên máy chứa nguồn hoặc quy trình khôi phục OPTIMIZATION06).';
             return {
                 key: 'CONFIRMED_MISSING_OBJECTS',
                 level: 'danger',
                 symbol: '✕',
-                title: 'Thiếu tệp phát sóng trên lưu trữ R2 (không thể phát hoặc tái sử dụng)',
-                message: 'Bản ghi gói HLS trong cơ sở dữ liệu vẫn còn nhưng tệp thực tế trên R2 bị thiếu hoặc đã hết hạn. Hệ thống không tự động mã hóa lại âm thầm. ' + localNote,
+                title: 'Thiếu tệp phát sóng trên R2',
+                message: 'Dữ liệu cũ trên R2 không còn đầy đủ. ' + localNote,
                 canExplicitRebuild: !!(a.eligibleForExplicitDeliveryRebuild && status.incrementalFeatureEnabled && status.localSourceAvailable && !a.sourceReplacementRequired)
             };
         }
@@ -288,8 +321,8 @@
                 key: 'SOURCE_REPLACEMENT_REQUIRED',
                 level: 'danger',
                 symbol: '!',
-                title: 'Không xác minh được danh tính tệp nguồn gốc',
-                message: 'Không thể đối chiếu mã băm nguồn gốc để tái sử dụng hoặc khôi phục an toàn. Cần thay thế tệp video nguồn mới.',
+                title: 'Cần chọn lại tệp nguồn',
+                message: 'Không xác minh được tệp nguồn hiện tại. Hãy chọn tệp video thay thế.',
                 canExplicitRebuild: false
             };
         }
@@ -298,8 +331,8 @@
                 key: 'REMOTE_CHECK_UNAVAILABLE',
                 level: 'warning',
                 symbol: '!',
-                title: 'Không thể kết nối kiểm tra lưu trữ R2 lúc này',
-                message: 'Hệ thống chưa xác minh được tệp trên R2 nên tạm thời không xác nhận tái sử dụng zero-copy. Vui lòng thử kiểm tra lại sau.',
+                title: 'Không kết nối được R2 lúc này',
+                message: 'Chưa kiểm tra được tệp trên R2. Vui lòng thử lại sau.',
                 canExplicitRebuild: false
             };
         }
@@ -308,8 +341,8 @@
                 key: 'VERIFIED_REUSABLE',
                 level: 'success',
                 symbol: '✓',
-                title: 'Đã xác minh tệp trên lưu trữ — đủ điều kiện tái sử dụng zero-copy',
-                message: 'Các chất lượng hiện có (' + formatTierList(status.currentAvailableTiers) + ') đã được xác minh tồn tại và khớp thông số. Bổ sung chất lượng mới sẽ không mã hóa lại hay sao chép chất lượng cũ.',
+                title: 'Sẵn sàng (' + formatTierList(status.currentAvailableTiers) + ')',
+                message: 'Đã xác minh tệp trên R2. Có thể bổ sung chất lượng còn thiếu mà không mã hóa lại bản cũ.',
                 canExplicitRebuild: false
             };
         }
@@ -318,8 +351,10 @@
                 key: 'LEGACY_PACKAGE',
                 level: 'warning',
                 symbol: '◌',
-                title: 'Gói HLS định dạng cũ (không dùng chung rendition bất biến)',
-                message: 'Gói hiện tại được tạo theo cấu trúc cũ nên không hỗ trợ bổ sung zero-copy trực tiếp. Nếu muốn chuyển sang cấu trúc tối ưu mới, hãy dùng thao tác đóng gói lại rõ ràng.',
+                title: 'Gói HLS cũ (chưa hỗ trợ bổ sung từng chất lượng)',
+                message: status.localSourceAvailable
+                    ? 'Chọn chất lượng muốn tạo bên dưới và nhấn "Xử lý & tải lên R2" để tạo gói mới.'
+                    : 'Gói hiện tại thuộc định dạng cũ và không có tệp gốc trên máy này.',
                 canExplicitRebuild: !!(a.eligibleForExplicitDeliveryRebuild && status.incrementalFeatureEnabled && status.localSourceAvailable)
             };
         }
@@ -327,14 +362,14 @@
             key: 'UNVERIFIED_METADATA_ONLY',
             level: 'warning',
             symbol: '◌',
-            title: 'Có dữ liệu gói HLS trong cơ sở dữ liệu — chưa xác minh tệp thực tế trên R2',
-            message: 'Trạng thái READY trong cơ sở dữ liệu không tự chứng minh tệp còn trên R2. Nhấn "Kiểm tra tệp trên lưu trữ" để xác minh trước khi bổ sung chất lượng.',
+            title: 'Đã ghi nhận — chưa xác minh tệp thực tế trên R2',
+            message: 'Nhấn "Kiểm tra lưu trữ" để xác nhận tệp thực tế trên R2.',
             canExplicitRebuild: false
         };
     }
 
     /**
-     * Builds the authoritative Vietnamese operation summary for "Bổ sung chất lượng".
+     * Builds concise Vietnamese operation summary for "Bổ sung".
      */
     function buildAddOperationSummary(status, selectedAdditions) {
         var additions = Array.isArray(selectedAdditions) ? selectedAdditions : [];
@@ -345,27 +380,27 @@
 
         var lines = [];
         lines.push({
-            label: 'Chất lượng giữ nguyên:',
+            label: 'Giữ nguyên:',
             value: verifiedReuse
-                ? (formatTierList(current) + ' (đã xác minh đủ điều kiện tái sử dụng không mã hóa lại)')
-                : (formatTierList(current) + ' (sẽ được máy chủ kiểm tra lại điều kiện tái sử dụng trước khi xử lý)')
+                ? (formatTierList(current) + ' (không mã hóa lại)')
+                : (formatTierList(current) + ' (sẽ kiểm tra tệp R2 trước khi xử lý)')
         });
         lines.push({
-            label: 'Chất lượng mã hóa mới:',
-            value: additions.length > 0 ? formatTierList(additions) : 'Chưa chọn mức chất lượng nào'
+            label: 'Mã hóa mới:',
+            value: additions.length > 0 ? formatTierList(additions) : 'Chưa chọn'
         });
         lines.push({
-            label: 'Âm thanh tương thích:',
+            label: 'Âm thanh:',
             value: audioCount > 0
-                ? ('Giữ nguyên và liên kết lại ' + audioCount + ' luồng âm thanh hiện có (không mã hóa lại âm thanh khi tương thích).')
-                : 'Không có luồng âm thanh hoạt động nào cần liên kết lại.'
+                ? ('Giữ nguyên ' + audioCount + ' luồng hiện có')
+                : 'Không có âm thanh cần liên kết lại'
         });
         if (!verifiedReuse) {
             var reasonText = (assessment && assessment.physicalAvailabilityState === 'MISSING_IN_REMOTE_STORAGE')
-                ? 'Cảnh báo: Tệp cũ đang bị thiếu trên lưu trữ R2 — yêu cầu bổ sung sẽ bị từ chối và yêu cầu khôi phục đầy đủ rõ ràng.'
-                : 'Lưu ý xác minh: Hệ thống sẽ kiểm tra lại điều kiện tái sử dụng và tệp trên lưu trữ; nếu không đủ điều kiện sẽ từ chối an toàn, không tự mã hóa lại toàn bộ.';
+                ? 'Thiếu tệp cũ trên R2 — cần tạo lại gói từ tệp nguồn.'
+                : 'Nếu tệp cũ không hợp lệ, hệ thống sẽ báo lỗi an toàn (không tự mã hóa lại toàn bộ).';
             lines.push({
-                label: 'Xác minh / Tương thích:',
+                label: 'Lưu ý:',
                 value: reasonText
             });
         }
@@ -380,47 +415,65 @@
         if (!rep) {
             return {
                 available: false,
+                primaryBytes: null,
+                primaryText: UNKNOWN_SIZE_TEXT,
                 emptyMessage: UNKNOWN_SIZE_TEXT,
                 items: []
             };
         }
         var uniqueStored = rep.totalUniqueRecordedNonPurgedBytes || 0;
+        var verifiedUnique = rep.verifiedUniqueRenditionBytes || 0;
         var logicalTotal = rep.logicalPackageReferencedBytes || 0;
         var savedBytes = rep.deduplicatedSavedBytes || 0;
         var rollbackOnly = rep.rollbackOnlyUniqueRenditionBytes || 0;
         var missingBytes = rep.missingUnverifiedRenditionBytes || 0;
         var unknownStaging = !!rep.containsUnknownStagingBytes;
 
+        var assessment = (status && status.recoveryAssessment) ? status.recoveryAssessment : null;
+        var missingRemote = !!(assessment && (
+            assessment.physicalAvailabilityState === 'MISSING_IN_REMOTE_STORAGE'
+            || assessment.physicalAvailabilityState === 'PARTIALLY_MISSING'
+        ));
+        var isUnverifiedLegacy = !!(assessment && assessment.historicalMetadataState === 'READY_LEGACY_EXCLUSIVE'
+            && assessment.physicalAvailabilityState !== 'VERIFIED_PRESENT');
+
         if (uniqueStored <= 0 && logicalTotal <= 0 && missingBytes <= 0) {
             return {
                 available: false,
+                primaryBytes: null,
+                primaryText: UNKNOWN_SIZE_TEXT,
                 emptyMessage: UNKNOWN_SIZE_TEXT,
                 items: []
             };
         }
 
+        var displayPrimary = missingRemote ? 0 : (verifiedUnique > 0 ? verifiedUnique : uniqueStored);
+        var primaryText = missingRemote
+            ? '0 B đã xác minh trên R2'
+            : (isUnverifiedLegacy ? (formatBytes(uniqueStored) + ' (chưa xác minh R2)') : formatBytes(displayPrimary));
+
         var items = [
             {
                 label: 'Dung lượng duy nhất đã ghi nhận',
                 value: formatBytes(uniqueStored),
-                hint: 'Không tính trùng các chất lượng dùng chung giữa nhiều phiên bản gói.'
+                hint: 'Không tính trùng chất lượng dùng chung.'
             },
             {
-                label: 'Tổng dung lượng logic các gói',
+                label: 'Tổng dung lượng logic',
                 value: logicalTotal > 0 ? formatBytes(logicalTotal) : '—',
-                hint: 'Tổng kích thước nếu không tái sử dụng rendition.'
+                hint: 'Nếu mỗi gói lưu bản sao riêng.'
             },
             {
-                label: 'Dung lượng tiết kiệm nhờ tái sử dụng',
+                label: 'Tiết kiệm nhờ tái sử dụng',
                 value: savedBytes > 0 ? formatBytes(savedBytes) : '0 B',
-                hint: 'Phần byte không cần sao chép hay tải lên lại.'
+                hint: 'Không sao chép hoặc tải lên lại.'
             }
         ];
         if (rollbackOnly > 0) {
             items.push({
-                label: 'Giữ lại cho khôi phục gói trước',
+                label: 'Giữ cho khôi phục gói trước',
                 value: formatBytes(rollbackOnly),
-                hint: 'Nằm trong tổng duy nhất (không cộng hai lần).'
+                hint: 'Đã tính trong tổng duy nhất.'
             });
         }
         if (missingBytes > 0) {
@@ -432,14 +485,16 @@
         }
         if (unknownStaging) {
             items.push({
-                label: 'Tác vụ đang xử lý',
+                label: 'Đang xử lý',
                 value: UNKNOWN_SIZE_TEXT,
-                hint: 'Một số rendition đang tạo chưa có kích thước cuối cùng.'
+                hint: 'Cập nhật sau khi hoàn tất.'
             });
         }
         return {
             available: true,
-            basisNote: 'Số liệu dựa trên siêu dữ liệu ghi nhận trong cơ sở dữ liệu, không phải hóa đơn trực tiếp từ Cloudflare R2.',
+            primaryBytes: displayPrimary,
+            primaryText: primaryText,
+            basisNote: 'Số liệu theo bản ghi hệ thống (không phải hóa đơn trực tiếp từ R2).',
             items: items
         };
     }
@@ -451,7 +506,7 @@
             return {
                 level: 'warning',
                 disabled: true,
-                message: 'Tính năng quản lý chất lượng HLS bổ sung hiện đang tắt trên máy chủ.'
+                message: 'Tính năng quản lý chất lượng HLS hiện đang tắt trên máy chủ.'
             };
         }
         if (httpStatus === 409) {
@@ -459,33 +514,33 @@
                 return {
                     level: 'warning',
                     stale: true,
-                    message: 'Gói HLS hiện tại đã thay đổi từ một thao tác khác. Hệ thống đã tải lại trạng thái mới nhất.'
+                    message: 'Trạng thái gói HLS đã thay đổi. Hệ thống đã tải lại dữ liệu mới nhất.'
                 };
             }
             if (code === 'ACTIVE_JOB_CONFLICT') {
                 return {
                     level: 'warning',
                     stale: true,
-                    message: 'Đang có tác vụ đóng gói HLS khác hoạt động cho tập phim này. Vui lòng chờ hoàn tất hoặc hủy tác vụ hiện tại.'
+                    message: 'Đang có tác vụ xử lý khác cho tập phim này. Chờ hoàn tất hoặc hủy tác vụ hiện tại.'
                 };
             }
             if (code === 'REMOTE_OBJECTS_MISSING') {
                 return {
                     level: 'error',
                     stale: true,
-                    message: 'Không thể thực hiện vì tệp phát sóng trên lưu trữ R2 đang bị thiếu hoặc chưa xác minh hợp lệ.'
+                    message: 'Tệp phát sóng trên R2 bị thiếu hoặc chưa xác minh hợp lệ.'
                 };
             }
             return {
                 level: 'warning',
                 stale: true,
-                message: sanitizeErrorText(rawMsg, 'Xung đột trạng thái gói HLS. Vui lòng kiểm tra lại trạng thái mới nhất.')
+                message: sanitizeErrorText(rawMsg, 'Trạng thái đã thay đổi. Vui lòng thử lại.')
             };
         }
         if (httpStatus === 403) {
             return {
                 level: 'error',
-                message: 'Bạn không có quyền thực hiện thao tác quản trị HLS này hoặc phiên CSRF đã hết hạn.'
+                message: 'Không có quyền thực hiện hoặc phiên đăng nhập đã hết hạn.'
             };
         }
         if (httpStatus === 400) {
@@ -530,11 +585,17 @@
         var availabilityMsg = doc.getElementById('incHlsAvailabilityMessage');
         var verifyRemoteBtn = doc.getElementById('incHlsVerifyRemoteBtn');
         var refreshBtn = doc.getElementById('incHlsRefreshBtn');
+        var openRebuildBtn = doc.getElementById('incHlsOpenRebuildBtn');
         var profileBadge = doc.getElementById('incHlsProfileBadge');
         var layoutBadge = doc.getElementById('incHlsLayoutBadge');
         var tiersBody = doc.getElementById('incHlsTiersBody');
+        var tiersTableWrap = doc.getElementById('incHlsTiersTableWrap');
 
-        // Active job progress
+        // Source metadata strip
+        var sourceFilenameEl = doc.getElementById('incHlsSourceFilename');
+        var sourceMetaEl = doc.getElementById('incHlsSourceMeta');
+
+        // Active / recent job card
         var jobCard = doc.getElementById('incHlsActiveJobCard');
         var jobHeaderTitle = doc.getElementById('incHlsJobTitle');
         var jobStatusBadge = doc.getElementById('incHlsJobStatusBadge');
@@ -545,10 +606,14 @@
         var jobMetricsEl = doc.getElementById('incHlsProgressMetrics');
         var jobTiersEl = doc.getElementById('incHlsProgressTiers');
         var jobStaleEl = doc.getElementById('incHlsProgressStaleNote');
+        var jobErrorEl = doc.getElementById('incHlsJobErrorText');
         var jobPollingNote = doc.getElementById('incHlsPollingNote');
+        var jobTechDetails = doc.getElementById('incHlsJobTechDetails');
+        var jobTechContent = doc.getElementById('incHlsJobTechContent');
         var cancelJobBtn = doc.getElementById('incHlsCancelJobBtn');
+        var retryJobBtn = doc.getElementById('incHlsRetryJobBtn');
 
-        // Initial immutable publication panel (when video is attached without active package yet)
+        // Initial immutable publication panel (when video attached without active package yet)
         var initialPanel = doc.getElementById('incHlsInitialPanel');
         var initialProfileSelect = doc.getElementById('incHlsInitialProfile');
         var initialTier2160 = doc.getElementById('incInitialTier2160p');
@@ -564,13 +629,21 @@
         var addSubmitBtn = doc.getElementById('incHlsAddSubmitBtn');
 
         // Storage panel
+        var storagePrimaryValue = doc.getElementById('incHlsStoragePrimaryValue');
+        var storageDetails = doc.getElementById('incHlsStorageDetails');
         var storageGrid = doc.getElementById('incHlsStorageGrid');
         var storageBasisNote = doc.getElementById('incHlsStorageBasisNote');
         var storageEmptyNote = doc.getElementById('incHlsStorageEmptyNote');
 
-        // Explicit recovery panel
+        // Explicit recovery / rebuild panel (supports published legacy, missing R2, or explicit rebuild with custom qualities!)
         var recoveryPanel = doc.getElementById('incHlsRecoveryPanel');
+        var recoveryHeading = doc.getElementById('incHlsRecoveryHeading');
         var recoveryProfileSelect = doc.getElementById('incHlsRecoveryProfile');
+        var recoveryTier2160 = doc.getElementById('incRecoveryTier2160p');
+        var recoveryTier1080 = doc.getElementById('incRecoveryTier1080p');
+        var recoveryTier720 = doc.getElementById('incRecoveryTier720p');
+        var recoveryCompatNote = doc.getElementById('incHlsRecoveryCompatNote');
+        var recoveryErrorNote = doc.getElementById('incHlsRecoveryErrorNote');
         var recoverySubmitBtn = doc.getElementById('incHlsRecoverySubmitBtn');
 
         // Rollback panel & modal
@@ -581,17 +654,23 @@
         var rollbackConfirmBtn = doc.getElementById('incRollbackConfirmBtn');
         var rollbackCancelBtn = doc.getElementById('incRollbackCancelBtn');
 
+        // Duplicate progress suppression reference (top video card)
+        var simpleProgressWrap = doc.getElementById('simpleProcessingProgressWrap');
+
         var state = {
             status: null,
             loading: false,
             verifyingRemote: false,
             mutating: false,
             featureEnabled: ssrFeatureEnabled,
+            manualRebuildOpen: false,
             selectedAdditions: [],
             currentAddIdempotencyKey: null,
             currentAddSignature: '',
             currentInitialIdempotencyKey: null,
             currentInitialSignature: '',
+            currentRecoveryIdempotencyKey: null,
+            currentRecoverySignature: '',
             pendingRollbackCandidate: null,
             rollbackTriggerEl: null,
             pollTimerId: null,
@@ -657,7 +736,7 @@
             }
             var delay = computePollDelayMs(state.pollAttempts);
             if (jobPollingNote) {
-                jobPollingNote.textContent = 'Đang tự động cập nhật tiến trình sau ' + Math.round(delay / 1000) + ' giây...';
+                jobPollingNote.textContent = 'Tự động cập nhật sau ' + Math.round(delay / 1000) + ' giây...';
             }
             state.pollTimerId = setTimeoutFn(function () {
                 state.pollTimerId = null;
@@ -670,6 +749,49 @@
             var pkgId = state.status && state.status.activeVideoPackageId ? state.status.activeVideoPackageId : '';
             var pkgVer = state.status && state.status.activeVideoPackageVersion != null ? String(state.status.activeVideoPackageVersion) : '';
             return pkgId + ':' + pkgVer + ':' + additions.slice().sort().join(',');
+        }
+
+        function syncPillVisualState(cb) {
+            if (!cb || !cb.parentElement || !cb.parentElement.classList) return;
+            if (cb.checked && !cb.disabled) {
+                cb.parentElement.classList.add('is-selected');
+            } else {
+                cb.parentElement.classList.remove('is-selected');
+            }
+            if (cb.disabled) {
+                cb.parentElement.classList.add('is-disabled');
+            } else {
+                cb.parentElement.classList.remove('is-disabled');
+            }
+        }
+
+        function renderSourceStrip() {
+            var st = state.status;
+            if (!st) return;
+            if (sourceFilenameEl && st.localSourceFilename) {
+                sourceFilenameEl.textContent = st.localSourceFilename;
+            }
+            if (sourceMetaEl) {
+                var parts = [];
+                if (typeof st.localSourceSizeBytes === 'number' && st.localSourceSizeBytes > 0) {
+                    parts.push(formatBytes(st.localSourceSizeBytes));
+                }
+                if (st.hasVideo) {
+                    parts.push(st.localSourceAvailable ? 'Sẵn sàng' : 'Thiếu tệp gốc');
+                }
+                sourceMetaEl.textContent = parts.join(' • ');
+            }
+            // Keep top Video card free of competing duplicate retry button / stale subtext when incremental panel is authoritative
+            if (state.featureEnabled && st && st.hasVideo) {
+                var topRetryBtn = doc.getElementById('simpleRetryPackagingBtn');
+                if (topRetryBtn) {
+                    topRetryBtn.style.display = 'none';
+                }
+                var topSubtext = doc.getElementById('simpleProcessingSubtext');
+                if (topSubtext && (st.activeJob || st.activeVideoPackageId)) {
+                    topSubtext.textContent = '';
+                }
+            }
         }
 
         function renderAddSummary() {
@@ -697,21 +819,47 @@
             }
         }
 
+        function selectTierForQuickAdd(tierId) {
+            if (!tierId) return;
+            if (state.selectedAdditions.indexOf(tierId) < 0) {
+                state.selectedAdditions.push(tierId);
+            }
+            renderTiersAndAddForm();
+            if (addPanel && typeof addPanel.scrollIntoView === 'function') {
+                addPanel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            }
+            if (addSubmitBtn && !addSubmitBtn.disabled && typeof addSubmitBtn.focus === 'function') {
+                addSubmitBtn.focus();
+            }
+        }
+
         function renderTiersAndAddForm() {
-            var rows = resolveTierRows(state.status, null);
+            var st = state.status;
+            var rows = resolveTierRows(st, null);
+            var hasActivePkg = !!(st && st.activeVideoPackageId);
+            var watchUrl = (st && st.publicWatchUrl) ? st.publicWatchUrl : null;
+            if (!watchUrl) {
+                var existingWatchLink = doc.getElementById('simplePublicWatchLink');
+                if (existingWatchLink && typeof existingWatchLink.getAttribute === 'function') {
+                    watchUrl = existingWatchLink.getAttribute('href');
+                }
+            }
+
+            if (tiersTableWrap) {
+                tiersTableWrap.style.display = (st && st.hasVideo) ? 'block' : 'none';
+            }
+
             if (tiersBody) {
                 tiersBody.replaceChildren();
                 rows.forEach(function (r) {
                     var tr = doc.createElement('tr');
+                    tr.setAttribute('data-tier-row', r.id);
 
                     var tdName = doc.createElement('td');
                     var nameStrong = doc.createElement('strong');
+                    nameStrong.className = 'inc-tier-name';
                     nameStrong.textContent = r.shortLabel;
                     tdName.appendChild(nameStrong);
-                    var subLbl = doc.createElement('div');
-                    subLbl.className = 'hls-subtext';
-                    subLbl.textContent = r.label;
-                    tdName.appendChild(subLbl);
                     tr.appendChild(tdName);
 
                     var tdStatus = doc.createElement('td');
@@ -722,19 +870,45 @@
                     tdStatus.appendChild(badge);
                     if (r.note) {
                         var noteDiv = doc.createElement('div');
-                        noteDiv.className = 'hls-subtext';
+                        noteDiv.className = 'hls-subtext inc-tier-note';
                         noteDiv.textContent = r.note;
                         tdStatus.appendChild(noteDiv);
                     }
                     tr.appendChild(tdStatus);
 
                     var tdMeta = doc.createElement('td');
-                    var metaParts = [];
-                    if (r.recordedBytes != null) metaParts.push(formatBytes(r.recordedBytes));
-                    if (r.segmentCount != null) metaParts.push(r.segmentCount + ' đoạn');
-                    if (r.level) metaParts.push('H.264 L' + r.level);
-                    tdMeta.textContent = metaParts.length > 0 ? metaParts.join(' • ') : '—';
+                    tdMeta.className = 'inc-tier-size';
+                    tdMeta.textContent = r.recordedBytes != null ? formatBytes(r.recordedBytes) : '—';
                     tr.appendChild(tdMeta);
+
+                    var tdAction = doc.createElement('td');
+                    tdAction.className = 'inc-tier-action';
+                    if (r.playable && watchUrl) {
+                        var playLink = doc.createElement('a');
+                        playLink.className = 'admin-secondary-button hls-btn-sm';
+                        playLink.setAttribute('href', watchUrl);
+                        playLink.setAttribute('target', '_blank');
+                        playLink.setAttribute('rel', 'noopener noreferrer');
+                        playLink.textContent = 'Phát thử';
+                        tdAction.appendChild(playLink);
+                    } else if (r.canSelectToAdd && !isArchivedReadOnly) {
+                        var quickAddBtn = doc.createElement('button');
+                        quickAddBtn.type = 'button';
+                        quickAddBtn.className = 'admin-secondary-button hls-btn-sm';
+                        quickAddBtn.setAttribute('data-quick-add-tier', r.id);
+                        quickAddBtn.disabled = state.mutating || state.loading;
+                        quickAddBtn.textContent = 'Bổ sung';
+                        quickAddBtn.addEventListener('click', function () {
+                            selectTierForQuickAdd(r.id);
+                        });
+                        tdAction.appendChild(quickAddBtn);
+                    } else {
+                        var dash = doc.createElement('span');
+                        dash.className = 'hls-subtext';
+                        dash.textContent = '—';
+                        tdAction.appendChild(dash);
+                    }
+                    tr.appendChild(tdAction);
 
                     tiersBody.appendChild(tr);
                 });
@@ -742,8 +916,7 @@
 
             if (addPanel && addCheckboxesWrap) {
                 var addable = rows.filter(function (r) { return r.canSelectToAdd; });
-                var hasActivePkg = !!(state.status && state.status.activeVideoPackageId);
-                var assessment = state.status && state.status.recoveryAssessment;
+                var assessment = st && st.recoveryAssessment;
                 var missingRemote = !!(assessment && (
                     assessment.physicalAvailabilityState === 'MISSING_IN_REMOTE_STORAGE'
                     || assessment.physicalAvailabilityState === 'PARTIALLY_MISSING'
@@ -762,7 +935,7 @@
                         if (isChecked) stillValid.push(r.id);
 
                         var lbl = doc.createElement('label');
-                        lbl.className = 'inc-add-tier-option';
+                        lbl.className = 'inc-add-tier-option' + (isChecked ? ' is-selected' : '');
                         var cb = doc.createElement('input');
                         cb.type = 'checkbox';
                         cb.value = r.id;
@@ -777,11 +950,12 @@
                             } else {
                                 state.selectedAdditions = state.selectedAdditions.filter(function (x) { return x !== r.id; });
                             }
+                            syncPillVisualState(cb);
                             renderAddSummary();
                         });
                         lbl.appendChild(cb);
                         var txt = doc.createElement('span');
-                        txt.textContent = r.label;
+                        txt.textContent = r.shortLabel;
                         lbl.appendChild(txt);
                         addCheckboxesWrap.appendChild(lbl);
                     });
@@ -799,36 +973,55 @@
                 return;
             }
             var active = isActiveJobStatus(job.status);
-            var isTerminalRecent = job.status === 'FAILED' || job.status === 'CANCELLED' || job.status === 'SUCCEEDED';
-            if (!active && !isTerminalRecent) {
+            var isTerminalStopped = job.status === 'FAILED' || job.status === 'CANCELLED';
+            var isSucceeded = job.status === 'SUCCEEDED';
+            if (!active && !isTerminalStopped && !isSucceeded) {
                 jobCard.style.display = 'none';
                 return;
             }
 
+            // Avoid showing two overlapping progress bars when top card also has a progress block
+            if (simpleProgressWrap && active) {
+                simpleProgressWrap.style.display = 'none';
+            }
+
             jobCard.style.display = 'block';
+            jobCard.setAttribute('data-job-status', job.status);
+
             if (jobHeaderTitle) {
-                jobHeaderTitle.textContent = JOB_INTENT_LABELS[job.jobIntent] || 'Tác vụ xử lý HLS';
+                jobHeaderTitle.textContent = JOB_INTENT_LABELS[job.jobIntent] || 'Xử lý video HLS';
             }
             if (jobStatusBadge) {
                 var cls = active ? 'inc-badge inc-badge-info'
-                    : (job.status === 'SUCCEEDED' ? 'inc-badge inc-badge-success'
+                    : (isSucceeded ? 'inc-badge inc-badge-success'
                         : (job.status === 'FAILED' ? 'inc-badge inc-badge-danger' : 'inc-badge inc-badge-muted'));
+                var sym = active ? '↻ ' : (isSucceeded ? '✓ ' : (job.status === 'FAILED' ? '! ' : '— '));
                 jobStatusBadge.className = cls;
-                jobStatusBadge.textContent = JOB_STATUS_LABELS[job.status] || job.status;
+                jobStatusBadge.textContent = sym + (JOB_STATUS_LABELS[job.status] || job.status);
             }
             if (jobMetaEl) {
                 var parts = [];
                 if (Array.isArray(job.requestedRenditions) && job.requestedRenditions.length > 0) {
-                    parts.push('Mục tiêu: ' + formatTierList(job.requestedRenditions));
+                    parts.push(formatTierList(job.requestedRenditions));
                 }
-                if (job.encodingProfile) {
-                    parts.push('Chế độ: ' + formatProfileLabel(job.encodingProfile));
+                var elapsed = formatElapsed(job.createdAt, active ? null : job.updatedAt, Date.now());
+                if (elapsed) {
+                    parts.push('Thời gian: ' + elapsed);
                 }
-                parts.push('Lần thử: ' + (job.attemptCount || 0) + '/' + (job.maxAttempts || 0));
                 if (job.updatedAt) {
                     parts.push('Cập nhật: ' + formatTimestamp(job.updatedAt));
                 }
                 jobMetaEl.textContent = parts.join(' • ');
+            }
+
+            // Build truthful progress payload: terminal FAILED/CANCELLED NEVER pass stale encoding percent
+            var effectiveProgress;
+            if (isTerminalStopped) {
+                effectiveProgress = { phase: job.status, overallPercent: null, encodePercent: null };
+            } else if (isSucceeded) {
+                effectiveProgress = { phase: 'COMPLETED', overallPercent: 100, encodePercent: 100 };
+            } else {
+                effectiveProgress = job.progress || { phase: job.status === 'PENDING' ? 'QUEUED' : 'PROBING_SOURCE' };
             }
 
             if (HlsProgressUi && typeof HlsProgressUi.renderProgressTelemetry === 'function') {
@@ -839,13 +1032,46 @@
                     metricsEl: jobMetricsEl,
                     tiersEl: jobTiersEl,
                     staleEl: jobStaleEl
-                }, job.progress || { phase: job.status }, {
+                }, effectiveProgress, {
                     doc: doc,
                     active: active,
+                    heartbeatAt: job.heartbeatAt || job.updatedAt || null,
                     fallbackMessage: JOB_STATUS_LABELS[job.status] || 'Đang xử lý...'
                 });
             } else if (jobMsgEl) {
                 jobMsgEl.textContent = JOB_STATUS_LABELS[job.status] || job.status;
+            }
+
+            // Completed/Cancelled/Failed MUST NOT show an active animated bar
+            if (jobTrackEl) {
+                if (isTerminalStopped || isSucceeded) {
+                    jobTrackEl.style.display = 'none';
+                } else {
+                    jobTrackEl.style.display = '';
+                }
+            }
+            if (jobBarEl && (isTerminalStopped || isSucceeded)) {
+                jobBarEl.classList.add('is-stopped');
+            }
+
+            if (jobErrorEl) {
+                if (job.status === 'FAILED' && job.lastError) {
+                    jobErrorEl.style.display = 'block';
+                    jobErrorEl.textContent = sanitizeErrorText(job.lastError, 'Xử lý gặp sự cố.');
+                } else {
+                    jobErrorEl.style.display = 'none';
+                    jobErrorEl.textContent = '';
+                }
+            }
+
+            if (jobTechDetails && jobTechContent) {
+                var techParts = [];
+                if (job.jobId) techParts.push('Mã tác vụ: ' + String(job.jobId).slice(0, 8) + '…');
+                if (job.encodingProfile) techParts.push('Hồ sơ: ' + formatProfileLabel(job.encodingProfile));
+                if (job.effectiveSegmentDurationSeconds) techParts.push('Phân đoạn: ' + job.effectiveSegmentDurationSeconds + 's');
+                if (job.effectiveX264Preset) techParts.push('Preset: ' + job.effectiveX264Preset);
+                techParts.push('Lần thử: ' + (job.attemptCount || 0) + '/' + (job.maxAttempts || 0));
+                jobTechContent.textContent = techParts.join(' • ');
             }
 
             if (cancelJobBtn) {
@@ -853,23 +1079,48 @@
                 cancelJobBtn.style.display = canCancel ? 'inline-flex' : 'none';
                 cancelJobBtn.disabled = state.mutating;
             }
+            if (retryJobBtn) {
+                var primaryActionPanelOpen = !!(
+                    (recoveryPanel && recoveryPanel.style.display === 'block')
+                    || (initialPanel && initialPanel.style.display === 'block')
+                );
+                var canRetry = !!(
+                    isTerminalStopped
+                    && !primaryActionPanelOpen
+                    && state.featureEnabled
+                    && !isArchivedReadOnly
+                    && state.status
+                    && state.status.localSourceAvailable
+                );
+                retryJobBtn.style.display = canRetry ? 'inline-flex' : 'none';
+                retryJobBtn.disabled = state.mutating || state.loading;
+            }
         }
 
         function renderStorage() {
+            var summary = buildStorageMetrics(state.status);
+            if (storagePrimaryValue) {
+                storagePrimaryValue.textContent = summary.available ? summary.primaryText : summary.emptyMessage;
+            }
             if (!storageGrid) return;
             storageGrid.replaceChildren();
-            var summary = buildStorageMetrics(state.status);
             if (!summary.available) {
                 storageGrid.style.display = 'none';
+                if (storageDetails) storageDetails.style.display = 'none';
                 if (storageEmptyNote) {
-                    storageEmptyNote.style.display = 'block';
-                    storageEmptyNote.textContent = summary.emptyMessage;
+                    if (storagePrimaryValue) {
+                        storageEmptyNote.style.display = 'none';
+                    } else {
+                        storageEmptyNote.style.display = 'block';
+                        storageEmptyNote.textContent = summary.emptyMessage;
+                    }
                 }
                 if (storageBasisNote) {
                     storageBasisNote.style.display = 'none';
                 }
                 return;
             }
+            if (storageDetails) storageDetails.style.display = 'block';
             storageGrid.style.display = 'grid';
             if (storageEmptyNote) storageEmptyNote.style.display = 'none';
             summary.items.forEach(function (it) {
@@ -914,9 +1165,9 @@
             if (rollbackDialogSummary) {
                 var curTiers = formatTierList(state.status && state.status.currentAvailableTiers);
                 var prevTiers = formatTierList(candidate.renditions);
-                rollbackDialogSummary.textContent = 'Gói hiện tại (' + curTiers + ') sẽ chuyển về gói trước (' + prevTiers + ', '
-                    + formatProfileLabel(candidate.encodingProfile) + '). '
-                    + 'Thao tác này không mã hóa lại video, không sao chép tệp R2 và sẽ liên kết lại các luồng âm thanh tương thích một cách nguyên tử.';
+                rollbackDialogSummary.textContent = 'Chuyển gói phát sóng từ ' + curTiers + ' về ' + prevTiers
+                    + ' (' + formatProfileLabel(candidate.encodingProfile) + '). '
+                    + 'Không mã hóa lại video, không sao chép hay xóa tệp R2 và giữ nguyên âm thanh tương thích.';
             }
             rollbackDialog.hidden = false;
             if (rollbackConfirmBtn && typeof rollbackConfirmBtn.focus === 'function') {
@@ -952,8 +1203,7 @@
                 var meta = doc.createElement('div');
                 meta.className = 'hls-subtext';
                 meta.textContent = formatProfileLabel(c.encodingProfile)
-                    + ' • ' + c.retainedRenditionRefCount + ' tham chiếu được bảo vệ'
-                    + (c.readyAt ? (' • Sẵn sàng lúc ' + formatTimestamp(c.readyAt)) : '');
+                    + (c.readyAt ? (' • ' + formatTimestamp(c.readyAt)) : '');
                 info.appendChild(title);
                 info.appendChild(meta);
 
@@ -981,6 +1231,18 @@
             return tiers;
         }
 
+        function getSelectedRecoveryTiers() {
+            if (!recoveryTier2160 && !recoveryTier1080 && !recoveryTier720) {
+                // Backward-compatible fallback for minimal unit-test DOMs without explicit recovery checkboxes
+                return ['2160p', '1080p'];
+            }
+            var tiers = [];
+            if (recoveryTier2160 && recoveryTier2160.checked && !recoveryTier2160.disabled) tiers.push('2160p');
+            if (recoveryTier1080 && recoveryTier1080.checked && !recoveryTier1080.disabled) tiers.push('1080p');
+            if (recoveryTier720 && recoveryTier720.checked && !recoveryTier720.disabled) tiers.push('720p');
+            return tiers;
+        }
+
         function renderInitialPanel() {
             if (!initialPanel) return;
             var st = state.status;
@@ -989,6 +1251,7 @@
             initialPanel.style.display = shouldShow ? 'block' : 'none';
             if (!shouldShow) return;
 
+            [initialTier2160, initialTier1080, initialTier720].forEach(syncPillVisualState);
             var selected = getSelectedInitialTiers();
             if (initialCompatNote) {
                 var is4kOnly = selected.length === 1 && selected[0] === '2160p';
@@ -996,7 +1259,7 @@
                     initialCompatNote.style.display = 'block';
                     initialCompatNote.textContent = (HlsProgressUi && HlsProgressUi.FOUR_K_ONLY_COMPAT_WARNING)
                         ? HlsProgressUi.FOUR_K_ONLY_COMPAT_WARNING
-                        : 'Lưu ý tương thích: Gói chỉ có 4K (2160p) có thể không phát được trên một số điện thoại hoặc trình duyệt không hỗ trợ giải mã H.264 4K.';
+                        : 'Chỉ chọn 4K (2160p) có thể không phát được trên một số điện thoại.';
                 } else {
                     initialCompatNote.style.display = 'none';
                     initialCompatNote.textContent = '';
@@ -1004,6 +1267,62 @@
             }
             if (initialSubmitBtn) {
                 initialSubmitBtn.disabled = state.mutating || state.loading || selected.length === 0;
+            }
+        }
+
+        function renderRecoveryPanel(banner) {
+            if (!recoveryPanel) return;
+            var st = state.status;
+            var jobActive = !!(st && st.activeJob && isActiveJobStatus(st.activeJob.status));
+            var hasActivePkg = !!(st && st.activeVideoPackageId);
+            var canOpenManualRebuild = !!(state.featureEnabled && hasActivePkg && st.localSourceAvailable && !isArchivedReadOnly && !jobActive && !banner.canExplicitRebuild);
+
+            if (openRebuildBtn) {
+                openRebuildBtn.style.display = canOpenManualRebuild ? 'inline-flex' : 'none';
+                openRebuildBtn.textContent = state.manualRebuildOpen ? 'Ẩn đóng gói lại' : 'Đóng gói lại';
+                openRebuildBtn.setAttribute('aria-expanded', state.manualRebuildOpen ? 'true' : 'false');
+            }
+
+            var shouldShow = !!(
+                state.featureEnabled
+                && !jobActive
+                && !isArchivedReadOnly
+                && st && st.hasVideo && st.sourceVersionId && st.localSourceAvailable
+                && (banner.canExplicitRebuild || (state.manualRebuildOpen && hasActivePkg))
+            );
+            recoveryPanel.style.display = shouldShow ? 'block' : 'none';
+            if (!shouldShow) return;
+
+            if (recoveryHeading) {
+                recoveryHeading.textContent = banner.key === 'CONFIRMED_MISSING_OBJECTS'
+                    ? 'Tạo lại gói HLS từ tệp gốc hiện tại'
+                    : (banner.key === 'LEGACY_PACKAGE' ? 'Tạo gói HLS mới từ tệp gốc hiện tại' : 'Đóng gói lại từ tệp gốc hiện tại');
+            }
+
+            [recoveryTier2160, recoveryTier1080, recoveryTier720].forEach(syncPillVisualState);
+            var selected = getSelectedRecoveryTiers();
+
+            if (recoveryCompatNote) {
+                var is4kOnly = selected.length === 1 && selected[0] === '2160p';
+                if (is4kOnly) {
+                    recoveryCompatNote.style.display = 'block';
+                    recoveryCompatNote.textContent = 'Lưu ý: Gói chỉ có 4K (2160p) có thể không phát được trên một số điện thoại.';
+                } else {
+                    recoveryCompatNote.style.display = 'none';
+                    recoveryCompatNote.textContent = '';
+                }
+            }
+            if (recoveryErrorNote) {
+                if (selected.length === 0) {
+                    recoveryErrorNote.style.display = 'block';
+                    recoveryErrorNote.textContent = 'Chọn ít nhất 1 chất lượng.';
+                } else {
+                    recoveryErrorNote.style.display = 'none';
+                    recoveryErrorNote.textContent = '';
+                }
+            }
+            if (recoverySubmitBtn) {
+                recoverySubmitBtn.disabled = state.mutating || state.loading || selected.length === 0;
             }
         }
 
@@ -1016,16 +1335,20 @@
             }
 
             if (profileBadge) {
-                profileBadge.textContent = 'Chế độ: ' + formatProfileLabel(st && st.encodingProfile);
+                profileBadge.textContent = formatProfileLabel(st && st.encodingProfile);
+                profileBadge.style.display = (st && st.activeVideoPackageId) ? 'inline-flex' : 'none';
             }
             if (layoutBadge) {
-                var layoutText = 'Chưa có gói';
                 if (st && st.activeStorageLayout === 'SHARED_IMMUTABLE_RENDITIONS') {
-                    layoutText = 'Cấu trúc bất biến (hỗ trợ bổ sung)';
+                    layoutBadge.textContent = 'Hỗ trợ bổ sung chất lượng';
+                    layoutBadge.style.display = 'inline-flex';
                 } else if (st && st.activeStorageLayout === 'LEGACY_EXCLUSIVE_PACKAGE') {
-                    layoutText = 'Cấu trúc HLS cũ';
+                    layoutBadge.textContent = 'Gói cũ';
+                    layoutBadge.style.display = 'inline-flex';
+                } else {
+                    layoutBadge.textContent = 'Chưa có gói';
+                    layoutBadge.style.display = 'none';
                 }
-                layoutBadge.textContent = layoutText;
             }
 
             var banner = resolveAvailabilityBanner(st);
@@ -1043,21 +1366,15 @@
                 var canVerify = !!(state.featureEnabled && st && st.hasVideo && st.activeVideoPackageId);
                 verifyRemoteBtn.style.display = canVerify ? 'inline-flex' : 'none';
                 verifyRemoteBtn.disabled = state.loading || state.verifyingRemote || state.mutating;
-                verifyRemoteBtn.textContent = state.verifyingRemote ? 'Đang kiểm tra R2...' : 'Kiểm tra tệp trên lưu trữ';
+                verifyRemoteBtn.textContent = state.verifyingRemote ? 'Đang kiểm tra...' : 'Kiểm tra lưu trữ';
             }
             if (refreshBtn) {
                 refreshBtn.disabled = state.loading || state.verifyingRemote || state.mutating;
             }
 
-            if (recoveryPanel) {
-                var jobActive = !!(st && st.activeJob && isActiveJobStatus(st.activeJob.status));
-                recoveryPanel.style.display = (banner.canExplicitRebuild && !jobActive && !isArchivedReadOnly) ? 'block' : 'none';
-                if (recoverySubmitBtn) {
-                    recoverySubmitBtn.disabled = state.mutating || state.loading;
-                }
-            }
-
+            renderSourceStrip();
             renderInitialPanel();
+            renderRecoveryPanel(banner);
             renderTiersAndAddForm();
             renderActiveJob();
             renderStorage();
@@ -1088,7 +1405,7 @@
                             showAlert(err.level, err.message);
                         }
                         if (isPoll && state.consecutivePollErrors >= MAX_CONSECUTIVE_POLL_ERRORS) {
-                            stopPolling('Tạm dừng cập nhật do lỗi kết nối liên tiếp. Nhấn "Làm mới" để thử lại.');
+                            stopPolling('Tạm dừng cập nhật do lỗi kết nối. Nhấn "Làm mới" để thử lại.');
                         }
                         return null;
                     }
@@ -1110,9 +1427,9 @@
             }).catch(function () {
                 state.consecutivePollErrors += 1;
                 if (isPoll && state.consecutivePollErrors >= MAX_CONSECUTIVE_POLL_ERRORS) {
-                    stopPolling('Đã dừng tự động cập nhật do lỗi mạng. Nhấn "Làm mới" để kiểm tra lại.');
+                    stopPolling('Đã dừng tự động cập nhật do lỗi mạng. Nhấn "Làm mới" để thử lại.');
                 } else if (!isPoll) {
-                    showAlert('error', 'Lỗi kết nối mạng khi tải trạng thái chất lượng HLS.');
+                    showAlert('error', 'Lỗi kết nối khi tải trạng thái video HLS.');
                 }
                 return null;
             }).finally(function () {
@@ -1126,7 +1443,7 @@
             if (state.mutating || !state.featureEnabled || !state.status || !state.status.hasVideo || state.status.activeVideoPackageId) return;
             var selected = getSelectedInitialTiers();
             if (selected.length === 0) {
-                showAlert('error', 'Vui lòng chọn ít nhất 1 mức chất lượng để tạo gói HLS ban đầu.');
+                showAlert('error', 'Chọn ít nhất 1 chất lượng video.');
                 return;
             }
             var profile = (initialProfileSelect && initialProfileSelect.value)
@@ -1169,15 +1486,15 @@
                     state.currentInitialSignature = '';
                     var outcome = data && data.outcome;
                     if (outcome === 'REUSED_ACTIVE_JOB' || outcome === 'REPLAYED_BY_IDEMPOTENCY_KEY') {
-                        showAlert('info', 'Yêu cầu tạo gói HLS bất biến đang được xử lý (không tạo tác vụ trùng lặp).');
+                        showAlert('info', 'Yêu cầu đang được xử lý.');
                     } else {
-                        showAlert('success', 'Đã đưa yêu cầu tạo gói HLS bất biến vào hàng đợi (' + formatTierList(selected) + ', ' + formatProfileLabel(profile) + ').');
+                        showAlert('success', 'Đã bắt đầu xử lý (' + formatTierList(selected) + ', ' + formatProfileLabel(profile) + ').');
                     }
                     state.pollAttempts = 0;
                     return loadStatus({ verifyRemote: false });
                 });
             }).catch(function () {
-                showAlert('error', 'Lỗi mạng khi gửi yêu cầu tạo gói HLS ban đầu. Vui lòng thử lại (khóa idempotency được giữ nguyên để tránh trùng lặp).');
+                showAlert('error', 'Lỗi mạng khi gửi yêu cầu. Vui lòng thử lại.');
             }).finally(function () {
                 state.mutating = false;
                 renderAll();
@@ -1194,9 +1511,20 @@
                 }
                 return true;
             }
+            if (recoveryPanel && recoveryPanel.style.display !== 'none') {
+                if (typeof recoveryPanel.scrollIntoView === 'function') {
+                    recoveryPanel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                }
+                if (recoverySubmitBtn && typeof recoverySubmitBtn.focus === 'function') {
+                    recoverySubmitBtn.focus();
+                }
+                return true;
+            }
             loadStatus({ verifyRemote: false }).then(function () {
                 if (initialPanel && initialPanel.style.display !== 'none' && initialSubmitBtn && typeof initialSubmitBtn.focus === 'function') {
                     initialSubmitBtn.focus();
+                } else if (recoveryPanel && recoveryPanel.style.display !== 'none' && recoverySubmitBtn && typeof recoverySubmitBtn.focus === 'function') {
+                    recoverySubmitBtn.focus();
                 }
             });
             return true;
@@ -1205,7 +1533,7 @@
         function submitAddRenditions() {
             if (state.mutating || !state.featureEnabled || !state.status || !state.status.activeVideoPackageId) return;
             if (state.selectedAdditions.length === 0) {
-                showAlert('error', 'Vui lòng chọn ít nhất 1 mức chất lượng cần bổ sung.');
+                showAlert('error', 'Chọn ít nhất 1 chất lượng cần bổ sung.');
                 return;
             }
             var sig = getAddSelectionSignature(state.selectedAdditions);
@@ -1246,22 +1574,22 @@
                     state.currentAddSignature = '';
                     var outcome = data && data.outcome;
                     if (outcome === 'RECOVERY_REQUIRED') {
-                        showAlert('warning', 'Không thể tái sử dụng tệp cũ: ' + sanitizeErrorText(data.detail, 'Cần khôi phục gói đầy đủ từ nguồn gốc.'));
+                        showAlert('warning', 'Không thể tái sử dụng tệp cũ: ' + sanitizeErrorText(data.detail, 'Cần tạo lại gói từ tệp nguồn.'));
                     } else if (outcome === 'ALREADY_SATISFIED') {
-                        showAlert('info', 'Các mức chất lượng bạn chọn đã có sẵn trong gói hiện tại.');
+                        showAlert('info', 'Chất lượng bạn chọn đã có sẵn.');
                     } else if (outcome === 'REUSED_ACTIVE_JOB' || outcome === 'REPLAYED_BY_IDEMPOTENCY_KEY') {
-                        showAlert('info', 'Yêu cầu bổ sung chất lượng đang được xử lý (không tạo tác vụ trùng lặp).');
+                        showAlert('info', 'Yêu cầu bổ sung đang được xử lý.');
                     } else {
                         var enc = formatTierList(data && data.encodeOnlyTiers);
                         var reused = formatTierList(data && data.reuseTiers);
-                        showAlert('success', 'Đã đưa yêu cầu bổ sung chất lượng vào hàng đợi: mã hóa mới ' + enc + ', giữ nguyên ' + reused + '.');
+                        showAlert('success', 'Đã đưa vào hàng đợi: mã hóa mới ' + enc + ', giữ nguyên ' + reused + '.');
                     }
                     state.selectedAdditions = [];
                     state.pollAttempts = 0;
                     return loadStatus({ verifyRemote: false });
                 });
             }).catch(function () {
-                showAlert('error', 'Lỗi mạng khi gửi yêu cầu bổ sung chất lượng. Gói đang phát hiện tại vẫn được giữ nguyên.');
+                showAlert('error', 'Lỗi mạng khi gửi yêu cầu bổ sung. Gói hiện tại vẫn được giữ nguyên.');
             }).finally(function () {
                 state.mutating = false;
                 renderAll();
@@ -1270,12 +1598,20 @@
 
         function submitExplicitRecovery() {
             if (state.mutating || !state.featureEnabled || !state.status || !state.status.sourceVersionId) return;
-            var tiers = (state.status.currentAvailableTiers && state.status.currentAvailableTiers.length > 0)
-                ? state.status.currentAvailableTiers.slice()
-                : ['2160p', '1080p'];
+            var tiers = getSelectedRecoveryTiers();
+            if (tiers.length === 0) {
+                showAlert('error', 'Chọn ít nhất 1 chất lượng video.');
+                return;
+            }
             var profile = recoveryProfileSelect && recoveryProfileSelect.value
                 ? recoveryProfileSelect.value
                 : (state.status.recommendedEncodingProfile || 'efficient-h264-v1');
+
+            var sig = (state.status.sourceVersionId || '') + ':' + profile + ':' + tiers.join(',');
+            if (!state.currentRecoveryIdempotencyKey || state.currentRecoverySignature !== sig) {
+                state.currentRecoverySignature = sig;
+                state.currentRecoveryIdempotencyKey = generateIdempotencyKey('rec');
+            }
 
             state.mutating = true;
             hideAlert();
@@ -1292,21 +1628,27 @@
                     expectedSourceVersionId: state.status.sourceVersionId,
                     targetRenditions: tiers,
                     encodingProfile: profile,
-                    idempotencyKey: generateIdempotencyKey('rec')
+                    idempotencyKey: state.currentRecoveryIdempotencyKey
                 })
             }).then(function (resp) {
                 return parseJsonSafely(resp).then(function (data) {
                     if (!resp.ok) {
                         var err = formatApiError(resp.status, data);
                         showAlert(err.level, err.message);
+                        if (err.stale) {
+                            state.currentRecoveryIdempotencyKey = null;
+                        }
                         return loadStatus({ verifyRemote: false });
                     }
-                    showAlert('success', 'Đã gửi yêu cầu đóng gói lại đầy đủ từ nguồn gốc (' + formatTierList(tiers) + ', ' + formatProfileLabel(profile) + ').');
+                    state.currentRecoveryIdempotencyKey = null;
+                    state.currentRecoverySignature = '';
+                    state.manualRebuildOpen = false;
+                    showAlert('success', 'Đã bắt đầu xử lý & tải lên R2 (' + formatTierList(tiers) + ', ' + formatProfileLabel(profile) + ').');
                     state.pollAttempts = 0;
                     return loadStatus({ verifyRemote: false });
                 });
             }).catch(function () {
-                showAlert('error', 'Lỗi mạng khi gửi yêu cầu khôi phục gói HLS.');
+                showAlert('error', 'Lỗi mạng khi gửi yêu cầu xử lý video HLS.');
             }).finally(function () {
                 state.mutating = false;
                 renderAll();
@@ -1343,13 +1685,13 @@
                     var audioCount = (data && typeof data.restoredAudioBindingCount === 'number')
                         ? data.restoredAudioBindingCount
                         : 0;
-                    showAlert('success', 'Đã khôi phục gói HLS trước thành công (' + formatTierList(candidate.renditions)
-                        + ', liên kết lại ' + audioCount + ' luồng âm thanh, không mã hóa lại video).');
+                    showAlert('success', 'Đã khôi phục gói trước (' + formatTierList(candidate.renditions)
+                        + ', liên kết lại ' + audioCount + ' luồng âm thanh).');
                     return loadStatus({ verifyRemote: false });
                 });
             }).catch(function () {
                 closeRollbackDialog();
-                showAlert('error', 'Lỗi mạng khi thực hiện khôi phục gói trước. Gói hiện tại chưa thay đổi.');
+                showAlert('error', 'Lỗi mạng khi khôi phục gói trước. Gói hiện tại chưa thay đổi.');
             }).finally(function () {
                 state.mutating = false;
                 if (rollbackConfirmBtn) rollbackConfirmBtn.disabled = false;
@@ -1381,7 +1723,7 @@
                         return loadStatus({ verifyRemote: false });
                     }
                     if (data && data.cancelled) {
-                        showAlert('info', 'Đã hủy tác vụ xử lý HLS. Gói đang phát hiện tại vẫn được giữ nguyên.');
+                        showAlert('info', 'Đã hủy tác vụ. Gói đang phát hiện tại vẫn được giữ nguyên.');
                     } else {
                         showAlert('info', 'Tác vụ đã kết thúc trước khi hủy.');
                     }
@@ -1389,11 +1731,31 @@
                     return loadStatus({ verifyRemote: false });
                 });
             }).catch(function () {
-                showAlert('error', 'Lỗi mạng khi hủy tác vụ đóng gói HLS.');
+                showAlert('error', 'Lỗi mạng khi hủy tác vụ.');
             }).finally(function () {
                 state.mutating = false;
                 renderAll();
             });
+        }
+
+        function retryStoppedJob() {
+            var st = state.status;
+            if (!st) return;
+            if (!st.activeVideoPackageId) {
+                focusOrRetryInitial();
+                return;
+            }
+            var banner = resolveAvailabilityBanner(st);
+            if (!banner.canExplicitRebuild) {
+                state.manualRebuildOpen = true;
+                renderAll();
+            }
+            if (recoveryPanel && typeof recoveryPanel.scrollIntoView === 'function') {
+                recoveryPanel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+            if (recoverySubmitBtn && !recoverySubmitBtn.disabled && typeof recoverySubmitBtn.focus === 'function') {
+                recoverySubmitBtn.focus();
+            }
         }
 
         if (verifyRemoteBtn) {
@@ -1411,9 +1773,22 @@
                 loadStatus({ verifyRemote: false });
             });
         }
+        if (openRebuildBtn) {
+            openRebuildBtn.addEventListener('click', function () {
+                state.manualRebuildOpen = !state.manualRebuildOpen;
+                renderAll();
+            });
+        }
         [initialTier2160, initialTier1080, initialTier720, initialProfileSelect].forEach(function (el) {
             if (el && typeof el.addEventListener === 'function') {
                 el.addEventListener('change', renderInitialPanel);
+            }
+        });
+        [recoveryTier2160, recoveryTier1080, recoveryTier720, recoveryProfileSelect].forEach(function (el) {
+            if (el && typeof el.addEventListener === 'function') {
+                el.addEventListener('change', function () {
+                    renderRecoveryPanel(resolveAvailabilityBanner(state.status));
+                });
             }
         });
         if (initialSubmitBtn) {
@@ -1427,6 +1802,9 @@
         }
         if (cancelJobBtn) {
             cancelJobBtn.addEventListener('click', cancelActiveJob);
+        }
+        if (retryJobBtn) {
+            retryJobBtn.addEventListener('click', retryStoppedJob);
         }
         if (rollbackConfirmBtn) {
             rollbackConfirmBtn.addEventListener('click', executeConfirmedRollback);
@@ -1516,6 +1894,7 @@
             submitExplicitRecovery: submitExplicitRecovery,
             executeConfirmedRollback: executeConfirmedRollback,
             cancelActiveJob: cancelActiveJob,
+            retryStoppedJob: retryStoppedJob,
             openRollbackDialog: openRollbackDialog,
             closeRollbackDialog: closeRollbackDialog,
             destroy: destroy
@@ -1535,6 +1914,8 @@
         formatProfileLabel: formatProfileLabel,
         formatTierList: formatTierList,
         formatBytes: formatBytes,
+        formatDurationShort: formatDurationShort,
+        formatElapsed: formatElapsed,
         resolveTierRows: resolveTierRows,
         resolveAvailabilityBanner: resolveAvailabilityBanner,
         buildAddOperationSummary: buildAddOperationSummary,

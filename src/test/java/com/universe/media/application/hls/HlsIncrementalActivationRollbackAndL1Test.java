@@ -235,6 +235,102 @@ class HlsIncrementalActivationRollbackAndL1Test {
     }
 
     @Test
+    @DisplayName("OPT05B-FINAL01: EXPLICIT_DELIVERY_RECOVERY supersedes legacy READY package, activates 4K-only SHARED_IMMUTABLE_RENDITIONS, and does NOT blindly rebind unverified prior audio")
+    void explicitDeliveryRecoveryActivatesSharedImmutableAndLeavesUnverifiedPriorAudioForStage2Rebuild() {
+        InMemoryIncrementalState state = new InMemoryIncrementalState();
+        UUID videoAssetId = UUID.randomUUID();
+        UUID audioAssetId = UUID.randomUUID();
+        UUID verId = UUID.randomUUID();
+        UUID audioVerId = UUID.randomUUID();
+        MediaAsset videoAsset = MediaAsset.registerInitial(videoAssetId, MediaType.VIDEO, MediaVisibility.PUBLIC, "ep-legacy-pub", NOW);
+        MediaAsset audioAsset = MediaAsset.registerInitial(audioAssetId, MediaType.AUDIO, MediaVisibility.PUBLIC, "ep-legacy-aud", NOW);
+        state.assets.put(videoAssetId, videoAsset);
+        state.assets.put(audioAssetId, audioAsset);
+
+        // Historical legacy exclusive READY video package P_legacy + expired/unverified AUDIO_ONLY A_legacy
+        UUID pLegacyId = UUID.randomUUID();
+        UUID pLegacyUuid = UUID.randomUUID();
+        StorageKey pLegacyPrefix = HlsPackageKeyValidator.buildCanonicalPrefix(HlsPackageMode.VIDEO_ONLY, videoAssetId, 1, pLegacyUuid, HlsStorageKeyFormat.V1);
+        TrackPackageRecord pLegacy = new TrackPackageRecord(
+                pLegacyId, videoAssetId, verId, 1, pLegacyUuid, HlsPackageMode.VIDEO_ONLY, HlsStorageDestination.PUBLIC_HLS,
+                "r2-hls", "pub-bucket", pLegacyPrefix.value(), pLegacyPrefix.value() + "master.m3u8", "a".repeat(64),
+                null, 6, 120.0, null, null, "[{\"tier\":\"2160p\"},{\"tier\":\"1080p\"},{\"tier\":\"720p\"}]", "{}",
+                900L, 12, "READY", NOW.minusSeconds(3600), NOW.minusSeconds(3600), NOW.minusSeconds(3600),
+                null, null, HlsTrackPackageStorageLayout.EXCLUSIVE_PACKAGE_PREFIX, 1L
+        );
+        state.packages.put(pLegacyId, pLegacy);
+
+        UUID aLegacyId = UUID.randomUUID();
+        UUID aLegacyUuid = UUID.randomUUID();
+        StorageKey aLegacyPrefix = HlsPackageKeyValidator.buildCanonicalPrefix(HlsPackageMode.AUDIO_ONLY, audioAssetId, 1, aLegacyUuid, HlsStorageKeyFormat.V1);
+        TrackPackageRecord aLegacy = new TrackPackageRecord(
+                aLegacyId, audioAssetId, audioVerId, 1, aLegacyUuid, HlsPackageMode.AUDIO_ONLY, HlsStorageDestination.PUBLIC_HLS,
+                "r2-hls", "pub-bucket", aLegacyPrefix.value(), aLegacyPrefix.value() + "playlist.m3u8", "b".repeat(64),
+                pLegacyId, 6, 120.0, 48000, 2, null, "{}", 150L, 4, "READY", NOW.minusSeconds(3600), NOW.minusSeconds(3600), NOW.minusSeconds(3600),
+                null, null, HlsTrackPackageStorageLayout.EXCLUSIVE_PACKAGE_PREFIX, 1L
+        );
+        state.packages.put(aLegacyId, aLegacy);
+
+        // Freshly encoded verified 4K-only immutable rendition under efficient-h264-v1
+        MediaHlsVideoRendition r4k = HlsIncrementalJobIntentAndContractTest.verifiedRendition(videoAssetId, verId, "2160p");
+        state.renditions.put(r4k.getId(), r4k);
+
+        UUID jobId = UUID.randomUUID();
+        UUID attemptPkgId = UUID.randomUUID();
+        MediaVideoPackagingJob job = MediaVideoPackagingJob.createPending(
+                jobId, videoAssetId, verId, 1, MediaVideoPackagingMode.HYBRID, "2160p",
+                HlsEncodingProfile.EFFICIENT_H264_V1, 4, "slow",
+                HlsPackagingJobIntent.EXPLICIT_DELIVERY_RECOVERY, pLegacyId, 1L, null, "recover-4k-only", 3, NOW
+        );
+        job.claimOrReclaimLease("worker-1", attemptPkgId, Duration.ofMinutes(10), NOW);
+        state.jobs.put(jobId, job);
+
+        UUID pNewId = UUID.randomUUID();
+        UUID pNewUuid = UUID.randomUUID();
+        StorageKey pNewPrefix = HlsPackageKeyValidator.buildCanonicalPrefix(HlsPackageMode.VIDEO_ONLY, videoAssetId, 1, pNewUuid, HlsStorageKeyFormat.V2);
+        TrackPackageRecord pNewProcessing = new TrackPackageRecord(
+                pNewId, videoAssetId, verId, 1, pNewUuid, HlsPackageMode.VIDEO_ONLY, HlsStorageDestination.PUBLIC_HLS,
+                "r2-hls", "pub-bucket", pNewPrefix.value(), pNewPrefix.value() + "master.m3u8", null,
+                null, 4, null, null, null, null, null, 0L, 0, "PROCESSING", NOW, null, null,
+                "efficient-h264-v1", "slow", HlsTrackPackageStorageLayout.SHARED_IMMUTABLE_RENDITIONS, 0L
+        );
+        String resToken = "pub:" + jobId + ":g1";
+        state.publicationUseCase.stageCandidatePackageAndProtectReusableRenditions(
+                videoAssetId, jobId, attemptPkgId, "worker-1", 1L, verId, 1,
+                pNewProcessing, List.of(), resToken, List.of()
+        );
+
+        String pNewJson = IncrementalHlsRenditionCoordinator.buildSharedRenditionsJson(
+                HlsEncodingProfile.EFFICIENT_H264_V1, 4, "slow", List.of(r4k)
+        );
+        TrackPackageRecord pNewReady = new TrackPackageRecord(
+                pNewId, videoAssetId, verId, 1, pNewUuid, HlsPackageMode.VIDEO_ONLY, HlsStorageDestination.PUBLIC_HLS,
+                "r2-hls", "pub-bucket", pNewPrefix.value(), pNewPrefix.value() + "master.m3u8", "d".repeat(64),
+                null, 4, 120.0, null, null, pNewJson, "{}", 420L, 4, "READY", NOW, NOW, NOW,
+                "efficient-h264-v1", "slow", HlsTrackPackageStorageLayout.SHARED_IMMUTABLE_RENDITIONS, 0L
+        );
+
+        ActivationResult act = state.publicationUseCase.activateVerifiedImmutableVideoPackageAtomically(
+                videoAssetId, jobId, attemptPkgId, "worker-1", 1L, verId, 1, pLegacyId, 1L, pNewId, pNewReady,
+                List.of(new RenditionAttachmentSpec(r4k.getId(), 0)),
+                Map.of(), resToken, Set.of(), false, List.of()
+        );
+
+        assertThat(act.activeVideoPackage().id()).isEqualTo(pNewId);
+        assertThat(act.activeVideoPackage().status()).isEqualTo("READY");
+        assertThat(act.activeVideoPackage().effectiveStorageLayout()).isEqualTo(HlsTrackPackageStorageLayout.SHARED_IMMUTABLE_RENDITIONS);
+        assertThat(act.supersededVideoPackageId()).isEqualTo(pLegacyId);
+        assertThat(state.packages.get(pLegacyId).status()).isEqualTo("SUPERSEDED");
+        // Critical: unverified prior audio on P_legacy MUST NOT be rebound onto P_new during EXPLICIT_DELIVERY_RECOVERY
+        assertThat(act.reboundAudioPackageCount()).isZero();
+        assertThat(state.packages.get(aLegacyId).targetVideoPackageId()).isEqualTo(pLegacyId);
+        assertThat(state.audioBindingHistory).isEmpty();
+        // R4K is now ACTIVE_PACKAGE on P_new, ready for subsequent zero-copy 1080p addition!
+        assertThat(state.refsForPackage(pNewId)).hasSize(1);
+        assertThat(state.refsForPackage(pNewId).get(0).refRole()).isEqualTo(HlsPackageRenditionRefRole.ACTIVE_PACKAGE);
+    }
+
+    @Test
     @DisplayName("N, Q, W: Stale worker lease rejected, wrong reservation token cannot release candidate refs, and deadlock retry recovers full unit")
     void staleLeaseReservationFencingAndDeadlockRetry() {
         InMemoryIncrementalState state = new InMemoryIncrementalState();

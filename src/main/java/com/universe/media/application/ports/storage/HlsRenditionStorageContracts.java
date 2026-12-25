@@ -10,6 +10,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 
 /**
@@ -55,8 +56,32 @@ public final class HlsRenditionStorageContracts {
             String attemptFenceToken,
             HlsRenditionObjectInventory expectedInventory,
             List<RenditionObjectToUpload> objects,
-            BooleanSupplier abortCheck
+            BooleanSupplier abortCheck,
+            BiConsumer<String, Long> onObjectUploaded
     ) {
+        public static final BiConsumer<String, Long> NO_OP_UPLOAD_OBSERVER = (relPath, sizeBytes) -> {};
+
+        public HlsRenditionUploadCommand(
+                HlsStorageDestination destination,
+                String bucketName,
+                UUID assetId,
+                int sourceVersionNumber,
+                UUID renditionUuid,
+                StorageKey renditionPrefix,
+                StorageKey playlistKey,
+                StorageKey initSegmentKey,
+                String attemptFenceToken,
+                HlsRenditionObjectInventory expectedInventory,
+                List<RenditionObjectToUpload> objects,
+                BooleanSupplier abortCheck
+        ) {
+            this(
+                    destination, bucketName, assetId, sourceVersionNumber, renditionUuid,
+                    renditionPrefix, playlistKey, initSegmentKey, attemptFenceToken,
+                    expectedInventory, objects, abortCheck, NO_OP_UPLOAD_OBSERVER
+            );
+        }
+
         public HlsRenditionUploadCommand {
             Objects.requireNonNull(destination, "destination cannot be null.");
             bucketName = HlsPackageKeyValidator.validateBucketName(bucketName);
@@ -88,6 +113,7 @@ public final class HlsRenditionStorageContracts {
             }
             objects = List.copyOf(objects);
             abortCheck = abortCheck != null ? abortCheck : () -> false;
+            onObjectUploaded = onObjectUploaded != null ? onObjectUploaded : NO_OP_UPLOAD_OBSERVER;
         }
     }
 

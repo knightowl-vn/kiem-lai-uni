@@ -232,7 +232,9 @@ public class MediaHlsIncrementalRenditionContractService implements MediaHlsIncr
                         cancellable,
                         toProgressDto(job),
                         job.getCreatedAt(),
-                        job.getUpdatedAt()
+                        job.getUpdatedAt(),
+                        job.getLastError(),
+                        job.getHeartbeatAt()
                 );
             }
         }
@@ -391,10 +393,76 @@ public class MediaHlsIncrementalRenditionContractService implements MediaHlsIncr
                     && job.getStatus() != MediaVideoPackagingJobStatus.LEASED) {
                 return false;
             }
-            job.cancel(effectiveReason, clockPort.now());
+            Instant now = clockPort.now();
+            job.cancel(effectiveReason, now);
             packagingJobRepositoryPort.save(job);
+            abandonStagedCandidatesForCancelledJob(videoAssetId, job, effectiveReason, now);
             return true;
         }));
+    }
+
+    private void abandonStagedCandidatesForCancelledJob(
+            UUID videoAssetId,
+            MediaVideoPackagingJob job,
+            String reason,
+            Instant lockedNow
+    ) {
+        String jobReservationPrefix = IncrementalHlsRenditionCoordinator.buildJobReservationPrefix(job.getId());
+        String incrementalIntentToken = null;
+        if (job.getIncrementalIntentJson() != null && !job.getIncrementalIntentJson().isBlank()) {
+            try {
+                incrementalIntentToken = HlsIncrementalJobIntent.parseStrict(job.getIncrementalIntentJson()).reservationToken();
+            } catch (RuntimeException ignored) {
+                incrementalIntentToken = null;
+            }
+        }
+        String jobIdJsonNeedle = "\"jobId\":\"" + job.getId() + "\"";
+        List<TrackPackageRecord> lockedPackages = trackPackagePort.findByAssetIdForUpdateOrderByIdAsc(videoAssetId);
+        for (TrackPackageRecord pkg : lockedPackages) {
+            if (!"PROCESSING".equals(pkg.status())
+                    || pkg.packageMode() != HlsPackageMode.VIDEO_ONLY
+                    || !job.getSourceVersionId().equals(pkg.sourceVersionId())) {
+                continue;
+            }
+            List<MediaHlsPackageRenditionRef> preRefs = renditionPort.findRefsByPackageIdOrderBySortOrderAsc(pkg.id());
+            boolean ownedByJob = (pkg.artifactsManifestJson() != null && pkg.artifactsManifestJson().contains(jobIdJsonNeedle));
+            if (!ownedByJob && !preRefs.isEmpty()) {
+                for (MediaHlsPackageRenditionRef r : preRefs) {
+                    if (r.refRole() == HlsPackageRenditionRefRole.IN_PROGRESS_PUBLICATION && r.reservationToken() != null) {
+                        if (r.reservationToken().startsWith(jobReservationPrefix)
+                                || (incrementalIntentToken != null && incrementalIntentToken.equals(r.reservationToken()))) {
+                            ownedByJob = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (!ownedByJob) {
+                continue;
+            }
+            // Global Lock Order T8 -> T9 before releasing IN_PROGRESS_PUBLICATION refs
+            if (!preRefs.isEmpty()) {
+                List<UUID> sortedRndIds = preRefs.stream()
+                        .map(MediaHlsPackageRenditionRef::renditionId)
+                        .distinct()
+                        .sorted(Comparator.comparing(UUID::toString))
+                        .toList();
+                renditionPort.findByIdsForUpdateOrderByIdAsc(sortedRndIds);
+                List<MediaHlsPackageRenditionRef> lockedRefs =
+                        renditionPort.findRefsByPackageIdForUpdateOrderBySortOrderAsc(pkg.id());
+                boolean allInProgress = !lockedRefs.isEmpty() && lockedRefs.stream()
+                        .allMatch(r -> r.refRole() == HlsPackageRenditionRefRole.IN_PROGRESS_PUBLICATION);
+                if (allInProgress) {
+                    renditionPort.deleteRefsByPackageId(pkg.id());
+                }
+            }
+            trackPackagePort.markAbandonedWithoutRemoteDelete(
+                    pkg.id(),
+                    "Job cancelled before activation: " + reason,
+                    lockedNow,
+                    lockedNow.plus(CompleteVerifiedHybridHlsPackagingJobUseCase.SUPERSEDED_RETENTION_GRACE)
+            );
+        }
     }
 
     private IncrementalJobRequestResultDTO doRequestInitialOrRecoveryInTx(

@@ -215,6 +215,22 @@ public interface SpringDataMediaHlsTrackPackageJpaRepository extends JpaReposito
             SELECT p FROM MediaHlsTrackPackageJpaEntity p
              WHERE p.assetId = :assetId
                AND p.sourceVersionId = :sourceVersionId
+               AND p.packageMode = :packageMode
+               AND p.storageDestination = :destination
+               AND p.status = 'PROCESSING'
+             ORDER BY p.createdAt DESC, p.id ASC
+            """)
+    List<MediaHlsTrackPackageJpaEntity> findProcessingPackagesByAssetAndSourceVersion(
+            @Param("assetId") String assetId,
+            @Param("sourceVersionId") String sourceVersionId,
+            @Param("packageMode") String packageMode,
+            @Param("destination") String destination
+    );
+
+    @Query("""
+            SELECT p FROM MediaHlsTrackPackageJpaEntity p
+             WHERE p.assetId = :assetId
+               AND p.sourceVersionId = :sourceVersionId
                AND p.packageMode = 'VIDEO_ONLY'
                AND p.storageDestination = 'PUBLIC_HLS'
                AND p.status = 'SUPERSEDED'

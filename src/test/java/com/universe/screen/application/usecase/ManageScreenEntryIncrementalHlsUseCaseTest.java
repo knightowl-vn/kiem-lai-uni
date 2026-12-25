@@ -312,6 +312,52 @@ class ManageScreenEntryIncrementalHlsUseCaseTest {
         verify(incrementalHlsPort, never()).getIncrementalRenditionStatus(any(), anyBoolean());
     }
 
+    @Test
+    @DisplayName("OPT05B: Published episode status enriches source metadata and watch URL with zero extra queries, and supports 4K-only recovery")
+    void opt05bPublishedEpisodeMetadataAndFourKOnlyRecovery() {
+        stubActiveTitleAndEntry(ScreenPublicationStatus.PUBLISHED, videoAssetId);
+        when(incrementalHlsPort.isIncrementalRenditionsEnabled()).thenReturn(true);
+        when(localFirstSourcePort.isLocalFirstEnabled()).thenReturn(true);
+        when(localFirstSourcePort.inspectLocalFirstAsset(videoAssetId)).thenReturn(Optional.of(
+                new LocalFirstAssetSnapshot(
+                        videoAssetId, "VIDEO", "ACTIVE", "PUBLIC", 1, "screen.local-video:" + entryId,
+                        "kiem-lai-ep01-4k.mp4", "KiemLaiSS1/kiem-lai-ep01-4k.mp4", 2_200_000_000L, "video/mp4", "abc123"
+                )
+        ));
+        ScreenIncrementalHlsPort.ActiveIncrementalJobView failedJob = new ScreenIncrementalHlsPort.ActiveIncrementalJobView(
+                UUID.randomUUID(), "INITIAL_OR_FULL", "FAILED",
+                List.of("2160p"), "efficient-h264-v1", 6, "medium", 3, 3,
+                false, null, T0, T0.plusSeconds(30), "FFmpeg failed", T0.plusSeconds(29)
+        );
+        when(incrementalHlsPort.getIncrementalRenditionStatus(videoAssetId, false)).thenReturn(new IncrementalStatusView(
+                videoAssetId, sourceVersionId, 1, true, true, pkg1Id, 1L, "LEGACY_PREFIX_PACKAGE",
+                "compat-h264-v1", 6, null, List.of("2160p", "1080p", "720p"), List.of(),
+                List.of(), failedJob, Map.of(), null, null, null, List.of(), null
+        ));
+
+        EntryIncrementalHlsStatusView st = useCase.getStatus(titleId, entryId, false);
+        assertThat(st.localSourceFilename()).isEqualTo("kiem-lai-ep01-4k.mp4");
+        assertThat(st.localSourceRelativePath()).isEqualTo("KiemLaiSS1/kiem-lai-ep01-4k.mp4");
+        assertThat(st.localSourceSizeBytes()).isEqualTo(2_200_000_000L);
+        assertThat(st.entryDurationSeconds()).isEqualTo(1500L);
+        assertThat(st.publicWatchUrl()).isEqualTo("/screen/kiem-lai/watch/tap-1");
+        assertThat(st.activeJob().lastError()).isEqualTo("FFmpeg failed");
+        assertThat(st.activeJob().heartbeatAt()).isEqualTo(T0.plusSeconds(29));
+
+        // Published episode with historical 3-tier legacy metadata explicitly requests 4K-only recovery
+        UUID jobId = UUID.randomUUID();
+        when(incrementalHlsPort.requestExplicitDeliveryRecovery(videoAssetId, sourceVersionId, List.of("2160p"), "efficient-h264-v1", "rec-4k-only"))
+                .thenReturn(new IncrementalJobRequestOutcomeView(
+                        "ENQUEUED", jobId, "INITIAL_OR_FULL", "PENDING", videoAssetId, 1,
+                        List.of("2160p"), List.of("2160p"), List.of(), "Enqueued"
+                ));
+        IncrementalJobRequestOutcomeView recovered = useCase.requestExplicitDeliveryRecovery(
+                titleId, entryId, sourceVersionId, List.of("2160p"), "efficient-h264-v1", "rec-4k-only"
+        );
+        assertThat(recovered.outcome()).isEqualTo("ENQUEUED");
+        assertThat(recovered.targetRenditions()).containsExactly("2160p");
+    }
+
     private void stubActiveTitleAndEntry(ScreenPublicationStatus entryStatus, UUID attachedVideoId) {
         ScreenTitle title = ScreenTitle.createDraft(
                 titleId, "kiem-lai", "Kiếm Lai",

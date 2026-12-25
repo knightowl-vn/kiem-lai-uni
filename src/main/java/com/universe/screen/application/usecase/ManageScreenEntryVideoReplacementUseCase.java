@@ -218,6 +218,7 @@ public class ManageScreenEntryVideoReplacementUseCase {
         boolean archiveSuperseded = command.archiveSupersededOriginalAudio() == null || command.archiveSupersededOriginalAudio();
         boolean updateDuration = Boolean.TRUE.equals(command.updateDurationOnCutover());
         String canonicalRequestedRenditions = normalizeRequestedRenditionsCsvOrNull(command.requestedVideoRenditions());
+        String normalizedEncodingProfile = normalizeEncodingProfileOrNull(command.encodingProfile());
 
         String semanticFingerprint = computeCanonicalRequestSemanticFingerprint(
                 command.entryId(),
@@ -312,7 +313,8 @@ public class ManageScreenEntryVideoReplacementUseCase {
                 ownerId,
                 reservation.replacement().getPreparationAttempt(),
                 videoFp,
-                dubFp
+                dubFp,
+                normalizedEncodingProfile
         );
     }
 
@@ -867,6 +869,20 @@ public class ManageScreenEntryVideoReplacementUseCase {
             LocalSourceFileFingerprint videoFp,
             LocalSourceFileFingerprint dubFp
     ) {
+        return executePreparationAndEnqueue(
+                titleId, staged, ownerId, preparationAttempt, videoFp, dubFp, null
+        );
+    }
+
+    private ReplacementOperationResult executePreparationAndEnqueue(
+            UUID titleId,
+            ScreenEntryVideoReplacement staged,
+            String ownerId,
+            long preparationAttempt,
+            LocalSourceFileFingerprint videoFp,
+            LocalSourceFileFingerprint dubFp,
+            String requestedEncodingProfileOrNull
+    ) {
         UUID replacementId = staged.getId();
         RegisteredLocalVideoAndEmbeddedAudioView registeredVideoBundle;
         RegisteredLocalMediaView registeredDub = null;
@@ -1035,12 +1051,20 @@ public class ManageScreenEntryVideoReplacementUseCase {
         }
 
         // Phase 3B (TX 3 -> TX 4): Durable preallocated-job-ID enqueue & association write-back
-        return reconcilePackagingJobAndStatus(titleId, bound);
+        return reconcilePackagingJobAndStatus(titleId, bound, requestedEncodingProfileOrNull);
     }
 
     private ReplacementOperationResult reconcilePackagingJobAndStatus(
             UUID titleId,
             ScreenEntryVideoReplacement bound
+    ) {
+        return reconcilePackagingJobAndStatus(titleId, bound, null);
+    }
+
+    private ReplacementOperationResult reconcilePackagingJobAndStatus(
+            UUID titleId,
+            ScreenEntryVideoReplacement bound,
+            String requestedEncodingProfileOrNull
     ) {
         // Re-check status before enqueue so a cancel between TX 2 and TX 3 avoids creating unnecessary jobs
         ScreenEntryVideoReplacement freshBeforeEnqueue = inReadOnlyTx(() ->
@@ -1055,18 +1079,28 @@ public class ManageScreenEntryVideoReplacementUseCase {
         HybridPackagingRequestOutcomeView enqueueOutcome;
         try {
             List<String> requestedRenditions = freshBeforeEnqueue.getRequestedRenditionsList();
-            enqueueOutcome = requestedRenditions != null
-                    ? hybridPackagingPort.requestHybridPackagingWithJobId(
-                            freshBeforeEnqueue.getPackagingJobId(),
-                            freshBeforeEnqueue.getCandidateVideoMediaAssetId(),
-                            expectations,
-                            requestedRenditions
-                    )
-                    : hybridPackagingPort.requestHybridPackagingWithJobId(
-                            freshBeforeEnqueue.getPackagingJobId(),
-                            freshBeforeEnqueue.getCandidateVideoMediaAssetId(),
-                            expectations
-                    );
+            if (requestedEncodingProfileOrNull != null) {
+                enqueueOutcome = hybridPackagingPort.requestHybridPackagingWithJobId(
+                        freshBeforeEnqueue.getPackagingJobId(),
+                        freshBeforeEnqueue.getCandidateVideoMediaAssetId(),
+                        expectations,
+                        requestedRenditions,
+                        requestedEncodingProfileOrNull
+                );
+            } else {
+                enqueueOutcome = requestedRenditions != null
+                        ? hybridPackagingPort.requestHybridPackagingWithJobId(
+                                freshBeforeEnqueue.getPackagingJobId(),
+                                freshBeforeEnqueue.getCandidateVideoMediaAssetId(),
+                                expectations,
+                                requestedRenditions
+                        )
+                        : hybridPackagingPort.requestHybridPackagingWithJobId(
+                                freshBeforeEnqueue.getPackagingJobId(),
+                                freshBeforeEnqueue.getCandidateVideoMediaAssetId(),
+                                expectations
+                        );
+            }
         } catch (ScreenHybridPackagingConflictException ex) {
             if (ex.isCandidateFenced()) {
                 ScreenEntryVideoReplacement latest = inReadOnlyTx(() ->
@@ -1862,6 +1896,19 @@ public class ManageScreenEntryVideoReplacementUseCase {
         return trimmed;
     }
 
+    private static String normalizeEncodingProfileOrNull(String rawProfile) {
+        if (rawProfile == null || rawProfile.isBlank()) {
+            return null;
+        }
+        String normalized = rawProfile.trim().toLowerCase(Locale.ROOT);
+        if (!"efficient-h264-v1".equals(normalized) && !"compat-h264-v1".equals(normalized)) {
+            throw new IllegalArgumentException(
+                    "Chế độ mã hóa không được hỗ trợ: " + rawProfile + ". Hỗ trợ: efficient-h264-v1, compat-h264-v1."
+            );
+        }
+        return normalized;
+    }
+
     private static String normalizeOrDefault(String raw, String fallback) {
         return raw != null && !raw.isBlank() ? raw.trim() : fallback;
     }
@@ -2019,8 +2066,44 @@ public class ManageScreenEntryVideoReplacementUseCase {
             Boolean updateDurationOnCutover,
             UUID supersedesReplacementId,
             String initiatedByPrincipalId,
-            List<String> requestedVideoRenditions
+            List<String> requestedVideoRenditions,
+            String encodingProfile
     ) {
+        public StageVideoReplacementCommand(
+                UUID titleId,
+                UUID entryId,
+                String idempotencyKey,
+                String candidateVideoRelativePath,
+                String originalAudioLanguage,
+                String originalAudioLabel,
+                String candidateDubbedAudioRelativePath,
+                String dubbedAudioLanguage,
+                String dubbedAudioLabel,
+                Boolean archiveSupersededOriginalAudio,
+                Boolean updateDurationOnCutover,
+                UUID supersedesReplacementId,
+                String initiatedByPrincipalId,
+                List<String> requestedVideoRenditions
+        ) {
+            this(
+                    titleId,
+                    entryId,
+                    idempotencyKey,
+                    candidateVideoRelativePath,
+                    originalAudioLanguage,
+                    originalAudioLabel,
+                    candidateDubbedAudioRelativePath,
+                    dubbedAudioLanguage,
+                    dubbedAudioLabel,
+                    archiveSupersededOriginalAudio,
+                    updateDurationOnCutover,
+                    supersedesReplacementId,
+                    initiatedByPrincipalId,
+                    requestedVideoRenditions,
+                    null
+            );
+        }
+
         public StageVideoReplacementCommand(
                 UUID titleId,
                 UUID entryId,
@@ -2050,6 +2133,7 @@ public class ManageScreenEntryVideoReplacementUseCase {
                     updateDurationOnCutover,
                     supersedesReplacementId,
                     initiatedByPrincipalId,
+                    null,
                     null
             );
         }

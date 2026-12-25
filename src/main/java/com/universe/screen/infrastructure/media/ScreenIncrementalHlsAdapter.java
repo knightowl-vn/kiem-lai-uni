@@ -293,7 +293,9 @@ public class ScreenIncrementalHlsAdapter implements ScreenIncrementalHlsPort {
                 j.cancellable(),
                 mapProgress(j.progress()),
                 j.createdAt(),
-                j.updatedAt()
+                j.updatedAt(),
+                j.lastError(),
+                j.heartbeatAt()
         );
     }
 

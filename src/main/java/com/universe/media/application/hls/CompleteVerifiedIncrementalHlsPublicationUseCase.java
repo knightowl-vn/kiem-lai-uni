@@ -140,6 +140,26 @@ public class CompleteVerifiedIncrementalHlsPublicationUseCase {
     ) {
     }
 
+    public record StagedAudioCandidate(
+            UUID audioPackageId,
+            UUID audioAssetId,
+            UUID audioSourceVersionId,
+            int audioSourceVersionNumber,
+            HlsStorageDestination destination,
+            TrackPackageRecord verifiedState
+    ) {
+        public StagedAudioCandidate {
+            Objects.requireNonNull(audioPackageId, "audioPackageId cannot be null.");
+            Objects.requireNonNull(audioAssetId, "audioAssetId cannot be null.");
+            Objects.requireNonNull(audioSourceVersionId, "audioSourceVersionId cannot be null.");
+            if (audioSourceVersionNumber < 1) {
+                throw new IllegalArgumentException("audioSourceVersionNumber must be >= 1.");
+            }
+            Objects.requireNonNull(destination, "destination cannot be null.");
+            Objects.requireNonNull(verifiedState, "verifiedState cannot be null.");
+        }
+    }
+
     /**
      * Transient retryable conflict thrown strictly inside the atomic activation transaction if a
      * concurrently committed {@code AUDIO_ONLY} package targeting {@code P1} belongs to an audio
@@ -305,7 +325,8 @@ public class CompleteVerifiedIncrementalHlsPublicationUseCase {
     /**
      * Releases ONLY this attempt's {@code IN_PROGRESS_PUBLICATION} references and marks the
      * {@code PROCESSING} candidate package {@code ABANDONED} when encoding, upload, verification,
-     * or activation fails. Never releases another attempt's references and never touches {@code P1}.
+     * or activation fails. Verifies reservation token ownership BEFORE mutating candidate status
+     * so a stale worker can NEVER abandon a newer worker's adopted candidate or touch {@code P1}.
      */
     @Transactional
     public void releaseFailedCandidateAttempt(
@@ -317,6 +338,7 @@ public class CompleteVerifiedIncrementalHlsPublicationUseCase {
         if (videoAssetId == null || candidatePackageId == null) {
             return;
         }
+        String normalizedToken = reservationToken != null ? reservationToken.trim() : null;
         mediaAssetRepositoryPort.findByIdForUpdate(videoAssetId);
         List<TrackPackageRecord> lockedPackages = trackPackagePort.findByAssetIdForUpdateOrderByIdAsc(videoAssetId);
         Optional<TrackPackageRecord> candidateOpt = lockedPackages.stream()
@@ -331,6 +353,18 @@ public class CompleteVerifiedIncrementalHlsPublicationUseCase {
                 && !"ABANDONED".equals(candidate.status())) {
             return;
         }
+        // Fence BEFORE marking ABANDONED: verify caller owns every IN_PROGRESS_PUBLICATION ref!
+        List<MediaHlsPackageRenditionRef> refs =
+                renditionPort.findRefsByPackageIdForUpdateOrderBySortOrderAsc(candidatePackageId);
+        for (MediaHlsPackageRenditionRef ref : refs) {
+            if (ref.refRole() == HlsPackageRenditionRefRole.IN_PROGRESS_PUBLICATION
+                    && (normalizedToken == null || !Objects.equals(ref.reservationToken(), normalizedToken))) {
+                throw new IllegalStateException(
+                        "Stale publication attempt cannot release references owned by another attempt on package ["
+                                + candidatePackageId + "]."
+                );
+            }
+        }
         Instant now = clockPort.now();
         if ("PROCESSING".equals(candidate.status())) {
             trackPackagePort.markAbandonedWithoutRemoteDelete(
@@ -340,8 +374,6 @@ public class CompleteVerifiedIncrementalHlsPublicationUseCase {
                     now.plus(CompleteVerifiedHybridHlsPackagingJobUseCase.SUPERSEDED_RETENTION_GRACE)
             );
         }
-        List<MediaHlsPackageRenditionRef> refs =
-                renditionPort.findRefsByPackageIdForUpdateOrderBySortOrderAsc(candidatePackageId);
         if (!refs.isEmpty()) {
             ownershipService.releaseReferencesForRetiredPackage(
                     videoAssetId,
@@ -349,6 +381,848 @@ public class CompleteVerifiedIncrementalHlsPublicationUseCase {
                     new PublicationAttemptReleaseAuthorization(reservationToken)
             );
         }
+    }
+
+    /**
+     * Seals a verified {@code PROCESSING} candidate {@code VIDEO_ONLY} track package with its
+     * verified manifest/rendition evidence and attaches {@code IN_PROGRESS_PUBLICATION} rendition
+     * references fenced by {@code reservationToken}, WITHOUT activating the package to {@code READY}.
+     * Existing {@code READY} playback remains completely untouched until final atomic cutover.
+     */
+    @Transactional
+    public TrackPackageRecord sealVerifiedCandidateVideoPackage(
+            UUID videoAssetId,
+            UUID jobId,
+            UUID attemptPackageId,
+            String workerId,
+            long expectedLeaseGeneration,
+            UUID expectedSourceVersionId,
+            int expectedVideoVersionNumber,
+            UUID candidatePackageId,
+            TrackPackageRecord verifiedProcessingState,
+            List<RenditionAttachmentSpec> allTargetAttachments,
+            String reservationToken,
+            List<MediaHlsAudioTrackTargetProvider> audioTrackTargetProviders
+    ) {
+        Objects.requireNonNull(videoAssetId, "videoAssetId cannot be null.");
+        Objects.requireNonNull(jobId, "jobId cannot be null.");
+        Objects.requireNonNull(attemptPackageId, "attemptPackageId cannot be null.");
+        Objects.requireNonNull(workerId, "workerId cannot be null.");
+        Objects.requireNonNull(expectedSourceVersionId, "expectedSourceVersionId cannot be null.");
+        Objects.requireNonNull(candidatePackageId, "candidatePackageId cannot be null.");
+        Objects.requireNonNull(verifiedProcessingState, "verifiedProcessingState cannot be null.");
+        if (allTargetAttachments == null || allTargetAttachments.isEmpty()) {
+            throw new IllegalArgumentException("At least one rendition attachment is required to seal candidate.");
+        }
+
+        // T1 -> T2 -> T5
+        MediaAsset videoAsset = mediaAssetRepositoryPort.findByIdForUpdate(videoAssetId)
+                .orElseThrow(() -> new MediaAssetNotFoundException(videoAssetId));
+        MediaVideoPackagingJob job = packagingJobRepositoryPort.findByIdForUpdate(jobId)
+                .orElseThrow(() -> new IllegalStateException("Packaging job not found: " + jobId));
+        Instant lockedNow = clockPort.now();
+        validateAuthoritativeLeaseAndVersion(
+                videoAsset, job, attemptPackageId, workerId, expectedLeaseGeneration,
+                expectedSourceVersionId, expectedVideoVersionNumber, lockedNow
+        );
+        enforceCandidatePackagingFence(videoAsset, job, audioTrackTargetProviders);
+
+        HlsRequestedRenditions expectedJobRenditions =
+                HlsRequestedRenditions.fromCanonicalCsvOrNull(job.getRequestedRenditions());
+        CompleteVerifiedHybridHlsPackagingJobUseCase.validateCandidateVideoPackageAgainstLockedJob(
+                job, expectedJobRenditions, verifiedProcessingState
+        );
+
+        // T7-2: lock candidate package
+        List<TrackPackageRecord> lockedPackages = trackPackagePort.findByAssetIdForUpdateOrderByIdAsc(videoAssetId);
+        TrackPackageRecord candidatePkg = lockedPackages.stream()
+                .filter(p -> candidatePackageId.equals(p.id()))
+                .findFirst()
+                .orElseThrow(() -> new IllegalStateException(
+                        "Staged candidate package [" + candidatePackageId + "] not found under asset [" + videoAssetId + "]."
+                ));
+        if (!"PROCESSING".equals(candidatePkg.status())) {
+            throw new StalePackagingLeaseException(
+                    "Staged candidate package [" + candidatePackageId + "] is no longer PROCESSING (status="
+                            + candidatePkg.status() + ")."
+            );
+        }
+
+        // T8 -> T9: attach verified renditions as IN_PROGRESS_PUBLICATION fenced by reservationToken
+        List<UUID> sortedRenditionIds = allTargetAttachments.stream()
+                .map(RenditionAttachmentSpec::renditionId)
+                .sorted(Comparator.comparing(UUID::toString))
+                .toList();
+        List<MediaHlsVideoRendition> lockedRenditions = renditionPort.findByIdsForUpdateOrderByIdAsc(sortedRenditionIds);
+        if (lockedRenditions.size() != sortedRenditionIds.size()) {
+            throw new IllegalStateException("One or more target renditions disappeared before candidate sealing.");
+        }
+        for (MediaHlsVideoRendition rendition : lockedRenditions) {
+            if (rendition.getStatus() != HlsVideoRenditionStatus.VERIFIED_AVAILABLE) {
+                throw new IllegalStateException(
+                        "Target rendition [" + rendition.getId() + "] is not VERIFIED_AVAILABLE (status="
+                                + rendition.getStatus() + ")."
+                );
+            }
+        }
+        ownershipService.attachVerifiedRenditionsToPackage(
+                videoAssetId,
+                candidatePackageId,
+                allTargetAttachments,
+                HlsPackageRenditionRefRole.IN_PROGRESS_PUBLICATION,
+                reservationToken
+        );
+        return trackPackagePort.sealVerifiedProcessingPackage(candidatePackageId, verifiedProcessingState, lockedNow);
+    }
+
+    /**
+     * Adopts an existing verified {@code PROCESSING} candidate {@code VIDEO_ONLY} package belonging
+     * to the same packaging job onto the new lease generation's reservation token, immediately
+     * fencing out any prior stale worker generation.
+     */
+    @Transactional
+    public TrackPackageRecord adoptVerifiedCandidateVideoPackageForLease(
+            UUID videoAssetId,
+            UUID jobId,
+            UUID attemptPackageId,
+            String workerId,
+            long expectedLeaseGeneration,
+            UUID expectedSourceVersionId,
+            int expectedVideoVersionNumber,
+            UUID candidatePackageId,
+            String requiredJobTokenPrefix,
+            String newReservationToken,
+            Map<UUID, RemoteVerificationReceipt> verifiedReceipts,
+            List<MediaHlsAudioTrackTargetProvider> audioTrackTargetProviders
+    ) {
+        Objects.requireNonNull(videoAssetId, "videoAssetId cannot be null.");
+        Objects.requireNonNull(jobId, "jobId cannot be null.");
+        Objects.requireNonNull(candidatePackageId, "candidatePackageId cannot be null.");
+        Objects.requireNonNull(verifiedReceipts, "verifiedReceipts cannot be null.");
+
+        // T1 -> T2 -> T5
+        MediaAsset videoAsset = mediaAssetRepositoryPort.findByIdForUpdate(videoAssetId)
+                .orElseThrow(() -> new MediaAssetNotFoundException(videoAssetId));
+        MediaVideoPackagingJob job = packagingJobRepositoryPort.findByIdForUpdate(jobId)
+                .orElseThrow(() -> new IllegalStateException("Packaging job not found: " + jobId));
+        Instant lockedNow = clockPort.now();
+        validateAuthoritativeLeaseAndVersion(
+                videoAsset, job, attemptPackageId, workerId, expectedLeaseGeneration,
+                expectedSourceVersionId, expectedVideoVersionNumber, lockedNow
+        );
+        enforceCandidatePackagingFence(videoAsset, job, audioTrackTargetProviders);
+
+        // T7-2: lock candidate package
+        List<TrackPackageRecord> lockedPackages = trackPackagePort.findByAssetIdForUpdateOrderByIdAsc(videoAssetId);
+        TrackPackageRecord candidatePkg = lockedPackages.stream()
+                .filter(p -> candidatePackageId.equals(p.id()))
+                .findFirst()
+                .orElseThrow(() -> new StalePackagingLeaseException(
+                        "Resumable candidate package [" + candidatePackageId + "] no longer exists."
+                ));
+        if (!"PROCESSING".equals(candidatePkg.status())
+                || candidatePkg.effectiveStorageLayout() != HlsTrackPackageStorageLayout.SHARED_IMMUTABLE_RENDITIONS) {
+            throw new StalePackagingLeaseException(
+                    "Resumable candidate package [" + candidatePackageId + "] is no longer PROCESSING SHARED_IMMUTABLE_RENDITIONS."
+            );
+        }
+        HlsRequestedRenditions expectedJobRenditions =
+                HlsRequestedRenditions.fromCanonicalCsvOrNull(job.getRequestedRenditions());
+        CompleteVerifiedHybridHlsPackagingJobUseCase.validateCandidateVideoPackageAgainstLockedJob(
+                job, expectedJobRenditions, candidatePkg
+        );
+
+        // T8: lock all referenced renditions and verify VERIFIED_AVAILABLE + fresh receipts
+        List<MediaHlsPackageRenditionRef> refsPre =
+                renditionPort.findRefsByPackageIdOrderBySortOrderAsc(candidatePackageId);
+        if (refsPre.isEmpty()) {
+            throw new StalePackagingLeaseException("Resumable candidate package has no rendition references.");
+        }
+        List<UUID> sortedRenditionIds = refsPre.stream()
+                .map(MediaHlsPackageRenditionRef::renditionId)
+                .distinct()
+                .sorted(Comparator.comparing(UUID::toString))
+                .toList();
+        List<MediaHlsVideoRendition> lockedRenditions = renditionPort.findByIdsForUpdateOrderByIdAsc(sortedRenditionIds);
+        if (lockedRenditions.size() != sortedRenditionIds.size()) {
+            throw new StalePackagingLeaseException("One or more candidate renditions disappeared before adoption.");
+        }
+        for (MediaHlsVideoRendition rendition : lockedRenditions) {
+            if (rendition.getStatus() != HlsVideoRenditionStatus.VERIFIED_AVAILABLE) {
+                throw new StalePackagingLeaseException(
+                        "Candidate rendition [" + rendition.getId() + "] is no longer VERIFIED_AVAILABLE."
+                );
+            }
+            RemoteVerificationReceipt receipt = verifiedReceipts.get(rendition.getId());
+            if (receipt == null
+                    || !remoteVerificationService.isReceiptStillValidForLockedRendition(rendition, receipt, lockedNow)) {
+                throw new StalePackagingLeaseException(
+                        "Remote verification receipt for candidate rendition [" + rendition.getId()
+                                + "] is missing, expired, or diverged before adoption."
+                );
+            }
+        }
+
+        // T9: rotate IN_PROGRESS_PUBLICATION reservation token to new lease generation (fencing out prior stale workers!)
+        ownershipService.transferInProgressPublicationReservation(
+                videoAssetId,
+                candidatePackageId,
+                requiredJobTokenPrefix,
+                newReservationToken
+        );
+        return candidatePkg;
+    }
+
+    /**
+     * Abandons a broken or missing-object {@code PROCESSING} candidate owned by this job under the
+     * active authoritative lease and releases its {@code IN_PROGRESS_PUBLICATION} rendition refs.
+     */
+    @Transactional
+    public void abandonInvalidCandidateForActiveLease(
+            UUID videoAssetId,
+            UUID jobId,
+            UUID attemptPackageId,
+            String workerId,
+            long expectedLeaseGeneration,
+            UUID expectedSourceVersionId,
+            int expectedVideoVersionNumber,
+            UUID candidatePackageId,
+            String requiredJobTokenPrefix,
+            String activeReservationToken,
+            String reason
+    ) {
+        MediaAsset videoAsset = mediaAssetRepositoryPort.findByIdForUpdate(videoAssetId)
+                .orElseThrow(() -> new MediaAssetNotFoundException(videoAssetId));
+        MediaVideoPackagingJob job = packagingJobRepositoryPort.findByIdForUpdate(jobId)
+                .orElseThrow(() -> new IllegalStateException("Packaging job not found: " + jobId));
+        Instant lockedNow = clockPort.now();
+        validateAuthoritativeLeaseAndVersion(
+                videoAsset, job, attemptPackageId, workerId, expectedLeaseGeneration,
+                expectedSourceVersionId, expectedVideoVersionNumber, lockedNow
+        );
+        List<TrackPackageRecord> lockedPackages = trackPackagePort.findByAssetIdForUpdateOrderByIdAsc(videoAssetId);
+        Optional<TrackPackageRecord> candidateOpt = lockedPackages.stream()
+                .filter(p -> candidatePackageId.equals(p.id()))
+                .findFirst();
+        if (candidateOpt.isEmpty() || !"PROCESSING".equals(candidateOpt.get().status())) {
+            return;
+        }
+        List<MediaHlsPackageRenditionRef> refs =
+                renditionPort.findRefsByPackageIdForUpdateOrderBySortOrderAsc(candidatePackageId);
+        if (!refs.isEmpty()) {
+            ownershipService.transferInProgressPublicationReservation(
+                    videoAssetId, candidatePackageId, requiredJobTokenPrefix, activeReservationToken
+            );
+        }
+        trackPackagePort.markAbandonedWithoutRemoteDelete(
+                candidatePackageId,
+                reason != null ? reason : "Staged candidate failed remote verification.",
+                lockedNow,
+                lockedNow.plus(CompleteVerifiedHybridHlsPackagingJobUseCase.SUPERSEDED_RETENTION_GRACE)
+        );
+        if (!refs.isEmpty()) {
+            ownershipService.releaseReferencesForRetiredPackage(
+                    videoAssetId,
+                    candidatePackageId,
+                    new PublicationAttemptReleaseAuthorization(activeReservationToken)
+            );
+        }
+    }
+
+    /**
+     * Stages a verified {@code AUDIO_ONLY} candidate package as {@code PROCESSING} targeting a
+     * staged {@code PROCESSING} {@code VIDEO_ONLY} candidate package without touching any live
+     * {@code READY} video or audio package.
+     */
+    @Transactional
+    public TrackPackageRecord stageVerifiedCandidateAudioPackage(
+            UUID videoAssetId,
+            UUID jobId,
+            UUID attemptPackageId,
+            String workerId,
+            long expectedLeaseGeneration,
+            UUID expectedVideoSourceVersionId,
+            int expectedVideoVersionNumber,
+            UUID targetProcessingVideoPackageId,
+            UUID audioAssetId,
+            UUID expectedAudioSourceVersionId,
+            int expectedAudioVersionNumber,
+            HlsStorageDestination destination,
+            TrackPackageRecord candidateAudioRecord,
+            List<MediaHlsAudioTrackTargetProvider> audioTrackTargetProviders
+    ) {
+        Objects.requireNonNull(videoAssetId, "videoAssetId cannot be null.");
+        Objects.requireNonNull(jobId, "jobId cannot be null.");
+        Objects.requireNonNull(targetProcessingVideoPackageId, "targetProcessingVideoPackageId cannot be null.");
+        Objects.requireNonNull(audioAssetId, "audioAssetId cannot be null.");
+        Objects.requireNonNull(destination, "destination cannot be null.");
+        Objects.requireNonNull(candidateAudioRecord, "candidateAudioRecord cannot be null.");
+        if (videoAssetId.equals(audioAssetId)) {
+            throw new IllegalArgumentException("videoAssetId and audioAssetId cannot be identical.");
+        }
+
+        // T1: Deterministic MediaAsset lock ordering by UUID string ASC
+        MediaAsset videoAsset;
+        MediaAsset audioAsset;
+        if (videoAssetId.toString().compareTo(audioAssetId.toString()) < 0) {
+            videoAsset = mediaAssetRepositoryPort.findByIdForUpdate(videoAssetId)
+                    .orElseThrow(() -> new MediaAssetNotFoundException(videoAssetId));
+            audioAsset = mediaAssetRepositoryPort.findByIdForUpdate(audioAssetId)
+                    .orElseThrow(() -> new MediaAssetNotFoundException(audioAssetId));
+        } else {
+            audioAsset = mediaAssetRepositoryPort.findByIdForUpdate(audioAssetId)
+                    .orElseThrow(() -> new MediaAssetNotFoundException(audioAssetId));
+            videoAsset = mediaAssetRepositoryPort.findByIdForUpdate(videoAssetId)
+                    .orElseThrow(() -> new MediaAssetNotFoundException(videoAssetId));
+        }
+
+        // T2: Job lock SECOND
+        MediaVideoPackagingJob job = packagingJobRepositoryPort.findByIdForUpdate(jobId)
+                .orElseThrow(() -> new IllegalStateException("Packaging job not found: " + jobId));
+        Instant lockedNow = clockPort.now();
+        validateAuthoritativeLeaseAndVersion(
+                videoAsset, job, attemptPackageId, workerId, expectedLeaseGeneration,
+                expectedVideoSourceVersionId, expectedVideoVersionNumber, lockedNow
+        );
+        if (audioAsset.getStatus() != MediaAssetStatus.ACTIVE
+                || audioAsset.getMediaType() != MediaType.AUDIO
+                || audioAsset.getCurrentVersionNumber() != expectedAudioVersionNumber) {
+            throw new StalePackagingLeaseException(
+                    "Audio asset [" + audioAssetId + "] changed or became inactive before staging."
+            );
+        }
+        verifyCurrentVersionUuidMatchesIfAvailable(audioAssetId, expectedAudioVersionNumber, expectedAudioSourceVersionId);
+        if (destination == HlsStorageDestination.PUBLIC_HLS && audioAsset.getVisibility() != MediaVisibility.PUBLIC) {
+            throw new UnsupportedHlsSourceMediaException(
+                    "Protected audio asset [" + audioAssetId + "] with visibility " + audioAsset.getVisibility()
+                            + " cannot be staged to PUBLIC_HLS."
+            );
+        }
+
+        // T5 & T6: Candidate fence + audio track reference eligibility
+        List<MediaHlsAudioTrackTargetProvider> providers = audioTrackTargetProviders != null
+                ? audioTrackTargetProviders : List.of();
+        enforceCandidatePackagingFence(videoAsset, job, providers);
+        String logicalAccessMode = destination == HlsStorageDestination.PRIVATE_HLS ? "PRIVATE" : "PUBLIC";
+        boolean anyEligible = false;
+        for (MediaHlsAudioTrackTargetProvider provider : providers) {
+            if (provider == null) continue;
+            var assessment = provider.assessAudioTrackReferencesForPublication(
+                    videoAssetId, jobId, videoAsset.getClientTag(), audioAssetId, logicalAccessMode
+            );
+            if (assessment != null && assessment.targetVideoEligible()) {
+                anyEligible = true;
+            }
+        }
+        if (!providers.isEmpty() && !anyEligible) {
+            throw new StalePackagingLeaseException(
+                    "Audio asset [" + audioAssetId + "] is no longer an active " + logicalAccessMode
+                            + " track for video asset [" + videoAssetId + "] at staging time."
+            );
+        }
+
+        // T7-2: Verify target PROCESSING VIDEO_ONLY candidate still exists & matches segment duration / timeline
+        TrackPackageRecord targetVideo = trackPackagePort.findByAssetIdForUpdateOrderByIdAsc(videoAssetId).stream()
+                .filter(p -> targetProcessingVideoPackageId.equals(p.id()))
+                .findFirst()
+                .orElseThrow(() -> new StalePackagingLeaseException(
+                        "Staged target VIDEO_ONLY candidate [" + targetProcessingVideoPackageId + "] not found."
+                ));
+        if (!"PROCESSING".equals(targetVideo.status()) || targetVideo.packageMode() != HlsPackageMode.VIDEO_ONLY) {
+            throw new StalePackagingLeaseException(
+                    "Staged target VIDEO_ONLY candidate [" + targetProcessingVideoPackageId
+                            + "] is no longer PROCESSING (status=" + targetVideo.status() + ")."
+            );
+        }
+        if (candidateAudioRecord.segmentDurationSeconds() != targetVideo.segmentDurationSeconds()) {
+            throw new IllegalArgumentException(
+                    "Staged AUDIO_ONLY segment duration (" + candidateAudioRecord.segmentDurationSeconds()
+                            + "s) mismatches target video candidate (" + targetVideo.segmentDurationSeconds() + "s)."
+            );
+        }
+
+        TrackPackageRecord processingAudio = new TrackPackageRecord(
+                candidateAudioRecord.id(),
+                audioAssetId,
+                expectedAudioSourceVersionId,
+                expectedAudioVersionNumber,
+                candidateAudioRecord.packageUuid(),
+                HlsPackageMode.AUDIO_ONLY,
+                destination,
+                candidateAudioRecord.storageProviderId(),
+                candidateAudioRecord.storageBucketName(),
+                candidateAudioRecord.basePrefix(),
+                candidateAudioRecord.entryManifestKey(),
+                candidateAudioRecord.entryManifestSha256(),
+                targetProcessingVideoPackageId,
+                candidateAudioRecord.segmentDurationSeconds(),
+                candidateAudioRecord.durationSeconds(),
+                candidateAudioRecord.sampleRateHz(),
+                candidateAudioRecord.channels(),
+                candidateAudioRecord.renditionsJson(),
+                candidateAudioRecord.artifactsManifestJson(),
+                candidateAudioRecord.totalSizeBytes(),
+                candidateAudioRecord.objectCount(),
+                "PROCESSING",
+                lockedNow,
+                candidateAudioRecord.verifiedAt() != null ? candidateAudioRecord.verifiedAt() : lockedNow,
+                null,
+                candidateAudioRecord.encodingProfile(),
+                candidateAudioRecord.effectiveX264Preset(),
+                candidateAudioRecord.storageLayout(),
+                null
+        );
+        return trackPackagePort.saveNewProcessingPackage(processingAudio);
+    }
+
+    /**
+     * Marks a staged {@code PROCESSING} audio candidate {@code ABANDONED} (e.g., on permanent job
+     * failure or missing remote audio objects during retry).
+     */
+    @Transactional
+    public void abandonStagedAudioCandidate(UUID audioAssetId, UUID audioPackageId, String reason) {
+        if (audioAssetId == null || audioPackageId == null) {
+            return;
+        }
+        mediaAssetRepositoryPort.findByIdForUpdate(audioAssetId);
+        List<TrackPackageRecord> locked = trackPackagePort.findByAssetIdForUpdateOrderByIdAsc(audioAssetId);
+        boolean existsProcessing = locked.stream()
+                .anyMatch(p -> audioPackageId.equals(p.id()) && "PROCESSING".equals(p.status()));
+        if (existsProcessing) {
+            Instant now = clockPort.now();
+            trackPackagePort.markAbandonedWithoutRemoteDelete(
+                    audioPackageId,
+                    reason != null ? reason : "Staged audio candidate abandoned.",
+                    now,
+                    now.plus(CompleteVerifiedHybridHlsPackagingJobUseCase.SUPERSEDED_RETENTION_GRACE)
+            );
+        }
+    }
+
+    /**
+     * Executes the complete atomic publication of a staged {@code PROCESSING} {@code VIDEO_ONLY}
+     * candidate AND all staged {@code PROCESSING} {@code AUDIO_ONLY} candidates plus job completion
+     * inside ONE single database transaction under the unified Global Lock Order.
+     *
+     * <p>Guarantees that viewers NEVER observe a {@code READY} video package without its required
+     * {@code READY} audio packages, that prior healthy packages remain {@code READY} until this
+     * transaction commits, and that any injected or DB failure rolls back ALL publication state.
+     */
+    @Transactional
+    public ActivationResult activateStagedVideoAndAudioPackagesAtomically(
+            UUID videoAssetId,
+            UUID jobId,
+            UUID attemptPackageId,
+            String workerId,
+            long expectedLeaseGeneration,
+            UUID expectedSourceVersionId,
+            int expectedVideoVersionNumber,
+            UUID expectedActiveVideoPackageId,
+            Long expectedActiveVideoPackageVersion,
+            UUID candidateVideoPackageId,
+            TrackPackageRecord verifiedVideoState,
+            List<RenditionAttachmentSpec> allTargetAttachments,
+            Map<UUID, RemoteVerificationReceipt> verifiedRenditionReceipts,
+            String reservationToken,
+            List<StagedAudioCandidate> stagedAudioCandidates,
+            List<MediaHlsAudioTrackTargetProvider> audioTrackTargetProviders
+    ) {
+        Objects.requireNonNull(videoAssetId, "videoAssetId cannot be null.");
+        Objects.requireNonNull(jobId, "jobId cannot be null.");
+        Objects.requireNonNull(attemptPackageId, "attemptPackageId cannot be null.");
+        Objects.requireNonNull(workerId, "workerId cannot be null.");
+        Objects.requireNonNull(expectedSourceVersionId, "expectedSourceVersionId cannot be null.");
+        Objects.requireNonNull(candidateVideoPackageId, "candidateVideoPackageId cannot be null.");
+        Objects.requireNonNull(verifiedVideoState, "verifiedVideoState cannot be null.");
+        if (allTargetAttachments == null || allTargetAttachments.isEmpty()) {
+            throw new IllegalArgumentException("At least one rendition attachment is required for activation.");
+        }
+        if (verifiedVideoState.effectiveStorageLayout() != HlsTrackPackageStorageLayout.SHARED_IMMUTABLE_RENDITIONS) {
+            throw new IllegalArgumentException("Staged atomic activation requires SHARED_IMMUTABLE_RENDITIONS layout.");
+        }
+        List<StagedAudioCandidate> audioCandidates = stagedAudioCandidates != null
+                ? List.copyOf(stagedAudioCandidates)
+                : List.of();
+        List<MediaHlsAudioTrackTargetProvider> providers = audioTrackTargetProviders != null
+                ? audioTrackTargetProviders
+                : List.of();
+
+        // T1: Lock ALL MediaAssets (video + all staged audio assets) in deterministic UUID string ASC order
+        Set<UUID> allAssetIds = new LinkedHashSet<>();
+        allAssetIds.add(videoAssetId);
+        for (StagedAudioCandidate audioCand : audioCandidates) {
+            allAssetIds.add(audioCand.audioAssetId());
+        }
+        List<UUID> sortedAssetIds = allAssetIds.stream()
+                .sorted(Comparator.comparing(UUID::toString))
+                .toList();
+        Map<UUID, MediaAsset> lockedAssets = new HashMap<>(sortedAssetIds.size());
+        for (UUID aid : sortedAssetIds) {
+            MediaAsset locked = mediaAssetRepositoryPort.findByIdForUpdate(aid)
+                    .orElseThrow(() -> new MediaAssetNotFoundException(aid));
+            lockedAssets.put(aid, locked);
+        }
+        MediaAsset videoAsset = lockedAssets.get(videoAssetId);
+
+        // T2: Lock packaging job
+        MediaVideoPackagingJob job = packagingJobRepositoryPort.findByIdForUpdate(jobId)
+                .orElseThrow(() -> new IllegalStateException("Packaging job not found: " + jobId));
+        Instant lockedNow = clockPort.now();
+        validateAuthoritativeLeaseAndVersion(
+                videoAsset, job, attemptPackageId, workerId, expectedLeaseGeneration,
+                expectedSourceVersionId, expectedVideoVersionNumber, lockedNow
+        );
+        if (job.effectiveJobIntent() == HlsPackagingJobIntent.INCREMENTAL_ADD_RENDITIONS) {
+            throw new IllegalStateException(
+                    "INCREMENTAL_ADD_RENDITIONS must use activateVerifiedImmutableVideoPackageAtomically."
+            );
+        }
+
+        // Revalidate every staged audio asset identity, version, and visibility under lock
+        for (StagedAudioCandidate audioCand : audioCandidates) {
+            MediaAsset audioAsset = lockedAssets.get(audioCand.audioAssetId());
+            if (audioAsset == null
+                    || audioAsset.getStatus() != MediaAssetStatus.ACTIVE
+                    || audioAsset.getMediaType() != MediaType.AUDIO
+                    || audioAsset.getCurrentVersionNumber() != audioCand.audioSourceVersionNumber()) {
+                throw new StalePackagingLeaseException(
+                        "Staged audio asset [" + audioCand.audioAssetId() + "] changed or became inactive before activation."
+                );
+            }
+            verifyCurrentVersionUuidMatchesIfAvailable(
+                    audioCand.audioAssetId(), audioCand.audioSourceVersionNumber(), audioCand.audioSourceVersionId()
+            );
+            if (audioCand.destination() == HlsStorageDestination.PUBLIC_HLS
+                    && audioAsset.getVisibility() != MediaVisibility.PUBLIC) {
+                throw new UnsupportedHlsSourceMediaException(
+                        "Protected audio asset [" + audioCand.audioAssetId() + "] cannot be activated to PUBLIC_HLS."
+                );
+            }
+        }
+
+        // T5 & T6: Consumer candidate fence + audio reference eligibility + required audio completeness!
+        enforceCandidatePackagingFence(videoAsset, job, providers);
+        Map<UUID, Boolean> otherActiveRefByAudioPkg = new HashMap<>();
+        Map<UUID, Boolean> ambiguousRefByAudioPkg = new HashMap<>();
+        for (StagedAudioCandidate audioCand : audioCandidates) {
+            String accessMode = audioCand.destination() == HlsStorageDestination.PRIVATE_HLS ? "PRIVATE" : "PUBLIC";
+            boolean anyEligible = false;
+            boolean anyOther = false;
+            boolean anyAmbig = false;
+            for (MediaHlsAudioTrackTargetProvider provider : providers) {
+                if (provider == null) continue;
+                var assessment = provider.assessAudioTrackReferencesForPublication(
+                        videoAssetId, jobId, videoAsset.getClientTag(), audioCand.audioAssetId(), accessMode
+                );
+                if (assessment == null) {
+                    anyAmbig = true;
+                } else {
+                    anyEligible |= assessment.targetVideoEligible();
+                    anyOther |= assessment.referencedByOtherActiveVideoTarget();
+                    anyAmbig |= assessment.ambiguousOrUnattachedReference();
+                }
+            }
+            if (!providers.isEmpty() && !anyEligible) {
+                throw new StalePackagingLeaseException(
+                        "Audio asset [" + audioCand.audioAssetId() + "] is no longer an active " + accessMode
+                                + " track for video asset [" + videoAssetId + "] at activation commit."
+                );
+            }
+            otherActiveRefByAudioPkg.put(audioCand.audioPackageId(), anyOther);
+            ambiguousRefByAudioPkg.put(audioCand.audioPackageId(), anyAmbig);
+        }
+        // Required audio completeness gate: never activate video when a required non-optional audio track is missing!
+        if (!providers.isEmpty()) {
+            Set<String> stagedAudioKeys = new HashSet<>();
+            for (StagedAudioCandidate c : audioCandidates) {
+                stagedAudioKeys.add(c.audioAssetId() + ":" + c.destination().name());
+            }
+            for (MediaHlsAudioTrackTargetProvider provider : providers) {
+                if (provider == null) continue;
+                List<MediaHlsAudioTrackTargetProvider.AudioTrackPackagingTarget> activeTargets =
+                        provider.findAudioTrackTargetsForJob(videoAssetId, jobId, videoAsset.getClientTag());
+                if (activeTargets == null) continue;
+                for (var t : activeTargets) {
+                    if (t == null || t.optional()) continue;
+                    HlsStorageDestination dest = ProcessClaimedHybridHlsPackagingLeaseUseCase
+                            .resolveDestinationForAccessMode(t.accessMode());
+                    if (!stagedAudioKeys.contains(t.audioMediaAssetId() + ":" + dest.name())) {
+                        throw new IllegalStateException(
+                                "Refusing atomic activation: required " + t.accessMode() + " audio track ["
+                                        + t.audioMediaAssetId() + "] is not staged and verified for candidate video ["
+                                        + candidateVideoPackageId + "]."
+                        );
+                    }
+                }
+            }
+        }
+
+        // Authoritative candidate validation against locked job
+        HlsRequestedRenditions expectedJobRenditions =
+                HlsRequestedRenditions.fromCanonicalCsvOrNull(job.getRequestedRenditions());
+        CompleteVerifiedHybridHlsPackagingJobUseCase.validateCandidateVideoPackageAgainstLockedJob(
+                job, expectedJobRenditions, verifiedVideoState
+        );
+
+        // T7-1: Lock V100 tracking attempt package FIRST
+        MediaVideoHlsPackage attemptPkg = hlsPackageRepositoryPort.findByIdForUpdate(attemptPackageId)
+                .orElseThrow(() -> new IllegalStateException("Tracking attempt package not found: " + attemptPackageId));
+        if (attemptPkg.getStatus() != MediaVideoHlsPackageStatus.PROCESSING) {
+            throw new StalePackagingLeaseException(
+                    "Tracking attempt package [" + attemptPackageId + "] is not PROCESSING (status="
+                            + attemptPkg.getStatus() + ")."
+            );
+        }
+
+        // T7-2: Lock track packages across all locked MediaAssets in deterministic UUID ASC order
+        Map<UUID, List<TrackPackageRecord>> lockedPackagesByAsset = new HashMap<>(sortedAssetIds.size());
+        for (UUID aid : sortedAssetIds) {
+            lockedPackagesByAsset.put(aid, trackPackagePort.findByAssetIdForUpdateOrderByIdAsc(aid));
+        }
+
+        List<TrackPackageRecord> lockedVideoPackages = lockedPackagesByAsset.get(videoAssetId);
+        TrackPackageRecord candidateVideoPkg = lockedVideoPackages.stream()
+                .filter(p -> candidateVideoPackageId.equals(p.id()))
+                .findFirst()
+                .orElseThrow(() -> new StalePackagingLeaseException(
+                        "Staged candidate video package [" + candidateVideoPackageId + "] not found under lock."
+                ));
+        if (!"PROCESSING".equals(candidateVideoPkg.status())) {
+            throw new StalePackagingLeaseException(
+                    "Staged candidate video package [" + candidateVideoPackageId
+                            + "] is no longer PROCESSING (status=" + candidateVideoPkg.status() + ")."
+            );
+        }
+
+        Optional<TrackPackageRecord> currentReadyVideoOpt = lockedVideoPackages.stream()
+                .filter(p -> "READY".equals(p.status())
+                        && p.packageMode() == HlsPackageMode.VIDEO_ONLY
+                        && p.destination() == HlsStorageDestination.PUBLIC_HLS
+                        && p.sourceVersionNumber() == expectedVideoVersionNumber)
+                .findFirst();
+
+        // Stale active-package & version fencing
+        if (expectedActiveVideoPackageId != null) {
+            if (currentReadyVideoOpt.isEmpty() || !expectedActiveVideoPackageId.equals(currentReadyVideoOpt.get().id())) {
+                throw new StalePackagingLeaseException(
+                        "Expected active VIDEO_ONLY package [" + expectedActiveVideoPackageId
+                                + "] changed concurrently before atomic activation (actual="
+                                + currentReadyVideoOpt.map(TrackPackageRecord::id).orElse(null) + ")."
+                );
+            }
+            if (expectedActiveVideoPackageVersion != null
+                    && currentReadyVideoOpt.get().persistenceVersion() != null
+                    && !expectedActiveVideoPackageVersion.equals(currentReadyVideoOpt.get().persistenceVersion())) {
+                throw new StalePackagingLeaseException(
+                        "Active VIDEO_ONLY package version changed concurrently before atomic activation: expected="
+                                + expectedActiveVideoPackageVersion + ", actual="
+                                + currentReadyVideoOpt.get().persistenceVersion() + "."
+                );
+            }
+        } else if (currentReadyVideoOpt.isPresent()) {
+            throw new StalePackagingLeaseException(
+                    "Unexpected concurrent READY VIDEO_ONLY package [" + currentReadyVideoOpt.get().id()
+                            + "] exists for initial atomic publication."
+            );
+        }
+        TrackPackageRecord priorReadyVideoPkg = currentReadyVideoOpt.orElse(null);
+
+        // Validate every staged audio candidate & check any prior READY audio package safe supersession
+        List<StagedAudioCandidate> sortedAudioCandidates = audioCandidates.stream()
+                .sorted(Comparator.comparing(c -> c.audioPackageId().toString()))
+                .toList();
+        Map<UUID, TrackPackageRecord> priorAudioToSupersedeByCandId = new HashMap<>();
+        for (StagedAudioCandidate audioCand : sortedAudioCandidates) {
+            List<TrackPackageRecord> lockedAudioPkgs = lockedPackagesByAsset.get(audioCand.audioAssetId());
+            TrackPackageRecord lockedCandAudio = lockedAudioPkgs.stream()
+                    .filter(p -> audioCand.audioPackageId().equals(p.id()))
+                    .findFirst()
+                    .orElseThrow(() -> new StalePackagingLeaseException(
+                            "Staged AUDIO_ONLY candidate [" + audioCand.audioPackageId() + "] not found under lock."
+                    ));
+            if (!"PROCESSING".equals(lockedCandAudio.status())
+                    || lockedCandAudio.packageMode() != HlsPackageMode.AUDIO_ONLY
+                    || !candidateVideoPackageId.equals(lockedCandAudio.targetVideoPackageId())) {
+                throw new StalePackagingLeaseException(
+                        "Staged AUDIO_ONLY candidate [" + audioCand.audioPackageId()
+                                + "] is no longer a PROCESSING package targeting [" + candidateVideoPackageId + "]."
+                );
+            }
+            if (lockedCandAudio.segmentDurationSeconds() != verifiedVideoState.segmentDurationSeconds()) {
+                throw new IllegalStateException(
+                        "Staged AUDIO_ONLY candidate [" + audioCand.audioPackageId() + "] segment duration mismatch."
+                );
+            }
+            if (lockedCandAudio.durationSeconds() != null && verifiedVideoState.durationSeconds() != null) {
+                double drift = Math.abs(lockedCandAudio.durationSeconds() - verifiedVideoState.durationSeconds());
+                if (drift > HlsLadderPlanner.DEFAULT_MAX_DURATION_DRIFT_SECONDS) {
+                    throw new IllegalStateException(
+                            "Staged AUDIO_ONLY candidate [" + audioCand.audioPackageId() + "] duration drift ("
+                                    + drift + "s) exceeds allowed bound."
+                    );
+                }
+            }
+            Optional<TrackPackageRecord> existingReadyAudioOpt = lockedAudioPkgs.stream()
+                    .filter(p -> "READY".equals(p.status())
+                            && p.packageMode() == HlsPackageMode.AUDIO_ONLY
+                            && p.destination() == audioCand.destination()
+                            && p.sourceVersionNumber() == audioCand.audioSourceVersionNumber())
+                    .findFirst();
+            if (existingReadyAudioOpt.isPresent()) {
+                TrackPackageRecord priorAudio = existingReadyAudioOpt.get();
+                boolean otherActive = Boolean.TRUE.equals(otherActiveRefByAudioPkg.get(audioCand.audioPackageId()));
+                boolean ambiguous = Boolean.TRUE.equals(ambiguousRefByAudioPkg.get(audioCand.audioPackageId()));
+                if (providers.isEmpty() || otherActive || ambiguous) {
+                    throw new HybridAudioPackageTargetConflictException(
+                            audioCand.audioAssetId(),
+                            priorAudio.id(),
+                            priorAudio.targetVideoPackageId(),
+                            candidateVideoPackageId,
+                            "Refusing to supersede READY AUDIO_ONLY package [" + priorAudio.id()
+                                    + "] due to cross-target or ambiguous references."
+                    );
+                }
+                UUID priorTargetVid = priorAudio.targetVideoPackageId();
+                boolean targetsSupersededPriorInThisTx = priorReadyVideoPkg != null
+                        && priorReadyVideoPkg.id().equals(priorTargetVid);
+                if (!targetsSupersededPriorInThisTx && priorTargetVid != null) {
+                    Optional<TrackPackageRecord> priorTargetOpt = trackPackagePort.findById(priorTargetVid);
+                    if (priorTargetOpt.isEmpty() || "READY".equals(priorTargetOpt.get().status())) {
+                        throw new HybridAudioPackageTargetConflictException(
+                                audioCand.audioAssetId(),
+                                priorAudio.id(),
+                                priorTargetVid,
+                                candidateVideoPackageId,
+                                "Refusing to supersede READY AUDIO_ONLY package [" + priorAudio.id()
+                                        + "] still bound to another READY video package [" + priorTargetVid + "]."
+                        );
+                    }
+                }
+                priorAudioToSupersedeByCandId.put(audioCand.audioPackageId(), priorAudio);
+            }
+        }
+
+        // T8: Lock all target video renditions in deterministic id ASC order and verify VERIFIED_AVAILABLE + fresh receipts
+        List<UUID> sortedRenditionIds = allTargetAttachments.stream()
+                .map(RenditionAttachmentSpec::renditionId)
+                .sorted(Comparator.comparing(UUID::toString))
+                .toList();
+        List<MediaHlsVideoRendition> lockedRenditions = renditionPort.findByIdsForUpdateOrderByIdAsc(sortedRenditionIds);
+        if (lockedRenditions.size() != sortedRenditionIds.size()) {
+            throw new IllegalStateException("One or more target video renditions no longer exist at activation time.");
+        }
+        Map<UUID, RemoteVerificationReceipt> safeReceipts = verifiedRenditionReceipts != null
+                ? verifiedRenditionReceipts : Map.of();
+        for (MediaHlsVideoRendition rendition : lockedRenditions) {
+            if (rendition.getStatus() != HlsVideoRenditionStatus.VERIFIED_AVAILABLE) {
+                throw new IllegalStateException(
+                        "Target video rendition [" + rendition.getId() + "] is not VERIFIED_AVAILABLE at activation (status="
+                                + rendition.getStatus() + ")."
+                );
+            }
+            if (!videoAssetId.equals(rendition.getAssetId())
+                    || !expectedSourceVersionId.equals(rendition.getSourceVersionId())
+                    || rendition.getSourceVersionNumber() != expectedVideoVersionNumber) {
+                throw new IllegalStateException(
+                        "Target video rendition [" + rendition.getId() + "] source identity mismatch at activation."
+                );
+            }
+            RemoteVerificationReceipt receipt = safeReceipts.get(rendition.getId());
+            if (receipt != null
+                    && !remoteVerificationService.isReceiptStillValidForLockedRendition(rendition, receipt, lockedNow)) {
+                throw new StalePackagingLeaseException(
+                        "Remote verification receipt for candidate rendition [" + rendition.getId()
+                                + "] expired or diverged before atomic activation."
+                );
+            }
+        }
+
+        // T9: Lock candidate refs and assert exact membership & reservationToken ownership
+        List<MediaHlsPackageRenditionRef> candidateRefs =
+                renditionPort.findRefsByPackageIdForUpdateOrderBySortOrderAsc(candidateVideoPackageId);
+        if (candidateRefs.size() != allTargetAttachments.size()) {
+            throw new StalePackagingLeaseException(
+                    "Staged candidate video package [" + candidateVideoPackageId + "] rendition ref count mismatch."
+            );
+        }
+        String normalizedToken = reservationToken != null ? reservationToken.trim() : null;
+        for (MediaHlsPackageRenditionRef ref : candidateRefs) {
+            if (ref.refRole() != HlsPackageRenditionRefRole.IN_PROGRESS_PUBLICATION
+                    || !Objects.equals(ref.reservationToken(), normalizedToken)) {
+                throw new StalePackagingLeaseException(
+                        "Stale publication attempt rejected: candidate reservationToken mismatch on ["
+                                + candidateVideoPackageId + "]."
+                );
+            }
+        }
+
+        // ==================== SINGLE ATOMIC DML CUTOVER ====================
+        // Step A: Supersede prior READY video package (frees uq_hls_track_pkg_one_ready) + retain rollback refs
+        UUID supersededVideoPkgId = null;
+        if (priorReadyVideoPkg != null) {
+            supersededVideoPkgId = priorReadyVideoPkg.id();
+            trackPackagePort.markSupersededWithoutRemoteDelete(
+                    priorReadyVideoPkg.id(),
+                    lockedNow,
+                    lockedNow.plus(CompleteVerifiedHybridHlsPackagingJobUseCase.SUPERSEDED_RETENTION_GRACE)
+            );
+            List<MediaHlsPackageRenditionRef> priorRefs =
+                    renditionPort.findRefsByPackageIdForUpdateOrderBySortOrderAsc(priorReadyVideoPkg.id());
+            if (!priorRefs.isEmpty()) {
+                ownershipService.transitionPackageReferenceRole(
+                        videoAssetId,
+                        priorReadyVideoPkg.id(),
+                        HlsPackageRenditionRefRole.ACTIVE_PACKAGE,
+                        null,
+                        HlsPackageRenditionRefRole.ROLLBACK_RETAINED
+                );
+            }
+        }
+
+        // Step B: Promote staged VIDEO_ONLY candidate PROCESSING -> READY
+        TrackPackageRecord activeReadyVideo = trackPackagePort.activateProcessingPackageToReady(
+                candidateVideoPackageId,
+                verifiedVideoState,
+                lockedNow
+        );
+
+        // Step C: Promote candidate rendition refs IN_PROGRESS_PUBLICATION -> ACTIVE_PACKAGE (fenced by token)
+        ownershipService.transitionPackageReferenceRole(
+                videoAssetId,
+                candidateVideoPackageId,
+                HlsPackageRenditionRefRole.IN_PROGRESS_PUBLICATION,
+                normalizedToken,
+                HlsPackageRenditionRefRole.ACTIVE_PACKAGE
+        );
+
+        // Step D: Atomically supersede prior READY AUDIO_ONLY packages & promote staged AUDIO_ONLY -> READY
+        for (StagedAudioCandidate audioCand : sortedAudioCandidates) {
+            TrackPackageRecord priorAudio = priorAudioToSupersedeByCandId.get(audioCand.audioPackageId());
+            if (priorAudio != null) {
+                trackPackagePort.markSupersededWithoutRemoteDelete(
+                        priorAudio.id(),
+                        lockedNow,
+                        lockedNow.plus(CompleteVerifiedHybridHlsPackagingJobUseCase.SUPERSEDED_RETENTION_GRACE)
+                );
+            }
+            trackPackagePort.activateProcessingPackageToReady(
+                    audioCand.audioPackageId(),
+                    audioCand.verifiedState(),
+                    lockedNow
+            );
+        }
+
+        // Step E: Abandon V100 tracking attempt package & mark job SUCCEEDED atomically!
+        attemptPkg.markAbandoned(
+                INCREMENTAL_TRACKING_ATTEMPT_NOTE,
+                MediaVideoHlsPackage.computeAbandonedOnReclaimPurgeAfter(lockedNow),
+                lockedNow
+        );
+        hlsPackageRepositoryPort.save(attemptPkg);
+        job.markSucceeded(workerId.trim(), expectedLeaseGeneration, attemptPackageId, lockedNow);
+        MediaVideoPackagingJob completedJob = packagingJobRepositoryPort.save(job);
+
+        return new ActivationResult(activeReadyVideo, supersededVideoPkgId, 0, completedJob);
     }
 
     /**
@@ -498,10 +1372,15 @@ public class CompleteVerifiedIncrementalHlsPublicationUseCase {
             );
         }
 
-        // Lock dependent READY AUDIO_ONLY packages targeting P1 (if P1 exists)
+        // Lock dependent READY AUDIO_ONLY packages targeting P1 ONLY for INCREMENTAL_ADD_RENDITIONS.
+        // On EXPLICIT_DELIVERY_RECOVERY (e.g. rebuilding after expired/missing R2 objects), never blindly
+        // rebind unverified prior AUDIO_ONLY rows onto the freshly rebuilt video package — leave them on
+        // the superseded package so Stage 2 encodes and uploads fresh verified audio targeting the new package.
         TrackPackageRecord priorReadyPkg = currentReadyOpt.orElse(null);
+        boolean shouldRebindPriorAudio = priorReadyPkg != null
+                && job.effectiveJobIntent() == HlsPackagingJobIntent.INCREMENTAL_ADD_RENDITIONS;
         List<TrackPackageRecord> dependentAudioPackages = List.of();
-        if (priorReadyPkg != null) {
+        if (shouldRebindPriorAudio) {
             dependentAudioPackages = trackPackagePort
                     .findReadyAudioPackagesTargetingVideoPackageForUpdateOrderByIdAsc(priorReadyPkg.id());
             Set<UUID> unlockedAudioAssets = new HashSet<>();
@@ -604,7 +1483,7 @@ public class CompleteVerifiedIncrementalHlsPublicationUseCase {
 
         // Step E: Atomically rebind compatible dependent READY AUDIO_ONLY packages from P1 -> P2 with history audit
         int reboundAudioCount = 0;
-        if (priorReadyPkg != null && !dependentAudioPackages.isEmpty()) {
+        if (shouldRebindPriorAudio && !dependentAudioPackages.isEmpty()) {
             for (TrackPackageRecord audioPkg : dependentAudioPackages) {
                 trackPackagePort.rebindAudioPackageTargetVideo(
                         audioPkg.id(),
@@ -801,12 +1680,20 @@ public class CompleteVerifiedIncrementalHlsPublicationUseCase {
                     "Concurrent source replacement detected for video asset [" + videoAsset.getId() + "]."
             );
         }
+        verifyCurrentVersionUuidMatchesIfAvailable(videoAsset.getId(), expectedVideoVersionNumber, expectedSourceVersionId);
+    }
+
+    private void verifyCurrentVersionUuidMatchesIfAvailable(
+            UUID assetId,
+            int expectedVersionNumber,
+            UUID expectedSourceVersionId
+    ) {
         if (mediaAssetVersionRepositoryPort != null) {
             Optional<MediaAssetVersion> versionOpt = mediaAssetVersionRepositoryPort
-                    .findByAssetIdAndVersionNumber(videoAsset.getId(), expectedVideoVersionNumber);
+                    .findByAssetIdAndVersionNumber(assetId, expectedVersionNumber);
             if (versionOpt.isEmpty() || !expectedSourceVersionId.equals(versionOpt.get().getId())) {
                 throw new StalePackagingLeaseException(
-                        "Authoritative version UUID mismatch for video asset [" + videoAsset.getId() + "]."
+                        "Authoritative version UUID mismatch for media asset [" + assetId + "]."
                 );
             }
         }

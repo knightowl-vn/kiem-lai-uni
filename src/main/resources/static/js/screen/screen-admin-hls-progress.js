@@ -266,6 +266,18 @@
      *   shows tier phase state without fabricating segment counts.
      * - Distinguishes worker heartbeat freshness from video encode-progress freshness.
      */
+    function isTerminalStoppedPhase(phase) {
+        if (!phase) return false;
+        var key = String(phase).toUpperCase();
+        return key === 'FAILED' || key === 'CANCELLED';
+    }
+
+    function isTerminalCompletedPhase(phase) {
+        if (!phase) return false;
+        var key = String(phase).toUpperCase();
+        return key === 'COMPLETED' || key === 'SUCCEEDED';
+    }
+
     function renderProgressTelemetry(refs, progress, options) {
         if (!refs) return;
         var opts = options || {};
@@ -275,26 +287,47 @@
         var heartbeatRef = opts.heartbeatAt || (progress && progress.updatedAtEpochMs) || null;
         var encodeProgressRef = (progress && progress.encodeProgressUpdatedAtEpochMs) || null;
 
-        var hasOverallPct = !!(progress && typeof progress.overallPercent === 'number'
+        var phaseKey = (progress && progress.phase) ? String(progress.phase).toUpperCase() : '';
+        var isStopped = isTerminalStoppedPhase(phaseKey) || (!isActive && !isTerminalCompletedPhase(phaseKey));
+        var isCompleted = isTerminalCompletedPhase(phaseKey);
+
+        var hasOverallPct = !isStopped && !!(progress && typeof progress.overallPercent === 'number'
                 && isFinite(progress.overallPercent)
                 && progress.overallPercent >= 0
                 && progress.overallPercent <= 100);
-        var hasEncodePct = !!(progress && progress.phase === 'ENCODING_VIDEO'
+        var hasEncodePct = !isStopped && !isCompleted && !!(progress && phaseKey === 'ENCODING_VIDEO'
                 && typeof progress.encodePercent === 'number'
                 && isFinite(progress.encodePercent)
                 && progress.encodePercent >= 0
                 && progress.encodePercent <= 100);
+        var totalUploadBytes = (progress && typeof progress.uploadedBytes === 'number' && typeof progress.spoolPendingBytes === 'number')
+                ? (progress.uploadedBytes + progress.spoolPendingBytes)
+                : 0;
+        var totalUploadFiles = (progress && typeof progress.uploadedFiles === 'number' && typeof progress.spoolPendingFiles === 'number')
+                ? (progress.uploadedFiles + progress.spoolPendingFiles)
+                : 0;
+        var hasUploadPct = !isStopped && !isCompleted && phaseKey === 'UPLOADING_VIDEO'
+                && totalUploadBytes > 0 && isFinite(totalUploadBytes);
+        var uploadPct = hasUploadPct
+                ? Math.max(0, Math.min(100, Math.round((progress.uploadedBytes / totalUploadBytes) * 100)))
+                : null;
         var determinatePct = hasOverallPct
                 ? Math.round(progress.overallPercent)
-                : (hasEncodePct ? Math.round(progress.encodePercent) : null);
+                : (hasEncodePct ? Math.round(progress.encodePercent) : (hasUploadPct ? uploadPct : null));
 
         if (refs.messageEl) {
             if (progress && progress.phase) {
                 var phaseTitle = formatPhaseLabel(progress.phase);
-                if (hasOverallPct) {
+                if (isStopped) {
+                    refs.messageEl.textContent = phaseTitle;
+                } else if (hasOverallPct) {
                     refs.messageEl.textContent = phaseTitle + ' — ' + Math.round(progress.overallPercent) + '%';
                 } else if (hasEncodePct) {
                     refs.messageEl.textContent = phaseTitle + ' — Mã hóa video: ' + Math.round(progress.encodePercent) + '%';
+                } else if (hasUploadPct) {
+                    refs.messageEl.textContent = phaseTitle + ' — ' + uploadPct + '%';
+                } else if (isCompleted) {
+                    refs.messageEl.textContent = phaseTitle;
                 } else {
                     refs.messageEl.textContent = phaseTitle + '...';
                 }
@@ -304,28 +337,49 @@
         }
 
         if (refs.trackEl) {
-            refs.trackEl.setAttribute('role', 'progressbar');
-            refs.trackEl.setAttribute('aria-valuemin', '0');
-            refs.trackEl.setAttribute('aria-valuemax', '100');
-            if (hasOverallPct) {
-                refs.trackEl.setAttribute('aria-label', 'Tiến độ xử lý gói video');
-                refs.trackEl.setAttribute('aria-valuenow', String(determinatePct));
-            } else if (hasEncodePct) {
-                refs.trackEl.setAttribute('aria-label', 'Tiến độ mã hóa video');
-                refs.trackEl.setAttribute('aria-valuenow', String(determinatePct));
-            } else {
-                refs.trackEl.setAttribute('aria-label', 'Đang xử lý video');
+            if (isStopped) {
+                refs.trackEl.style.display = 'none';
                 if (typeof refs.trackEl.removeAttribute === 'function') {
                     refs.trackEl.removeAttribute('aria-valuenow');
+                }
+            } else {
+                refs.trackEl.style.display = '';
+                refs.trackEl.setAttribute('role', 'progressbar');
+                refs.trackEl.setAttribute('aria-valuemin', '0');
+                refs.trackEl.setAttribute('aria-valuemax', '100');
+                if (hasOverallPct) {
+                    refs.trackEl.setAttribute('aria-label', 'Tiến độ xử lý gói video');
+                    refs.trackEl.setAttribute('aria-valuenow', String(determinatePct));
+                } else if (hasEncodePct) {
+                    refs.trackEl.setAttribute('aria-label', 'Tiến độ mã hóa video');
+                    refs.trackEl.setAttribute('aria-valuenow', String(determinatePct));
+                } else if (hasUploadPct) {
+                    refs.trackEl.setAttribute('aria-label', 'Tiến độ tải dữ liệu lên R2');
+                    refs.trackEl.setAttribute('aria-valuenow', String(determinatePct));
+                } else {
+                    refs.trackEl.setAttribute('aria-label', 'Đang xử lý video');
+                    if (typeof refs.trackEl.removeAttribute === 'function') {
+                        refs.trackEl.removeAttribute('aria-valuenow');
+                    }
                 }
             }
         }
 
         if (refs.barEl) {
-            if (determinatePct !== null) {
+            if (isStopped) {
+                refs.barEl.classList.remove('is-determinate');
+                refs.barEl.classList.add('is-stopped');
+                refs.barEl.style.width = '0%';
+            } else if (determinatePct !== null) {
+                refs.barEl.classList.remove('is-stopped');
                 refs.barEl.classList.add('is-determinate');
                 refs.barEl.style.width = determinatePct + '%';
+            } else if (isCompleted) {
+                refs.barEl.classList.remove('is-stopped');
+                refs.barEl.classList.add('is-determinate');
+                refs.barEl.style.width = '100%';
             } else {
+                refs.barEl.classList.remove('is-stopped');
                 refs.barEl.classList.remove('is-determinate');
                 refs.barEl.style.width = '';
             }
@@ -334,7 +388,7 @@
         var docRef = opts.doc || (typeof document !== 'undefined' ? document : null);
         if (refs.metricsEl && docRef) {
             refs.metricsEl.replaceChildren();
-            if (progress) {
+            if (progress && !isStopped) {
                 var items = [];
                 if (typeof progress.encodedSeconds === 'number' && typeof progress.totalDurationSeconds === 'number' && progress.totalDurationSeconds > 0) {
                     var videoTimeText = 'Mã hóa video: ' + formatMediaClock(progress.encodedSeconds) + ' / ' + formatMediaClock(progress.totalDurationSeconds);
@@ -350,20 +404,26 @@
                     }
                     items.push(speedPart);
                 }
-                if (progress.phase === 'ENCODING_VIDEO') {
+                if (phaseKey === 'ENCODING_VIDEO') {
                     items.push(formatEtaVietnamese(progress.etaSeconds));
                 }
-                if (typeof progress.uploadedFiles === 'number' && progress.uploadedFiles > 0) {
+                if (hasUploadPct) {
+                    var batchUp = 'Tải lên R2: ' + formatBytesCompact(progress.uploadedBytes) + ' / ' + formatBytesCompact(totalUploadBytes);
+                    if (totalUploadFiles > 0) {
+                        batchUp += ' (' + progress.uploadedFiles + '/' + totalUploadFiles + ' tệp)';
+                    }
+                    items.push(batchUp);
+                } else if (typeof progress.uploadedFiles === 'number' && progress.uploadedFiles > 0) {
                     var upText = 'Đã tải lên: ' + progress.uploadedFiles + ' tệp';
                     if (typeof progress.uploadedBytes === 'number' && progress.uploadedBytes > 0) {
                         upText += ' (' + formatBytesCompact(progress.uploadedBytes) + ')';
                     }
                     items.push(upText);
                 }
-                if (typeof progress.spoolPendingFiles === 'number' && progress.spoolPendingFiles > 0) {
+                if (!hasUploadPct && typeof progress.spoolPendingFiles === 'number' && progress.spoolPendingFiles > 0) {
                     items.push('Chờ tải (spool): ' + progress.spoolPendingFiles + ' tệp');
                 }
-                if (typeof progress.inFlightUploads === 'number' && progress.inFlightUploads > 0) {
+                if (!hasUploadPct && typeof progress.inFlightUploads === 'number' && progress.inFlightUploads > 0) {
                     items.push('Đang tải song song: ' + progress.inFlightUploads);
                 }
                 items.forEach(function (txt) {
@@ -628,6 +688,8 @@
         formatRenditionBadgeList: formatRenditionBadgeList,
         isHeartbeatStale: isHeartbeatStale,
         isSafeStoragePrefix: isSafeStoragePrefix,
+        isTerminalStoppedPhase: isTerminalStoppedPhase,
+        isTerminalCompletedPhase: isTerminalCompletedPhase,
         renderProgressTelemetry: renderProgressTelemetry,
         bindRenditionSelector: bindRenditionSelector,
         createCopyPrefixElement: createCopyPrefixElement

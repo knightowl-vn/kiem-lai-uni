@@ -731,15 +731,9 @@
         if (!doc || typeof doc.getElementById !== 'function') {
             return null;
         }
-        var candidates = [
-            doc.getElementById('adminAttachedVideoPlayer'),
-            doc.getElementById('completedVideoPlayer')
-        ];
-        for (var i = 0; i < candidates.length; i++) {
-            var player = candidates[i];
-            if (player && !isElementEffectivelyHidden(player) && hasActiveVideoSource(player)) {
-                return player;
-            }
+        var player = doc.getElementById('adminAttachedVideoPlayer');
+        if (player && !isElementEffectivelyHidden(player) && hasActiveVideoSource(player)) {
+            return player;
         }
         return null;
     }
@@ -1100,8 +1094,6 @@
         var simpleSaveDubBtn = document.getElementById('simpleSaveDubBtn');
         var cancelSimpleDubBtn = document.getElementById('cancelSimpleDubBtn');
 
-        var webVttSubtitlesSection = document.getElementById('webVttSubtitlesSection');
-        var advancedMediaToolsSection = document.getElementById('advancedMediaToolsSection');
         var isPrimaryVisible = !!simpleProcessingBadge;
 
         // Advanced / Technical Elements
@@ -3342,20 +3334,6 @@
             requestBtn.addEventListener('click', requestHybridPackaging);
         }
 
-        if (webVttSubtitlesSection) {
-            webVttSubtitlesSection.addEventListener('toggle', function () {
-                if (webVttSubtitlesSection.open && !state.loadedOnce) {
-                    refreshAll({ tracksOnly: !hasVideo });
-                }
-            });
-        }
-        if (advancedMediaToolsSection) {
-            advancedMediaToolsSection.addEventListener('toggle', function () {
-                if (advancedMediaToolsSection.open && !state.statusLoadedOnce) {
-                    refreshAll();
-                }
-            });
-        }
         document.addEventListener('screen:admin-tab-changed', function (ev) {
             var tabKey = ev && ev.detail ? ev.detail.tabKey : null;
             if (tabKey === 'tracks' && !state.loadedOnce) {
