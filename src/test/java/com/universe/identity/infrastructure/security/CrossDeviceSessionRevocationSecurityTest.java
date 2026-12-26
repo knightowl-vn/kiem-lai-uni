@@ -21,6 +21,7 @@ import com.universe.identity.infrastructure.persistence.UserJpaEntity;
 import com.universe.shared.security.AuthenticatedEmailResolver;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -202,6 +203,7 @@ class CrossDeviceSessionRevocationSecurityTest {
 
     @BeforeEach
     void setUp() {
+        SecurityContextHolder.clearContext();
         ProtectedProbeController.PROTECTED_PAGE_HITS.set(0);
         ProtectedProbeController.PROTECTED_API_HITS.set(0);
         accountStore.clear();
@@ -224,6 +226,11 @@ class CrossDeviceSessionRevocationSecurityTest {
             String email = inv.getArgument(0);
             return Optional.ofNullable(email == null ? null : accountStore.get(email.trim().toLowerCase()));
         });
+    }
+
+    @AfterEach
+    void tearDown() {
+        SecurityContextHolder.clearContext();
     }
 
     @Test

@@ -122,7 +122,7 @@ class HlsRealFfmpegInteropTest {
             refVideoDuration = videoResult.probedSource().durationSeconds();
 
             // Verify actual playlist probes purely video/h264 (1 stream, no audio)
-            Path videoPl = videoResult.packageRoot().resolve("video/720p/playlist.m3u8");
+            Path videoPl = videoResult.packageRoot().resolve("720p/playlist.m3u8");
             FfprobeMediaSourceProbe.HlsPlaylistProbe videoPlProbe = probe.probeHlsMediaPlaylist(videoPl);
             assertThat(videoPlProbe.streamCount()).isEqualTo(1);
             assertThat(videoPlProbe.codecType()).isEqualTo("video");
@@ -138,7 +138,7 @@ class HlsRealFfmpegInteropTest {
                     videoResult, videoAssetId, 1, videoPkgId, R2_HLS, HlsStorageDestination.PUBLIC_HLS
             );
             assertThat(videoInv.expectedManifest().identity().basePrefix().value())
-                    .startsWith(HlsPackageKeyValidator.VIDEO_PREFIX_ROOT);
+                    .startsWith(HlsPackageKeyValidator.V2_VIDEO_PREFIX_ROOT);
         }
 
         // B. Original AUDIO_ONLY extracted from syntheticMp4 produces decodable 48kHz AAC-LC stereo with monotonic tfdt

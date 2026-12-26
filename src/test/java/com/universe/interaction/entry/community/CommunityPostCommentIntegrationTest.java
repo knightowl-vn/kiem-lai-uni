@@ -22,7 +22,6 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.test.context.support.WithAnonymousUser;
-import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
@@ -157,10 +156,20 @@ class CommunityPostCommentIntegrationTest {
                 UserStatus.ACTIVE,
                 UserRole.USER
         );
+        RequestPostProcessor fingerprinted = AuthenticatedRequestIdentityTestSupport.fingerprintedUser(
+                userId, USER_EMAIL, "$2a$10$hash", "USER"
+        );
         return request -> {
+            fingerprinted.postProcessRequest(request);
             AuthenticatedRequestIdentityTestSupport.attach(request, identity);
             return request;
         };
+    }
+
+    private RequestPostProcessor fingerprintedUser() {
+        return AuthenticatedRequestIdentityTestSupport.fingerprintedUser(
+                authorUserId, USER_EMAIL, "$2a$10$hash", "USER"
+        );
     }
 
     private void insertUser(UUID id, String email, String displayName, String handle) {
@@ -192,7 +201,6 @@ class CommunityPostCommentIntegrationTest {
     // =========================================================================
 
     @Test
-    @WithMockUser(username = USER_EMAIL, roles = {"USER"})
     @DisplayName("Proves N -> N+1 -> N+2 count progression and that rootThreadCount is NOT substituted for commentCount")
     void shouldProveAuthoritativeCountConsistencyWithRealPersistence() throws Exception {
         // Initial state: N = 0
@@ -250,7 +258,6 @@ class CommunityPostCommentIntegrationTest {
     // =========================================================================
 
     @Test
-    @WithMockUser(username = USER_EMAIL, roles = {"USER"})
     @DisplayName("Target isolation: Post A root comment cannot be fetched through Post B thread route")
     void postARootCannotBeFetchedUnderPostB() throws Exception {
         MvcResult rootResult = mockMvc.perform(post("/api/community/posts/" + postAId + "/comments")
@@ -264,12 +271,12 @@ class CommunityPostCommentIntegrationTest {
         UUID rootA = UUID.fromString(objectMapper.readTree(rootResult.getResponse().getContentAsString()).get("commentId").asText());
 
         // Fetching rootA under postB must return 404
-        mockMvc.perform(get("/api/community/posts/" + postBId + "/comments/" + rootA + "/thread"))
+        mockMvc.perform(get("/api/community/posts/" + postBId + "/comments/" + rootA + "/thread")
+                        .with(fingerprintedUser()))
                 .andExpect(status().isNotFound());
     }
 
     @Test
-    @WithMockUser(username = USER_EMAIL, roles = {"USER"})
     @DisplayName("Target isolation: Reply parent from Post A cannot be used under Post B route")
     void replyParentFromOtherPostCannotBeUsed() throws Exception {
         MvcResult rootResult = mockMvc.perform(post("/api/community/posts/" + postAId + "/comments")
@@ -303,7 +310,6 @@ class CommunityPostCommentIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = USER_EMAIL, roles = {"USER"})
     @DisplayName("Target isolation: Reply parent from Wiki cannot be used under Community route")
     void wikiRootCannotBeRepliedToUnderCommunityRoute() throws Exception {
         UUID wikiRootId = UUID.randomUUID();
@@ -329,7 +335,6 @@ class CommunityPostCommentIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = USER_EMAIL, roles = {"USER"})
     @DisplayName("Target isolation: Reply parent from Novel cannot be used under Community route")
     void novelRootCannotBeRepliedToUnderCommunityRoute() throws Exception {
         UUID novelRootId = UUID.randomUUID();
@@ -344,18 +349,19 @@ class CommunityPostCommentIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = USER_EMAIL, roles = {"USER"})
     @DisplayName("Target isolation: Missing Community post fails closed with 404 across all comment routes")
     void missingCommunityPostCannotBeAccessedOrRepliedTo() throws Exception {
         UUID missingPostId = UUID.randomUUID();
         UUID randomCommentId = UUID.randomUUID();
 
         // 1. GET feed for missing post -> 404
-        mockMvc.perform(get("/api/community/posts/" + missingPostId + "/comments"))
+        mockMvc.perform(get("/api/community/posts/" + missingPostId + "/comments")
+                        .with(fingerprintedUser()))
                 .andExpect(status().isNotFound());
 
         // 2. GET thread for missing post -> 404
-        mockMvc.perform(get("/api/community/posts/" + missingPostId + "/comments/" + randomCommentId + "/thread"))
+        mockMvc.perform(get("/api/community/posts/" + missingPostId + "/comments/" + randomCommentId + "/thread")
+                        .with(fingerprintedUser()))
                 .andExpect(status().isNotFound());
 
         // 3. POST root comment on missing post -> 404

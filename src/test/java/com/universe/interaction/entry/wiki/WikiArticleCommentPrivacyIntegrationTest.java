@@ -2,6 +2,7 @@ package com.universe.interaction.entry.wiki;
 
 import com.universe.identity.domain.UserRole;
 import com.universe.identity.domain.UserStatus;
+import com.universe.identity.infrastructure.security.AuthenticatedRequestIdentityTestSupport;
 import com.universe.test.TestDatabaseSupport;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -13,7 +14,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.test.context.support.WithAnonymousUser;
-import org.springframework.security.test.context.support.WithMockUser;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
@@ -197,8 +198,13 @@ class WikiArticleCommentPrivacyIntegrationTest {
                 .andExpect(content().string(""));
     }
 
+    private RequestPostProcessor fingerprintedAuthor() {
+        return AuthenticatedRequestIdentityTestSupport.fingerprintedUser(
+                authorUserId, USER_EMAIL, "$2a$10$hash", "USER"
+        );
+    }
+
     @Test
-    @WithMockUser(username = USER_EMAIL, roles = {"USER"})
     @DisplayName("Draft article: create, reply, edit, delete mutations fail closed with 404 and do not mutate DB")
     void draftArticleMutationsFailClosedWith404() throws Exception {
         UUID rootId = UUID.randomUUID();
@@ -208,6 +214,7 @@ class WikiArticleCommentPrivacyIntegrationTest {
 
         // Create root -> 404
         mockMvc.perform(post("/api/wiki/articles/" + draftArticleId + "/comments")
+                        .with(fingerprintedAuthor())
                         .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"body\":\"New root on draft\"}"))
@@ -216,6 +223,7 @@ class WikiArticleCommentPrivacyIntegrationTest {
 
         // Reply -> 404
         mockMvc.perform(post("/api/wiki/articles/" + draftArticleId + "/comments/" + rootId + "/replies")
+                        .with(fingerprintedAuthor())
                         .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"body\":\"New reply on draft\"}"))
@@ -224,6 +232,7 @@ class WikiArticleCommentPrivacyIntegrationTest {
 
         // Edit -> 404
         mockMvc.perform(patch("/api/wiki/articles/" + draftArticleId + "/comments/" + rootId)
+                        .with(fingerprintedAuthor())
                         .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"body\":\"Mutated draft body\"}"))
@@ -232,6 +241,7 @@ class WikiArticleCommentPrivacyIntegrationTest {
 
         // Delete -> 404
         mockMvc.perform(delete("/api/wiki/articles/" + draftArticleId + "/comments/" + rootId)
+                        .with(fingerprintedAuthor())
                         .with(csrf()))
                 .andExpect(status().isNotFound())
                 .andExpect(content().string(""));
@@ -277,7 +287,6 @@ class WikiArticleCommentPrivacyIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = USER_EMAIL, roles = {"USER"})
     @DisplayName("Archived article: mutations fail closed with 404")
     void archivedArticleMutationsFailClosedWith404() throws Exception {
         UUID rootId = UUID.randomUUID();
@@ -287,6 +296,7 @@ class WikiArticleCommentPrivacyIntegrationTest {
 
         // Create root -> 404
         mockMvc.perform(post("/api/wiki/articles/" + archivedArticleId + "/comments")
+                        .with(fingerprintedAuthor())
                         .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"body\":\"New root on archived\"}"))
@@ -295,6 +305,7 @@ class WikiArticleCommentPrivacyIntegrationTest {
 
         // Reply -> 404
         mockMvc.perform(post("/api/wiki/articles/" + archivedArticleId + "/comments/" + rootId + "/replies")
+                        .with(fingerprintedAuthor())
                         .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"body\":\"New reply on archived\"}"))
@@ -303,6 +314,7 @@ class WikiArticleCommentPrivacyIntegrationTest {
 
         // Edit -> 404
         mockMvc.perform(patch("/api/wiki/articles/" + archivedArticleId + "/comments/" + rootId)
+                        .with(fingerprintedAuthor())
                         .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"body\":\"Mutated archived body\"}"))
@@ -311,6 +323,7 @@ class WikiArticleCommentPrivacyIntegrationTest {
 
         // Delete -> 404
         mockMvc.perform(delete("/api/wiki/articles/" + archivedArticleId + "/comments/" + rootId)
+                        .with(fingerprintedAuthor())
                         .with(csrf()))
                 .andExpect(status().isNotFound())
                 .andExpect(content().string(""));
@@ -346,7 +359,6 @@ class WikiArticleCommentPrivacyIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = USER_EMAIL, roles = {"USER"})
     @DisplayName("Missing article: create, reply, edit, delete mutations fail closed with 404 and do not mutate DB")
     void missingArticleMutationsFailClosedWith404() throws Exception {
         UUID nonExistentArticleId = UUID.randomUUID();
@@ -356,6 +368,7 @@ class WikiArticleCommentPrivacyIntegrationTest {
 
         // Create root -> 404
         mockMvc.perform(post("/api/wiki/articles/" + nonExistentArticleId + "/comments")
+                        .with(fingerprintedAuthor())
                         .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"body\":\"Missing article create payload\"}"))
@@ -364,6 +377,7 @@ class WikiArticleCommentPrivacyIntegrationTest {
 
         // Reply -> 404
         mockMvc.perform(post("/api/wiki/articles/" + nonExistentArticleId + "/comments/" + nonExistentCommentId + "/replies")
+                        .with(fingerprintedAuthor())
                         .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"body\":\"Missing article reply payload\"}"))
@@ -372,6 +386,7 @@ class WikiArticleCommentPrivacyIntegrationTest {
 
         // Edit -> 404
         mockMvc.perform(patch("/api/wiki/articles/" + nonExistentArticleId + "/comments/" + nonExistentCommentId)
+                        .with(fingerprintedAuthor())
                         .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"body\":\"Missing article edit payload\"}"))
@@ -380,6 +395,7 @@ class WikiArticleCommentPrivacyIntegrationTest {
 
         // Delete -> 404
         mockMvc.perform(delete("/api/wiki/articles/" + nonExistentArticleId + "/comments/" + nonExistentCommentId)
+                        .with(fingerprintedAuthor())
                         .with(csrf()))
                 .andExpect(status().isNotFound())
                 .andExpect(content().string(""));
@@ -432,7 +448,6 @@ class WikiArticleCommentPrivacyIntegrationTest {
     // =========================================================================
 
     @Test
-    @WithMockUser(username = USER_EMAIL, roles = {"USER"})
     @DisplayName("Target isolation: cannot read or mutate comments belonging to another Wiki article")
     void crossArticleScopeMismatchReturns404() throws Exception {
         UUID otherArticleId = UUID.randomUUID();
@@ -442,16 +457,19 @@ class WikiArticleCommentPrivacyIntegrationTest {
         insertComment(commentOnOtherArticle, otherArticleId, authorUserId, null, null, "Comment on other", "ACTIVE", NOW, NOW, null);
 
         // Try reading commentOnOtherArticle via publishedArticleId endpoint -> 404
-        mockMvc.perform(get("/api/wiki/articles/" + publishedArticleId + "/comments/" + commentOnOtherArticle + "/thread"))
+        mockMvc.perform(get("/api/wiki/articles/" + publishedArticleId + "/comments/" + commentOnOtherArticle + "/thread")
+                        .with(fingerprintedAuthor()))
                 .andExpect(status().isNotFound())
                 .andExpect(content().string(""));
 
-        mockMvc.perform(get("/api/wiki/articles/" + publishedArticleId + "/comments/" + commentOnOtherArticle + "/revisions"))
+        mockMvc.perform(get("/api/wiki/articles/" + publishedArticleId + "/comments/" + commentOnOtherArticle + "/revisions")
+                        .with(fingerprintedAuthor()))
                 .andExpect(status().isNotFound())
                 .andExpect(content().string(""));
 
         // Try mutating commentOnOtherArticle via publishedArticleId endpoint -> 404
         mockMvc.perform(patch("/api/wiki/articles/" + publishedArticleId + "/comments/" + commentOnOtherArticle)
+                        .with(fingerprintedAuthor())
                         .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"body\":\"Cross-article edit attempt\"}"))
@@ -459,6 +477,7 @@ class WikiArticleCommentPrivacyIntegrationTest {
                 .andExpect(content().string(""));
 
         mockMvc.perform(delete("/api/wiki/articles/" + publishedArticleId + "/comments/" + commentOnOtherArticle)
+                        .with(fingerprintedAuthor())
                         .with(csrf()))
                 .andExpect(status().isNotFound())
                 .andExpect(content().string(""));
@@ -470,7 +489,6 @@ class WikiArticleCommentPrivacyIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = USER_EMAIL, roles = {"USER"})
     @DisplayName("Target isolation: cannot read or mutate comments belonging to NOVEL_CHAPTER even with matching scalar UUID")
     void crossTargetTypeMismatchWithNovelChapterReturns404() throws Exception {
         // Create comment targeting NOVEL_CHAPTER with target_id = publishedArticleId
@@ -478,15 +496,18 @@ class WikiArticleCommentPrivacyIntegrationTest {
         insertNovelComment(novelCommentId, publishedArticleId, authorUserId, null, null, "Novel chapter comment", "ACTIVE", NOW, NOW, null);
 
         // Access via Wiki endpoint with same scalar UUID -> 404
-        mockMvc.perform(get("/api/wiki/articles/" + publishedArticleId + "/comments/" + novelCommentId + "/thread"))
+        mockMvc.perform(get("/api/wiki/articles/" + publishedArticleId + "/comments/" + novelCommentId + "/thread")
+                        .with(fingerprintedAuthor()))
                 .andExpect(status().isNotFound())
                 .andExpect(content().string(""));
 
-        mockMvc.perform(get("/api/wiki/articles/" + publishedArticleId + "/comments/" + novelCommentId + "/revisions"))
+        mockMvc.perform(get("/api/wiki/articles/" + publishedArticleId + "/comments/" + novelCommentId + "/revisions")
+                        .with(fingerprintedAuthor()))
                 .andExpect(status().isNotFound())
                 .andExpect(content().string(""));
 
         mockMvc.perform(patch("/api/wiki/articles/" + publishedArticleId + "/comments/" + novelCommentId)
+                        .with(fingerprintedAuthor())
                         .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"body\":\"Cross-target edit attempt\"}"))
@@ -494,6 +515,7 @@ class WikiArticleCommentPrivacyIntegrationTest {
                 .andExpect(content().string(""));
 
         mockMvc.perform(delete("/api/wiki/articles/" + publishedArticleId + "/comments/" + novelCommentId)
+                        .with(fingerprintedAuthor())
                         .with(csrf()))
                 .andExpect(status().isNotFound())
                 .andExpect(content().string(""));

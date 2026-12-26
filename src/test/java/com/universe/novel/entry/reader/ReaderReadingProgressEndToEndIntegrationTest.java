@@ -1,5 +1,6 @@
 package com.universe.novel.entry.reader;
 
+import com.universe.identity.infrastructure.security.AuthenticatedRequestIdentityTestSupport;
 import com.universe.novel.contracts.dto.reader.ReaderContinueReadingDTO;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -9,7 +10,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.security.test.context.support.WithMockUser;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
@@ -160,17 +161,22 @@ class ReaderReadingProgressEndToEndIntegrationTest {
                 .andExpect(model().attributeDoesNotExist("continueReading"));
     }
 
+    private RequestPostProcessor fingerprintedReader() {
+        return AuthenticatedRequestIdentityTestSupport.fingerprintedUser(
+                USER_ID, USER_EMAIL, "$2a$10$hash", "USER"
+        );
+    }
+
     @Test
     @DisplayName("2. Authenticated flow: Mở chapter, ghi progress qua POST, landing page hiển thị Continue Reading chính xác")
-    @WithMockUser(username = USER_EMAIL, roles = {"USER"})
     void shouldRecordProgressAndDisplayContinueReadingOnLanding() throws Exception {
         // Read Chapter 1 (pure GET)
-        mockMvc.perform(get("/novel/chapters/" + CHAPTER_1_SLUG))
+        mockMvc.perform(get("/novel/chapters/" + CHAPTER_1_SLUG).with(fingerprintedReader()))
                 .andExpect(status().isOk())
                 .andExpect(view().name("novel/chapter"));
 
         // Asynchronously record progress via authenticated POST with CSRF
-        mockMvc.perform(post("/novel/chapters/" + CHAPTER_1_ID + "/progress").with(csrf()))
+        mockMvc.perform(post("/novel/chapters/" + CHAPTER_1_ID + "/progress").with(fingerprintedReader()).with(csrf()))
                 .andExpect(status().isNoContent());
 
         // Verify DB state
@@ -182,7 +188,7 @@ class ReaderReadingProgressEndToEndIntegrationTest {
         assertThat(((Number) progressRow.get("highest_reached_chapter_number")).intValue()).isEqualTo(CHAPTER_1_NUM);
 
         // Authenticated GET landing page -> continueReading attribute is present
-        MvcResult landingResult = mockMvc.perform(get("/novel"))
+        MvcResult landingResult = mockMvc.perform(get("/novel").with(fingerprintedReader()))
                 .andExpect(status().isOk())
                 .andExpect(view().name("novel/index"))
                 .andExpect(model().attributeExists("continueReading"))
@@ -198,14 +204,13 @@ class ReaderReadingProgressEndToEndIntegrationTest {
 
     @Test
     @DisplayName("3. Monotonicity flow: Đọc chapter lớn hơn rồi quay lại chapter nhỏ -> lastOpened cập nhật, highest không giảm")
-    @WithMockUser(username = USER_EMAIL, roles = {"USER"})
     void shouldMaintainMonotonicityWhenRevisitingOlderChapter() throws Exception {
         // Read Chapter 20
-        mockMvc.perform(post("/novel/chapters/" + CHAPTER_20_ID + "/progress").with(csrf()))
+        mockMvc.perform(post("/novel/chapters/" + CHAPTER_20_ID + "/progress").with(fingerprintedReader()).with(csrf()))
                 .andExpect(status().isNoContent());
 
         // Revisit Chapter 1
-        mockMvc.perform(post("/novel/chapters/" + CHAPTER_1_ID + "/progress").with(csrf()))
+        mockMvc.perform(post("/novel/chapters/" + CHAPTER_1_ID + "/progress").with(fingerprintedReader()).with(csrf()))
                 .andExpect(status().isNoContent());
 
         // Verify DB state: lastOpened is Chapter 1, but highest is 20
@@ -217,7 +222,7 @@ class ReaderReadingProgressEndToEndIntegrationTest {
         assertThat(((Number) progressRow.get("highest_reached_chapter_number")).intValue()).isEqualTo(CHAPTER_20_NUM);
 
         // Landing page resolves Continue Reading to Chapter 1, with highestReached = 20 for display
-        MvcResult landingResult = mockMvc.perform(get("/novel"))
+        MvcResult landingResult = mockMvc.perform(get("/novel").with(fingerprintedReader()))
                 .andExpect(status().isOk())
                 .andExpect(view().name("novel/index"))
                 .andExpect(model().attributeExists("continueReading"))
@@ -233,9 +238,8 @@ class ReaderReadingProgressEndToEndIntegrationTest {
 
     @Test
     @DisplayName("4. Security CSRF enforcement: POST progress thiếu CSRF bị chặn và chuyển hướng /access-denied")
-    @WithMockUser(username = USER_EMAIL, roles = {"USER"})
     void shouldEnforceCsrfProtectionOnProgressPost() throws Exception {
-        mockMvc.perform(post("/novel/chapters/" + CHAPTER_1_ID + "/progress"))
+        mockMvc.perform(post("/novel/chapters/" + CHAPTER_1_ID + "/progress").with(fingerprintedReader()))
                 .andExpect(status().is3xxRedirection())
                 .andExpect(redirectedUrl("/access-denied"));
     }

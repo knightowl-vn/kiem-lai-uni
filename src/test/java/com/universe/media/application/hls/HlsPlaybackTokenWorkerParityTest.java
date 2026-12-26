@@ -1,5 +1,8 @@
 package com.universe.media.application.hls;
 
+import com.universe.media.application.ports.storage.HlsPackageKeyValidator;
+import com.universe.media.application.ports.storage.HlsPackageMode;
+import com.universe.media.application.ports.storage.HlsStorageKeyFormat;
 import com.universe.media.infrastructure.hls.HybridHlsPlaybackProperties;
 import org.junit.jupiter.api.Test;
 
@@ -27,7 +30,10 @@ class HlsPlaybackTokenWorkerParityTest {
         UUID trackId = UUID.fromString("33333333-3333-4333-8333-333333333333");
         UUID assetId = UUID.fromString("11111111-1111-4111-8111-111111111111");
         UUID pkgUuid = UUID.fromString("22222222-2222-4222-8222-222222222222");
-        String prefix = "objects/hls/audio/" + assetId + "/v1/" + pkgUuid + "/";
+        String prefix = HlsPackageKeyValidator.buildCanonicalPrefix(
+                HlsPackageMode.AUDIO_ONLY, assetId, 1, pkgUuid, HlsStorageKeyFormat.V2
+        ).value();
+        String legacyV1Prefix = "objects/hls/audio/" + assetId + "/v1/" + pkgUuid + "/";
         Instant now = Instant.ofEpochSecond(1760000100L);
 
         HybridHlsPlaybackProperties props = new HybridHlsPlaybackProperties();
@@ -65,10 +71,16 @@ class HlsPlaybackTokenWorkerParityTest {
                 .isInstanceOf(SecurityException.class)
                 .hasMessageContaining("expired");
 
-        // Mismatched audioAssetId vs prefix fails closed at issuance
-        UUID wrongAsset = UUID.randomUUID();
-        assertThatThrownBy(() -> service.issuePrivateAudioToken(userId, entryId, trackId, wrongAsset, prefix, 3L, now))
+        // Legacy V1 prefix fails closed at issuance
+        assertThatThrownBy(() -> service.issuePrivateAudioToken(userId, entryId, trackId, assetId, legacyV1Prefix, 3L, now))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("does not match basePrefix");
+                .hasMessageContaining("canonical V2 compact prefix");
+
+        // Non-AUDIO_ONLY V2 video prefix fails closed at issuance
+        String videoPrefix = HlsPackageKeyValidator.buildCanonicalPrefix(
+                HlsPackageMode.VIDEO_ONLY, assetId, 1, pkgUuid, HlsStorageKeyFormat.V2
+        ).value();
+        assertThatThrownBy(() -> service.issuePrivateAudioToken(userId, entryId, trackId, assetId, videoPrefix, 3L, now))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 }

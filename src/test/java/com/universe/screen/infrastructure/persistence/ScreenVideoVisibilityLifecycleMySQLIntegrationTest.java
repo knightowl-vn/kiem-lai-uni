@@ -15,6 +15,11 @@ import com.universe.screen.application.exceptions.ScreenVideoProvenanceException
 import com.universe.screen.application.ports.ScreenEntryRepositoryPort;
 import com.universe.screen.application.ports.ScreenFranchiseMembershipRepositoryPort;
 import com.universe.screen.application.ports.ScreenFranchiseRepositoryPort;
+import com.universe.screen.application.ports.ScreenHybridPackagingPort;
+import com.universe.screen.application.ports.ScreenHybridPackagingPort.AudioTrackPackagingExpectation;
+import com.universe.screen.application.ports.ScreenHybridPackagingPort.AudioTrackPackagingStatusView;
+import com.universe.screen.application.ports.ScreenHybridPackagingPort.HybridPackagingRequestOutcomeView;
+import com.universe.screen.application.ports.ScreenHybridPackagingPort.HybridPackagingStatusView;
 import com.universe.screen.application.ports.ScreenMediaValidationPort;
 import com.universe.screen.application.ports.ScreenMediaVisibilityPort;
 import com.universe.screen.application.ports.ScreenTitleRepositoryPort;
@@ -68,10 +73,12 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
@@ -111,6 +118,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 })
 @Import({
         ScreenEntryPersistenceAdapter.class,
+        ScreenEntryAudioTrackPersistenceAdapter.class,
         ScreenTitlePersistenceAdapter.class,
         ScreenFranchisePersistenceAdapter.class,
         ScreenFranchiseMembershipPersistenceAdapter.class,
@@ -189,6 +197,8 @@ class ScreenVideoVisibilityLifecycleMySQLIntegrationTest {
     private static final AtomicReference<Consumer<ChangeMediaVisibilityRequestDTO>> beforeChangeVisibilityHook = new AtomicReference<>();
 
     // Strict tracking for foreign-key ordered teardown
+    private final List<UUID> trackedAudioTrackIds = Collections.synchronizedList(new ArrayList<>());
+    private final Set<UUID> trackedAudioTrackEntryIds = Collections.synchronizedSet(new HashSet<>());
     private final List<UUID> trackedEntryIds = Collections.synchronizedList(new ArrayList<>());
     private final List<UUID> trackedMembershipIds = Collections.synchronizedList(new ArrayList<>());
     private final List<UUID> trackedFranchiseIds = Collections.synchronizedList(new ArrayList<>());
@@ -230,6 +240,13 @@ class ScreenVideoVisibilityLifecycleMySQLIntegrationTest {
     }
 
     private void cleanupAll() {
+        synchronized (trackedAudioTrackIds) {
+            for (UUID id : trackedAudioTrackIds) {
+                jdbcTemplate.update("DELETE FROM screen_entry_audio_tracks WHERE id = ?", id.toString());
+            }
+            trackedAudioTrackIds.clear();
+        }
+        trackedAudioTrackEntryIds.clear();
         synchronized (trackedEntryIds) {
             for (UUID id : trackedEntryIds) {
                 jdbcTemplate.update("DELETE FROM screen_entries WHERE id = ?", id.toString());
@@ -302,6 +319,49 @@ class ScreenVideoVisibilityLifecycleMySQLIntegrationTest {
                 "screen.local-video:" + targetEntryId,
                 assetId.toString()
         );
+        seedReadyPublishedPublicAudioTrack(targetEntryId);
+    }
+
+    private void seedReadyPublishedPublicAudioTrack(UUID entryId) {
+        if (!trackedAudioTrackEntryIds.add(entryId)) {
+            return;
+        }
+        UUID audioAssetId = UUID.randomUUID();
+        UUID audioVersionId = UUID.randomUUID();
+        UUID trackId = UUID.randomUUID();
+        Instant now = Instant.now().minusSeconds(5);
+        Timestamp tsNow = Timestamp.from(now);
+
+        jdbcTemplate.update("""
+                INSERT INTO media_assets (id, media_type, visibility, status, current_version_number, created_at, updated_at, persistence_version)
+                VALUES (?, 'AUDIO', 'PUBLIC', 'ACTIVE', 1, ?, ?, 0)
+                """, audioAssetId.toString(), tsNow, tsNow);
+        trackedAssetIds.add(audioAssetId);
+
+        jdbcTemplate.update("""
+                INSERT INTO media_asset_versions (
+                    id, asset_id, version_number, storage_provider_id, storage_key,
+                    public_url, content_hash, mime_type, size_bytes, original_filename, created_at
+                ) VALUES (
+                    ?, ?, 1, 'local-source', ?,
+                    NULL, ?, 'audio/mp4', 1048576, 'test-audio.m4a', ?
+                )
+                """, audioVersionId.toString(), audioAssetId.toString(), "audio/" + audioAssetId + "/v1.m4a",
+                DEFAULT_HASH, tsNow);
+        trackedVersionIds.add(audioVersionId);
+
+        jdbcTemplate.update("""
+                INSERT INTO screen_entry_audio_tracks (
+                    id, screen_entry_id, audio_media_asset_id, track_kind, source_origin,
+                    language_code, display_label, access_mode, publication_status,
+                    is_default, display_order, revocation_epoch, created_at, updated_at, persistence_version
+                ) VALUES (
+                    ?, ?, ?, 'ORIGINAL', NULL,
+                    'vi', 'Original Audio', 'PUBLIC', 'PUBLISHED',
+                    1, 0, 1, ?, ?, 0
+                )
+                """, trackId.toString(), entryId.toString(), audioAssetId.toString(), tsNow, tsNow);
+        trackedAudioTrackIds.add(trackId);
     }
 
     private ScreenTitle seedTitle(String status) {
@@ -1223,6 +1283,54 @@ class ScreenVideoVisibilityLifecycleMySQLIntegrationTest {
         @Primary
         public MediaContract testMediaContract(JdbcTemplate jdbcTemplate) {
             return new TestMediaContract(jdbcTemplate);
+        }
+
+        @Bean
+        @Primary
+        public ScreenHybridPackagingPort testHybridPackagingPort() {
+            return new ScreenHybridPackagingPort() {
+                @Override
+                public HybridPackagingRequestOutcomeView requestHybridPackaging(
+                        UUID videoMediaAssetId,
+                        List<AudioTrackPackagingExpectation> expectedAudioTracks
+                ) {
+                    throw new UnsupportedOperationException();
+                }
+
+                @Override
+                public HybridPackagingStatusView getHybridPackagingStatus(
+                        UUID videoMediaAssetId,
+                        List<AudioTrackPackagingExpectation> expectedAudioTracks
+                ) {
+                    List<AudioTrackPackagingStatusView> audioStatuses = expectedAudioTracks == null
+                            ? List.of()
+                            : expectedAudioTracks.stream()
+                                    .map(e -> new AudioTrackPackagingStatusView(
+                                            e.audioMediaAssetId(),
+                                            e.accessMode().name(),
+                                            e.accessMode().name() + "_HLS",
+                                            1,
+                                            true,
+                                            true,
+                                            UUID.randomUUID()
+                                    ))
+                                    .toList();
+                    return new HybridPackagingStatusView(
+                            videoMediaAssetId,
+                            1,
+                            true,
+                            UUID.randomUUID(),
+                            null,
+                            "SUCCEEDED",
+                            1,
+                            3,
+                            null,
+                            Instant.now(),
+                            audioStatuses,
+                            true
+                    );
+                }
+            };
         }
 
         @Bean

@@ -175,7 +175,7 @@ class HlsSelectableLadderRealFfmpegTest {
                 long variantCount = master.lines().filter(l -> l.startsWith("#EXT-X-STREAM-INF:")).count();
                 assertThat(variantCount).as("%s master.m3u8 variant count", tc.code()).isEqualTo(tc.expectedTiers().size());
                 for (String tier : tc.expectedTiers()) {
-                    Path tierDir = res.packageRoot().resolve("video/" + tier);
+                    Path tierDir = res.packageRoot().resolve(tier);
                     Path playlistPath = tierDir.resolve("playlist.m3u8");
                     assertThat(Files.isRegularFile(playlistPath)).isTrue();
                     String playlist = Files.readString(playlistPath, StandardCharsets.UTF_8);

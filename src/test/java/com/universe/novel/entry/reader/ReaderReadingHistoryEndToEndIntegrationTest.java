@@ -1,5 +1,6 @@
 package com.universe.novel.entry.reader;
 
+import com.universe.identity.infrastructure.security.AuthenticatedRequestIdentityTestSupport;
 import com.universe.novel.contracts.dto.reader.ReaderReadingHistoryDTO;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -9,7 +10,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.security.test.context.support.WithMockUser;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
@@ -139,12 +140,18 @@ class ReaderReadingHistoryEndToEndIntegrationTest {
         );
     }
 
+    private RequestPostProcessor fingerprintedReader() {
+        return AuthenticatedRequestIdentityTestSupport.fingerprintedUser(
+                USER_ID, USER_EMAIL, "$2a$10$hash", "USER"
+        );
+    }
+
     @Test
     @DisplayName("1. Authenticated chapter read: Chapter render chứa history tracker, POST trả về 204 và lưu vào DB")
-    @WithMockUser(username = USER_EMAIL, roles = {"USER"})
     void shouldRenderChapterAndRecordReadingHistory() throws Exception {
         // Render chapter page
-        MvcResult chapterResult = mockMvc.perform(get("/novel/chapters/" + CHAPTER_1_SLUG))
+        MvcResult chapterResult = mockMvc.perform(get("/novel/chapters/" + CHAPTER_1_SLUG)
+                        .with(fingerprintedReader()))
                 .andExpect(status().isOk())
                 .andExpect(view().name("novel/chapter"))
                 .andReturn();
@@ -154,7 +161,7 @@ class ReaderReadingHistoryEndToEndIntegrationTest {
         assertThat(html).contains("reader-history.js");
 
         // Asynchronous POST history
-        mockMvc.perform(post("/novel/chapters/" + CHAPTER_1_ID + "/history").with(csrf()))
+        mockMvc.perform(post("/novel/chapters/" + CHAPTER_1_ID + "/history").with(fingerprintedReader()).with(csrf()))
                 .andExpect(status().isNoContent());
 
         // Verify row created in MySQL
@@ -170,20 +177,19 @@ class ReaderReadingHistoryEndToEndIntegrationTest {
 
     @Test
     @DisplayName("2. History page & Ordering: Đọc chương mới đưa lên đầu, đọc lại chương cũ đẩy lại lên đầu, không tạo duplicate")
-    @WithMockUser(username = USER_EMAIL, roles = {"USER"})
     void shouldOrderHistoryByLastReadAtAndMaintainSingleRowPerChapter() throws Exception {
         // Read Chapter 1
-        mockMvc.perform(post("/novel/chapters/" + CHAPTER_1_ID + "/history").with(csrf()))
+        mockMvc.perform(post("/novel/chapters/" + CHAPTER_1_ID + "/history").with(fingerprintedReader()).with(csrf()))
                 .andExpect(status().isNoContent());
 
         Thread.sleep(50); // slight time increment
 
         // Read Chapter 20
-        mockMvc.perform(post("/novel/chapters/" + CHAPTER_20_ID + "/history").with(csrf()))
+        mockMvc.perform(post("/novel/chapters/" + CHAPTER_20_ID + "/history").with(fingerprintedReader()).with(csrf()))
                 .andExpect(status().isNoContent());
 
         // Query history: Chapter 20 should be first, Chapter 1 second
-        MvcResult historyResult1 = mockMvc.perform(get("/novel/history"))
+        MvcResult historyResult1 = mockMvc.perform(get("/novel/history").with(fingerprintedReader()))
                 .andExpect(status().isOk())
                 .andExpect(view().name("novel/reader/history"))
                 .andExpect(model().attributeExists("historyList"))
@@ -200,7 +206,7 @@ class ReaderReadingHistoryEndToEndIntegrationTest {
         Thread.sleep(50);
 
         // Revisit Chapter 1
-        mockMvc.perform(post("/novel/chapters/" + CHAPTER_1_ID + "/history").with(csrf()))
+        mockMvc.perform(post("/novel/chapters/" + CHAPTER_1_ID + "/history").with(fingerprintedReader()).with(csrf()))
                 .andExpect(status().isNoContent());
 
         // Total count in database must still be exactly 2 (no duplicates created)
@@ -212,7 +218,7 @@ class ReaderReadingHistoryEndToEndIntegrationTest {
         assertThat(totalCount).isEqualTo(2);
 
         // Query history: Chapter 1 is now first, Chapter 20 is second
-        MvcResult historyResult2 = mockMvc.perform(get("/novel/history"))
+        MvcResult historyResult2 = mockMvc.perform(get("/novel/history").with(fingerprintedReader()))
                 .andExpect(status().isOk())
                 .andExpect(view().name("novel/reader/history"))
                 .andReturn();
@@ -255,36 +261,35 @@ class ReaderReadingHistoryEndToEndIntegrationTest {
 
     @Test
     @DisplayName("4. Non-interfering isolation: Bookmark và Progress hoạt động độc lập và song song với History")
-    @WithMockUser(username = USER_EMAIL, roles = {"USER"})
     void shouldOperateHarmoniouslyWithProgressAndBookmarks() throws Exception {
         // Record progress on Chapter 1
-        mockMvc.perform(post("/novel/chapters/" + CHAPTER_1_ID + "/progress").with(csrf()))
+        mockMvc.perform(post("/novel/chapters/" + CHAPTER_1_ID + "/progress").with(fingerprintedReader()).with(csrf()))
                 .andExpect(status().isNoContent());
 
         // Bookmark Chapter 20
-        mockMvc.perform(post("/novel/chapters/" + CHAPTER_20_ID + "/bookmark").with(csrf()))
+        mockMvc.perform(post("/novel/chapters/" + CHAPTER_20_ID + "/bookmark").with(fingerprintedReader()).with(csrf()))
                 .andExpect(status().isNoContent());
 
         // Record history on Chapter 1
-        mockMvc.perform(post("/novel/chapters/" + CHAPTER_1_ID + "/history").with(csrf()))
+        mockMvc.perform(post("/novel/chapters/" + CHAPTER_1_ID + "/history").with(fingerprintedReader()).with(csrf()))
                 .andExpect(status().isNoContent());
 
         // Verify bookmark list has Chapter 20
-        MvcResult bmResult = mockMvc.perform(get("/novel/bookmarks"))
+        MvcResult bmResult = mockMvc.perform(get("/novel/bookmarks").with(fingerprintedReader()))
                 .andExpect(status().isOk())
                 .andExpect(view().name("novel/reader/bookmarks"))
                 .andReturn();
         assertThat(bmResult.getResponse().getContentAsString()).contains(CHAPTER_20_SLUG);
 
         // Verify history list has Chapter 1
-        MvcResult histResult = mockMvc.perform(get("/novel/history"))
+        MvcResult histResult = mockMvc.perform(get("/novel/history").with(fingerprintedReader()))
                 .andExpect(status().isOk())
                 .andExpect(view().name("novel/reader/history"))
                 .andReturn();
         assertThat(histResult.getResponse().getContentAsString()).contains(CHAPTER_1_SLUG);
 
         // Unbookmark Chapter 20
-        mockMvc.perform(delete("/novel/chapters/" + CHAPTER_20_ID + "/bookmark").with(csrf()))
+        mockMvc.perform(delete("/novel/chapters/" + CHAPTER_20_ID + "/bookmark").with(fingerprintedReader()).with(csrf()))
                 .andExpect(status().isNoContent());
 
         // History of Chapter 1 is completely untouched
@@ -298,9 +303,8 @@ class ReaderReadingHistoryEndToEndIntegrationTest {
 
     @Test
     @DisplayName("5. Empty state: Người dùng mới mở /novel/history nhận empty list và giao diện empty state")
-    @WithMockUser(username = USER_EMAIL, roles = {"USER"})
     void shouldRenderEmptyStateForUserWithoutHistory() throws Exception {
-        MvcResult result = mockMvc.perform(get("/novel/history"))
+        MvcResult result = mockMvc.perform(get("/novel/history").with(fingerprintedReader()))
                 .andExpect(status().isOk())
                 .andExpect(view().name("novel/reader/history"))
                 .andExpect(model().attribute("historyList", List.of()))
@@ -313,7 +317,6 @@ class ReaderReadingHistoryEndToEndIntegrationTest {
 
     @Test
     @DisplayName("6. Retention limit 50 & Display limit 10: Đọc 51 chương distinct thì prune chương cũ nhất (giữ đúng 50), trang history chỉ hiển thị 10")
-    @WithMockUser(username = USER_EMAIL, roles = {"USER"})
     void shouldEnforce50RetentionLimitAnd10DisplayLimit() throws Exception {
         UUID[] chapterIds = new UUID[51];
         Instant baseTime = Instant.parse("2026-08-26T08:00:00Z");
@@ -326,7 +329,7 @@ class ReaderReadingHistoryEndToEndIntegrationTest {
 
         // Record history for chapters 0 to 49 (first 50 distinct chapters)
         for (int i = 0; i < 50; i++) {
-            mockMvc.perform(post("/novel/chapters/" + chapterIds[i] + "/history").with(csrf()))
+            mockMvc.perform(post("/novel/chapters/" + chapterIds[i] + "/history").with(fingerprintedReader()).with(csrf()))
                     .andExpect(status().isNoContent());
         }
 
@@ -339,7 +342,7 @@ class ReaderReadingHistoryEndToEndIntegrationTest {
         assertThat(countAt50).isEqualTo(50);
 
         // Now record the 51st chapter
-        mockMvc.perform(post("/novel/chapters/" + chapterIds[50] + "/history").with(csrf()))
+        mockMvc.perform(post("/novel/chapters/" + chapterIds[50] + "/history").with(fingerprintedReader()).with(csrf()))
                 .andExpect(status().isNoContent());
 
         // Count must still be capped at 50 (oldest chapter chapterIds[0] was pruned)
@@ -367,7 +370,7 @@ class ReaderReadingHistoryEndToEndIntegrationTest {
         assertThat(newestChapterCount).isEqualTo(1);
 
         // Verify /novel/history displays only the 10 newest items
-        MvcResult historyResult = mockMvc.perform(get("/novel/history"))
+        MvcResult historyResult = mockMvc.perform(get("/novel/history").with(fingerprintedReader()))
                 .andExpect(status().isOk())
                 .andExpect(view().name("novel/reader/history"))
                 .andReturn();

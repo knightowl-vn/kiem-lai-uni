@@ -5,6 +5,7 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.universe.identity.contracts.interfaces.UserIdentityContract;
+import com.universe.identity.infrastructure.security.AuthenticatedRequestIdentityTestSupport;
 import com.universe.interaction.application.exceptions.CommentTargetNotEligibleException;
 import com.universe.interaction.application.ports.ReactionRepositoryPort;
 import com.universe.interaction.domain.CommentSortMode;
@@ -355,7 +356,8 @@ class ScreenTitleDiscussionJpaTransactionIntegrationTest {
         // Authenticated MockMvc GET verifies AccountStatusFilter (1 acq, 1 SQL) + Phase A (1 acq, 6 SQL) + Phase B (1 acq, 2 SQL) = 3 acquisitions, 9 SQL
         JdbcProbeTracker.resetAll();
         MvcResult authMvcResult = mockMvc.perform(get("/api/screen/titles/{titleId}/comments", publishedTitleId)
-                        .with(SecurityMockMvcRequestPostProcessors.user("u_" + viewerId.toString().replace("-", "") + "@test.local").roles("USER"))
+                        .with(AuthenticatedRequestIdentityTestSupport.fingerprintedUser(
+                                viewerId, "u_" + viewerId.toString().replace("-", "") + "@test.local", "hash", "USER"))
                         .param("sort", "FEATURED")
                         .param("page", "0")
                         .param("size", "20")
@@ -430,7 +432,8 @@ class ScreenTitleDiscussionJpaTransactionIntegrationTest {
             // Authenticated feed without any visible origins -> 8 SQL (AccountStatusFilter 1 + Phase A 5 + Phase B 2) and 3 acquisitions
             JdbcProbeTracker.resetAll();
             mockMvc.perform(get("/api/screen/titles/{titleId}/comments", noOriginTitleId)
-                            .with(SecurityMockMvcRequestPostProcessors.user("u_" + viewerId.toString().replace("-", "") + "@test.local").roles("USER"))
+                            .with(AuthenticatedRequestIdentityTestSupport.fingerprintedUser(
+                                    viewerId, "u_" + viewerId.toString().replace("-", "") + "@test.local", "hash", "USER"))
                             .param("sort", "FEATURED")
                             .param("page", "0")
                             .param("size", "20")

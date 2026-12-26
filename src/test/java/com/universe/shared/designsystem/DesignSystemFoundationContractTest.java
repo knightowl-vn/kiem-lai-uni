@@ -383,7 +383,7 @@ class DesignSystemFoundationContractTest {
     }
 
     @Test
-    @DisplayName("Stage04.1C scoped activation: kl-ds-fonts/tokens/foundation load solely via head-theme fragment on 21 public templates; Admin/Auth/Error stay excluded")
+    @DisplayName("Stage04.1C/Stage05 scoped activation: kl-ds-fonts/tokens/foundation load solely via head-theme fragment on 26 integrated templates; Admin/Error stay excluded")
     void controlledTokenIntegrationAndFontInactivityContract() throws Exception {
         Path headThemeFragment = TEMPLATES_DIR.resolve("fragments/head-theme.html");
         String headThemeContent = read(headThemeFragment);
@@ -423,9 +423,22 @@ class DesignSystemFoundationContractTest {
         assertThat(tokensIdx).isLessThan(foundationIdx);
         assertThat(foundationIdx).isLessThan(componentsIdx);
 
+        Set<String> stage5AuthTemplates = Set.of(
+                "identity/login.html",
+                "identity/register.html",
+                "identity/forgot-password.html",
+                "identity/reset-password.html",
+                "identity/reset-password-invalid.html"
+        );
+
         Set<String> expectedIntegratedTemplates = Set.of(
                 "home.html",
                 "identity/profile.html",
+                "identity/login.html",
+                "identity/register.html",
+                "identity/forgot-password.html",
+                "identity/reset-password.html",
+                "identity/reset-password-invalid.html",
                 "interaction/personal/comments.html",
                 "search/index.html",
                 "community/index.html",
@@ -504,6 +517,11 @@ class DesignSystemFoundationContractTest {
                     assertThat(firstNavbarCss)
                             .as("Template %s must place navbar.css before home-cinema.css", rel)
                             .isLessThan(firstHomeCinemaCss);
+                } else if (stage5AuthTemplates.contains(rel)) {
+                    int firstAuthCss = content.indexOf("css/identity/auth.css");
+                    assertThat(firstIdx)
+                            .as("Stage 5 Auth template %s must place head-theme bootstrap before css/identity/auth.css", rel)
+                            .isLessThan(firstAuthCss);
                 } else {
                     int firstBootstrapCss = content.indexOf("bootstrap@");
                     int firstThemeCss = content.indexOf("css/theme.css");
@@ -512,10 +530,9 @@ class DesignSystemFoundationContractTest {
                             .isLessThan(firstBootstrapCss)
                             .isLessThan(firstThemeCss);
                 }
-            } else if (rel.startsWith("admin/") || rel.startsWith("error/")
-                    || (rel.startsWith("identity/") && !rel.equals("identity/profile.html"))) {
+            } else if (rel.startsWith("admin/") || rel.startsWith("error/")) {
                 assertThat(content)
-                        .as("Excluded template %s must remain outside Stage04.1C/04.2 public activation", rel)
+                        .as("Excluded template %s must remain outside Stage04.1C/04.2/Stage05 activation", rel)
                         .doesNotContain("fragments/head-theme")
                         .doesNotContain("kl-ds-fonts.css")
                         .doesNotContain("kl-ds-tokens.css")
@@ -525,7 +542,7 @@ class DesignSystemFoundationContractTest {
         }
 
         assertThat(actualIntegrated)
-                .as("Exactly the 21 theme-aware public templates must integrate fragments/head-theme :: themeBootstrap")
+                .as("Exactly the 26 theme-aware public and Stage 5 Auth templates must integrate fragments/head-theme :: themeBootstrap")
                 .containsExactlyInAnyOrderElementsOf(expectedIntegratedTemplates);
 
         List<Path> legacyCssFiles;
@@ -541,7 +558,7 @@ class DesignSystemFoundationContractTest {
         assertThat(legacyCssFiles).isNotEmpty();
 
         for (Path cssFile : legacyCssFiles) {
-            String content = read(cssFile);
+            String content = stripComments(read(cssFile));
             assertThat(content)
                     .as("Legacy stylesheet %s must not import kl-ds-* foundation stylesheets", cssFile)
                     .doesNotContain("kl-ds-tokens.css")

@@ -15,8 +15,10 @@ import com.universe.media.application.hls.MediaHlsHybridPackagingContractService
 import com.universe.media.application.ports.MediaAssetRepositoryPort;
 import com.universe.media.application.ports.MediaAssetVersionRepositoryPort;
 import com.universe.media.application.ports.MediaVideoPackagingJobRepositoryPort;
+import com.universe.media.application.ports.storage.HlsPackageKeyValidator;
 import com.universe.media.application.ports.storage.HlsPackageMode;
 import com.universe.media.application.ports.storage.HlsStorageDestination;
+import com.universe.media.application.ports.storage.HlsStorageKeyFormat;
 import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort;
 import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort.TrackPackageRecord;
 import com.universe.media.contracts.exceptions.MediaPackagingModeConflictException;
@@ -563,15 +565,20 @@ class ScreenV107ProductionPathsMySQLIntegrationTest {
 
         MediaVideoPackagingJob lockedJob = packagingJobRepository.findById(draftJob.getId()).orElseThrow();
         HlsRequestedRenditions expected = HlsRequestedRenditions.fromCanonicalCsvOrNull(lockedJob.getRequestedRenditions());
+        String expectedProfile = lockedJob.effectiveEncodingProfile().id();
+        String expectedPreset = lockedJob.getEffectiveX264Preset() != null ? lockedJob.getEffectiveX264Preset() : "veryfast";
+        int expectedSegDur = lockedJob.getEffectiveSegmentDurationSeconds() != null ? lockedJob.getEffectiveSegmentDurationSeconds() : 6;
         TrackPackageRecord matchingCandidate = buildReadyVideoCandidate(
                 draftVideoId, draftVerId,
-                "[{\"label\":\"2160p\",\"w\":3840,\"h\":2160,\"segs\":4},{\"label\":\"1080p\",\"w\":1920,\"h\":1080,\"segs\":4}]"
+                "[{\"label\":\"2160p\",\"w\":3840,\"h\":2160,\"segs\":4},{\"label\":\"1080p\",\"w\":1920,\"h\":1080,\"segs\":4}]",
+                expectedProfile, expectedPreset, expectedSegDur
         );
         HlsPackagingRetentionPolicy.validateCandidateVideoPackageAgainstLockedJob(lockedJob, expected, matchingCandidate);
 
         TrackPackageRecord mismatchedCandidate = buildReadyVideoCandidate(
                 draftVideoId, draftVerId,
-                "[{\"label\":\"1080p\",\"w\":1920,\"h\":1080,\"segs\":4}]"
+                "[{\"label\":\"1080p\",\"w\":1920,\"h\":1080,\"segs\":4}]",
+                expectedProfile, expectedPreset, expectedSegDur
         );
         assertThatThrownBy(() -> HlsPackagingRetentionPolicy.validateCandidateVideoPackageAgainstLockedJob(
                 lockedJob, expected, mismatchedCandidate
@@ -640,32 +647,47 @@ class ScreenV107ProductionPathsMySQLIntegrationTest {
     }
 
     private TrackPackageRecord seedReadyVideoPackage(UUID videoAssetId, UUID verId, String renditionsJson) {
-        TrackPackageRecord rec = buildReadyVideoCandidate(videoAssetId, verId, renditionsJson);
+        TrackPackageRecord rec = buildReadyVideoCandidate(videoAssetId, verId, renditionsJson, "compat-h264-v1", "veryfast", 6);
         createdTrackPackageIds.add(rec.id());
         return trackPackagePort.saveNewReadyPackage(rec);
     }
 
-    private TrackPackageRecord buildReadyVideoCandidate(UUID videoAssetId, UUID verId, String renditionsJson) {
+    private TrackPackageRecord buildReadyVideoCandidate(
+            UUID videoAssetId,
+            UUID verId,
+            String renditionsJson,
+            String encodingProfile,
+            String effectiveX264Preset,
+            int segmentDurationSeconds
+    ) {
         UUID pkgUuid = UUID.randomUUID();
-        String prefix = "objects/hls/video/" + videoAssetId + "/v1/" + pkgUuid + "/";
+        String prefix = HlsPackageKeyValidator.buildCanonicalPrefix(
+                HlsPackageMode.VIDEO_ONLY, videoAssetId, 1, pkgUuid, HlsStorageKeyFormat.V2
+        ).value();
         return new TrackPackageRecord(
                 UUID.randomUUID(), videoAssetId, verId, 1, pkgUuid,
                 HlsPackageMode.VIDEO_ONLY, HlsStorageDestination.PUBLIC_HLS,
                 "r2-hls", "kiemlai-hls-public", prefix, prefix + "master.m3u8", SHA_A,
-                null, 6, 120.0, null, null, renditionsJson, "{}", 50_000L, 6, "READY", T0, T0, T0
+                null, segmentDurationSeconds, 120.0, null, null, renditionsJson, "{}", 50_000L, 6, "READY",
+                T0, T0, T0, encodingProfile, effectiveX264Preset,
+                HlsTrackPackageStorageLayout.SHARED_IMMUTABLE_RENDITIONS, 0L
         );
     }
 
     private TrackPackageRecord seedReadyAudioPackage(UUID audioAssetId, UUID verId, UUID targetVideoPkgId) {
         UUID pkgUuid = UUID.randomUUID();
-        String prefix = "objects/hls/audio/" + audioAssetId + "/v1/" + pkgUuid + "/";
+        String prefix = HlsPackageKeyValidator.buildCanonicalPrefix(
+                HlsPackageMode.AUDIO_ONLY, audioAssetId, 1, pkgUuid, HlsStorageKeyFormat.V2
+        ).value();
         TrackPackageRecord rec = new TrackPackageRecord(
                 UUID.randomUUID(), audioAssetId, verId, 1, pkgUuid,
                 HlsPackageMode.AUDIO_ONLY, HlsStorageDestination.PUBLIC_HLS,
                 "r2-hls", "kiemlai-hls-public", prefix, prefix + "playlist.m3u8", SHA_A,
                 targetVideoPkgId, 6, 120.0, 48000, 2,
                 "{\"audio\":{\"codec\":\"aac-lc\",\"kbps\":128,\"ch\":2,\"hz\":48000,\"segs\":4}}",
-                "{}", 12_000L, 4, "READY", T0, T0, T0
+                "{}", 12_000L, 4, "READY", T0, T0, T0,
+                "compat-h264-v1", "veryfast",
+                HlsTrackPackageStorageLayout.SHARED_IMMUTABLE_RENDITIONS, 0L
         );
         createdTrackPackageIds.add(rec.id());
         return trackPackagePort.saveNewReadyPackage(rec);

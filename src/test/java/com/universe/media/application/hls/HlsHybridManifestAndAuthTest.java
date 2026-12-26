@@ -2,13 +2,16 @@ package com.universe.media.application.hls;
 
 import com.universe.media.application.hls.HlsMasterManifestComposer.AudioRendition;
 import com.universe.media.application.hls.HlsMasterManifestComposer.VideoVariant;
+import com.universe.media.application.ports.storage.HlsPackageKeyValidator;
 import com.universe.media.application.ports.storage.HlsPackageMode;
 import com.universe.media.application.ports.storage.HlsStorageDestination;
+import com.universe.media.application.ports.storage.HlsStorageKeyFormat;
 import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort;
 import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort.TrackPackageRecord;
 import com.universe.media.contracts.interfaces.MediaHlsPlaybackContract.AudioTokenIssueRequest;
 import com.universe.media.contracts.interfaces.MediaHlsPlaybackContract.AudioTrackPlaybackInput;
 import com.universe.media.contracts.interfaces.MediaHlsPlaybackContract.MasterPlaylistCompositionRequest;
+import com.universe.media.domain.HlsTrackPackageStorageLayout;
 import com.universe.media.infrastructure.hls.HybridHlsPlaybackProperties;
 import com.universe.screen.application.ports.ScreenEntryAudioTrackRepositoryPort;
 import com.universe.screen.application.ports.ScreenEntryRepositoryPort;
@@ -158,7 +161,14 @@ class HlsHybridManifestAndAuthTest {
         UUID trackId = UUID.randomUUID();
         UUID audioAssetId = UUID.randomUUID();
         UUID pkgUuid = UUID.randomUUID();
-        String pfx = "objects/hls/audio/" + audioAssetId + "/v1/" + pkgUuid + "/";
+        String pfx = HlsPackageKeyValidator.buildCanonicalPrefix(
+                HlsPackageMode.AUDIO_ONLY, audioAssetId, 1, pkgUuid, HlsStorageKeyFormat.V2
+        ).value();
+        String legacyV1Pfx = "objects/hls/audio/" + audioAssetId + "/v1/" + pkgUuid + "/";
+
+        assertThatThrownBy(() -> svc.issuePrivateAudioToken(UUID.randomUUID(), entryId, trackId, audioAssetId, legacyV1Pfx, 2L, t0))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("canonical V2 compact prefix");
 
         var issuedK1 = svc.issuePrivateAudioToken(UUID.randomUUID(), entryId, trackId, audioAssetId, pfx, 2L, t0);
         assertThat(issuedK1.toString()).doesNotContain(issuedK1.compactToken());
@@ -192,16 +202,33 @@ class HlsHybridManifestAndAuthTest {
         UUID videoPkgV2Id = UUID.randomUUID();
         UUID wrongVideoPkgId = UUID.randomUUID();
 
-        String v2Pfx = "objects/hls/video/" + videoAssetId + "/v2/" + UUID.randomUUID() + "/";
-        String a2Pfx = "objects/hls/audio/" + audioAssetId + "/v2/" + UUID.randomUUID() + "/";
+        String v2Pfx = HlsPackageKeyValidator.buildCanonicalPrefix(
+                HlsPackageMode.VIDEO_ONLY, videoAssetId, 2, videoPkgV2Id, HlsStorageKeyFormat.V2
+        ).value();
+        String r1080Pfx = HlsPackageKeyValidator.buildRenditionPrefix(
+                videoAssetId, 2, UUID.randomUUID(), HlsStorageKeyFormat.V2
+        ).value();
+        String a2Pfx = HlsPackageKeyValidator.buildCanonicalPrefix(
+                HlsPackageMode.AUDIO_ONLY, audioAssetId, 2, UUID.randomUUID(), HlsStorageKeyFormat.V2
+        ).value();
+        String videoRenditionsJson = "{\"profile\":\"efficient-h264-v1\",\"segDur\":8,\"preset\":\"slow\",\"video\":[{\"tier\":\"1080p\",\"renditionPrefix\":\""
+                + r1080Pfx + "\",\"playlist\":\"playlist.m3u8\",\"resolution\":\"1920x1080\",\"codecs\":\"avc1.640028\",\"bandwidth\":5000000}]}";
 
         TrackPackageRecord readyVideoV2 = pkg(
                 videoPkgV2Id, videoAssetId, 2, HlsPackageMode.VIDEO_ONLY, HlsStorageDestination.PUBLIC_HLS,
-                v2Pfx, "master.m3u8", null, "[{\"tier\":\"1080p\",\"bandwidth\":5000000}]", "READY"
+                v2Pfx, "master.m3u8", null, videoRenditionsJson, "READY"
+        );
+        TrackPackageRecord legacyLayoutVideoV2 = new TrackPackageRecord(
+                videoPkgV2Id, videoAssetId, UUID.randomUUID(), 2, UUID.randomUUID(),
+                HlsPackageMode.VIDEO_ONLY, HlsStorageDestination.PUBLIC_HLS, "r2-hls", "bucket",
+                "objects/hls/video/" + videoAssetId + "/v2/" + videoPkgV2Id + "/",
+                "objects/hls/video/" + videoAssetId + "/v2/" + videoPkgV2Id + "/master.m3u8",
+                "c".repeat(64), null, 6, 600.0, null, null, videoRenditionsJson, null, 50000L, 10,
+                "READY", t0, t0, t0, "compat-h264-v1", "veryfast", HlsTrackPackageStorageLayout.EXCLUSIVE_PACKAGE_PREFIX, 0L
         );
         TrackPackageRecord supersededVideoV2 = pkg(
                 videoPkgV2Id, videoAssetId, 2, HlsPackageMode.VIDEO_ONLY, HlsStorageDestination.PUBLIC_HLS,
-                v2Pfx, "master.m3u8", null, "[{\"tier\":\"1080p\",\"bandwidth\":5000000}]", "SUPERSEDED"
+                v2Pfx, "master.m3u8", null, videoRenditionsJson, "SUPERSEDED"
         );
         TrackPackageRecord audioMatchingV2 = pkg(
                 UUID.randomUUID(), audioAssetId, 2, HlsPackageMode.AUDIO_ONLY, HlsStorageDestination.PRIVATE_HLS,
@@ -211,6 +238,15 @@ class HlsHybridManifestAndAuthTest {
                 UUID.randomUUID(), audioAssetId, 2, HlsPackageMode.AUDIO_ONLY, HlsStorageDestination.PRIVATE_HLS,
                 a2Pfx, "playlist.m3u8", wrongVideoPkgId, "[]", "READY"
         );
+
+        // 0. Legacy EXCLUSIVE_PACKAGE_PREFIX / V1 VIDEO_ONLY fails closed cleanly
+        when(trackPackagePort.findReadyPackage(videoAssetId, 2, HlsPackageMode.VIDEO_ONLY, HlsStorageDestination.PUBLIC_HLS))
+                .thenReturn(Optional.of(legacyLayoutVideoV2));
+        assertThat(svc.composeAuthorizedMasterPlaylist(new MasterPlaylistCompositionRequest(
+                entryId, videoAssetId, 2, UUID.randomUUID(),
+                List.of(new AudioTrackPlaybackInput(trackId, audioAssetId, 2, "vi", "VIP", false, true, 1L)),
+                t0
+        ))).isEmpty();
 
         // 1. Superseded video fails composition cleanly
         when(trackPackagePort.findReadyPackage(videoAssetId, 2, HlsPackageMode.VIDEO_ONLY, HlsStorageDestination.PUBLIC_HLS))
@@ -328,12 +364,21 @@ class HlsHybridManifestAndAuthTest {
         assertThat(controller.getPlaybackConfig(entryId, null).getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
 
         // 3. Compatible READY packages present -> config enabled, ZERO denied private track metadata or tokenRenewalUrl leaked!
-        String vPfx = "objects/hls/video/" + videoAssetId + "/v1/" + UUID.randomUUID() + "/";
-        String aPubPfx = "objects/hls/audio/" + pubAudioAssetId + "/v1/" + UUID.randomUUID() + "/";
+        String vPfx = HlsPackageKeyValidator.buildCanonicalPrefix(
+                HlsPackageMode.VIDEO_ONLY, videoAssetId, 1, videoPkgId, HlsStorageKeyFormat.V2
+        ).value();
+        String r1080Pfx = HlsPackageKeyValidator.buildRenditionPrefix(
+                videoAssetId, 1, UUID.randomUUID(), HlsStorageKeyFormat.V2
+        ).value();
+        String aPubPfx = HlsPackageKeyValidator.buildCanonicalPrefix(
+                HlsPackageMode.AUDIO_ONLY, pubAudioAssetId, 1, UUID.randomUUID(), HlsStorageKeyFormat.V2
+        ).value();
+        String videoRenditionsJson = "{\"profile\":\"efficient-h264-v1\",\"segDur\":8,\"preset\":\"slow\",\"video\":[{\"tier\":\"1080p\",\"renditionPrefix\":\""
+                + r1080Pfx + "\",\"playlist\":\"playlist.m3u8\",\"bandwidth\":3500000,\"resolution\":\"1920x1080\",\"codecs\":\"avc1.640028\"}]}";
         when(trackPackagePort.findReadyPackage(videoAssetId, 1, HlsPackageMode.VIDEO_ONLY, HlsStorageDestination.PUBLIC_HLS))
                 .thenReturn(Optional.of(pkg(
                         videoPkgId, videoAssetId, 1, HlsPackageMode.VIDEO_ONLY, HlsStorageDestination.PUBLIC_HLS,
-                        vPfx, "master.m3u8", null, "[{\"tier\":\"1080p\",\"bandwidth\":3500000,\"resolution\":\"1920x1080\"}]", "READY"
+                        vPfx, "master.m3u8", null, videoRenditionsJson, "READY"
                 )));
         when(trackPackagePort.findReadyPackage(pubAudioAssetId, 1, HlsPackageMode.AUDIO_ONLY, HlsStorageDestination.PUBLIC_HLS))
                 .thenReturn(Optional.of(pkg(
@@ -356,7 +401,9 @@ class HlsHybridManifestAndAuthTest {
                 .isInstanceOf(GetScreenHybridPlaybackUseCase.PrivateTrackEntitlementDeniedException.class);
 
         // 4. Entitled viewer (custom policy port + synchronized KV) gets tokenRenewalUrl AND Worker URI cleanly
-        String aPrivPfx = "objects/hls/audio/" + privAudioAssetId + "/v1/" + UUID.randomUUID() + "/";
+        String aPrivPfx = HlsPackageKeyValidator.buildCanonicalPrefix(
+                HlsPackageMode.AUDIO_ONLY, privAudioAssetId, 1, UUID.randomUUID(), HlsStorageKeyFormat.V2
+        ).value();
         UUID entitledUser = UUID.randomUUID();
         when(trackMediaContractPort.findActiveAssetVersion(privAudioAssetId, "AUDIO"))
                 .thenReturn(Optional.of(new ActiveAssetVersionInfo(privAudioAssetId, 1, false)));
@@ -401,12 +448,16 @@ class HlsHybridManifestAndAuthTest {
             UUID id, UUID assetId, int ver, HlsPackageMode mode, HlsStorageDestination dest,
             String basePrefix, String relManifest, UUID targetVideoPkgId, String renditionsJson, String status
     ) {
+        HlsTrackPackageStorageLayout layout = mode == HlsPackageMode.VIDEO_ONLY
+                ? HlsTrackPackageStorageLayout.SHARED_IMMUTABLE_RENDITIONS
+                : HlsTrackPackageStorageLayout.EXCLUSIVE_PACKAGE_PREFIX;
         return new TrackPackageRecord(
                 id, assetId, UUID.randomUUID(), ver, UUID.randomUUID(),
                 mode, dest, "r2-hls", "bucket",
                 basePrefix, basePrefix + relManifest, "c".repeat(64),
-                targetVideoPkgId, 6, 600.0, null, null,
-                renditionsJson, null, 50000L, 10, status, t0, t0, t0
+                targetVideoPkgId, 8, 600.0, null, null,
+                renditionsJson, null, 50000L, 10, status, t0, t0, t0,
+                "efficient-h264-v1", "slow", layout, 0L
         );
     }
 }

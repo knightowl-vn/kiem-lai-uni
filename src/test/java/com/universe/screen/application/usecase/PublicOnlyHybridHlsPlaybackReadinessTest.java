@@ -2,10 +2,13 @@ package com.universe.screen.application.usecase;
 
 import com.universe.media.application.hls.HlsPlaybackTokenService;
 import com.universe.media.application.hls.MediaHlsPlaybackContractService;
+import com.universe.media.application.ports.storage.HlsPackageKeyValidator;
 import com.universe.media.application.ports.storage.HlsPackageMode;
 import com.universe.media.application.ports.storage.HlsStorageDestination;
+import com.universe.media.application.ports.storage.HlsStorageKeyFormat;
 import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort;
 import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort.TrackPackageRecord;
+import com.universe.media.domain.HlsTrackPackageStorageLayout;
 import com.universe.media.infrastructure.hls.HybridHlsPlaybackProperties;
 import com.universe.screen.application.ports.ScreenEntryAudioTrackRepositoryPort;
 import com.universe.screen.application.ports.ScreenEntryRepositoryPort;
@@ -123,31 +126,49 @@ class PublicOnlyHybridHlsPlaybackReadinessTest {
                 trackMediaContractPort
         );
 
-        String videoPrefix = "objects/hls/video/" + videoAssetId + "/v1/" + UUID.randomUUID() + "/";
-        String audioViPrefix = "objects/hls/audio/" + audioViAssetId + "/v1/" + UUID.randomUUID() + "/";
-        String audioZhPrefix = "objects/hls/audio/" + audioZhAssetId + "/v1/" + UUID.randomUUID() + "/";
+        String videoPrefix = HlsPackageKeyValidator.buildCanonicalPrefix(
+                HlsPackageMode.VIDEO_ONLY, videoAssetId, 1, videoPkgId, HlsStorageKeyFormat.V2
+        ).value();
+        String r720Prefix = HlsPackageKeyValidator.buildRenditionPrefix(
+                videoAssetId, 1, UUID.randomUUID(), HlsStorageKeyFormat.V2
+        ).value();
+        String r1080Prefix = HlsPackageKeyValidator.buildRenditionPrefix(
+                videoAssetId, 1, UUID.randomUUID(), HlsStorageKeyFormat.V2
+        ).value();
+        String audioViPrefix = HlsPackageKeyValidator.buildCanonicalPrefix(
+                HlsPackageMode.AUDIO_ONLY, audioViAssetId, 1, UUID.randomUUID(), HlsStorageKeyFormat.V2
+        ).value();
+        String audioZhPrefix = HlsPackageKeyValidator.buildCanonicalPrefix(
+                HlsPackageMode.AUDIO_ONLY, audioZhAssetId, 1, UUID.randomUUID(), HlsStorageKeyFormat.V2
+        ).value();
 
         TrackPackageRecord videoPkg = new TrackPackageRecord(
                 videoPkgId, videoAssetId, UUID.randomUUID(), 1, UUID.randomUUID(),
                 HlsPackageMode.VIDEO_ONLY, HlsStorageDestination.PUBLIC_HLS,
                 "r2-hls", "kiemlai-pub", videoPrefix, videoPrefix + "master.m3u8",
                 "a".repeat(64), null, 6, 120.0, null, null,
-                "[{\"tier\":\"720p\",\"bandwidth\":2800000,\"resolution\":\"1280x720\",\"codecs\":\"avc1.64001f\",\"playlist\":\"720p/playlist.m3u8\"},{\"tier\":\"1080p\",\"bandwidth\":5000000,\"resolution\":\"1920x1080\",\"codecs\":\"avc1.640028\",\"playlist\":\"1080p/playlist.m3u8\"}]",
-                "{}", 1024L, 5, "READY", now, now, now
+                "{\"profile\":\"compat-h264-v1\",\"segDur\":6,\"preset\":\"veryfast\",\"video\":["
+                        + "{\"tier\":\"720p\",\"bandwidth\":2800000,\"resolution\":\"1280x720\",\"codecs\":\"avc1.64001f\",\"renditionPrefix\":\"" + r720Prefix + "\",\"playlist\":\"playlist.m3u8\"},"
+                        + "{\"tier\":\"1080p\",\"bandwidth\":5000000,\"resolution\":\"1920x1080\",\"codecs\":\"avc1.640028\",\"renditionPrefix\":\"" + r1080Prefix + "\",\"playlist\":\"playlist.m3u8\"}"
+                        + "]}",
+                "{}", 1024L, 5, "READY", now, now, now,
+                "compat-h264-v1", "veryfast", HlsTrackPackageStorageLayout.SHARED_IMMUTABLE_RENDITIONS, 0L
         );
         TrackPackageRecord audioViPkg = new TrackPackageRecord(
                 UUID.randomUUID(), audioViAssetId, UUID.randomUUID(), 1, UUID.randomUUID(),
                 HlsPackageMode.AUDIO_ONLY, HlsStorageDestination.PUBLIC_HLS,
                 "r2-hls", "kiemlai-pub", audioViPrefix, audioViPrefix + "playlist.m3u8",
                 "b".repeat(64), videoPkgId, 6, 120.0, 48000, 2,
-                "[]", "{}", 512L, 3, "READY", now, now, now
+                "[]", "{}", 512L, 3, "READY", now, now, now,
+                "compat-h264-v1", "veryfast", HlsTrackPackageStorageLayout.SHARED_IMMUTABLE_RENDITIONS, 0L
         );
         TrackPackageRecord audioZhPkg = new TrackPackageRecord(
                 UUID.randomUUID(), audioZhAssetId, UUID.randomUUID(), 1, UUID.randomUUID(),
                 HlsPackageMode.AUDIO_ONLY, HlsStorageDestination.PUBLIC_HLS,
                 "r2-hls", "kiemlai-pub", audioZhPrefix, audioZhPrefix + "playlist.m3u8",
                 "c".repeat(64), videoPkgId, 6, 120.0, 48000, 2,
-                "[]", "{}", 512L, 3, "READY", now, now, now
+                "[]", "{}", 512L, 3, "READY", now, now, now,
+                "compat-h264-v1", "veryfast", HlsTrackPackageStorageLayout.SHARED_IMMUTABLE_RENDITIONS, 0L
         );
 
         when(entryRepository.findPublishedById(entryId)).thenReturn(Optional.of(entry));
@@ -178,8 +199,8 @@ class PublicOnlyHybridHlsPlaybackReadinessTest {
         assertThat(manifestOpt).isPresent();
         String m3u8 = manifestOpt.get();
         assertThat(m3u8).contains("#EXTM3U");
-        assertThat(m3u8).contains("https://hls.kiemlai.vn/" + videoPrefix + "720p/playlist.m3u8");
-        assertThat(m3u8).contains("https://hls.kiemlai.vn/" + videoPrefix + "1080p/playlist.m3u8");
+        assertThat(m3u8).contains("https://hls.kiemlai.vn/" + r720Prefix + "playlist.m3u8");
+        assertThat(m3u8).contains("https://hls.kiemlai.vn/" + r1080Prefix + "playlist.m3u8");
         assertThat(m3u8).contains("https://hls.kiemlai.vn/" + audioViPrefix + "playlist.m3u8");
         assertThat(m3u8).contains("https://hls.kiemlai.vn/" + audioZhPrefix + "playlist.m3u8");
         assertThat(m3u8).doesNotContain("VIP");

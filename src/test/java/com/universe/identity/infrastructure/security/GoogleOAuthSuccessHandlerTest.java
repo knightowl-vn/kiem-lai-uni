@@ -4,6 +4,7 @@ import com.universe.identity.application.oauth.GoogleOAuthUserService;
 import com.universe.identity.domain.User;
 import com.universe.identity.domain.UserRole;
 import com.universe.identity.domain.UserStatus;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -12,6 +13,7 @@ import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
 import org.springframework.security.oauth2.core.user.DefaultOAuth2User;
 import org.springframework.security.oauth2.core.user.OAuth2User;
@@ -58,6 +60,11 @@ class GoogleOAuthSuccessHandlerTest {
         when(mockUser.getStatus()).thenReturn(UserStatus.ACTIVE);
         when(mockUser.getRole()).thenReturn(UserRole.USER);
         when(userService.findOrCreateGoogleUser(any())).thenReturn(mockUser);
+    }
+
+    @AfterEach
+    void tearDown() {
+        SecurityContextHolder.clearContext();
     }
 
     private OAuth2AuthenticationToken createOAuthToken() {
