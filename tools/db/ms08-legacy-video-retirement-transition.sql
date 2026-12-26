@@ -228,11 +228,11 @@ BEGIN
     DROP TEMPORARY TABLE IF EXISTS tmp_ret02_target_upload_sessions;
     DROP TEMPORARY TABLE IF EXISTS tmp_ret02_target_key_allocations;
 
-    CREATE TEMPORARY TABLE tmp_ret02_target_video_pkgs (id CHAR(36) PRIMARY KEY) ENGINE=InnoDB;
-    CREATE TEMPORARY TABLE tmp_ret02_target_audio_pkgs (id CHAR(36) PRIMARY KEY) ENGINE=InnoDB;
-    CREATE TEMPORARY TABLE tmp_ret02_target_replacements (id CHAR(36) PRIMARY KEY) ENGINE=InnoDB;
-    CREATE TEMPORARY TABLE tmp_ret02_target_upload_sessions (id CHAR(36) PRIMARY KEY) ENGINE=InnoDB;
-    CREATE TEMPORARY TABLE tmp_ret02_target_key_allocations (id CHAR(36) PRIMARY KEY) ENGINE=InnoDB;
+    CREATE TEMPORARY TABLE tmp_ret02_target_video_pkgs (id CHAR(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci PRIMARY KEY) ENGINE=InnoDB;
+    CREATE TEMPORARY TABLE tmp_ret02_target_audio_pkgs (id CHAR(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci PRIMARY KEY) ENGINE=InnoDB;
+    CREATE TEMPORARY TABLE tmp_ret02_target_replacements (id CHAR(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci PRIMARY KEY) ENGINE=InnoDB;
+    CREATE TEMPORARY TABLE tmp_ret02_target_upload_sessions (id CHAR(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci PRIMARY KEY) ENGINE=InnoDB;
+    CREATE TEMPORARY TABLE tmp_ret02_target_key_allocations (id CHAR(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci PRIMARY KEY) ENGINE=InnoDB;
 
     -- ------------------------------------------------------------------------
     -- 3. SINGLE ATOMIC CHECKED TRANSACTION

@@ -2219,14 +2219,40 @@ class HlsIncrementalPublicationMySqlAcceptanceTest {
                         "screen.case-i-prev:" + (prevTag != null ? prevTag : "null"), aid
                 );
             }
+            // Reproduce Aiven MySQL 8.4 collation setup (schema/connection utf8mb4_0900_ai_ci,
+            // target table CHAR(36) IDs utf8mb4_unicode_ci, pre-V31 wiki_images.media_asset_id utf8mb4_0900_ai_ci)
+            String originalSchemaCollation = jdbcTemplate.queryForObject(
+                    "SELECT DEFAULT_COLLATION_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = DATABASE()",
+                    String.class
+            );
+            String originalWikiImgCollation = jdbcTemplate.queryForObject(
+                    "SELECT COLLATION_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'wiki_images' AND COLUMN_NAME = 'media_asset_id'",
+                    String.class
+            );
             // Install the tracked stored procedure from tools/db/ms08-legacy-video-retirement-transition.sql
             int dryRunTargetCount;
             try {
                 try (Connection conn = dataSource.getConnection();
                      java.sql.Statement st = conn.createStatement()) {
+                    st.execute("ALTER DATABASE `" + currentSchema + "` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci");
+                    st.execute("ALTER TABLE wiki_images MODIFY COLUMN media_asset_id CHAR(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL");
+                    st.execute("SET NAMES utf8mb4 COLLATE utf8mb4_0900_ai_ci");
                     st.execute("DROP PROCEDURE IF EXISTS sp_ms08_legacy_video_retirement_transition");
                     st.execute(procSql);
                 }
+                Map<String, Object> routineColl = jdbcTemplate.queryForMap(
+                        "SELECT DATABASE_COLLATION, COLLATION_CONNECTION FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = DATABASE() AND ROUTINE_NAME = 'sp_ms08_legacy_video_retirement_transition'"
+                );
+                assertThat(routineColl.get("DATABASE_COLLATION")).isEqualTo("utf8mb4_0900_ai_ci");
+                assertThat(routineColl.get("COLLATION_CONNECTION")).isEqualTo("utf8mb4_0900_ai_ci");
+                assertThat(jdbcTemplate.queryForObject(
+                        "SELECT COLLATION_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'media_hls_track_packages' AND COLUMN_NAME = 'id'",
+                        String.class
+                )).isEqualTo("utf8mb4_unicode_ci");
+                assertThat(jdbcTemplate.queryForObject(
+                        "SELECT COLLATION_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'wiki_images' AND COLUMN_NAME = 'media_asset_id'",
+                        String.class
+                )).isEqualTo("utf8mb4_0900_ai_ci");
 
                 // A. Dry-run (p_dry_run=1): valid historical Screen assets (1 deleted b2, 1 deleted r2-movie,
                 //    1 active unattached r2-movie) MUST pass P2 and return exact targets with ZERO mutations
@@ -2423,6 +2449,16 @@ class HlsIncrementalPublicationMySqlAcceptanceTest {
                 assertThat(repeatSummary).hasSize(1);
                 assertThat(((Number) repeatSummary.get(0).get("total_rows_updated")).intValue()).isZero();
             } finally {
+                try (Connection conn = dataSource.getConnection();
+                     java.sql.Statement st = conn.createStatement()) {
+                    if (originalWikiImgCollation != null && !originalWikiImgCollation.isBlank()) {
+                        st.execute("ALTER TABLE wiki_images MODIFY COLUMN media_asset_id CHAR(36) CHARACTER SET utf8mb4 COLLATE " + originalWikiImgCollation + " NULL");
+                    }
+                    if (originalSchemaCollation != null && !originalSchemaCollation.isBlank()) {
+                        st.execute("ALTER DATABASE `" + currentSchema + "` CHARACTER SET utf8mb4 COLLATE " + originalSchemaCollation);
+                    }
+                } catch (Exception ignored) {
+                }
                 for (Map<String, Object> row : untaggedPreExisting) {
                     jdbcTemplate.update(
                             "UPDATE media_assets SET client_tag = ? WHERE id = ?",
