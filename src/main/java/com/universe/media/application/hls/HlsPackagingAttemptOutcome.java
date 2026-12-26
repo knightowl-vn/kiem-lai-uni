@@ -30,7 +30,6 @@ public record HlsPackagingAttemptOutcome(
         Objects.requireNonNull(status, "status cannot be null.");
         Objects.requireNonNull(jobId, "jobId cannot be null.");
         Objects.requireNonNull(assetId, "assetId cannot be null.");
-        Objects.requireNonNull(packageId, "packageId cannot be null.");
         if (leaseGeneration < 1L) {
             throw new IllegalArgumentException("leaseGeneration must be >= 1, got: " + leaseGeneration);
         }

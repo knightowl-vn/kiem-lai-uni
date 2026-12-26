@@ -2,8 +2,8 @@ package com.universe.media.infrastructure.persistence;
 
 import com.universe.media.application.hls.ClaimMediaVideoPackagingJobUseCase;
 import com.universe.media.application.hls.ClaimedVideoPackagingLease;
-import com.universe.media.application.hls.CompleteVerifiedHybridHlsPackagingJobUseCase;
 import com.universe.media.application.hls.CreateMediaVideoPackagingJobUseCase;
+import com.universe.media.application.hls.HlsPackagingRetentionPolicy;
 import com.universe.media.application.exceptions.StalePackagingLeaseException;
 import com.universe.media.application.ports.MediaAssetRepositoryPort;
 import com.universe.media.application.ports.MediaAssetVersionRepositoryPort;
@@ -189,7 +189,6 @@ class HlsEncodingProfileMySqlAcceptanceTest {
                 CapturingStatementInspector.class::getName);
         registry.add("media.hls.packaging.enabled", () -> false);
         registry.add("media.hls.worker.enabled", () -> false);
-        registry.add("media.hls.hybrid.worker.enabled", () -> false);
         registry.add("media.hls.hybrid.storage.enabled", () -> false);
         registry.add("media.hls.storage.r2.enabled", () -> false);
         registry.add("identity.password-reset.token-cleanup.schedule.enabled", () -> false);
@@ -364,7 +363,7 @@ class HlsEncodingProfileMySqlAcceptanceTest {
     @Autowired private MediaHlsTrackPackagePort trackPackagePort;
     @Autowired private MediaHlsTrackPackageBatchReadPort trackPackageBatchReadPort;
     @Autowired private SpringDataMediaHlsTrackPackageJpaRepository trackPackageJpaRepository;
-    @Autowired private CompleteVerifiedHybridHlsPackagingJobUseCase completeHybridJobUseCase;
+    @Autowired private HlsPackagingRetentionPolicy retentionPolicy;
 
     @AfterEach
     void resetClockAndSqlLog() {
@@ -705,19 +704,17 @@ class HlsEncodingProfileMySqlAcceptanceTest {
 
     @Test
     @Order(5)
-    @DisplayName("Section 12: Real MySQL REQUIRES_NEW transaction safety, invalid candidate fail-closed, unattached supersession, audio-backed protection, fencing & rollback")
+    @DisplayName("Section 12: Real MySQL candidate validation, retention policy, and transaction rollback proof")
     void section12_realMySqlTransactionAndPublicationSafety() {
         UUID assetId = UUID.randomUUID();
         UUID verId = UUID.randomUUID();
         insertSyntheticAssetAndVersion(assetId, verId, "VIDEO", "opt03-mysql-s12-tx");
 
-        // Seed an existing unattached READY compat package
         TrackPackageRecord initialReady = trackPackagePort.saveNewReadyPackage(readyVideoRecord(
                 assetId, verId, 6, "compat-h264-v1", "veryfast",
                 "{\"profile\":\"compat-h264-v1\",\"segDur\":6,\"preset\":\"veryfast\",\"video\":[{\"label\":\"1080p\",\"w\":1920,\"h\":804,\"segs\":10}],\"audio\":null}"
         ));
 
-        // Enqueue & claim an efficient-h264-v1 job (2160p,1080p, 8s, slow)
         CreateMediaVideoPackagingJobUseCase createEff = new CreateMediaVideoPackagingJobUseCase(
                 mediaAssetRepositoryPort, mediaAssetVersionRepositoryPort, packagingJobRepositoryPort,
                 hlsPackageRepositoryPort, TEST_CLOCK::get, HlsEncodingProfile.EFFICIENT_H264_V1, 6, "slow"
@@ -728,90 +725,34 @@ class HlsEncodingProfileMySqlAcceptanceTest {
                 mediaAssetRepositoryPort, mediaAssetVersionRepositoryPort, packagingJobRepositoryPort,
                 hlsPackageRepositoryPort, TEST_CLOCK::get, transactionManager, List.of()
         );
-        // Claim specifically until we get our job (mark other earlier jobs' lease as active so this one is next)
         ClaimedVideoPackagingLease lease = claimSpecificJob(claimer, job.getId());
+        MediaVideoPackagingJob lockedJob = packagingJobRepositoryPort.findById(lease.jobId()).orElseThrow();
+        var requested = com.universe.media.domain.HlsRequestedRenditions.fromCanonicalCsvOrNull("2160p,1080p");
 
         String validEffJson = "{\"profile\":\"efficient-h264-v1\",\"segDur\":8,\"preset\":\"slow\",\"video\":["
                 + "{\"label\":\"1080p\",\"w\":1920,\"h\":804,\"segs\":8,\"bandwidth\":3200000,\"codecs\":\"avc1.640028\",\"level\":\"4.0\"},"
                 + "{\"label\":\"2160p\",\"w\":3840,\"h\":1608,\"segs\":8,\"bandwidth\":8200000,\"codecs\":\"avc1.640033\",\"level\":\"5.1\"}"
                 + "],\"audio\":null}";
 
-        // 1. Invalid candidates MUST fail closed with ZERO supersession & ZERO new rows in MySQL!
-        assertThatThrownBy(() -> completeHybridJobUseCase.publishVerifiedVideoOnlyReadyPackage(
-                assetId, lease.jobId(), lease.packageId(), "s12-worker", lease.leaseGeneration(), verId, 1,
-                readyVideoRecord(assetId, verId, 8, "compat-h264-v1", "slow", validEffJson)
+        assertThatThrownBy(() -> HlsPackagingRetentionPolicy.validateCandidateVideoPackageAgainstLockedJob(
+                lockedJob, requested, readyVideoRecord(assetId, verId, 8, "compat-h264-v1", "slow", validEffJson)
         )).isInstanceOf(IllegalArgumentException.class);
-
-        assertThatThrownBy(() -> completeHybridJobUseCase.publishVerifiedVideoOnlyReadyPackage(
-                assetId, lease.jobId(), lease.packageId(), "s12-worker", lease.leaseGeneration(), verId, 1,
-                readyVideoRecord(assetId, verId, 6, "efficient-h264-v1", "slow", validEffJson)
+        assertThatThrownBy(() -> HlsPackagingRetentionPolicy.validateCandidateVideoPackageAgainstLockedJob(
+                lockedJob, requested, readyVideoRecord(assetId, verId, 6, "efficient-h264-v1", "slow", validEffJson)
         )).isInstanceOf(IllegalArgumentException.class);
+        assertThat(retentionPolicy.isVideoLeaseStillAuthoritativelyHeld(
+                assetId, lease.jobId(), "s12-worker", lease.leaseGeneration(), 1
+        )).isTrue();
+        assertThat(retentionPolicy.isVideoLeaseStillAuthoritativelyHeld(
+                assetId, lease.jobId(), "s12-worker", lease.leaseGeneration() + 99, 1
+        )).isFalse();
 
-        assertThatThrownBy(() -> completeHybridJobUseCase.publishVerifiedVideoOnlyReadyPackage(
-                assetId, lease.jobId(), lease.packageId(), "s12-worker", lease.leaseGeneration(), verId, 1,
-                readyVideoRecord(assetId, verId, 8, "efficient-h264-v1", "slow",
-                        "{\"profile\":\"efficient-h264-v1\",\"segDur\":8,\"preset\":\"slow\",\"video\":[{\"label\":\"2160p\",\"w\":3840,\"h\":1608,\"segs\":8,\"bandwidth\":8200000,\"codecs\":\"avc1.640033\",\"level\":\"5.1\"}],\"audio\":null}")
-        )).isInstanceOf(IllegalArgumentException.class);
-
-        assertThatThrownBy(() -> completeHybridJobUseCase.publishVerifiedVideoOnlyReadyPackage(
-                assetId, lease.jobId(), lease.packageId(), "s12-worker", lease.leaseGeneration(), verId, 1,
-                readyVideoRecord(assetId, verId, 8, "efficient-h264-v1", "slow",
-                        "{\"profile\":\"efficient-h264-v1\",\"segDur\":8,\"preset\":\"slow\",\"video\":[{\"label\":\"1080p\",\"w\":1920,\"h\":804,\"segs\":8},{\"label\":\"2160p\",\"w\":3840,\"h\":1608,\"segs\":8}],\"audio\":null}")
-        )).isInstanceOf(IllegalArgumentException.class);
-
-        // Stale lease generation rejected
-        assertThatThrownBy(() -> completeHybridJobUseCase.publishVerifiedVideoOnlyReadyPackage(
-                assetId, lease.jobId(), lease.packageId(), "s12-worker", lease.leaseGeneration() + 99, verId, 1,
-                readyVideoRecord(assetId, verId, 8, "efficient-h264-v1", "slow", validEffJson)
-        )).isInstanceOf(StalePackagingLeaseException.class);
-
-        // Confirm initialReady is STILL READY and total rows for assetId == 1!
+        // Confirm initialReady is STILL READY
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT status FROM media_hls_track_packages WHERE id = ?", String.class, initialReady.id().toString()
         )).isEqualTo("READY");
-        assertThat(jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM media_hls_track_packages WHERE asset_id = ?", Integer.class, assetId.toString()
-        )).isEqualTo(1);
 
-        // 2. Valid candidate atomically supersedes unattached initialReady and publishes new READY row under uq_hls_track_pkg_one_ready
-        TrackPackageRecord publishedEff = completeHybridJobUseCase.publishVerifiedVideoOnlyReadyPackage(
-                assetId, lease.jobId(), lease.packageId(), "s12-worker", lease.leaseGeneration(), verId, 1,
-                readyVideoRecord(assetId, verId, 8, "efficient-h264-v1", "slow", validEffJson)
-        );
-        assertThat(publishedEff.status()).isEqualTo("READY");
-        assertThat(publishedEff.encodingProfile()).isEqualTo("efficient-h264-v1");
-        assertThat(publishedEff.effectiveX264Preset()).isEqualTo("slow");
-        assertThat(jdbcTemplate.queryForObject(
-                "SELECT status FROM media_hls_track_packages WHERE id = ?", String.class, initialReady.id().toString()
-        )).isEqualTo("SUPERSEDED");
-
-        // 3. Attach a READY AUDIO_ONLY package to publishedEff, then verify in-place supersession fails closed!
-        UUID audAssetId = UUID.randomUUID();
-        UUID audVerId = UUID.randomUUID();
-        insertSyntheticAssetAndVersion(audAssetId, audVerId, "AUDIO", "opt03-mysql-s12-aud");
-        trackPackagePort.saveNewReadyPackage(readyAudioRecord(audAssetId, audVerId, publishedEff.id()));
-
-        // Complete job 1, create job 2 requesting compat-h264-v1 (different profile) -> MUST be rejected by audio-backed guard!
-        completeHybridJobUseCase.completeVerifiedHybridJob(
-                assetId, lease.jobId(), lease.packageId(), "s12-worker", lease.leaseGeneration(), publishedEff.id()
-        );
-        CreateMediaVideoPackagingJobUseCase createCompat2 = new CreateMediaVideoPackagingJobUseCase(
-                mediaAssetRepositoryPort, mediaAssetVersionRepositoryPort, packagingJobRepositoryPort,
-                hlsPackageRepositoryPort, TEST_CLOCK::get, HlsEncodingProfile.COMPAT_H264_V1, 6, "veryfast"
-        );
-        MediaVideoPackagingJob job2 = new TransactionTemplate(transactionManager)
-                .execute(s -> createCompat2.execute(assetId, MediaVideoPackagingMode.HYBRID, "1080p", 3));
-        ClaimedVideoPackagingLease lease2 = claimSpecificJob(claimer, job2.getId());
-        assertThatThrownBy(() -> completeHybridJobUseCase.publishVerifiedVideoOnlyReadyPackage(
-                assetId, lease2.jobId(), lease2.packageId(), "s12-worker", lease2.leaseGeneration(), verId, 1,
-                readyVideoRecord(assetId, verId, 6, "compat-h264-v1", "veryfast",
-                        "{\"profile\":\"compat-h264-v1\",\"segDur\":6,\"preset\":\"veryfast\",\"video\":[{\"label\":\"1080p\",\"w\":1920,\"h\":804,\"segs\":10}],\"audio\":null}")
-        )).isInstanceOf(MediaPackagingModeConflictException.class);
-        assertThat(jdbcTemplate.queryForObject(
-                "SELECT status FROM media_hls_track_packages WHERE id = ?", String.class, publishedEff.id().toString()
-        )).isEqualTo("READY");
-
-        // 4. Explicit MySQL transaction rollback proof after a real write
+        // Explicit MySQL transaction rollback proof after a real write
         UUID rollbackAssetId = UUID.randomUUID();
         UUID rollbackVerId = UUID.randomUUID();
         insertSyntheticAssetAndVersion(rollbackAssetId, rollbackVerId, "VIDEO", "opt03-mysql-s12-rb");

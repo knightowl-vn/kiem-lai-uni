@@ -1,21 +1,25 @@
 package com.universe.media.infrastructure.hls;
 
-import com.universe.media.application.hls.CompleteVerifiedHybridHlsPackagingJobUseCase;
+import com.universe.media.application.hls.CompleteVerifiedIncrementalHlsPublicationUseCase;
 import com.universe.media.application.hls.FailMediaVideoPackagingJobUseCase;
 import com.universe.media.application.hls.HlsPackagingArtifactLimits;
-import com.universe.media.application.hls.HybridHlsPackagingCoordinator;
+import com.universe.media.application.hls.HlsPackagingRetentionPolicy;
+import com.universe.media.application.hls.HlsRenditionRemoteVerificationService;
+import com.universe.media.application.hls.HybridHlsAudioPackagingCoordinator;
 import com.universe.media.application.hls.IncrementalHlsRenditionCoordinator;
 import com.universe.media.application.hls.MediaAudioSourceDownloadPort;
 import com.universe.media.application.hls.MediaVideoSourceDownloadPort;
 import com.universe.media.application.hls.ProcessClaimedHybridHlsPackagingLeaseUseCase;
 import com.universe.media.application.hls.ResolveMediaAudioSourceSnapshotUseCase;
 import com.universe.media.application.hls.ResolveMediaVideoSourceSnapshotUseCase;
+import com.universe.media.application.ports.storage.HlsDualDestinationStoragePort;
 import com.universe.media.application.ports.storage.HlsPackageKeyValidator;
 import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort;
+import com.universe.media.application.ports.storage.MediaHlsVideoRenditionPort;
 import com.universe.media.contracts.interfaces.MediaHlsAudioTrackTargetProvider;
 import com.universe.media.infrastructure.storage.r2hls.HybridR2HlsStorageProperties;
+import com.universe.shared.time.ClockPort;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
@@ -23,13 +27,43 @@ import org.springframework.context.annotation.Configuration;
 import java.util.List;
 
 /**
- * Passive Spring configuration registering {@link ProcessClaimedHybridHlsPackagingLeaseUseCase}
- * only when Hybrid worker, local FFmpeg packaging, and dual-bucket Hybrid R2 storage are all
- * explicitly enabled. Schedules zero background work on startup.
+ * Passive Spring configuration registering canonical immutable HLS worker beans ONLY when
+ * {@code media.hls.worker.enabled=true}, {@code media.hls.packaging.enabled=true}, and
+ * {@code media.hls.hybrid.storage.enabled=true}. Schedules zero background work on startup.
  */
 @Configuration
 @Conditional(HybridHlsPackagingWorkerCoreCondition.class)
 public class HybridHlsPackagingWorkerConfiguration {
+
+    @Bean
+    public IncrementalHlsRenditionCoordinator incrementalHlsRenditionCoordinator(
+            LocalFfmpegHlsPackagingEngine packagingEngine,
+            HlsDualDestinationStoragePort storagePort,
+            MediaHlsTrackPackagePort trackPackagePort,
+            MediaHlsVideoRenditionPort renditionPort,
+            HlsRenditionRemoteVerificationService remoteVerificationService,
+            CompleteVerifiedIncrementalHlsPublicationUseCase publicationUseCase,
+            ClockPort clockPort
+    ) {
+        return new IncrementalHlsRenditionCoordinator(
+                packagingEngine,
+                storagePort,
+                trackPackagePort,
+                renditionPort,
+                remoteVerificationService,
+                publicationUseCase,
+                clockPort
+        );
+    }
+
+    @Bean
+    public HybridHlsAudioPackagingCoordinator hybridHlsAudioPackagingCoordinator(
+            LocalFfmpegHlsPackagingEngine packagingEngine,
+            HlsDualDestinationStoragePort storagePort,
+            MediaHlsTrackPackagePort trackPackagePort
+    ) {
+        return new HybridHlsAudioPackagingCoordinator(packagingEngine, storagePort, trackPackagePort);
+    }
 
     @Bean
     public ProcessClaimedHybridHlsPackagingLeaseUseCase processClaimedHybridHlsPackagingLeaseUseCase(
@@ -37,14 +71,13 @@ public class HybridHlsPackagingWorkerConfiguration {
             ResolveMediaAudioSourceSnapshotUseCase resolveAudioSourceSnapshotUseCase,
             MediaVideoSourceDownloadPort videoSourceDownloadPort,
             MediaAudioSourceDownloadPort audioSourceDownloadPort,
-            HybridHlsPackagingCoordinator hybridPackagingCoordinator,
+            HybridHlsAudioPackagingCoordinator audioPackagingCoordinator,
             MediaHlsTrackPackagePort trackPackagePort,
             ObjectProvider<MediaHlsAudioTrackTargetProvider> audioTrackTargetProviders,
-            CompleteVerifiedHybridHlsPackagingJobUseCase completeHybridJobUseCase,
+            HlsPackagingRetentionPolicy retentionPolicy,
             FailMediaVideoPackagingJobUseCase failMediaVideoPackagingJobUseCase,
             HybridR2HlsStorageProperties hybridStorageProperties,
-            ObjectProvider<IncrementalHlsRenditionCoordinator> incrementalRenditionCoordinatorProvider,
-            @Value("${media.hls.incremental-renditions.enabled:false}") boolean incrementalRenditionsEnabled
+            IncrementalHlsRenditionCoordinator incrementalRenditionCoordinator
     ) {
         LocalHlsPackageInventory.InventoryLimits limits =
                 LocalHlsPackageInventory.InventoryLimits.boundedByRemote(
@@ -69,16 +102,15 @@ public class HybridHlsPackagingWorkerConfiguration {
                 resolveAudioSourceSnapshotUseCase,
                 videoSourceDownloadPort,
                 audioSourceDownloadPort,
-                hybridPackagingCoordinator,
+                audioPackagingCoordinator,
                 trackPackagePort,
                 providers,
-                completeHybridJobUseCase,
+                retentionPolicy,
                 failMediaVideoPackagingJobUseCase,
                 HlsPackageKeyValidator.REQUIRED_PROVIDER_ID,
                 hybridStorageProperties.publicHls().bucket(),
                 policy,
-                incrementalRenditionCoordinatorProvider.getIfAvailable(),
-                incrementalRenditionsEnabled
+                incrementalRenditionCoordinator
         );
     }
 }

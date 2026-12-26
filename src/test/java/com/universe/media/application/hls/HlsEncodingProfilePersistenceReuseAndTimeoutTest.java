@@ -261,27 +261,27 @@ class HlsEncodingProfilePersistenceReuseAndTimeoutTest {
         HlsRequestedRenditions only4k = HlsRequestedRenditions.fromRequestOrNull(List.of("2160p"));
 
         // Matching renditions alone does NOT make compat(6s) reusable for efficient(8s)
-        assertThat(CompleteVerifiedHybridHlsPackagingJobUseCase.isCompatibleReadyVideoPackage(
-                legacyCompatPkg, videoAssetId, versionId, 1, only4k, HlsEncodingProfile.EFFICIENT_H264_V1, 8, "slow"
+        assertThat(HlsPackagingRetentionPolicy.matchesEncodingProfileAndSegmentDuration(
+                legacyCompatPkg, HlsEncodingProfile.EFFICIENT_H264_V1, 8, "slow"
         )).isFalse();
 
         // Compat(6s) request MUST NOT silently reuse efficient(8s) package
-        assertThat(CompleteVerifiedHybridHlsPackagingJobUseCase.isCompatibleReadyVideoPackage(
-                efficientPkg, videoAssetId, versionId, 1, only4k, HlsEncodingProfile.COMPAT_H264_V1, 6, "veryfast"
+        assertThat(HlsPackagingRetentionPolicy.matchesEncodingProfileAndSegmentDuration(
+                efficientPkg, HlsEncodingProfile.COMPAT_H264_V1, 6, "veryfast"
         )).isFalse();
 
         // Unknown historical preset (NULL) MUST NOT satisfy an explicitly requested effective preset
-        assertThat(CompleteVerifiedHybridHlsPackagingJobUseCase.isCompatibleReadyVideoPackage(
-                legacyCompatPkg, videoAssetId, versionId, 1, only4k, HlsEncodingProfile.COMPAT_H264_V1, 6, "veryfast"
+        assertThat(HlsPackagingRetentionPolicy.matchesEncodingProfileAndSegmentDuration(
+                legacyCompatPkg, HlsEncodingProfile.COMPAT_H264_V1, 6, "veryfast"
         )).isFalse();
 
-        // Exact match (renditions + profile + segment duration + effective preset) IS reusable
-        assertThat(CompleteVerifiedHybridHlsPackagingJobUseCase.isCompatibleReadyVideoPackage(
-                efficientPkg, videoAssetId, versionId, 1, only4k, HlsEncodingProfile.EFFICIENT_H264_V1, 8, "slow"
+        // Exact match (profile + segment duration + effective preset) IS reusable
+        assertThat(HlsPackagingRetentionPolicy.matchesEncodingProfileAndSegmentDuration(
+                efficientPkg, HlsEncodingProfile.EFFICIENT_H264_V1, 8, "slow"
         )).isTrue();
         // Legacy request without known effective preset provenance (null) remains compatible with legacy NULL package
-        assertThat(CompleteVerifiedHybridHlsPackagingJobUseCase.isCompatibleReadyVideoPackage(
-                legacyCompatPkg, videoAssetId, versionId, 1, only4k, HlsEncodingProfile.COMPAT_H264_V1, 6
+        assertThat(HlsPackagingRetentionPolicy.matchesEncodingProfileAndSegmentDuration(
+                legacyCompatPkg, HlsEncodingProfile.COMPAT_H264_V1, 6
         )).isTrue();
 
         // Audio-backed READY compat package MUST block in-place efficient-h264-v1 request in ContractService
@@ -402,7 +402,9 @@ class HlsEncodingProfilePersistenceReuseAndTimeoutTest {
                 HlsPackageMode.VIDEO_ONLY, HlsStorageDestination.PUBLIC_HLS,
                 "r2-hls", "kiemlai-pub", "hls/v/eff/", "hls/v/eff/master.m3u8", "a".repeat(64),
                 null, 8, 16.0, null, null, report.renditionsSummaryJson(), "{}",
-                report.totalSizeBytes(), report.objectCount(), "READY", T0, T0, T0, "efficient-h264-v1"
+                report.totalSizeBytes(), report.objectCount(), "READY", T0, T0, T0,
+                "efficient-h264-v1", "slow",
+                com.universe.media.domain.HlsTrackPackageStorageLayout.SHARED_IMMUTABLE_RENDITIONS, 0L
         );
         TrackPackageRecord audioPkg = new TrackPackageRecord(
                 UUID.randomUUID(), audioAssetId, UUID.randomUUID(), 1, UUID.randomUUID(),

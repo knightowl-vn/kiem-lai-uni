@@ -55,15 +55,15 @@ public class R2HlsDualDestinationStorageAdapter implements HlsDualDestinationSto
     public static final String PRIVATE_NO_STORE_CACHE_CONTROL = "private, no-store";
 
     private final HybridR2HlsStorageProperties properties;
-    private final R2HlsPackageStorageAdapter publicAdapter;
-    private final R2HlsPackageStorageAdapter privateAdapter;
+    private final R2HlsBucketClient publicAdapter;
+    private final R2HlsBucketClient privateAdapter;
 
     @Autowired
     public R2HlsDualDestinationStorageAdapter(HybridR2HlsStorageProperties properties) {
         this.properties = Objects.requireNonNull(properties, "HybridR2HlsStorageProperties cannot be null.");
-        this.publicAdapter = new R2HlsPackageStorageAdapter(properties.publicHls(), PUBLIC_IMMUTABLE_CACHE_CONTROL);
+        this.publicAdapter = new R2HlsBucketClient(properties.publicHls(), PUBLIC_IMMUTABLE_CACHE_CONTROL);
         try {
-            this.privateAdapter = new R2HlsPackageStorageAdapter(properties.privateHls(), PRIVATE_NO_STORE_CACHE_CONTROL);
+            this.privateAdapter = new R2HlsBucketClient(properties.privateHls(), PRIVATE_NO_STORE_CACHE_CONTROL);
         } catch (RuntimeException ex) {
             try {
                 this.publicAdapter.close();
@@ -82,9 +82,9 @@ public class R2HlsDualDestinationStorageAdapter implements HlsDualDestinationSto
         this.properties = Objects.requireNonNull(properties, "HybridR2HlsStorageProperties cannot be null.");
         Objects.requireNonNull(publicS3Client, "publicS3Client cannot be null.");
         Objects.requireNonNull(privateS3Client, "privateS3Client cannot be null.");
-        this.publicAdapter = new R2HlsPackageStorageAdapter(properties.publicHls(), publicS3Client, PUBLIC_IMMUTABLE_CACHE_CONTROL);
+        this.publicAdapter = new R2HlsBucketClient(properties.publicHls(), publicS3Client, PUBLIC_IMMUTABLE_CACHE_CONTROL);
         try {
-            this.privateAdapter = new R2HlsPackageStorageAdapter(properties.privateHls(), privateS3Client, PRIVATE_NO_STORE_CACHE_CONTROL);
+            this.privateAdapter = new R2HlsBucketClient(properties.privateHls(), privateS3Client, PRIVATE_NO_STORE_CACHE_CONTROL);
         } catch (RuntimeException ex) {
             try {
                 this.publicAdapter.close();
@@ -109,14 +109,14 @@ public class R2HlsDualDestinationStorageAdapter implements HlsDualDestinationSto
     @Override
     public HlsTypedPackageVerification uploadAndVerifyTypedPackage(HlsTypedPackageUploadCommand command) {
         Objects.requireNonNull(command, "command cannot be null.");
-        R2HlsPackageStorageAdapter target = adapterFor(command.destination());
+        R2HlsBucketClient target = adapterFor(command.destination());
         return target.uploadTypedPackage(command);
     }
 
     @Override
     public HlsTypedPackageVerification verifyRemoteTypedPackage(HlsTypedRemoteVerificationCommand command) {
         Objects.requireNonNull(command, "command cannot be null.");
-        R2HlsPackageStorageAdapter target = adapterFor(command.destination());
+        R2HlsBucketClient target = adapterFor(command.destination());
         return target.verifyTypedRemotePackage(command);
     }
 
@@ -148,21 +148,21 @@ public class R2HlsDualDestinationStorageAdapter implements HlsDualDestinationSto
         Objects.requireNonNull(destination, "destination cannot be null.");
         Objects.requireNonNull(descriptor, "descriptor cannot be null.");
         Objects.requireNonNull(localFilePath, "localFilePath cannot be null.");
-        R2HlsPackageStorageAdapter target = adapterFor(destination);
+        R2HlsBucketClient target = adapterFor(destination);
         target.putImmutableTypedArtifactFromFile(bucketName, descriptor, localFilePath, abortCheck);
     }
 
     @Override
     public HlsRenditionUploadResult uploadImmutableRendition(HlsRenditionUploadCommand command) {
         Objects.requireNonNull(command, "command cannot be null.");
-        R2HlsPackageStorageAdapter target = adapterFor(command.destination());
+        R2HlsBucketClient target = adapterFor(command.destination());
         return target.uploadImmutableRendition(command);
     }
 
     @Override
     public HlsRemoteRenditionInspection inspectRemoteRendition(HlsRemoteRenditionInspectionCommand command) {
         Objects.requireNonNull(command, "command cannot be null.");
-        R2HlsPackageStorageAdapter target = adapterFor(command.destination());
+        R2HlsBucketClient target = adapterFor(command.destination());
         return target.inspectRemoteRendition(command);
     }
 
@@ -174,7 +174,7 @@ public class R2HlsDualDestinationStorageAdapter implements HlsDualDestinationSto
             ContentHash expectedSha256
     ) {
         Objects.requireNonNull(destination, "destination cannot be null.");
-        R2HlsPackageStorageAdapter target = adapterFor(destination);
+        R2HlsBucketClient target = adapterFor(destination);
         return target.inspectRemoteObjectDigest(bucketName, objectKey, expectedSha256);
     }
 
@@ -208,8 +208,8 @@ public class R2HlsDualDestinationStorageAdapter implements HlsDualDestinationSto
             throw new IllegalArgumentException("Source and target package prefixes cannot be identical.");
         }
 
-        R2HlsPackageStorageAdapter source = adapterFor(sourceDestination);
-        R2HlsPackageStorageAdapter target = adapterFor(targetDestination);
+        R2HlsBucketClient source = adapterFor(sourceDestination);
+        R2HlsBucketClient target = adapterFor(targetDestination);
         String sourceBucket = source.configuredBucket();
         String targetBucket = target.configuredBucket();
 
@@ -290,7 +290,7 @@ public class R2HlsDualDestinationStorageAdapter implements HlsDualDestinationSto
         }
     }
 
-    private R2HlsPackageStorageAdapter adapterFor(HlsStorageDestination destination) {
+    private R2HlsBucketClient adapterFor(HlsStorageDestination destination) {
         return switch (destination) {
             case PUBLIC_HLS -> publicAdapter;
             case PRIVATE_HLS -> privateAdapter;

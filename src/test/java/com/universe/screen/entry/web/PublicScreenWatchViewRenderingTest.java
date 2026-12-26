@@ -149,11 +149,11 @@ class PublicScreenWatchViewRenderingTest {
                 .andExpect(content().string(not(containsString("href=\"/screen/kiem-lai-1/entries/tap-2\""))))
                 // Redundant below-stage entry header was removed
                 .andExpect(content().string(not(containsString("screen-watch-entry-header"))))
-                // Native HTML5 video player rendered with poster and truthful MIME type
+                // Canonical HLS player element rendered with poster and ZERO direct MP4 URLs
                 .andExpect(content().string(containsString("<video controls")))
                 .andExpect(content().string(containsString("poster=\"/media/assets/" + thumbnailId + "/variants/w600\"")))
-                .andExpect(content().string(containsString("src=\"/media/assets/" + videoAssetId + "/content\"")))
-                .andExpect(content().string(containsString("type=\"video/mp4\"")))
+                .andExpect(content().string(not(containsString("src=\"/media/assets/" + videoAssetId + "/content\""))))
+                .andExpect(content().string(not(containsString("data-video-src="))))
                 .andExpect(content().string(not(containsString("Video chưa sẵn sàng"))))
                 // MS-08G2: Compact runtime player error overlay & ScreenPlayer progressive enhancement
                 .andExpect(content().string(containsString("class=\"screen-watch-player-error\"")))
@@ -171,7 +171,6 @@ class PublicScreenWatchViewRenderingTest {
                 .andExpect(content().string(containsString("id=\"screenPlayerWrap\"")))
                 .andExpect(content().string(containsString("data-entry-id=\"" + entryId + "\"")))
                 .andExpect(content().string(containsString("data-entry-label=\"Tập 2\"")))
-                .andExpect(content().string(containsString("data-video-src=\"/media/assets/" + videoAssetId + "/content\"")))
                 // MS-08G3-UX02-C2.1 & C3: Outro boundary dataset, Skip Intro & Skip Outro buttons
                 .andExpect(content().string(containsString("data-has-intro=\"true\"")))
                 .andExpect(content().string(containsString("data-intro-start-seconds=\"10\"")))
@@ -480,8 +479,9 @@ class PublicScreenWatchViewRenderingTest {
                 // Compact now-playing heading above the stage
                 .andExpect(content().string(containsString("class=\"screen-watch-now-playing-title\"")))
                 .andExpect(content().string(containsString("Kiếm Lai Điện Ảnh · Bản chiếu chính")))
-                // Truthful canonical video/mp4 MIME type rendered in source tag
-                .andExpect(content().string(containsString("type=\"video/mp4\"")))
+                // Direct MP4 <source type="video/mp4"> retired in canonical HLS-only player
+                .andExpect(content().string(containsString("<video controls")))
+                .andExpect(content().string(not(containsString("type=\"video/mp4\""))))
                 // Generic non-episodic labels
                 .andExpect(content().string(containsString("Bản chiếu chính")))
                 .andExpect(content().string(containsString("Tóm tắt</h2>")))

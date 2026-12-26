@@ -112,7 +112,6 @@ public class MediaHlsIncrementalRenditionContractService implements MediaHlsIncr
             RollbackHlsVideoPackageUseCase rollbackUseCase,
             ClockPort clockPort,
             ObjectProvider<PlatformTransactionManager> transactionManagerProvider,
-            @Value("${media.hls.incremental-renditions.enabled:false}") boolean incrementalFeatureEnabled,
             @Value("${media.hls.packaging.profile:compat-h264-v1}") String defaultEncodingProfile,
             @Value("${media.hls.packaging.segment-duration-seconds:6}") int defaultSegmentDurationSeconds,
             @Value("${media.hls.packaging.x264-preset:veryfast}") String defaultX264Preset
@@ -128,7 +127,7 @@ public class MediaHlsIncrementalRenditionContractService implements MediaHlsIncr
                 rollbackUseCase,
                 clockPort,
                 transactionManagerProvider != null ? transactionManagerProvider.getIfAvailable() : null,
-                incrementalFeatureEnabled,
+                true,
                 HlsEncodingProfile.parseRequired(defaultEncodingProfile),
                 defaultSegmentDurationSeconds,
                 HlsEncodingProfile.validateX264PresetRequired(defaultX264Preset)
@@ -292,10 +291,72 @@ public class MediaHlsIncrementalRenditionContractService implements MediaHlsIncr
                 activeJobDto,
                 estimates,
                 ESTIMATE_BASIS,
-                storageReport,
-                assessment,
+                toStorageSummaryDto(storageReport),
+                toRecoveryAssessmentDto(assessment),
                 List.copyOf(rollbackCandidates),
                 controlledReason
+        );
+    }
+
+    private static RecordedStorageSummaryDTO toStorageSummaryDto(AssetHlsStorageReport r) {
+        if (r == null) {
+            return null;
+        }
+        return new RecordedStorageSummaryDTO(
+                r.metadataBasis(),
+                r.liveR2BillingVerified(),
+                r.verifiedUniqueRenditionBytes(),
+                r.logicalPackageReferencedBytes(),
+                r.deduplicatedSavedBytes(),
+                r.rollbackOnlyUniqueRenditionBytes(),
+                r.stagingKnownRenditionBytes(),
+                r.stagingUnknownSizeRenditionCount(),
+                r.missingUnverifiedRenditionBytes(),
+                r.missingUnverifiedRenditionCount(),
+                r.pendingPurgeRenditionBytes(),
+                r.purgedHistoricalRenditionBytes(),
+                r.exclusiveLegacyVideoPackageBytes(),
+                r.sharedRefVideoPackageManifestBytes(),
+                r.legacyCombinedVideoPackageBytes(),
+                r.audioOwnedPackageBytes(),
+                r.totalUniqueRecordedNonPurgedBytes(),
+                r.containsUnknownStagingBytes(),
+                r.verifiedRenditionCount(),
+                r.activePackageRefCount(),
+                r.rollbackRefCount(),
+                r.inProgressRefCount()
+        );
+    }
+
+    private static DeliveryRecoveryAssessmentDTO toRecoveryAssessmentDto(DeliveryRecoveryAssessment a) {
+        if (a == null) {
+            return null;
+        }
+        List<RenditionAvailabilityDetailDTO> details = a.renditionDetails() != null
+                ? a.renditionDetails().stream()
+                        .map(d -> new RenditionAvailabilityDetailDTO(
+                                d.renditionId(),
+                                d.qualityTier(),
+                                d.dbStatus() != null ? d.dbStatus().name() : null,
+                                d.physicalState() != null ? d.physicalState().name() : null,
+                                d.missingRelativePaths() != null ? List.copyOf(d.missingRelativePaths()) : List.of(),
+                                d.detail()
+                        ))
+                        .toList()
+                : List.of();
+        return new DeliveryRecoveryAssessmentDTO(
+                a.historicalMetadataState() != null ? a.historicalMetadataState().name() : null,
+                a.activeVideoPackageId(),
+                a.physicalAvailabilityState() != null ? a.physicalAvailabilityState().name() : null,
+                a.decision() != null ? a.decision().name() : null,
+                a.safeForZeroCopyReuse(),
+                a.eligibleForExplicitDeliveryRebuild(),
+                a.sourceReplacementRequired(),
+                details,
+                a.remoteListRequestCount(),
+                a.remoteGetRequestCount(),
+                a.reasonCode(),
+                a.explanation()
         );
     }
 
@@ -460,7 +521,7 @@ public class MediaHlsIncrementalRenditionContractService implements MediaHlsIncr
                     pkg.id(),
                     "Job cancelled before activation: " + reason,
                     lockedNow,
-                    lockedNow.plus(CompleteVerifiedHybridHlsPackagingJobUseCase.SUPERSEDED_RETENTION_GRACE)
+                    lockedNow.plus(HlsPackagingRetentionPolicy.SUPERSEDED_RETENTION_GRACE)
             );
         }
     }

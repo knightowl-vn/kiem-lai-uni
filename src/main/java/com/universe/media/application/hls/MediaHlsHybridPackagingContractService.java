@@ -100,7 +100,6 @@ public class MediaHlsHybridPackagingContractService implements MediaHlsHybridPac
             CreateMediaVideoPackagingJobUseCase createJobUseCase,
             ObjectProvider<CancelOrSupersedeMediaVideoPackagingUseCase> cancelOrSupersedeUseCaseProvider,
             ObjectProvider<MediaHlsAudioTrackTargetProvider> audioTrackTargetProviders,
-            @Value("${media.hls.hybrid.request.enabled:false}") boolean hybridRequestEnabled,
             ObjectProvider<PlatformTransactionManager> transactionManagerProvider,
             @Value("${media.hls.packaging.profile:compat-h264-v1}") String defaultEncodingProfile,
             @Value("${media.hls.packaging.segment-duration-seconds:6}") int defaultSegmentDurationSeconds,
@@ -114,7 +113,7 @@ public class MediaHlsHybridPackagingContractService implements MediaHlsHybridPac
                 createJobUseCase,
                 cancelOrSupersedeUseCaseProvider != null ? cancelOrSupersedeUseCaseProvider.getIfAvailable() : null,
                 audioTrackTargetProviders != null ? audioTrackTargetProviders.orderedStream().toList() : List.of(),
-                hybridRequestEnabled,
+                true,
                 transactionManagerProvider != null ? transactionManagerProvider.getIfAvailable() : null,
                 HlsEncodingProfile.parseRequired(defaultEncodingProfile),
                 defaultSegmentDurationSeconds,
@@ -442,7 +441,7 @@ public class MediaHlsHybridPackagingContractService implements MediaHlsHybridPac
                         ? existingJob.getEffectiveSegmentDurationSeconds()
                         : existingJob.effectiveEncodingProfile().effectiveSegmentDurationSeconds(defaultSegmentDurationSeconds);
                 boolean profileCompatible = readyVideoRecOpt.isPresent()
-                        && CompleteVerifiedHybridHlsPackagingJobUseCase.matchesPublishedLegacyOrExactConfiguration(
+                        && HlsPackagingRetentionPolicy.matchesEncodingProfileAndSegmentDuration(
                                 readyVideoRecOpt.get(),
                                 existingJob.effectiveEncodingProfile(),
                                 jobExpectedSegDur,
@@ -589,7 +588,7 @@ public class MediaHlsHybridPackagingContractService implements MediaHlsHybridPac
         int expectedSegDur = effectiveProfile.effectiveSegmentDurationSeconds(defaultSegmentDurationSeconds);
         String expectedPreset = effectiveProfile.resolveX264Preset(defaultX264Preset);
         boolean existingVideoMatchesProfileAndSegDur = existingReadyVideoOpt.isPresent()
-                && CompleteVerifiedHybridHlsPackagingJobUseCase.matchesPublishedLegacyOrExactConfiguration(
+                && HlsPackagingRetentionPolicy.matchesEncodingProfileAndSegmentDuration(
                         existingReadyVideoOpt.get(), effectiveProfile, expectedSegDur, expectedPreset
                 );
         HybridPackagingStatusDTO preStatus = buildStatusSnapshot(

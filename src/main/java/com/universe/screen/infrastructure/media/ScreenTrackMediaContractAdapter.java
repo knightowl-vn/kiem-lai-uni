@@ -225,30 +225,6 @@ public class ScreenTrackMediaContractAdapter implements ScreenTrackMediaContract
     }
 
     @Override
-    public boolean isHistoricalDirectMp4Video(UUID videoMediaAssetId) {
-        if (videoMediaAssetId == null) {
-            return false;
-        }
-        if (mediaContract.supportsBatchCurrentMetadataLookup()) {
-            Map<UUID, MediaContract.MediaAssetCurrentPlaybackMetadataDTO> batch =
-                    mediaContract.getAssetsCurrentPlaybackMetadata(Set.of(videoMediaAssetId));
-            MediaContract.MediaAssetCurrentPlaybackMetadataDTO meta = batch != null ? batch.get(videoMediaAssetId) : null;
-            return meta != null
-                    && videoMediaAssetId.equals(meta.id())
-                    && meta.status() == MediaAssetStatusDTO.ACTIVE
-                    && meta.mediaType() == MediaTypeDTO.VIDEO
-                    && meta.currentVersionNumber() >= 1
-                    && !meta.localFirstSource();
-        }
-        return mediaContract.getAssetDetail(videoMediaAssetId)
-                .filter(d -> videoMediaAssetId.equals(d.id())
-                        && d.status() == MediaAssetStatusDTO.ACTIVE
-                        && d.mediaType() == MediaTypeDTO.VIDEO
-                        && d.currentVersion() != null)
-                .isPresent();
-    }
-
-    @Override
     public void lockSubtitleAssetForVisibilityUpdate(UUID subtitleMediaAssetId) {
         if (subtitleMediaAssetId == null) {
             return;

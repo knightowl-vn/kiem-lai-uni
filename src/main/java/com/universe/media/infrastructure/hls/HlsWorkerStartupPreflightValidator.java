@@ -30,9 +30,7 @@ public class HlsWorkerStartupPreflightValidator implements InitializingBean {
     private static final Logger log = LoggerFactory.getLogger(HlsWorkerStartupPreflightValidator.class);
     private static final Set<String> LOOPBACK_HOSTS = Set.of("localhost", "127.0.0.1", "::1", "[::1]");
 
-    private final boolean hybridWorkerEnabled;
     private final boolean hybridStorageEnabled;
-    private final boolean legacyR2StorageEnabled;
     private final boolean packagingEnabled;
     private final boolean scheduleEnabled;
     private final boolean requireLocalDatabase;
@@ -45,9 +43,7 @@ public class HlsWorkerStartupPreflightValidator implements InitializingBean {
     private WorkerStartupPreflightReport lastReport;
 
     public HlsWorkerStartupPreflightValidator(
-            boolean hybridWorkerEnabled,
             boolean hybridStorageEnabled,
-            boolean legacyR2StorageEnabled,
             boolean packagingEnabled,
             boolean scheduleEnabled,
             boolean requireLocalDatabase,
@@ -55,9 +51,7 @@ public class HlsWorkerStartupPreflightValidator implements InitializingBean {
             String webApplicationType
     ) {
         this(
-                hybridWorkerEnabled,
                 hybridStorageEnabled,
-                legacyR2StorageEnabled,
                 packagingEnabled,
                 scheduleEnabled,
                 requireLocalDatabase,
@@ -70,9 +64,7 @@ public class HlsWorkerStartupPreflightValidator implements InitializingBean {
     }
 
     public HlsWorkerStartupPreflightValidator(
-            boolean hybridWorkerEnabled,
             boolean hybridStorageEnabled,
-            boolean legacyR2StorageEnabled,
             boolean packagingEnabled,
             boolean scheduleEnabled,
             boolean requireLocalDatabase,
@@ -81,9 +73,7 @@ public class HlsWorkerStartupPreflightValidator implements InitializingBean {
             String webApplicationType
     ) {
         this(
-                hybridWorkerEnabled,
                 hybridStorageEnabled,
-                legacyR2StorageEnabled,
                 packagingEnabled,
                 scheduleEnabled,
                 requireLocalDatabase,
@@ -97,9 +87,7 @@ public class HlsWorkerStartupPreflightValidator implements InitializingBean {
 
     @org.springframework.beans.factory.annotation.Autowired
     public HlsWorkerStartupPreflightValidator(
-            @Value("${media.hls.hybrid.worker.enabled:false}") boolean hybridWorkerEnabled,
             @Value("${media.hls.hybrid.storage.enabled:false}") boolean hybridStorageEnabled,
-            @Value("${media.hls.storage.r2.enabled:false}") boolean legacyR2StorageEnabled,
             @Value("${media.hls.packaging.enabled:false}") boolean packagingEnabled,
             @Value("${media.hls.worker.schedule.enabled:false}") boolean scheduleEnabled,
             @Value("${media.hls.worker.require-local-database:false}") boolean requireLocalDatabase,
@@ -109,9 +97,7 @@ public class HlsWorkerStartupPreflightValidator implements InitializingBean {
             @Value("${media.hls.local-first.enabled:false}") boolean localFirstEnabled,
             @Value("${media.hls.worker.source-locality-mode:AUTO}") String sourceLocalityMode
     ) {
-        this.hybridWorkerEnabled = hybridWorkerEnabled;
         this.hybridStorageEnabled = hybridStorageEnabled;
-        this.legacyR2StorageEnabled = legacyR2StorageEnabled;
         this.packagingEnabled = packagingEnabled;
         this.scheduleEnabled = scheduleEnabled;
         this.requireLocalDatabase = requireLocalDatabase;
@@ -142,17 +128,12 @@ public class HlsWorkerStartupPreflightValidator implements InitializingBean {
                     "HLS worker preflight failed: media.hls.packaging.enabled must be true when media.hls.worker.enabled=true."
             );
         }
-        String mode = hybridWorkerEnabled ? "HYBRID" : "LEGACY";
-        if (hybridWorkerEnabled && !hybridStorageEnabled) {
+        if (!hybridStorageEnabled) {
             throw new IllegalStateException(
-                    "HLS worker preflight failed: media.hls.hybrid.storage.enabled must be true when media.hls.hybrid.worker.enabled=true."
+                    "HLS worker preflight failed: media.hls.hybrid.storage.enabled must be true when media.hls.worker.enabled=true."
             );
         }
-        if (!hybridWorkerEnabled && !legacyR2StorageEnabled) {
-            throw new IllegalStateException(
-                    "HLS worker preflight failed: media.hls.storage.r2.enabled must be true for LEGACY worker mode."
-            );
-        }
+        String mode = "HYBRID";
 
         HlsWorkerSourceLocalityMode localityMode = HlsWorkerSourceLocalityMode.parse(rawSourceLocalityMode);
         localityMode.resolveFilter(localFirstEnabled);

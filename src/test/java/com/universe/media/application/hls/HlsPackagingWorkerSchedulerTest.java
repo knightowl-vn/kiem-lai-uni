@@ -415,7 +415,7 @@ class HlsPackagingWorkerSchedulerTest {
             return true;
         });
 
-        ProcessClaimedHlsPackagingLeaseUseCase coreUseCase = mock(ProcessClaimedHlsPackagingLeaseUseCase.class);
+        ClaimedHlsPackagingLeaseProcessor coreUseCase = mock(ClaimedHlsPackagingLeaseProcessor.class);
         when(coreUseCase.process(any(), any(), any())).thenAnswer(inv -> {
             HlsPackagingLeaseGuard guard = inv.getArgument(2);
             if (acquireDetachedR2Handle) {

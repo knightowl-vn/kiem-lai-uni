@@ -39,8 +39,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class HybridR2HlsDualDestinationSmokeLiveIT {
 
     private HybridR2HlsSmokeFixture.ValidatedHybridSmokeConfig validatedConfig;
-    private R2HlsSmokeFixture.SmokeRequestBudgetInterceptor publicBudgetInterceptor;
-    private R2HlsSmokeFixture.SmokeRequestBudgetInterceptor privateBudgetInterceptor;
+    private HybridR2HlsSmokeFixture.SmokeRequestBudgetInterceptor publicBudgetInterceptor;
+    private HybridR2HlsSmokeFixture.SmokeRequestBudgetInterceptor privateBudgetInterceptor;
     private S3Client publicS3Client;
     private S3Client privateS3Client;
     private R2HlsDualDestinationStorageAdapter dualAdapter;
@@ -150,8 +150,8 @@ class HybridR2HlsDualDestinationSmokeLiveIT {
     }
 
     private static S3Client buildIsolatedS3Client(
-            R2HlsStorageProperties props,
-            R2HlsSmokeFixture.SmokeRequestBudgetInterceptor budgetInterceptor
+            R2HlsBucketConfig props,
+            HybridR2HlsSmokeFixture.SmokeRequestBudgetInterceptor budgetInterceptor
     ) {
         return S3Client.builder()
                 .endpointOverride(URI.create(props.endpoint()))

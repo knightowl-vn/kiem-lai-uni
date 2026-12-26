@@ -28,11 +28,20 @@ import com.universe.media.infrastructure.hls.LocalFfmpegHlsPackagingEngine;
 import com.universe.media.infrastructure.hls.LocalHlsPackageInventory;
 import com.universe.media.infrastructure.hls.LocalHlsPackageVerifier;
 import software.amazon.awssdk.core.ResponseInputStream;
+import software.amazon.awssdk.core.SdkRequest;
+import software.amazon.awssdk.core.interceptor.Context;
+import software.amazon.awssdk.core.interceptor.ExecutionAttributes;
+import software.amazon.awssdk.core.interceptor.ExecutionInterceptor;
 import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.CopyObjectRequest;
+import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
+import software.amazon.awssdk.services.s3.model.DeleteObjectsRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectResponse;
+import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Response;
+import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -528,13 +537,13 @@ final class HybridR2HlsSmokeFixture {
 
         final HybridR2HlsStorageProperties hybridProps;
         try {
-            R2HlsStorageProperties pubProps = buildBoundedSmokeDestinationProperties(
+            R2HlsBucketConfig pubProps = buildBoundedSmokeDestinationProperties(
                     publicBucket, publicEndpoint, publicAk, publicSk, publicRegion
             );
-            R2HlsStorageProperties privProps = buildBoundedSmokeDestinationProperties(
+            R2HlsBucketConfig privProps = buildBoundedSmokeDestinationProperties(
                     privateBucket, privateEndpoint, privateAk, privateSk, privateRegion
             );
-            hybridProps = new HybridR2HlsStorageProperties(true, pubProps, privProps, validatedPublicCdn, false);
+            hybridProps = new HybridR2HlsStorageProperties(true, pubProps, privProps, validatedPublicCdn);
         } catch (IllegalStateException | IllegalArgumentException ex) {
             throw new IllegalStateException("Invalid Hybrid R2 HLS smoke configuration (details sanitized).");
         }
@@ -550,14 +559,14 @@ final class HybridR2HlsSmokeFixture {
         );
     }
 
-    static R2HlsStorageProperties buildBoundedSmokeDestinationProperties(
+    static R2HlsBucketConfig buildBoundedSmokeDestinationProperties(
             String bucket,
             String endpoint,
             String accessKeyId,
             String secretAccessKey,
             String region
     ) {
-        return new R2HlsStorageProperties(
+        return new R2HlsBucketConfig(
                 bucket,
                 endpoint,
                 accessKeyId,
@@ -570,9 +579,6 @@ final class HybridR2HlsSmokeFixture {
                 SMOKE_MAX_RETRIES,
                 SMOKE_MAX_ARTIFACT_SIZE_BYTES,
                 SMOKE_MAX_OBJECTS_PER_PACKAGE + 8,
-                60,
-                100,
-                100,
                 false
         );
     }
@@ -765,8 +771,8 @@ final class HybridR2HlsSmokeFixture {
         return value.trim();
     }
 
-    static R2HlsSmokeFixture.SmokeRequestBudgetInterceptor newDefaultPublicBudgetInterceptor() {
-        return new R2HlsSmokeFixture.SmokeRequestBudgetInterceptor(
+    static SmokeRequestBudgetInterceptor newDefaultPublicBudgetInterceptor() {
+        return new SmokeRequestBudgetInterceptor(
                 MAX_PUBLIC_PUT_OPS,
                 MAX_PUBLIC_GET_OPS,
                 MAX_PUBLIC_LIST_OPS,
@@ -774,8 +780,8 @@ final class HybridR2HlsSmokeFixture {
         );
     }
 
-    static R2HlsSmokeFixture.SmokeRequestBudgetInterceptor newDefaultPrivateBudgetInterceptor() {
-        return new R2HlsSmokeFixture.SmokeRequestBudgetInterceptor(
+    static SmokeRequestBudgetInterceptor newDefaultPrivateBudgetInterceptor() {
+        return new SmokeRequestBudgetInterceptor(
                 MAX_PRIVATE_PUT_OPS,
                 MAX_PRIVATE_GET_OPS,
                 MAX_PRIVATE_LIST_OPS,
@@ -1509,8 +1515,8 @@ final class HybridR2HlsSmokeFixture {
             R2HlsDualDestinationStorageAdapter adapter,
             S3Client publicS3Client,
             S3Client privateS3Client,
-            R2HlsSmokeFixture.SmokeRequestBudgetInterceptor publicBudget,
-            R2HlsSmokeFixture.SmokeRequestBudgetInterceptor privateBudget,
+            SmokeRequestBudgetInterceptor publicBudget,
+            SmokeRequestBudgetInterceptor privateBudget,
             SyntheticHybridPackagePair packages,
             HttpProbeClient httpProbeClient
     ) {
@@ -2065,8 +2071,8 @@ final class HybridR2HlsSmokeFixture {
 
         SanitizedResidualReport snapshot(
                 String lastStage,
-                R2HlsSmokeFixture.SmokeRequestBudgetInterceptor publicBudget,
-                R2HlsSmokeFixture.SmokeRequestBudgetInterceptor privateBudget
+                SmokeRequestBudgetInterceptor publicBudget,
+                SmokeRequestBudgetInterceptor privateBudget
         ) {
             return new SanitizedResidualReport(
                     runId,
@@ -2180,5 +2186,65 @@ final class HybridR2HlsSmokeFixture {
         int closedStreams() {
             return closedStreams.get();
         }
+    }
+
+    static final class SmokeRequestBudgetInterceptor implements ExecutionInterceptor {
+        private final int maxPutOps;
+        private final int maxGetOps;
+        private final int maxListOps;
+        private final int maxTotalLogicalOps;
+        private final AtomicInteger putCalls = new AtomicInteger(0);
+        private final AtomicInteger getCalls = new AtomicInteger(0);
+        private final AtomicInteger listCalls = new AtomicInteger(0);
+        private final AtomicInteger totalLogicalCalls = new AtomicInteger(0);
+        private final AtomicInteger deleteCalls = new AtomicInteger(0);
+        private final AtomicInteger forbiddenCalls = new AtomicInteger(0);
+
+        SmokeRequestBudgetInterceptor(int maxPutOps, int maxGetOps, int maxListOps, int maxTotalLogicalOps) {
+            this.maxPutOps = maxPutOps;
+            this.maxGetOps = maxGetOps;
+            this.maxListOps = maxListOps;
+            this.maxTotalLogicalOps = maxTotalLogicalOps;
+        }
+
+        @Override
+        public void beforeExecution(Context.BeforeExecution context, ExecutionAttributes executionAttributes) {
+            SdkRequest req = context.request();
+            if (req instanceof DeleteObjectRequest || req instanceof DeleteObjectsRequest) {
+                deleteCalls.incrementAndGet();
+                forbiddenCalls.incrementAndGet();
+                throw new IllegalStateException("Smoke test strictly forbids destructive S3 delete operations.");
+            }
+            int total = totalLogicalCalls.incrementAndGet();
+            if (total > maxTotalLogicalOps) {
+                throw new IllegalStateException("Smoke request budget exceeded: total=" + total + " > " + maxTotalLogicalOps);
+            }
+            if (req instanceof PutObjectRequest || req instanceof CopyObjectRequest) {
+                int puts = putCalls.incrementAndGet();
+                if (puts > maxPutOps) {
+                    throw new IllegalStateException("PutObject logical call budget exceeded: " + puts + " > " + maxPutOps);
+                }
+            } else if (req instanceof GetObjectRequest || req instanceof HeadObjectRequest) {
+                int gets = getCalls.incrementAndGet();
+                if (gets > maxGetOps) {
+                    throw new IllegalStateException("Smoke GET/HEAD budget exceeded: " + gets + " > " + maxGetOps);
+                }
+            } else if (req instanceof ListObjectsV2Request) {
+                int lists = listCalls.incrementAndGet();
+                if (lists > maxListOps) {
+                    throw new IllegalStateException("Smoke LIST budget exceeded: " + lists + " > " + maxListOps);
+                }
+            } else {
+                forbiddenCalls.incrementAndGet();
+                throw new IllegalStateException("Forbidden non-allowlisted S3 operation in smoke test: " + req.getClass().getSimpleName());
+            }
+        }
+
+        int putCallCount() { return putCalls.get(); }
+        int getCallCount() { return getCalls.get(); }
+        int listCallCount() { return listCalls.get(); }
+        int totalLogicalCallCount() { return totalLogicalCalls.get(); }
+        int deleteCallCount() { return deleteCalls.get(); }
+        int forbiddenOperationCount() { return forbiddenCalls.get(); }
     }
 }

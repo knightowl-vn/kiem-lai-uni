@@ -740,7 +740,9 @@ public class HlsScratchOrphanDiagnosticsService {
             return Files.exists(realRoot.resolve(stem), LinkOption.NOFOLLOW_LINKS);
         }
         return Files.exists(realRoot.resolve(stem + HlsScratchOwnership.SOURCE_VERIFIED_SUFFIX), LinkOption.NOFOLLOW_LINKS)
-                || Files.exists(realRoot.resolve(stem + HlsScratchOwnership.SOURCE_PART_SUFFIX), LinkOption.NOFOLLOW_LINKS);
+                || Files.exists(realRoot.resolve(stem + HlsScratchOwnership.SOURCE_PART_SUFFIX), LinkOption.NOFOLLOW_LINKS)
+                || Files.exists(realRoot.resolve(stem + HlsScratchOwnership.AUDIO_VERIFIED_SUFFIX), LinkOption.NOFOLLOW_LINKS)
+                || Files.exists(realRoot.resolve(stem + HlsScratchOwnership.AUDIO_PART_SUFFIX), LinkOption.NOFOLLOW_LINKS);
     }
 
     private static boolean requiresExternalProcessVerification(
@@ -756,7 +758,8 @@ public class HlsScratchOrphanDiagnosticsService {
     ) {
         return kind == HlsScratchOwnership.ScratchResourceKind.SOURCE_DOWNLOAD
                 && entryName != null
-                && entryName.endsWith(HlsScratchOwnership.SOURCE_VERIFIED_SUFFIX);
+                && (entryName.endsWith(HlsScratchOwnership.SOURCE_VERIFIED_SUFFIX)
+                        || entryName.endsWith(HlsScratchOwnership.AUDIO_VERIFIED_SUFFIX));
     }
 
     private static HlsScratchOrphanFinding activeFinding(

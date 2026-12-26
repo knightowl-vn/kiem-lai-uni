@@ -3,7 +3,6 @@ package com.universe.media.application.hls;
 import com.universe.media.application.exceptions.StalePackagingLeaseException;
 import com.universe.media.application.ports.MediaAssetCandidate;
 import com.universe.media.application.ports.MediaAssetRepositoryPort;
-import com.universe.media.application.ports.MediaVideoHlsPackagePurgeCandidate;
 import com.universe.media.application.ports.MediaVideoHlsPackageRepositoryPort;
 import com.universe.media.application.ports.MediaVideoPackagingJobCandidate;
 import com.universe.media.application.ports.MediaVideoPackagingJobRepositoryPort;
@@ -182,15 +181,6 @@ class HlsRetentionAndFailurePolicyUseCaseTest {
                         .filter(p -> p.getAssetId().equals(assetId))
                         .toList();
             }
-            @Override public List<MediaVideoHlsPackagePurgeCandidate> findPurgeEligibleCandidates(Instant now, int limit) {
-                return packages.values().stream()
-                        .filter(p -> p.isPurgeEligibleAt(now))
-                        .sorted(Comparator.comparing(MediaVideoHlsPackage::getPurgeAfter)
-                                .thenComparing(p -> p.getId().toString()))
-                        .limit(limit)
-                        .map(p -> new MediaVideoHlsPackagePurgeCandidate(p.getId(), p.getAssetId()))
-                        .toList();
-            }
             @Override public boolean existsByAssetId(UUID assetId) {
                 return packages.values().stream().anyMatch(p -> p.getAssetId().equals(assetId));
             }
@@ -235,9 +225,6 @@ class HlsRetentionAndFailurePolicyUseCaseTest {
         FailMediaVideoPackagingJobUseCase failUseCase = new FailMediaVideoPackagingJobUseCase(
                 stores.assetRepo, stores.jobRepo, stores.packageRepo, clock
         );
-        CompleteVerifiedHlsPackagingUseCase completeUseCase = new CompleteVerifiedHlsPackagingUseCase(
-                stores.assetRepo, stores.jobRepo, stores.packageRepo, clock
-        );
 
         UUID assetId = UUID.randomUUID();
         UUID versionId = UUID.randomUUID();
@@ -256,29 +243,37 @@ class HlsRetentionAndFailurePolicyUseCaseTest {
         existingReady.markReady(MANIFEST_SHA256, 10_000L, 5, "[{\"height\":720}]", T0.plusSeconds(2), T0.plusSeconds(3));
         stores.packageRepo.save(existingReady);
 
-        // Enqueue re-packaging job (maxAttempts=3)
+        // Historical pre-V115 job with non-null PROCESSING tracking package -> reclaim abandons it with >=24h purgeAfter
+        UUID historicalPkgId = UUID.randomUUID();
+        UUID historicalPkgUuid = UUID.randomUUID();
+        MediaVideoHlsPackage historicalPkg = MediaVideoHlsPackage.startProcessing(
+                historicalPkgId, assetId, versionId, 1, historicalPkgUuid, 1,
+                R2_HLS, "hls-bucket",
+                StorageKey.of("objects/hls/" + assetId + "/v1/" + historicalPkgUuid + "/"),
+                6, T0.plusSeconds(10)
+        );
+        stores.packageRepo.save(historicalPkg);
+
         MediaVideoPackagingJob job = MediaVideoPackagingJob.createPending(
                 UUID.randomUUID(), assetId, versionId, 1, 3, T0.plusSeconds(10)
         );
+        job.claimOrReclaimLease("worker-1", historicalPkgId, Duration.ofMinutes(5), T0.plusSeconds(15));
         stores.jobRepo.save(job);
 
-        // 1. Worker-1 claims at T0+15s, lease expires without heartbeat -> Worker-2 reclaims at T0+6m
-        nowRef.set(T0.plusSeconds(15));
-        ClaimedVideoPackagingLease lease1 = claimUseCase.claimNext("worker-1", Duration.ofMinutes(5), R2_HLS, "hls-bucket")
-                .orElseThrow();
-
+        // 1. Worker-1 lease expires without heartbeat -> Worker-2 reclaims at T0+6m under V115 (no new legacy package row!)
         Instant reclaimTime = T0.plusSeconds(15).plus(Duration.ofMinutes(6));
         nowRef.set(reclaimTime);
         ClaimedVideoPackagingLease lease2 = claimUseCase.claimNext("worker-2", Duration.ofMinutes(5), R2_HLS, "hls-bucket")
                 .orElseThrow();
 
-        MediaVideoHlsPackage abandonedPkg = stores.packageRepo.findById(lease1.packageId()).orElseThrow();
+        MediaVideoHlsPackage abandonedPkg = stores.packageRepo.findById(historicalPkgId).orElseThrow();
         assertThat(abandonedPkg.getStatus()).isEqualTo(MediaVideoHlsPackageStatus.ABANDONED);
         assertThat(abandonedPkg.getPurgeAfter()).isEqualTo(reclaimTime.plus(Duration.ofHours(24)));
-        assertThat(lease2.basePrefix()).isNotEqualTo(lease1.basePrefix());
-        assertThat(lease2.packageId()).isNotEqualTo(lease1.packageId());
+        assertThat(lease2.packageId()).isNull();
+        assertThat(lease2.basePrefix()).isNull();
+        assertThat(stores.packages).hasSize(2); // existingReady + historicalPkg only; ZERO new rows inserted!
 
-        // 2. Worker-2 records backward-compatible transient failure -> schedules retry, package gets 24h retention
+        // 2. Worker-2 records transient failure -> schedules retry with null legacy package
         Instant transientFailTime = reclaimTime.plusSeconds(20);
         nowRef.set(transientFailTime);
         MediaVideoPackagingJob afterTransient = failUseCase.execute(
@@ -287,28 +282,10 @@ class HlsRetentionAndFailurePolicyUseCaseTest {
         );
         assertThat(afterTransient.getStatus()).isEqualTo(MediaVideoPackagingJobStatus.PENDING);
         assertThat(afterTransient.getNextAttemptAt()).isEqualTo(transientFailTime.plusSeconds(30));
-        MediaVideoHlsPackage transientFailedPkg = stores.packageRepo.findById(lease2.packageId()).orElseThrow();
-        assertThat(transientFailedPkg.getStatus()).isEqualTo(MediaVideoHlsPackageStatus.FAILED);
-        assertThat(transientFailedPkg.getPurgeAfter()).isEqualTo(transientFailTime.plus(Duration.ofHours(24)));
 
         // READY package remains completely untouched
         assertThat(stores.packageRepo.findById(existingReadyId).orElseThrow().getStatus())
                 .isEqualTo(MediaVideoHlsPackageStatus.READY);
-
-        // 3. Complete a fresh re-packaging job to prove 7-day supersession on existingReady remains unchanged
-        Instant claim3Time = transientFailTime.plusSeconds(40);
-        nowRef.set(claim3Time);
-        ClaimedVideoPackagingLease lease3 = claimUseCase.claimNext("worker-3", Duration.ofMinutes(5), R2_HLS, "hls-bucket")
-                .orElseThrow();
-        Instant completeTime = claim3Time.plusSeconds(10);
-        nowRef.set(completeTime);
-        completeUseCase.completeWithVerifiedReceipt(
-                assetId, lease3.jobId(), lease3.packageId(), "worker-3", lease3.leaseGeneration(),
-                new VerifiedHlsPackageReceipt(MANIFEST_SHA256, 20_000L, 6, "[{\"height\":1080}]", completeTime)
-        );
-        MediaVideoHlsPackage supersededPkg = stores.packageRepo.findById(existingReadyId).orElseThrow();
-        assertThat(supersededPkg.getStatus()).isEqualTo(MediaVideoHlsPackageStatus.SUPERSEDED);
-        assertThat(supersededPkg.getPurgeAfter()).isEqualTo(completeTime.plus(Duration.ofDays(7)));
     }
 
     @Test
@@ -352,8 +329,7 @@ class HlsRetentionAndFailurePolicyUseCaseTest {
             )).isInstanceOf(StalePackagingLeaseException.class);
             assertThat(stores.jobRepo.findById(lease.jobId()).orElseThrow().getStatus())
                     .isEqualTo(MediaVideoPackagingJobStatus.LEASED);
-            assertThat(stores.packageRepo.findById(lease.packageId()).orElseThrow().getStatus())
-                    .isEqualTo(MediaVideoHlsPackageStatus.PROCESSING);
+            assertThat(lease.packageId()).isNull();
 
             // Expired lease on permanent failure is rejected cleanly
             Instant expiredAt = T0.plus(Duration.ofMinutes(5));
@@ -397,10 +373,8 @@ class HlsRetentionAndFailurePolicyUseCaseTest {
             assertThat(failedJob.getLeaseOwner()).isNull();
             assertThat(failedJob.getLeaseExpiresAt()).isNull();
             assertThat(failedJob.getLastError()).contains("Unsupported 10-bit HDR profile");
-
-            MediaVideoHlsPackage failedPkg = stores.packageRepo.findById(lease2.packageId()).orElseThrow();
-            assertThat(failedPkg.getStatus()).isEqualTo(MediaVideoHlsPackageStatus.FAILED);
-            assertThat(failedPkg.getPurgeAfter()).isEqualTo(permTime.plus(Duration.ofHours(24)));
+            assertThat(lease2.packageId()).isNull();
+            assertThat(stores.packages).isEmpty();
 
             // Candidate selection excludes terminal FAILED job2 forever, while stale superseded job1 cancels on reclaim
             assertThat(stores.jobRepo.findClaimableCandidates(permTime.plus(Duration.ofDays(30)), 10))
@@ -456,13 +430,14 @@ class HlsRetentionAndFailurePolicyUseCaseTest {
                 "worker-dur-4", Duration.ofMinutes(5), R2_HLS, "hls-bucket", 4
         ).orElseThrow();
 
-        // Lease expiry MUST use post-lock T0+120s (not pre-lock T0), and package/lease must match 4s segment duration
+        // Lease expiry MUST use post-lock T0+120s (not pre-lock T0), and lease must match 4s segment duration with V115 null packageId
         assertThat(customLease.leaseExpiresAt()).isEqualTo(T0.plusSeconds(120).plus(Duration.ofMinutes(5)));
         assertThat(customLease.segmentDurationSeconds()).isEqualTo(4);
+        assertThat(customLease.packageId()).isNull();
         MediaVideoPackagingJob persistedJob = stores.jobRepo.findById(job.getId()).orElseThrow();
         assertThat(persistedJob.getLeaseExpiresAt()).isEqualTo(customLease.leaseExpiresAt());
-        MediaVideoHlsPackage persistedPkg = stores.packageRepo.findById(customLease.packageId()).orElseThrow();
-        assertThat(persistedPkg.getSegmentDurationSeconds()).isEqualTo(4);
+        assertThat(persistedJob.getCurrentPackageId()).isNull();
+        assertThat(stores.packages).isEmpty();
 
         // Invalid segment durations fail closed
         assertThatThrownBy(() -> claimUseCase.claimNext("w", Duration.ofMinutes(5), R2_HLS, "b", 1))

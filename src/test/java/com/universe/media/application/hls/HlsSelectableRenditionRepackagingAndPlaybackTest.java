@@ -80,102 +80,6 @@ class HlsSelectableRenditionRepackagingAndPlaybackTest {
     }
 
     @Test
-    void publishVideoOnlyReusesMatchingReadyAndSafelySupersedesMismatchedRenditionsWithoutRemoteDelete() {
-        MediaAssetRepositoryPort assetRepo = mock(MediaAssetRepositoryPort.class);
-        MediaVideoPackagingJobRepositoryPort jobRepo = mock(MediaVideoPackagingJobRepositoryPort.class);
-        MediaVideoHlsPackageRepositoryPort legacyPkgRepo = mock(MediaVideoHlsPackageRepositoryPort.class);
-        MediaHlsTrackPackagePort trackPkgPort = mock(MediaHlsTrackPackagePort.class);
-        ClockPort clock = () -> T0.plusSeconds(30);
-
-        CompleteVerifiedHybridHlsPackagingJobUseCase useCase = new CompleteVerifiedHybridHlsPackagingJobUseCase(
-                assetRepo, null, jobRepo, legacyPkgRepo, trackPkgPort, clock
-        );
-
-        UUID videoAssetId = UUID.randomUUID();
-        UUID sourceVerId = UUID.randomUUID();
-        UUID jobId = UUID.randomUUID();
-        UUID attemptPkgId = UUID.randomUUID();
-
-        MediaAsset videoAsset = MediaAsset.registerInitial(
-                videoAssetId, MediaType.VIDEO, MediaVisibility.PRIVATE, "screen-ep1", T0
-        );
-        MediaVideoPackagingJob job = MediaVideoPackagingJob.createPending(
-                jobId, videoAssetId, sourceVerId, 1, MediaVideoPackagingMode.HYBRID, "2160p,1080p", 3, T0
-        );
-        long gen = job.claimOrReclaimLease("worker-1", attemptPkgId, Duration.ofMinutes(5), T0);
-
-        TrackPackageRecord existing1080Only = trackPkg(videoAssetId, sourceVerId, "[{\"tier\":\"1080p\"}]");
-        TrackPackageRecord candidate4kAnd1080 = trackPkg(videoAssetId, sourceVerId, "[{\"tier\":\"2160p\"},{\"tier\":\"1080p\"}]");
-
-        when(assetRepo.findByIdForUpdate(videoAssetId)).thenReturn(Optional.of(videoAsset));
-        when(jobRepo.findByIdForUpdate(jobId)).thenReturn(Optional.of(job));
-        when(trackPkgPort.findReadyPackageForUpdate(videoAssetId, 1, HlsPackageMode.VIDEO_ONLY, HlsStorageDestination.PUBLIC_HLS))
-                .thenReturn(Optional.of(existing1080Only));
-        when(trackPkgPort.saveNewReadyPackage(any())).thenAnswer(inv -> inv.getArgument(0));
-
-        // 1. Mismatched renditions -> safely supersedes old READY without remote deletion and saves new READY
-        TrackPackageRecord published = useCase.publishVerifiedVideoOnlyReadyPackage(
-                videoAssetId, jobId, attemptPkgId, "worker-1", gen, sourceVerId, 1, candidate4kAnd1080
-        );
-        assertThat(published.id()).isEqualTo(candidate4kAnd1080.id());
-        verify(trackPkgPort).markSupersededWithoutRemoteDelete(eq(existing1080Only.id()), eq(T0.plusSeconds(30)), any());
-        verify(trackPkgPort).saveNewReadyPackage(any());
-
-        // 2. Exact rendition match check
-        assertThat(CompleteVerifiedHybridHlsPackagingJobUseCase.isCompatibleReadyVideoPackage(
-                candidate4kAnd1080, videoAssetId, sourceVerId, 1, HlsRequestedRenditions.fromCanonicalCsvOrNull("2160p,1080p")
-        )).isTrue();
-        assertThat(CompleteVerifiedHybridHlsPackagingJobUseCase.isCompatibleReadyVideoPackage(
-                existing1080Only, videoAssetId, sourceVerId, 1, HlsRequestedRenditions.fromCanonicalCsvOrNull("2160p,1080p")
-        )).isFalse();
-        // Null (omitted) preserves backward-compatible reuse
-        assertThat(CompleteVerifiedHybridHlsPackagingJobUseCase.isCompatibleReadyVideoPackage(
-                existing1080Only, videoAssetId, sourceVerId, 1, null
-        )).isTrue();
-    }
-
-    @Test
-    void publishVideoOnlyReusesExistingReadyPackageWhenRenditionsMatchWithoutSuperseding() {
-        MediaAssetRepositoryPort assetRepo = mock(MediaAssetRepositoryPort.class);
-        MediaVideoPackagingJobRepositoryPort jobRepo = mock(MediaVideoPackagingJobRepositoryPort.class);
-        MediaVideoHlsPackageRepositoryPort legacyPkgRepo = mock(MediaVideoHlsPackageRepositoryPort.class);
-        MediaHlsTrackPackagePort trackPkgPort = mock(MediaHlsTrackPackagePort.class);
-        ClockPort clock = () -> T0.plusSeconds(30);
-
-        CompleteVerifiedHybridHlsPackagingJobUseCase useCase = new CompleteVerifiedHybridHlsPackagingJobUseCase(
-                assetRepo, null, jobRepo, legacyPkgRepo, trackPkgPort, clock
-        );
-
-        UUID videoAssetId = UUID.randomUUID();
-        UUID sourceVerId = UUID.randomUUID();
-        UUID jobId = UUID.randomUUID();
-        UUID attemptPkgId = UUID.randomUUID();
-
-        MediaAsset videoAsset = MediaAsset.registerInitial(
-                videoAssetId, MediaType.VIDEO, MediaVisibility.PRIVATE, "screen-ep1", T0
-        );
-        MediaVideoPackagingJob job = MediaVideoPackagingJob.createPending(
-                jobId, videoAssetId, sourceVerId, 1, MediaVideoPackagingMode.HYBRID, "1080p,720p", 3, T0
-        );
-        long gen = job.claimOrReclaimLease("worker-1", attemptPkgId, Duration.ofMinutes(5), T0);
-
-        TrackPackageRecord existingMatching = trackPkg(videoAssetId, sourceVerId, "[{\"tier\":\"1080p\"},{\"tier\":\"720p\"}]");
-        TrackPackageRecord candidate = trackPkg(videoAssetId, sourceVerId, "[{\"tier\":\"1080p\"},{\"tier\":\"720p\"}]");
-
-        when(assetRepo.findByIdForUpdate(videoAssetId)).thenReturn(Optional.of(videoAsset));
-        when(jobRepo.findByIdForUpdate(jobId)).thenReturn(Optional.of(job));
-        when(trackPkgPort.findReadyPackageForUpdate(videoAssetId, 1, HlsPackageMode.VIDEO_ONLY, HlsStorageDestination.PUBLIC_HLS))
-                .thenReturn(Optional.of(existingMatching));
-
-        TrackPackageRecord reused = useCase.publishVerifiedVideoOnlyReadyPackage(
-                videoAssetId, jobId, attemptPkgId, "worker-1", gen, sourceVerId, 1, candidate
-        );
-        assertThat(reused.id()).isEqualTo(existingMatching.id());
-        verify(trackPkgPort, never()).markSupersededWithoutRemoteDelete(any(), any(), any());
-        verify(trackPkgPort, never()).saveNewReadyPackage(any());
-    }
-
-    @Test
     void corrective01R4RejectsInPlaceRepackagingWhenCompatibleReadyAudioDependsOnVideoPreservingLivePlayback() {
         MediaAssetRepositoryPort assetRepo = mock(MediaAssetRepositoryPort.class);
         MediaAssetVersionRepositoryPort verRepo = mock(MediaAssetVersionRepositoryPort.class);
@@ -264,32 +168,8 @@ class HlsSelectableRenditionRepackagingAndPlaybackTest {
         );
         assertThat(legacyNullRes.outcome()).isEqualTo(PackagingRequestOutcome.ALREADY_READY);
 
-        // 5. Even at worker commit time (under FOR UPDATE locks), publishVerifiedVideoOnlyReadyPackage
-        // MUST REFUSE superseding an audio-backed READY VIDEO_ONLY package!
-        CompleteVerifiedHybridHlsPackagingJobUseCase commitUseCase = new CompleteVerifiedHybridHlsPackagingJobUseCase(
-                assetRepo, null, jobRepo, legacyPkgRepo, trackPkgPort, clock
-        );
+        // 5. Failure classifier treats MediaPackagingModeConflictException as PERMANENT_NON_RETRYABLE
         UUID jobId = UUID.randomUUID();
-        UUID attemptPkgId = UUID.randomUUID();
-        MediaVideoPackagingJob job = MediaVideoPackagingJob.createPending(
-                jobId, videoAssetId, videoVerId, 1, MediaVideoPackagingMode.HYBRID, "2160p,1080p,720p", 3, T0
-        );
-        long gen = job.claimOrReclaimLease("worker-1", attemptPkgId, Duration.ofMinutes(5), T0);
-        when(jobRepo.findByIdForUpdate(jobId)).thenReturn(Optional.of(job));
-        when(trackPkgPort.findReadyPackageForUpdate(videoAssetId, 1, HlsPackageMode.VIDEO_ONLY, HlsStorageDestination.PUBLIC_HLS))
-                .thenReturn(Optional.of(liveVideoPkg));
-
-        TrackPackageRecord candidate4k = trackPkg(videoAssetId, videoVerId,
-                "{\"video\":[{\"label\":\"2160p\",\"w\":3840,\"h\":1608,\"segs\":10},{\"label\":\"1080p\",\"w\":1920,\"h\":804,\"segs\":10},{\"label\":\"720p\",\"w\":1280,\"h\":536,\"segs\":10}],\"audio\":null}");
-        assertThatThrownBy(() -> commitUseCase.publishVerifiedVideoOnlyReadyPackage(
-                videoAssetId, jobId, attemptPkgId, "worker-1", gen, videoVerId, 1, candidate4k
-        )).isInstanceOf(MediaPackagingModeConflictException.class)
-                .hasMessageContaining("staged video replacement");
-
-        verify(trackPkgPort, never()).markSupersededWithoutRemoteDelete(any(), any(), any());
-        verify(trackPkgPort, never()).saveNewReadyPackage(any());
-
-        // 6. Failure classifier treats MediaPackagingModeConflictException as PERMANENT_NON_RETRYABLE
         var classified = HlsPackagingFailureClassifier.classify(
                 new MediaPackagingModeConflictException(videoAssetId, videoVerId, "HYBRID", "HYBRID", jobId, "conflict"),
                 1,
@@ -334,13 +214,20 @@ class HlsSelectableRenditionRepackagingAndPlaybackTest {
                 "READY",
                 T0,
                 T0,
-                T0
+                T0,
+                "compat-h264-v1",
+                "veryfast",
+                com.universe.media.domain.HlsTrackPackageStorageLayout.SHARED_IMMUTABLE_RENDITIONS,
+                0L
         );
     }
 
     private static TrackPackageRecord trackPkg(UUID videoAssetId, UUID sourceVerId, String renditionsJson) {
         UUID pkgUuid = UUID.randomUUID();
-        String prefix = "objects/hls/video/" + videoAssetId + "/v1/" + pkgUuid + "/";
+        String prefix = com.universe.media.application.ports.storage.HlsPackageKeyValidator
+                .buildCanonicalPrefix(HlsPackageMode.VIDEO_ONLY, videoAssetId, 1, pkgUuid,
+                        com.universe.media.application.ports.storage.HlsStorageKeyFormat.V2)
+                .value();
         return new TrackPackageRecord(
                 UUID.randomUUID(),
                 videoAssetId,
@@ -366,7 +253,11 @@ class HlsSelectableRenditionRepackagingAndPlaybackTest {
                 "READY",
                 T0,
                 T0,
-                T0
+                T0,
+                "compat-h264-v1",
+                "veryfast",
+                com.universe.media.domain.HlsTrackPackageStorageLayout.SHARED_IMMUTABLE_RENDITIONS,
+                0L
         );
     }
 }

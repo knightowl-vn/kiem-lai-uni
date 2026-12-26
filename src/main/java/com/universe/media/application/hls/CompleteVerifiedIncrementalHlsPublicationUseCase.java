@@ -40,6 +40,7 @@ import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.dao.DeadlockLoserDataAccessException;
 import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
@@ -371,7 +372,7 @@ public class CompleteVerifiedIncrementalHlsPublicationUseCase {
                     candidatePackageId,
                     failureReason != null ? failureReason : "Incremental publication candidate aborted before activation.",
                     now,
-                    now.plus(CompleteVerifiedHybridHlsPackagingJobUseCase.SUPERSEDED_RETENTION_GRACE)
+                    now.plus(HlsPackagingRetentionPolicy.SUPERSEDED_RETENTION_GRACE)
             );
         }
         if (!refs.isEmpty()) {
@@ -406,7 +407,6 @@ public class CompleteVerifiedIncrementalHlsPublicationUseCase {
     ) {
         Objects.requireNonNull(videoAssetId, "videoAssetId cannot be null.");
         Objects.requireNonNull(jobId, "jobId cannot be null.");
-        Objects.requireNonNull(attemptPackageId, "attemptPackageId cannot be null.");
         Objects.requireNonNull(workerId, "workerId cannot be null.");
         Objects.requireNonNull(expectedSourceVersionId, "expectedSourceVersionId cannot be null.");
         Objects.requireNonNull(candidatePackageId, "candidatePackageId cannot be null.");
@@ -429,7 +429,7 @@ public class CompleteVerifiedIncrementalHlsPublicationUseCase {
 
         HlsRequestedRenditions expectedJobRenditions =
                 HlsRequestedRenditions.fromCanonicalCsvOrNull(job.getRequestedRenditions());
-        CompleteVerifiedHybridHlsPackagingJobUseCase.validateCandidateVideoPackageAgainstLockedJob(
+        HlsPackagingRetentionPolicy.validateCandidateVideoPackageAgainstLockedJob(
                 job, expectedJobRenditions, verifiedProcessingState
         );
 
@@ -528,7 +528,7 @@ public class CompleteVerifiedIncrementalHlsPublicationUseCase {
         }
         HlsRequestedRenditions expectedJobRenditions =
                 HlsRequestedRenditions.fromCanonicalCsvOrNull(job.getRequestedRenditions());
-        CompleteVerifiedHybridHlsPackagingJobUseCase.validateCandidateVideoPackageAgainstLockedJob(
+        HlsPackagingRetentionPolicy.validateCandidateVideoPackageAgainstLockedJob(
                 job, expectedJobRenditions, candidatePkg
         );
 
@@ -618,7 +618,7 @@ public class CompleteVerifiedIncrementalHlsPublicationUseCase {
                 candidatePackageId,
                 reason != null ? reason : "Staged candidate failed remote verification.",
                 lockedNow,
-                lockedNow.plus(CompleteVerifiedHybridHlsPackagingJobUseCase.SUPERSEDED_RETENTION_GRACE)
+                lockedNow.plus(HlsPackagingRetentionPolicy.SUPERSEDED_RETENTION_GRACE)
         );
         if (!refs.isEmpty()) {
             ownershipService.releaseReferencesForRetiredPackage(
@@ -794,7 +794,7 @@ public class CompleteVerifiedIncrementalHlsPublicationUseCase {
                     audioPackageId,
                     reason != null ? reason : "Staged audio candidate abandoned.",
                     now,
-                    now.plus(CompleteVerifiedHybridHlsPackagingJobUseCase.SUPERSEDED_RETENTION_GRACE)
+                    now.plus(HlsPackagingRetentionPolicy.SUPERSEDED_RETENTION_GRACE)
             );
         }
     }
@@ -829,7 +829,6 @@ public class CompleteVerifiedIncrementalHlsPublicationUseCase {
     ) {
         Objects.requireNonNull(videoAssetId, "videoAssetId cannot be null.");
         Objects.requireNonNull(jobId, "jobId cannot be null.");
-        Objects.requireNonNull(attemptPackageId, "attemptPackageId cannot be null.");
         Objects.requireNonNull(workerId, "workerId cannot be null.");
         Objects.requireNonNull(expectedSourceVersionId, "expectedSourceVersionId cannot be null.");
         Objects.requireNonNull(candidateVideoPackageId, "candidateVideoPackageId cannot be null.");
@@ -960,18 +959,21 @@ public class CompleteVerifiedIncrementalHlsPublicationUseCase {
         // Authoritative candidate validation against locked job
         HlsRequestedRenditions expectedJobRenditions =
                 HlsRequestedRenditions.fromCanonicalCsvOrNull(job.getRequestedRenditions());
-        CompleteVerifiedHybridHlsPackagingJobUseCase.validateCandidateVideoPackageAgainstLockedJob(
+        HlsPackagingRetentionPolicy.validateCandidateVideoPackageAgainstLockedJob(
                 job, expectedJobRenditions, verifiedVideoState
         );
 
-        // T7-1: Lock V100 tracking attempt package FIRST
-        MediaVideoHlsPackage attemptPkg = hlsPackageRepositoryPort.findByIdForUpdate(attemptPackageId)
-                .orElseThrow(() -> new IllegalStateException("Tracking attempt package not found: " + attemptPackageId));
-        if (attemptPkg.getStatus() != MediaVideoHlsPackageStatus.PROCESSING) {
-            throw new StalePackagingLeaseException(
-                    "Tracking attempt package [" + attemptPackageId + "] is not PROCESSING (status="
-                            + attemptPkg.getStatus() + ")."
-            );
+        // T7-1: Lock V100 tracking attempt package FIRST (only when a historical non-null tracking row exists)
+        MediaVideoHlsPackage attemptPkg = null;
+        if (attemptPackageId != null && hlsPackageRepositoryPort != null) {
+            attemptPkg = hlsPackageRepositoryPort.findByIdForUpdate(attemptPackageId)
+                    .orElseThrow(() -> new IllegalStateException("Tracking attempt package not found: " + attemptPackageId));
+            if (attemptPkg.getStatus() != MediaVideoHlsPackageStatus.PROCESSING) {
+                throw new StalePackagingLeaseException(
+                        "Tracking attempt package [" + attemptPackageId + "] is not PROCESSING (status="
+                                + attemptPkg.getStatus() + ")."
+                );
+            }
         }
 
         // T7-2: Lock track packages across all locked MediaAssets in deterministic UUID ASC order
@@ -1164,7 +1166,7 @@ public class CompleteVerifiedIncrementalHlsPublicationUseCase {
             trackPackagePort.markSupersededWithoutRemoteDelete(
                     priorReadyVideoPkg.id(),
                     lockedNow,
-                    lockedNow.plus(CompleteVerifiedHybridHlsPackagingJobUseCase.SUPERSEDED_RETENTION_GRACE)
+                    lockedNow.plus(HlsPackagingRetentionPolicy.SUPERSEDED_RETENTION_GRACE)
             );
             List<MediaHlsPackageRenditionRef> priorRefs =
                     renditionPort.findRefsByPackageIdForUpdateOrderBySortOrderAsc(priorReadyVideoPkg.id());
@@ -1202,7 +1204,7 @@ public class CompleteVerifiedIncrementalHlsPublicationUseCase {
                 trackPackagePort.markSupersededWithoutRemoteDelete(
                         priorAudio.id(),
                         lockedNow,
-                        lockedNow.plus(CompleteVerifiedHybridHlsPackagingJobUseCase.SUPERSEDED_RETENTION_GRACE)
+                        lockedNow.plus(HlsPackagingRetentionPolicy.SUPERSEDED_RETENTION_GRACE)
                 );
             }
             trackPackagePort.activateProcessingPackageToReady(
@@ -1212,13 +1214,15 @@ public class CompleteVerifiedIncrementalHlsPublicationUseCase {
             );
         }
 
-        // Step E: Abandon V100 tracking attempt package & mark job SUCCEEDED atomically!
-        attemptPkg.markAbandoned(
-                INCREMENTAL_TRACKING_ATTEMPT_NOTE,
-                MediaVideoHlsPackage.computeAbandonedOnReclaimPurgeAfter(lockedNow),
-                lockedNow
-        );
-        hlsPackageRepositoryPort.save(attemptPkg);
+        // Step E: Abandon historical V100 tracking attempt package (if present) & mark job SUCCEEDED atomically!
+        if (attemptPkg != null) {
+            attemptPkg.markAbandoned(
+                    INCREMENTAL_TRACKING_ATTEMPT_NOTE,
+                    MediaVideoHlsPackage.computeAbandonedOnReclaimPurgeAfter(lockedNow),
+                    lockedNow
+            );
+            hlsPackageRepositoryPort.save(attemptPkg);
+        }
         job.markSucceeded(workerId.trim(), expectedLeaseGeneration, attemptPackageId, lockedNow);
         MediaVideoPackagingJob completedJob = packagingJobRepositoryPort.save(job);
 
@@ -1251,7 +1255,6 @@ public class CompleteVerifiedIncrementalHlsPublicationUseCase {
     ) {
         Objects.requireNonNull(videoAssetId, "videoAssetId cannot be null.");
         Objects.requireNonNull(jobId, "jobId cannot be null.");
-        Objects.requireNonNull(attemptPackageId, "attemptPackageId cannot be null.");
         Objects.requireNonNull(workerId, "workerId cannot be null.");
         Objects.requireNonNull(expectedSourceVersionId, "expectedSourceVersionId cannot be null.");
         Objects.requireNonNull(candidatePackageId, "candidatePackageId cannot be null.");
@@ -1296,13 +1299,13 @@ public class CompleteVerifiedIncrementalHlsPublicationUseCase {
         // Authoritative candidate validation against locked job (profile, segDur, preset, codecs, renditions)
         HlsRequestedRenditions expectedJobRenditions =
                 HlsRequestedRenditions.fromCanonicalCsvOrNull(job.getRequestedRenditions());
-        CompleteVerifiedHybridHlsPackagingJobUseCase.validateCandidateVideoPackageAgainstLockedJob(
+        HlsPackagingRetentionPolicy.validateCandidateVideoPackageAgainstLockedJob(
                 job, expectedJobRenditions, verifiedReadyState
         );
 
-        // T7-1: Lock tracking attempt package BEFORE T7-2 track packages when completing job atomically
+        // T7-1: Lock historical tracking attempt package BEFORE T7-2 track packages when present
         MediaVideoHlsPackage attemptPkg = null;
-        if (completeJobAtomically) {
+        if (completeJobAtomically && attemptPackageId != null && hlsPackageRepositoryPort != null) {
             attemptPkg = hlsPackageRepositoryPort.findByIdForUpdate(attemptPackageId)
                     .orElseThrow(() -> new IllegalStateException("Tracking attempt package not found: " + attemptPackageId));
             if (attemptPkg.getStatus() != MediaVideoHlsPackageStatus.PROCESSING) {
@@ -1450,7 +1453,7 @@ public class CompleteVerifiedIncrementalHlsPublicationUseCase {
             trackPackagePort.markSupersededWithoutRemoteDelete(
                     priorReadyPkg.id(),
                     lockedNow,
-                    lockedNow.plus(CompleteVerifiedHybridHlsPackagingJobUseCase.SUPERSEDED_RETENTION_GRACE)
+                    lockedNow.plus(HlsPackagingRetentionPolicy.SUPERSEDED_RETENTION_GRACE)
             );
             List<MediaHlsPackageRenditionRef> priorRefs =
                     renditionPort.findRefsByPackageIdForUpdateOrderBySortOrderAsc(priorReadyPkg.id());
@@ -1499,18 +1502,86 @@ public class CompleteVerifiedIncrementalHlsPublicationUseCase {
 
         // Step F: Complete job atomically inside the same TX when no new audio encoding is required
         MediaVideoPackagingJob completedJob = null;
-        if (completeJobAtomically && attemptPkg != null) {
-            attemptPkg.markAbandoned(
-                    INCREMENTAL_TRACKING_ATTEMPT_NOTE,
-                    MediaVideoHlsPackage.computeAbandonedOnReclaimPurgeAfter(lockedNow),
-                    lockedNow
-            );
-            hlsPackageRepositoryPort.save(attemptPkg);
+        if (completeJobAtomically) {
+            if (attemptPkg != null) {
+                attemptPkg.markAbandoned(
+                        INCREMENTAL_TRACKING_ATTEMPT_NOTE,
+                        MediaVideoHlsPackage.computeAbandonedOnReclaimPurgeAfter(lockedNow),
+                        lockedNow
+                );
+                hlsPackageRepositoryPort.save(attemptPkg);
+            }
             job.markSucceeded(workerId.trim(), expectedLeaseGeneration, attemptPackageId, lockedNow);
             completedJob = packagingJobRepositoryPort.save(job);
         }
 
         return new ActivationResult(activeReadyPkg, supersededPkgId, reboundAudioCount, completedJob);
+    }
+
+    /**
+     * Completes a leased {@code HYBRID} job atomically once the active READY {@code VIDEO_ONLY}
+     * package and all required audio tracks are verified READY.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public MediaVideoPackagingJob completeJobAfterAudioReady(
+            UUID videoAssetId,
+            UUID jobId,
+            UUID attemptPackageIdOrNull,
+            String workerId,
+            long expectedLeaseGeneration,
+            int expectedVideoVersionNumber,
+            UUID activeVideoPackageId,
+            List<MediaHlsAudioTrackTargetProvider> audioTrackTargetProviders
+    ) {
+        Objects.requireNonNull(videoAssetId, "videoAssetId cannot be null.");
+        Objects.requireNonNull(jobId, "jobId cannot be null.");
+        Objects.requireNonNull(workerId, "workerId cannot be null.");
+        Objects.requireNonNull(activeVideoPackageId, "activeVideoPackageId cannot be null.");
+
+        MediaAsset videoAsset = mediaAssetRepositoryPort.findByIdForUpdate(videoAssetId)
+                .orElseThrow(() -> new MediaAssetNotFoundException(videoAssetId));
+        MediaVideoPackagingJob job = packagingJobRepositoryPort.findByIdForUpdate(jobId)
+                .orElseThrow(() -> new IllegalStateException("Packaging job not found: " + jobId));
+        Instant lockedNow = clockPort.now();
+
+        if (videoAsset.getStatus() != MediaAssetStatus.ACTIVE
+                || videoAsset.getMediaType() != MediaType.VIDEO
+                || videoAsset.getCurrentVersionNumber() != expectedVideoVersionNumber) {
+            throw new StalePackagingLeaseException("Video asset [" + videoAssetId + "] changed before job completion.");
+        }
+        if (!videoAssetId.equals(job.getAssetId())
+                || job.getPackagingMode() != MediaVideoPackagingMode.HYBRID
+                || job.getSourceVersionNumber() != expectedVideoVersionNumber
+                || job.getStatus() != MediaVideoPackagingJobStatus.LEASED
+                || job.getLeaseGeneration() != expectedLeaseGeneration
+                || !workerId.trim().equals(job.getLeaseOwner())
+                || !job.isLeaseActiveAt(lockedNow)) {
+            throw new StalePackagingLeaseException("Hybrid packaging lease is stale or expired for job [" + jobId + "].");
+        }
+        if (!Objects.equals(attemptPackageIdOrNull, job.getCurrentPackageId())) {
+            throw new StalePackagingLeaseException("Attempt package mismatch for job [" + jobId + "].");
+        }
+        enforceCandidatePackagingFence(videoAsset, job, audioTrackTargetProviders);
+        Optional<TrackPackageRecord> readyVideoOpt = trackPackagePort.findReadyPackageForUpdate(
+                videoAssetId, expectedVideoVersionNumber, HlsPackageMode.VIDEO_ONLY, HlsStorageDestination.PUBLIC_HLS
+        );
+        if (readyVideoOpt.isEmpty() || !activeVideoPackageId.equals(readyVideoOpt.get().id())) {
+            throw new StalePackagingLeaseException("Active READY video package [" + activeVideoPackageId + "] no longer active.");
+        }
+        if (attemptPackageIdOrNull != null && hlsPackageRepositoryPort != null) {
+            hlsPackageRepositoryPort.findByIdForUpdate(attemptPackageIdOrNull).ifPresent(attemptPkg -> {
+                if (attemptPkg.getStatus() == MediaVideoHlsPackageStatus.PROCESSING) {
+                    attemptPkg.markAbandoned(
+                            INCREMENTAL_TRACKING_ATTEMPT_NOTE,
+                            MediaVideoHlsPackage.computeAbandonedOnReclaimPurgeAfter(lockedNow),
+                            lockedNow
+                    );
+                    hlsPackageRepositoryPort.save(attemptPkg);
+                }
+            });
+        }
+        job.markSucceeded(workerId.trim(), expectedLeaseGeneration, attemptPackageIdOrNull, lockedNow);
+        return packagingJobRepositoryPort.save(job);
     }
 
     /**
@@ -1662,7 +1733,7 @@ public class CompleteVerifiedIncrementalHlsPublicationUseCase {
         if (job.getStatus() != MediaVideoPackagingJobStatus.LEASED
                 || job.getLeaseGeneration() != expectedLeaseGeneration
                 || !trimmedWorker.equals(job.getLeaseOwner())
-                || !attemptPackageId.equals(job.getCurrentPackageId())
+                || !Objects.equals(attemptPackageId, job.getCurrentPackageId())
                 || !job.isLeaseActiveAt(lockedNow)) {
             throw new StalePackagingLeaseException(
                     "Stale or expired lease for incremental packaging job [" + job.getId() + "]."

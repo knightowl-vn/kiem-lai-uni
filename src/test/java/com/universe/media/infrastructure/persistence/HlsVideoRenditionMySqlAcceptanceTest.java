@@ -199,7 +199,6 @@ class HlsVideoRenditionMySqlAcceptanceTest {
                 CapturingStatementInspector.class::getName);
         registry.add("media.hls.packaging.enabled", () -> false);
         registry.add("media.hls.worker.enabled", () -> false);
-        registry.add("media.hls.hybrid.worker.enabled", () -> false);
         registry.add("media.hls.hybrid.storage.enabled", () -> false);
         registry.add("media.hls.storage.r2.enabled", () -> false);
         registry.add("identity.password-reset.token-cleanup.schedule.enabled", () -> false);
@@ -958,9 +957,7 @@ class HlsVideoRenditionMySqlAcceptanceTest {
     private void insertLegacyCombinedPackage(UUID assetId, UUID verId, long sizeBytes) {
         UUID pkgId = UUID.randomUUID();
         UUID pkgUuid = UUID.randomUUID();
-        String prefix = HlsPackageKeyValidator.buildCanonicalPrefix(
-                HlsPackageMode.COMBINED_LEGACY, assetId, 1, pkgUuid, HlsStorageKeyFormat.V1
-        ).value();
+        String prefix = "hls/legacy/" + assetId + "/v1/" + pkgUuid + "/";
         Timestamp ts = Timestamp.from(T0);
         jdbcTemplate.update("""
                 INSERT INTO media_video_hls_packages (

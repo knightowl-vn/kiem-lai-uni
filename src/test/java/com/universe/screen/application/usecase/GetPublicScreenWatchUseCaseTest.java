@@ -1,13 +1,11 @@
 package com.universe.screen.application.usecase;
 
 import com.universe.screen.application.dto.PublicScreenWatchDTO;
-import com.universe.screen.application.dto.ScreenPlaybackDeliveryInfo;
 import com.universe.screen.application.exceptions.PublishedScreenEntryNotFoundException;
 import com.universe.screen.application.exceptions.PublishedScreenTitleNotFoundException;
 import com.universe.screen.application.ports.ScreenEntryRepositoryPort;
 import com.universe.screen.application.ports.ScreenStageImageDeliveryPort;
 import com.universe.screen.application.ports.ScreenTitleRepositoryPort;
-import com.universe.screen.application.ports.ScreenVideoDeliveryPort;
 import com.universe.screen.domain.ScreenAiringStatus;
 import com.universe.screen.domain.ScreenEntry;
 import com.universe.screen.domain.ScreenEntryType;
@@ -47,7 +45,7 @@ class GetPublicScreenWatchUseCaseTest {
     private ScreenEntryRepositoryPort entryRepositoryPort;
 
     @Mock
-    private ScreenVideoDeliveryPort videoDeliveryPort;
+    private GetScreenHybridPlaybackUseCase hybridPlaybackUseCase;
 
     @Mock
     private ScreenStageImageDeliveryPort stageImageDeliveryPort;
@@ -61,8 +59,10 @@ class GetPublicScreenWatchUseCaseTest {
         useCase = new GetPublicScreenWatchUseCase(
                 titleRepositoryPort,
                 entryRepositoryPort,
-                videoDeliveryPort,
-                stageImageDeliveryPort
+                stageImageDeliveryPort,
+                null,
+                null,
+                hybridPlaybackUseCase
         );
     }
 
@@ -103,8 +103,10 @@ class GetPublicScreenWatchUseCaseTest {
 
             when(titleRepositoryPort.findPublishedBySlug("kiem-lai-1")).thenReturn(Optional.of(title));
             when(entryRepositoryPort.findPublishedByTitleIdAndSlug(titleId, "tap-1")).thenReturn(Optional.of(entry));
-            when(videoDeliveryPort.resolvePlaybackDelivery(videoAssetId))
-                    .thenReturn(Optional.of(new ScreenPlaybackDeliveryInfo(videoAssetId, "/media/assets/" + videoAssetId + "/content", "video/mp4")));
+            when(hybridPlaybackUseCase.getPlaybackConfigForLoadedEntry(title, entry, null))
+                    .thenReturn(Optional.of(new GetScreenHybridPlaybackUseCase.HybridPlaybackConfigView(
+                            true, "/api/screen/entries/" + entryId + "/playback-manifest.m3u8", null, List.of(), "hls:" + videoAssetId + ":v1"
+                    )));
             when(entryRepositoryPort.findPublishedByTitleId(titleId)).thenReturn(List.of(entry));
 
             PublicScreenWatchDTO result = useCase.execute("kiem-lai-1", "tap-1");
@@ -118,15 +120,13 @@ class GetPublicScreenWatchUseCaseTest {
             assertThat(result.backdropMediaAssetId()).isEqualTo(title.getBackdropMediaAssetId());
             assertThat(result.entryId()).isEqualTo(entryId);
             assertThat(result.isPlayable()).isTrue();
-            assertThat(result.videoDeliveryUrl()).isEqualTo("/media/assets/" + videoAssetId + "/content");
-            assertThat(result.videoProgressKey()).isEqualTo("asset:" + videoAssetId);
-            assertThat(result.videoMimeType()).isEqualTo("video/mp4");
+            assertThat(result.videoDeliveryUrl()).isNull();
+            assertThat(result.videoProgressKey()).isEqualTo("hls:" + videoAssetId + ":v1");
+            assertThat(result.videoMimeType()).isNull();
             assertThat(result.entrySlug()).isEqualTo("tap-1");
             assertThat(result.entryType()).isEqualTo(ScreenEntryType.EPISODE);
             assertThat(result.entryNumber()).isEqualTo(1);
             assertThat(result.entryTitle()).isEqualTo("Tập 1: Xuất Thế");
-            assertThat(result.isPlayable()).isTrue();
-            assertThat(result.videoDeliveryUrl()).isEqualTo("/media/assets/" + videoAssetId + "/content");
             assertThat(result.previousEntry()).isNull();
             assertThat(result.nextEntry()).isNull();
             assertThat(result.playlist()).hasSize(1);
@@ -149,7 +149,7 @@ class GetPublicScreenWatchUseCaseTest {
 
             assertThat(result.isPlayable()).isFalse();
             assertThat(result.videoDeliveryUrl()).isNull();
-            verifyNoInteractions(videoDeliveryPort);
+            verifyNoInteractions(hybridPlaybackUseCase);
         }
 
         @Test
@@ -164,7 +164,7 @@ class GetPublicScreenWatchUseCaseTest {
 
             when(titleRepositoryPort.findPublishedBySlug("kiem-lai-1")).thenReturn(Optional.of(title));
             when(entryRepositoryPort.findPublishedByTitleIdAndSlug(titleId, "tap-1")).thenReturn(Optional.of(entry));
-            when(videoDeliveryPort.resolvePlaybackDelivery(videoAssetId)).thenReturn(Optional.empty());
+            when(hybridPlaybackUseCase.getPlaybackConfigForLoadedEntry(title, entry, null)).thenReturn(Optional.empty());
             when(entryRepositoryPort.findPublishedByTitleId(titleId)).thenReturn(List.of(entry));
 
             PublicScreenWatchDTO result = useCase.execute("kiem-lai-1", "tap-1");
@@ -395,8 +395,10 @@ class GetPublicScreenWatchUseCaseTest {
 
             when(titleRepositoryPort.findPublishedBySlug("kiem-lai-movie")).thenReturn(Optional.of(movie));
             when(entryRepositoryPort.findPublishedByTitleIdAndSlug(titleId, "ban-chieu-chinh")).thenReturn(Optional.of(featEntry));
-            when(videoDeliveryPort.resolvePlaybackDelivery(videoAssetId))
-                    .thenReturn(Optional.of(new ScreenPlaybackDeliveryInfo(videoAssetId, "/media/assets/" + videoAssetId + "/content", "video/mp4")));
+            when(hybridPlaybackUseCase.getPlaybackConfigForLoadedEntry(movie, featEntry, null))
+                    .thenReturn(Optional.of(new GetScreenHybridPlaybackUseCase.HybridPlaybackConfigView(
+                            true, "/api/screen/entries/" + entryId + "/playback-manifest.m3u8", null, List.of(), "hls:" + videoAssetId + ":v1"
+                    )));
             when(entryRepositoryPort.findPublishedByTitleId(titleId)).thenReturn(List.of(featEntry));
 
             PublicScreenWatchDTO result = useCase.execute("kiem-lai-movie", "ban-chieu-chinh");
@@ -719,21 +721,19 @@ class GetPublicScreenWatchUseCaseTest {
             ScreenTitle title = createPublishedTitle(titleId, "kiem-lai-1", "Kiếm Lai", ScreenStructure.SERIES);
             ScreenEntry entry = createPublishedEntry(entryId, titleId, "tap-1", ScreenEntryType.EPISODE, 1, "Tập 1", videoAssetId);
 
-            GetScreenHybridPlaybackUseCase hybridPlaybackUseCase = org.mockito.Mockito.mock(GetScreenHybridPlaybackUseCase.class);
+            GetScreenHybridPlaybackUseCase localHybrid = org.mockito.Mockito.mock(GetScreenHybridPlaybackUseCase.class);
             GetPublicScreenWatchUseCase hlsWatchUseCase = new GetPublicScreenWatchUseCase(
                     titleRepositoryPort,
                     entryRepositoryPort,
-                    videoDeliveryPort,
                     stageImageDeliveryPort,
                     null,
                     null,
-                    hybridPlaybackUseCase
+                    localHybrid
             );
 
             when(titleRepositoryPort.findPublishedBySlug("kiem-lai-1")).thenReturn(Optional.of(title));
             when(entryRepositoryPort.findPublishedByTitleIdAndSlug(titleId, "tap-1")).thenReturn(Optional.of(entry));
-            when(videoDeliveryPort.resolvePlaybackDelivery(videoAssetId)).thenReturn(Optional.empty());
-            when(hybridPlaybackUseCase.getPlaybackConfigForLoadedEntry(title, entry, null)).thenReturn(Optional.of(
+            when(localHybrid.getPlaybackConfigForLoadedEntry(title, entry, null)).thenReturn(Optional.of(
                     new GetScreenHybridPlaybackUseCase.HybridPlaybackConfigView(
                             true,
                             "/api/screen/entries/" + entryId + "/playback-manifest.m3u8",
@@ -775,8 +775,6 @@ class GetPublicScreenWatchUseCaseTest {
 
             when(titleRepositoryPort.findPublishedBySlug("kiem-lai-1")).thenReturn(Optional.of(title));
             when(entryRepositoryPort.findPublishedByTitleIdAndSlug(titleId, "tap-1")).thenReturn(Optional.of(entry));
-            when(videoDeliveryPort.resolvePlaybackDelivery(videoAssetId))
-                    .thenReturn(Optional.of(new ScreenPlaybackDeliveryInfo(videoAssetId, "/media/assets/" + videoAssetId + "/content", "video/mp4")));
             when(entryRepositoryPort.findPublishedByTitleId(titleId)).thenReturn(List.of(entry));
 
             PublicScreenWatchDTO result = useCase.execute("kiem-lai-1", "tap-1");

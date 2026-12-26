@@ -10,7 +10,6 @@ import com.universe.media.application.asset.RestoreMediaAssetCommand;
 import com.universe.media.application.asset.RestoreMediaAssetUseCase;
 import com.universe.media.application.ports.MediaAssetRepositoryPort;
 import com.universe.media.application.ports.MediaAssetVersionRepositoryPort;
-import com.universe.media.application.ports.MediaVideoHlsPackagePurgeCandidate;
 import com.universe.media.application.ports.MediaVideoHlsPackageRepositoryPort;
 import com.universe.media.application.ports.MediaVideoPackagingJobCandidate;
 import com.universe.media.application.ports.MediaVideoPackagingJobRepositoryPort;
@@ -171,7 +170,6 @@ class HlsLifecycleCancellationUseCaseTest {
             @Override public List<MediaVideoHlsPackage> findByAssetId(UUID assetId) {
                 return packages.values().stream().filter(p -> p.getAssetId().equals(assetId)).toList();
             }
-            @Override public List<MediaVideoHlsPackagePurgeCandidate> findPurgeEligibleCandidates(Instant n, int l) { return List.of(); }
             @Override public boolean existsByAssetId(UUID assetId) {
                 return packages.values().stream().anyMatch(p -> p.getAssetId().equals(assetId));
             }

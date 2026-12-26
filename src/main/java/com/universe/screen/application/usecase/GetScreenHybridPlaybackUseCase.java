@@ -118,16 +118,6 @@ public class GetScreenHybridPlaybackUseCase {
             );
         }
 
-        if (trackMediaContractPort.isHistoricalDirectMp4Video(entry.getVideoMediaAssetId())) {
-            return new AdminPreviewPlaybackView(
-                    true,
-                    "MP4",
-                    null,
-                    "/admin/screen/titles/" + titleId + "/entries/" + entryId + "/video/content",
-                    null
-            );
-        }
-
         return new AdminPreviewPlaybackView(
                 false,
                 "UNAVAILABLE",

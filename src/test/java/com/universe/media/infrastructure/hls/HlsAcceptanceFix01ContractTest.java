@@ -2,8 +2,8 @@ package com.universe.media.infrastructure.hls;
 
 import com.universe.media.application.hls.ClaimMediaVideoPackagingJobUseCase;
 import com.universe.media.application.hls.ClaimedVideoPackagingLease;
-import com.universe.media.application.hls.CompleteVerifiedHybridHlsPackagingJobUseCase;
 import com.universe.media.application.hls.CreateMediaVideoPackagingJobUseCase;
+import com.universe.media.application.hls.HlsPackagingRetentionPolicy;
 import com.universe.media.application.hls.HlsPlaybackTokenService;
 import com.universe.media.application.hls.MediaHlsHybridPackagingContractService;
 import com.universe.media.application.hls.MediaHlsPlaybackContractService;
@@ -45,7 +45,7 @@ import com.universe.media.domain.StorageProviderId;
 import com.universe.media.infrastructure.persistence.MediaVideoPackagingJobJpaEntity;
 import com.universe.media.infrastructure.persistence.MediaVideoPackagingJobPersistenceAdapter;
 import com.universe.media.infrastructure.persistence.SpringDataMediaVideoPackagingJobJpaRepository;
-import com.universe.media.infrastructure.storage.r2hls.R2HlsStorageProperties;
+import com.universe.media.infrastructure.storage.r2hls.HybridR2HlsStorageProperties;
 import com.universe.shared.time.ClockPort;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -196,9 +196,9 @@ class HlsAcceptanceFix01ContractTest {
         ).orElseThrow();
         assertThat(lease1.segmentDurationSeconds()).isEqualTo(6);
         assertThat(lease1.effectiveX264Preset()).isEqualTo("faster");
+        assertThat(lease1.packageId()).isNull();
 
         clock.set(T0.plus(Duration.ofMinutes(10)));
-        when(pkgRepo.findByIdForUpdate(lease1.packageId())).thenReturn(Optional.empty());
         ClaimedVideoPackagingLease lease2 = claimUseCase.claimNext(
                 "worker-b-restarted", Duration.ofMinutes(5), StorageProviderId.of("r2-hls"), "kiemlai-pub", 8, MediaVideoPackagingMode.HYBRID
         ).orElseThrow();
@@ -300,15 +300,13 @@ class HlsAcceptanceFix01ContractTest {
     // =========================================================================
 
     @Test
-    @DisplayName("Fix B: Invalid VIDEO_ONLY candidates fail closed before any supersession or READY publication")
+    @DisplayName("Fix B: Invalid VIDEO_ONLY candidates fail closed in HlsPackagingRetentionPolicy before any supersession or READY publication")
     void fixB_authoritativeCandidateValidationBlocksInvalidCandidatesBeforeSupersessionOrSave() {
         UUID assetId = UUID.randomUUID();
         UUID versionId = UUID.randomUUID();
         UUID jobId = UUID.randomUUID();
         UUID attemptPkgId = UUID.randomUUID();
-        UUID existingReadyPkgId = UUID.randomUUID();
 
-        MediaAsset asset = activeVideoAsset(assetId);
         MediaVideoPackagingJob lockedEffJob = MediaVideoPackagingJob.rehydrate(
                 jobId, assetId, versionId, 1, MediaVideoPackagingMode.HYBRID, "2160p,1080p",
                 HlsEncodingProfile.EFFICIENT_H264_V1, 8, "slow",
@@ -316,29 +314,7 @@ class HlsAcceptanceFix01ContractTest {
                 "worker-1", T0.plus(Duration.ofMinutes(5)), T0,
                 null, null, null, T0, null, T0, T0, null, 1L
         );
-        TrackPackageRecord existingReadyCompat = new TrackPackageRecord(
-                existingReadyPkgId, assetId, versionId, 1, UUID.randomUUID(),
-                HlsPackageMode.VIDEO_ONLY, HlsStorageDestination.PUBLIC_HLS,
-                "r2-hls", "kiemlai-pub", "hls/v/old/", "hls/v/old/master.m3u8", "a".repeat(64),
-                null, 6, 16.0, null, null,
-                "{\"profile\":\"compat-h264-v1\",\"segDur\":6,\"preset\":\"veryfast\",\"video\":[{\"label\":\"2160p\",\"w\":3840,\"h\":1608,\"segs\":3}]}",
-                "{}", 10_000L, 6, "READY", T0, T0, T0, "compat-h264-v1", "veryfast"
-        );
-
-        MediaAssetRepositoryPort assetRepo = mock(MediaAssetRepositoryPort.class);
-        MediaVideoPackagingJobRepositoryPort jobRepo = mock(MediaVideoPackagingJobRepositoryPort.class);
-        MediaVideoHlsPackageRepositoryPort hlsPkgRepo = mock(MediaVideoHlsPackageRepositoryPort.class);
-        MediaHlsTrackPackagePort trackPort = mock(MediaHlsTrackPackagePort.class);
-
-        when(assetRepo.findByIdForUpdate(assetId)).thenReturn(Optional.of(asset));
-        when(jobRepo.findByIdForUpdate(jobId)).thenReturn(Optional.of(lockedEffJob));
-        when(trackPort.findReadyPackageForUpdate(assetId, 1, HlsPackageMode.VIDEO_ONLY, HlsStorageDestination.PUBLIC_HLS))
-                .thenReturn(Optional.of(existingReadyCompat));
-        when(trackPort.existsReadyAudioPackageTargetingVideoPackage(existingReadyPkgId)).thenReturn(false);
-
-        CompleteVerifiedHybridHlsPackagingJobUseCase useCase = new CompleteVerifiedHybridHlsPackagingJobUseCase(
-                assetRepo, jobRepo, hlsPkgRepo, trackPort, () -> T0
-        );
+        HlsRequestedRenditions requested = HlsRequestedRenditions.fromCanonicalCsvOrNull("2160p,1080p");
 
         String validJson = "{\"profile\":\"efficient-h264-v1\",\"segDur\":8,\"preset\":\"slow\",\"video\":["
                 + "{\"label\":\"1080p\",\"w\":1920,\"h\":804,\"segs\":2,\"bandwidth\":3200000,\"codecs\":\"avc1.640028\",\"level\":\"4.0\"},"
@@ -347,14 +323,14 @@ class HlsAcceptanceFix01ContractTest {
 
         // Case 1: Wrong candidate profile (compat-h264-v1 instead of efficient-h264-v1)
         TrackPackageRecord wrongProfile = candidateRecord(assetId, versionId, 8, validJson, "compat-h264-v1", "slow");
-        assertThatThrownBy(() -> useCase.publishVerifiedVideoOnlyReadyPackage(
-                assetId, jobId, attemptPkgId, "worker-1", 1L, versionId, 1, wrongProfile
+        assertThatThrownBy(() -> HlsPackagingRetentionPolicy.validateCandidateVideoPackageAgainstLockedJob(
+                lockedEffJob, requested, wrongProfile
         )).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("encodingProfile");
 
         // Case 2: Wrong candidate segment duration (6s instead of 8s)
         TrackPackageRecord wrongSegDur = candidateRecord(assetId, versionId, 6, validJson, "efficient-h264-v1", "slow");
-        assertThatThrownBy(() -> useCase.publishVerifiedVideoOnlyReadyPackage(
-                assetId, jobId, attemptPkgId, "worker-1", 1L, versionId, 1, wrongSegDur
+        assertThatThrownBy(() -> HlsPackagingRetentionPolicy.validateCandidateVideoPackageAgainstLockedJob(
+                lockedEffJob, requested, wrongSegDur
         )).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("segmentDurationSeconds");
 
         // Case 3: Missing requested rendition (only 2160p when locked job requested 2160p,1080p)
@@ -362,8 +338,8 @@ class HlsAcceptanceFix01ContractTest {
                 + "{\"label\":\"2160p\",\"w\":3840,\"h\":1608,\"segs\":2,\"bandwidth\":8200000,\"codecs\":\"avc1.640033\",\"level\":\"5.1\"}"
                 + "],\"audio\":null}";
         TrackPackageRecord missingRendition = candidateRecord(assetId, versionId, 8, missing1080Json, "efficient-h264-v1", "slow");
-        assertThatThrownBy(() -> useCase.publishVerifiedVideoOnlyReadyPackage(
-                assetId, jobId, attemptPkgId, "worker-1", 1L, versionId, 1, missingRendition
+        assertThatThrownBy(() -> HlsPackagingRetentionPolicy.validateCandidateVideoPackageAgainstLockedJob(
+                lockedEffJob, requested, missingRendition
         )).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("requestedRenditions");
 
         // Case 4: Extra unexpected rendition (720p added)
@@ -373,8 +349,8 @@ class HlsAcceptanceFix01ContractTest {
                 + "{\"label\":\"2160p\",\"w\":3840,\"h\":1608,\"segs\":2,\"bandwidth\":8200000,\"codecs\":\"avc1.640033\",\"level\":\"5.1\"}"
                 + "],\"audio\":null}";
         TrackPackageRecord extraRendition = candidateRecord(assetId, versionId, 8, extra720Json, "efficient-h264-v1", "slow");
-        assertThatThrownBy(() -> useCase.publishVerifiedVideoOnlyReadyPackage(
-                assetId, jobId, attemptPkgId, "worker-1", 1L, versionId, 1, extraRendition
+        assertThatThrownBy(() -> HlsPackagingRetentionPolicy.validateCandidateVideoPackageAgainstLockedJob(
+                lockedEffJob, requested, extraRendition
         )).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("requestedRenditions");
 
         // Case 5: Missing required optimized-profile metadata (missing level/codecs)
@@ -383,27 +359,20 @@ class HlsAcceptanceFix01ContractTest {
                 + "{\"label\":\"2160p\",\"w\":3840,\"h\":1608,\"segs\":2,\"bandwidth\":8200000}"
                 + "],\"audio\":null}";
         TrackPackageRecord missingMeta = candidateRecord(assetId, versionId, 8, missingMetaJson, "efficient-h264-v1", "slow");
-        assertThatThrownBy(() -> useCase.publishVerifiedVideoOnlyReadyPackage(
-                assetId, jobId, attemptPkgId, "worker-1", 1L, versionId, 1, missingMeta
+        assertThatThrownBy(() -> HlsPackagingRetentionPolicy.validateCandidateVideoPackageAgainstLockedJob(
+                lockedEffJob, requested, missingMeta
         )).isInstanceOf(IllegalArgumentException.class);
 
         // Case 6: Conflicting JSON profile vs column profile
         String conflictJson = validJson.replace("\"profile\":\"efficient-h264-v1\"", "\"profile\":\"compat-h264-v1\"");
         TrackPackageRecord conflictMeta = candidateRecord(assetId, versionId, 8, conflictJson, "efficient-h264-v1", "slow");
-        assertThatThrownBy(() -> useCase.publishVerifiedVideoOnlyReadyPackage(
-                assetId, jobId, attemptPkgId, "worker-1", 1L, versionId, 1, conflictMeta
+        assertThatThrownBy(() -> HlsPackagingRetentionPolicy.validateCandidateVideoPackageAgainstLockedJob(
+                lockedEffJob, requested, conflictMeta
         )).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("conflicts");
 
-        // Case 7: Audio-backed READY package protection prevents supersession even for a valid candidate
-        when(trackPort.existsReadyAudioPackageTargetingVideoPackage(existingReadyPkgId)).thenReturn(true);
+        // Case 7: Valid candidate passes strict validation cleanly
         TrackPackageRecord validCandidate = candidateRecord(assetId, versionId, 8, validJson, "efficient-h264-v1", "slow");
-        assertThatThrownBy(() -> useCase.publishVerifiedVideoOnlyReadyPackage(
-                assetId, jobId, attemptPkgId, "worker-1", 1L, versionId, 1, validCandidate
-        )).isInstanceOf(MediaPackagingModeConflictException.class);
-
-        // In ALL 7 negative cases, ZERO supersession and ZERO READY save occurred!
-        verify(trackPort, never()).markSupersededWithoutRemoteDelete(any(), any(), any());
-        verify(trackPort, never()).saveNewReadyPackage(any());
+        HlsPackagingRetentionPolicy.validateCandidateVideoPackageAgainstLockedJob(lockedEffJob, requested, validCandidate);
     }
 
     // =========================================================================
@@ -616,14 +585,14 @@ class HlsAcceptanceFix01ContractTest {
                 HlsLadderPlanner.Below720Policy.REJECT_BELOW_720P,
                 HlsLadderPlanner.HdrPolicy.REJECT_EXPLICIT,
                 HlsRequestedRenditions.fromRequestOrNull(List.of("720p")),
-                HlsStorageKeyFormat.V1,
+                HlsStorageKeyFormat.V2,
                 null,
                 () -> false,
                 HlsEncodingProfile.EFFICIENT_H264_V1,
                 "slow"
         )) {
             Path initFile;
-            try (var files = Files.list(batchResult.packageRoot().resolve("video/720p"))) {
+            try (var files = Files.list(batchResult.packageRoot().resolve("720p"))) {
                 initFile = files
                         .filter(p -> p.getFileName().toString().startsWith("init") && p.getFileName().toString().endsWith(".mp4"))
                         .findFirst()
@@ -758,7 +727,9 @@ class HlsAcceptanceFix01ContractTest {
                 HlsPackageMode.VIDEO_ONLY, HlsStorageDestination.PUBLIC_HLS,
                 "r2-hls", "kiemlai-pub", "hls/v/eff/", "hls/v/eff/master.m3u8", "a".repeat(64),
                 null, 8, 80.0, null, null, videoJson, "{}", 50_000_000L, 12,
-                "READY", T0, T0, T0, "efficient-h264-v1", "slow"
+                "READY", T0, T0, T0, "efficient-h264-v1", "slow",
+                com.universe.media.domain.HlsTrackPackageStorageLayout.SHARED_IMMUTABLE_RENDITIONS,
+                null
         );
         // Track 1: Public original audio with measured peakBps = 141_500, avgBps = 128_400
         TrackPackageRecord pubAudioPkg = new TrackPackageRecord(
@@ -823,11 +794,10 @@ class HlsAcceptanceFix01ContractTest {
     void fixD_workerConfigurationRejectsAttemptDurationShorterThanEncodeTimeout(@TempDir Path tempDir) {
         ApplicationContextRunner runner = new ApplicationContextRunner()
                 .withUserConfiguration(
-                        HlsWorkerRuntimeConfigurationAndAdmissionTest.MockPipelineDependenciesConfig.class,
-                        R2HlsStorageProperties.class,
+                        HybridHlsWorkerConfigurationAndWiringTest.MockDepsConfig.class,
+                        HybridR2HlsStorageProperties.class,
                         HlsPackagingProperties.class,
                         HlsSourceDownloadProperties.class,
-                        HlsPackagingWorkerCoreConfiguration.class,
                         HlsWorkerRuntimeProperties.class,
                         HlsWorkerPrerequisiteValidator.class,
                         HlsPackagingWorkerRuntimeConfiguration.class
@@ -835,11 +805,15 @@ class HlsAcceptanceFix01ContractTest {
                 .withPropertyValues(
                         "media.hls.worker.enabled=true",
                         "media.hls.packaging.enabled=true",
-                        "media.hls.storage.r2.enabled=true",
-                        "media.storage.r2-hls.bucket=kiemlai-hls-priv",
-                        "media.storage.r2-hls.endpoint=https://example.r2.cloudflarestorage.com",
-                        "media.storage.r2-hls.access-key-id=k",
-                        "media.storage.r2-hls.secret-access-key=s",
+                        "media.hls.hybrid.storage.enabled=true",
+                        "media.storage.r2-hls-public.bucket=kiemlai-hls-pub",
+                        "media.storage.r2-hls-public.endpoint=https://example.r2.cloudflarestorage.com",
+                        "media.storage.r2-hls-public.access-key-id=k",
+                        "media.storage.r2-hls-public.secret-access-key=s",
+                        "media.storage.r2-hls-private.bucket=kiemlai-hls-priv",
+                        "media.storage.r2-hls-private.endpoint=https://example.r2.cloudflarestorage.com",
+                        "media.storage.r2-hls-private.access-key-id=pk",
+                        "media.storage.r2-hls-private.secret-access-key=ps",
                         "media.hls.packaging.scratch-root-dir=" + tempDir.resolve("work").toAbsolutePath(),
                         "media.hls.source-download.temp-root-dir=" + tempDir.resolve("src").toAbsolutePath()
                 );
@@ -860,12 +834,11 @@ class HlsAcceptanceFix01ContractTest {
     }
 
     @Test
-    @DisplayName("Correction A: Unknown historical preset provenance never satisfies exact reuse, preserves legacy playback & avoids silent re-encode while enforcing audio-backed guards")
+    @DisplayName("Correction A: Unknown historical preset provenance never satisfies exact reuse and retired exclusive-prefix playback fails closed")
     void correctionA_legacyUnknownPresetReuseDistinctionAndAudioProtection() {
         UUID videoAssetId = UUID.randomUUID();
         UUID versionId = UUID.randomUUID();
         UUID audioAssetId = UUID.randomUUID();
-        HlsRequestedRenditions only1080 = HlsRequestedRenditions.fromRequestOrNull(List.of("1080p"));
 
         TrackPackageRecord legacyUnknownPresetPkg = candidateRecord(
                 videoAssetId, versionId, 6,
@@ -889,48 +862,36 @@ class HlsAcceptanceFix01ContractTest {
         );
 
         // 1. Exact profile/segment/preset matches succeed
-        assertThat(CompleteVerifiedHybridHlsPackagingJobUseCase.isCompatibleReadyVideoPackage(
-                compatVeryfastPkg, videoAssetId, versionId, 1, only1080, HlsEncodingProfile.COMPAT_H264_V1, 6, "veryfast"
+        assertThat(HlsPackagingRetentionPolicy.matchesEncodingProfileAndSegmentDuration(
+                compatVeryfastPkg, HlsEncodingProfile.COMPAT_H264_V1, 6, "veryfast"
         )).isTrue();
-        assertThat(CompleteVerifiedHybridHlsPackagingJobUseCase.isCompatibleReadyVideoPackage(
-                efficientSlowPkg, videoAssetId, versionId, 1, only1080, HlsEncodingProfile.EFFICIENT_H264_V1, 8, "slow"
+        assertThat(HlsPackagingRetentionPolicy.matchesEncodingProfileAndSegmentDuration(
+                efficientSlowPkg, HlsEncodingProfile.EFFICIENT_H264_V1, 8, "slow"
         )).isTrue();
 
         // 2. Different effective presets fail exact reuse
-        assertThat(CompleteVerifiedHybridHlsPackagingJobUseCase.isCompatibleReadyVideoPackage(
-                compatFasterPkg, videoAssetId, versionId, 1, only1080, HlsEncodingProfile.COMPAT_H264_V1, 6, "veryfast"
+        assertThat(HlsPackagingRetentionPolicy.matchesEncodingProfileAndSegmentDuration(
+                compatFasterPkg, HlsEncodingProfile.COMPAT_H264_V1, 6, "veryfast"
         )).isFalse();
-        assertThat(CompleteVerifiedHybridHlsPackagingJobUseCase.isCompatibleReadyVideoPackage(
-                compatVeryfastPkg, videoAssetId, versionId, 1, only1080, HlsEncodingProfile.COMPAT_H264_V1, 6, "faster"
+        assertThat(HlsPackagingRetentionPolicy.matchesEncodingProfileAndSegmentDuration(
+                compatVeryfastPkg, HlsEncodingProfile.COMPAT_H264_V1, 6, "faster"
         )).isFalse();
 
         // 3. Unknown historical preset (NULL) MUST NOT satisfy an explicitly required preset
-        assertThat(CompleteVerifiedHybridHlsPackagingJobUseCase.matchesEncodingProfileAndSegmentDuration(
+        assertThat(HlsPackagingRetentionPolicy.matchesEncodingProfileAndSegmentDuration(
                 legacyUnknownPresetPkg, HlsEncodingProfile.COMPAT_H264_V1, 6, "veryfast"
         )).isFalse();
-        assertThat(CompleteVerifiedHybridHlsPackagingJobUseCase.matchesEncodingProfileAndSegmentDuration(
+        assertThat(HlsPackagingRetentionPolicy.matchesEncodingProfileAndSegmentDuration(
                 legacyUnknownPresetPkg, HlsEncodingProfile.COMPAT_H264_V1, 6, "faster"
-        )).isFalse();
-        assertThat(CompleteVerifiedHybridHlsPackagingJobUseCase.isCompatibleReadyVideoPackage(
-                legacyUnknownPresetPkg, videoAssetId, versionId, 1, only1080, HlsEncodingProfile.COMPAT_H264_V1, 6, "veryfast"
         )).isFalse();
 
         // 4. Legacy request without known effective preset (null) STILL matches legacy NULL package
-        assertThat(CompleteVerifiedHybridHlsPackagingJobUseCase.matchesEncodingProfileAndSegmentDuration(
+        assertThat(HlsPackagingRetentionPolicy.matchesEncodingProfileAndSegmentDuration(
                 legacyUnknownPresetPkg, HlsEncodingProfile.COMPAT_H264_V1, 6, null
         )).isTrue();
 
-        // 5. Published legacy package preservation: unmodified compat/6s/veryfast returns ALREADY_READY (no silent re-encode),
-        // while custom preset ("faster") or efficient-h264-v1 against audio-backed legacy package fails closed!
-        MediaAssetRepositoryPort assetRepo = mock(MediaAssetRepositoryPort.class);
-        MediaAssetVersionRepositoryPort versionRepo = mock(MediaAssetVersionRepositoryPort.class);
-        MediaVideoPackagingJobRepositoryPort jobRepo = mock(MediaVideoPackagingJobRepositoryPort.class);
+        // 5. Canonical playback serves SHARED_IMMUTABLE_RENDITIONS and fails closed on retired EXCLUSIVE_PACKAGE_PREFIX
         MediaHlsTrackPackagePort trackPort = mock(MediaHlsTrackPackagePort.class);
-        CreateMediaVideoPackagingJobUseCase createUseCase = mock(CreateMediaVideoPackagingJobUseCase.class);
-
-        MediaAsset audioAsset = MediaAsset.rehydrate(
-                audioAssetId, MediaType.AUDIO, MediaVisibility.PUBLIC, MediaAssetStatus.ACTIVE, 1, "aud-1", T0, T0
-        );
         TrackPackageRecord audioPkg = new TrackPackageRecord(
                 UUID.randomUUID(), audioAssetId, UUID.randomUUID(), 1, UUID.randomUUID(),
                 HlsPackageMode.AUDIO_ONLY, HlsStorageDestination.PUBLIC_HLS,
@@ -939,46 +900,18 @@ class HlsAcceptanceFix01ContractTest {
                 "{\"mode\":\"AUDIO_ONLY\",\"audio\":{\"codec\":\"aac-lc\",\"kbps\":128,\"ch\":2,\"hz\":48000,\"segs\":10}}",
                 "{}", 1_000_000L, 12, "READY", T0, T0, T0, null, null
         );
-        when(assetRepo.findByIdForUpdate(videoAssetId)).thenReturn(Optional.of(activeVideoAsset(videoAssetId)));
-        when(assetRepo.findById(audioAssetId)).thenReturn(Optional.of(audioAsset));
-        when(versionRepo.findByAssetIdAndVersionNumber(videoAssetId, 1)).thenReturn(Optional.of(videoVersion(videoAssetId, versionId)));
-        when(jobRepo.findActiveBySourceVersionIdForUpdate(versionId)).thenReturn(Optional.empty());
-        when(jobRepo.findLatestBySourceVersionIdAndPackagingMode(versionId, MediaVideoPackagingMode.HYBRID)).thenReturn(Optional.empty());
         when(trackPort.findReadyPackage(videoAssetId, 1, HlsPackageMode.VIDEO_ONLY, HlsStorageDestination.PUBLIC_HLS))
                 .thenReturn(Optional.of(legacyUnknownPresetPkg));
         when(trackPort.findReadyPackage(audioAssetId, 1, HlsPackageMode.AUDIO_ONLY, HlsStorageDestination.PUBLIC_HLS))
                 .thenReturn(Optional.of(audioPkg));
-        when(trackPort.existsReadyAudioPackageTargetingVideoPackage(legacyUnknownPresetPkg.id())).thenReturn(true);
 
-        // Unmodified compat-h264-v1 / 6s / veryfast -> ALREADY_READY (no silent re-encode!)
-        MediaHlsHybridPackagingContractService defaultCompatSvc = new MediaHlsHybridPackagingContractService(
-                assetRepo, versionRepo, jobRepo, trackPort, createUseCase,
-                null, List.of(), true, noopTxManager(), HlsEncodingProfile.COMPAT_H264_V1, 6, "veryfast"
-        );
-        var defaultRes = defaultCompatSvc.requestHybridPackaging(
-                videoAssetId, List.of(new ExpectedAudioTrackDTO(audioAssetId, "PUBLIC")), List.of("1080p")
-        );
-        assertThat(defaultRes.outcome()).isEqualTo(PackagingRequestOutcome.ALREADY_READY);
-        verify(createUseCase, never()).execute(any(), any(), any(), any(), anyInt());
-
-        // Custom preset "faster" against audio-backed legacy NULL-preset package -> controlled conflict (staged replacement required!)
-        MediaHlsHybridPackagingContractService customPresetSvc = new MediaHlsHybridPackagingContractService(
-                assetRepo, versionRepo, jobRepo, trackPort, createUseCase,
-                null, List.of(), true, noopTxManager(), HlsEncodingProfile.COMPAT_H264_V1, 6, "faster"
-        );
-        assertThatThrownBy(() -> customPresetSvc.requestHybridPackaging(
-                videoAssetId, List.of(new ExpectedAudioTrackDTO(audioAssetId, "PUBLIC")), List.of("1080p")
-        )).isInstanceOf(MediaPackagingModeConflictException.class)
-                .hasMessageContaining("staged video replacement");
-
-        // 6. Existing legacy NULL-profile / NULL-preset playback remains 100% playable
         HybridHlsPlaybackProperties playbackProps = new HybridHlsPlaybackProperties();
         playbackProps.setEnabled(true);
         playbackProps.setPublicCdnBaseUrl("https://cdn.kiemlai.test");
         MediaHlsPlaybackContractService playbackSvc = new MediaHlsPlaybackContractService(
                 playbackProps, trackPort, new HlsPlaybackTokenService(playbackProps)
         );
-        String legacyMaster = playbackSvc.composeAuthorizedMasterPlaylist(
+        assertThat(playbackSvc.composeAuthorizedMasterPlaylist(
                 new MediaHlsPlaybackContract.MasterPlaylistCompositionRequest(
                         UUID.randomUUID(), videoAssetId, 1, null,
                         List.of(new MediaHlsPlaybackContract.AudioTrackPlaybackInput(
@@ -986,8 +919,7 @@ class HlsAcceptanceFix01ContractTest {
                         )),
                         T0
                 )
-        ).orElseThrow();
-        assertThat(legacyMaster).contains("RESOLUTION=1920x804").contains("BANDWIDTH=5000000");
+        )).isEmpty();
     }
 
     // =========================================================================

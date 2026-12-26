@@ -1,8 +1,7 @@
 package com.universe.screen.application.usecase;
 
-import com.universe.media.application.hls.CompleteVerifiedHybridHlsPackagingJobUseCase;
+import com.universe.media.application.hls.HlsPackagingRetentionPolicy;
 import com.universe.media.application.ports.MediaAssetRepositoryPort;
-import com.universe.media.application.ports.MediaVideoHlsPackageRepositoryPort;
 import com.universe.media.application.ports.MediaVideoPackagingJobRepositoryPort;
 import com.universe.media.application.ports.storage.HlsPackageMode;
 import com.universe.media.application.ports.storage.HlsStorageDestination;
@@ -224,11 +223,10 @@ class ScreenReleaseSafetyCp01Test {
         }
 
         @Test
-        @DisplayName("CompleteVerifiedHybridHlsPackagingJobUseCase matches the exact same UUID::toString lock order")
+        @DisplayName("HlsPackagingRetentionPolicy matches the exact same UUID::toString lock order")
         void hybridCompletionLocksVideoAndAudioAssetsInSameStringOrder() {
             MediaAssetRepositoryPort assetRepo = mock(MediaAssetRepositoryPort.class);
             MediaVideoPackagingJobRepositoryPort jobRepo = mock(MediaVideoPackagingJobRepositoryPort.class);
-            MediaVideoHlsPackageRepositoryPort legacyPkgRepo = mock(MediaVideoHlsPackageRepositoryPort.class);
             MediaHlsTrackPackagePort trackPkgPort = mock(MediaHlsTrackPackagePort.class);
 
             UUID jobId = UUID.randomUUID();
@@ -249,8 +247,8 @@ class ScreenReleaseSafetyCp01Test {
             });
             when(jobRepo.findByIdForUpdate(jobId)).thenReturn(Optional.of(job));
 
-            CompleteVerifiedHybridHlsPackagingJobUseCase useCase = new CompleteVerifiedHybridHlsPackagingJobUseCase(
-                    assetRepo, jobRepo, legacyPkgRepo, trackPkgPort, () -> NOW.plusSeconds(10)
+            HlsPackagingRetentionPolicy retentionPolicy = new HlsPackagingRetentionPolicy(
+                    assetRepo, jobRepo, trackPkgPort, () -> NOW.plusSeconds(10)
             );
 
             TrackPackageRecord candidate = new TrackPackageRecord(
@@ -261,7 +259,7 @@ class ScreenReleaseSafetyCp01Test {
             );
 
             // Even if downstream fencing rejects due to empty target providers, STEP 1 asset lock order is already captured
-            assertThatThrownBy(() -> useCase.publishVerifiedAudioOnlyReadyPackage(
+            assertThatThrownBy(() -> retentionPolicy.publishVerifiedAudioOnlyReadyPackage(
                     UUID_8000, jobId, attemptPkgId, "worker-1", 1L, 1,
                     targetVideoPkgId, UUID_7FFF, audioVerId, 1,
                     HlsStorageDestination.PUBLIC_HLS, candidate, List.of()
@@ -701,8 +699,17 @@ class ScreenReleaseSafetyCp01Test {
                     "ENQUEUED", UUID.randomUUID(), "PENDING", newVideoId, 1, null
             ));
 
+            com.universe.screen.application.ports.ScreenIncrementalHlsPort incrementalPort =
+                    mock(com.universe.screen.application.ports.ScreenIncrementalHlsPort.class);
+            when(incrementalPort.isIncrementalRenditionsEnabled()).thenReturn(true);
+            when(incrementalPort.requestInitialImmutablePublication(any(), any(), any(), any())).thenReturn(
+                    new com.universe.screen.application.ports.ScreenIncrementalHlsPort.IncrementalJobRequestOutcomeView(
+                            "ENQUEUED", UUID.randomUUID(), "INITIAL_OR_FULL", "PENDING",
+                            newVideoId, 1, List.of("1080p"), List.of("1080p"), List.of(), "Enqueued"
+                    )
+            );
             ManageScreenEntryLocalFirstIngestUseCase useCase = new ManageScreenEntryLocalFirstIngestUseCase(
-                    titleRepo, entryRepo, audioRepo, localPort, attachUseCase, replaceUseCase, tracksUseCase, packagingUseCase
+                    titleRepo, entryRepo, audioRepo, localPort, attachUseCase, replaceUseCase, tracksUseCase, packagingUseCase, incrementalPort
             );
 
             useCase.ingestLocalVideo(new IngestLocalVideoCommand(

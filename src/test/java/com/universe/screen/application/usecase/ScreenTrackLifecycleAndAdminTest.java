@@ -699,7 +699,10 @@ class ScreenTrackLifecycleAndAdminTest {
         playProps.setTokenTtl(Duration.ofSeconds(180));
         HlsPlaybackTokenService tokenService = new HlsPlaybackTokenService(playProps);
 
-        String pfx = "objects/hls/audio/" + privAssetId + "/v1/" + UUID.randomUUID() + "/";
+        String pfx = HlsPackageKeyValidator.buildCanonicalPrefix(
+                HlsPackageMode.AUDIO_ONLY, privAssetId, 1, UUID.randomUUID(),
+                com.universe.media.application.ports.storage.HlsStorageKeyFormat.V2
+        ).value();
         var epoch1Token = tokenService.issuePrivateAudioToken(UUID.randomUUID(), entryId, privTrackId, privAssetId, pfx, 1L, t0.plusSeconds(5));
         assertThat(tokenService.verifyToken(epoch1Token.compactToken(), 1L, t0.plusSeconds(10)).revocationEpoch()).isEqualTo(1L);
 
@@ -1184,11 +1187,17 @@ class ScreenTrackLifecycleAndAdminTest {
                 privManifest.entryManifestSha256().value(), sharedVideoPkgId, 6, 120.0, 48000, 2, "[]",
                 HlsTypedPackageManifestJsonCodec.serialize(privManifest), privManifest.totalSizeBytes(), privManifest.objectCount(), "READY", t0, t0, t0
         ));
+        UUID sharedVideoPkgUuid = UUID.randomUUID();
+        String sharedVideoPfx = HlsPackageKeyValidator.buildCanonicalPrefix(
+                HlsPackageMode.VIDEO_ONLY, video2AssetId, 1, sharedVideoPkgUuid,
+                com.universe.media.application.ports.storage.HlsStorageKeyFormat.V2
+        ).value();
         pkgStore.saveNewReadyPackage(new TrackPackageRecord(
-                sharedVideoPkgId, video2AssetId, UUID.randomUUID(), 1, UUID.randomUUID(), HlsPackageMode.VIDEO_ONLY, HlsStorageDestination.PUBLIC_HLS,
-                "r2-hls", "kiemlai-pub", "objects/hls/video/" + video2AssetId + "/v1/" + UUID.randomUUID() + "/",
-                "objects/hls/video/" + video2AssetId + "/v1/" + UUID.randomUUID() + "/master.m3u8", "b".repeat(64),
-                null, 6, 60.0, null, null, "[{\"tier\":\"720p\",\"bandwidth\":2000000}]", null, 5000L, 4, "READY", t0, t0, t0
+                sharedVideoPkgId, video2AssetId, UUID.randomUUID(), 1, sharedVideoPkgUuid, HlsPackageMode.VIDEO_ONLY, HlsStorageDestination.PUBLIC_HLS,
+                "r2-hls", "kiemlai-pub", sharedVideoPfx,
+                sharedVideoPfx + "master.m3u8", "b".repeat(64),
+                null, 6, 60.0, null, null, "[{\"tier\":\"720p\",\"bandwidth\":2000000}]", null, 5000L, 4, "READY", t0, t0, t0,
+                null, null, com.universe.media.domain.HlsTrackPackageStorageLayout.SHARED_IMMUTABLE_RENDITIONS, 0L
         ));
 
         java.util.concurrent.atomic.AtomicInteger audioVer = new java.util.concurrent.atomic.AtomicInteger(1);
@@ -1964,7 +1973,10 @@ class ScreenTrackLifecycleAndAdminTest {
     private static HlsTypedPackageManifest sampleAudioManifest(
             UUID assetId, int ver, UUID pkgUuid, HlsStorageDestination dest, String bucket
     ) {
-        StorageKey base = HlsPackageKeyValidator.buildCanonicalPrefix(HlsPackageMode.AUDIO_ONLY, assetId, ver, pkgUuid);
+        StorageKey base = HlsPackageKeyValidator.buildCanonicalPrefix(
+                HlsPackageMode.AUDIO_ONLY, assetId, ver, pkgUuid,
+                com.universe.media.application.ports.storage.HlsStorageKeyFormat.V2
+        );
         StorageKey entryManifest = HlsPackageKeyValidator.buildAndValidateObjectKey(HlsPackageMode.AUDIO_ONLY, base, "playlist.m3u8");
         var id = new HlsTypedPackageIdentity(assetId, ver, pkgUuid, HlsPackageMode.AUDIO_ONLY, dest, R2_HLS, base, entryManifest);
         var sha = ContentHash.of("a".repeat(64));

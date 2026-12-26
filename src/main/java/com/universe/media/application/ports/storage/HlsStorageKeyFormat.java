@@ -18,14 +18,16 @@ public enum HlsStorageKeyFormat {
 
     public static HlsStorageKeyFormat fromPropertyOrDefault(String raw) {
         if (raw == null || raw.isBlank()) {
-            return V1;
+            return V2;
         }
         String normalized = raw.trim().toUpperCase(Locale.ROOT);
         return switch (normalized) {
-            case "V1" -> V1;
             case "V2" -> V2;
+            case "V1" -> throw new IllegalArgumentException(
+                    "Legacy V1 HLS storage key format is retired; canonical V2 compact keys are mandatory."
+            );
             default -> throw new IllegalArgumentException(
-                    "Unsupported media.hls.storage.key-format: '" + raw + "' (expected V1 or V2)."
+                    "Unsupported HLS storage key format: '" + raw + "' (canonical V2 is required)."
             );
         };
     }

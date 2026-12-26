@@ -333,39 +333,17 @@ public class ClaimMediaVideoPackagingJobUseCase {
             }
         }
 
-        // STEP 3: Package lock THIRD — abandon old PROCESSING attempt on lease reclaim, then insert isolated new attempt
+        // STEP 3: Abandon any historical PROCESSING tracking attempt on lease reclaim (if present).
+        // Under V115 canonical immutable HLS decoupling, new HYBRID leases do NOT insert placeholder
+        // rows into legacy media_video_hls_packages (current_package_id remains NULL).
         abandonPreviousAttemptPackageIfProcessing(job, "Reclaimed after lease expiry.", lockedNow);
-
-        UUID attemptPackageId = UUID.randomUUID();
-        UUID packageUuid = UUID.randomUUID();
-        int nextAttemptNumber = job.getAttemptCount() + 1;
-        StorageKey basePrefix = HlsPackageKeyValidator.buildCanonicalPrefix(
-                job.getAssetId(),
-                job.getSourceVersionNumber(),
-                packageUuid
-        );
 
         int effectiveSegmentDurationSeconds = job.getEffectiveSegmentDurationSeconds() != null
                 ? job.getEffectiveSegmentDurationSeconds()
                 : segmentDurationSeconds;
         validateSegmentDurationSeconds(effectiveSegmentDurationSeconds);
 
-        MediaVideoHlsPackage attemptPackage = MediaVideoHlsPackage.startProcessing(
-                attemptPackageId,
-                job.getAssetId(),
-                job.getSourceVersionId(),
-                job.getSourceVersionNumber(),
-                packageUuid,
-                nextAttemptNumber,
-                outputProviderId,
-                outputBucketName,
-                basePrefix,
-                effectiveSegmentDurationSeconds,
-                lockedNow
-        );
-        MediaVideoHlsPackage savedPackage = hlsPackageRepositoryPort.save(attemptPackage);
-
-        long leaseGeneration = job.claimOrReclaimLease(workerId, attemptPackageId, leaseDuration, lockedNow);
+        long leaseGeneration = job.claimOrReclaimLease(workerId, null, leaseDuration, lockedNow);
         MediaVideoPackagingJob savedJob = packagingJobRepositoryPort.save(job);
 
         return Optional.of(new ClaimedVideoPackagingLease(
@@ -373,16 +351,16 @@ public class ClaimMediaVideoPackagingJobUseCase {
                 savedJob.getAssetId(),
                 savedJob.getSourceVersionId(),
                 savedJob.getSourceVersionNumber(),
-                savedPackage.getId(),
-                savedPackage.getPackageUuid(),
+                null,
+                null,
                 leaseGeneration,
                 savedJob.getAttemptCount(),
-                savedPackage.getStorageProviderId(),
-                savedPackage.getStorageBucketName(),
-                savedPackage.getBasePrefix(),
-                savedPackage.getMasterManifestKey(),
+                outputProviderId,
+                outputBucketName,
+                null,
+                null,
                 savedJob.getLeaseExpiresAt(),
-                savedPackage.getSegmentDurationSeconds(),
+                effectiveSegmentDurationSeconds,
                 savedJob.getPackagingMode(),
                 savedJob.getRequestedRenditions(),
                 savedJob.getEncodingProfile(),

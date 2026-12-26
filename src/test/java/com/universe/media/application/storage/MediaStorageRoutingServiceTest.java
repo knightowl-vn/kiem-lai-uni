@@ -19,12 +19,12 @@ class MediaStorageRoutingServiceTest {
 
     @BeforeEach
     void setUp() {
-        routingService = new MediaStorageRoutingService("kiemlai-video-test", "kiemlai-audio-test");
+        routingService = new MediaStorageRoutingService("kiemlai-audio-test");
     }
 
     @Test
-    @DisplayName("routes IMAGE to cloudinary, AUDIO to r2, and VIDEO to b2")
-    void shouldRouteImagesToCloudinaryAudioToR2AndVideoToB2() {
+    @DisplayName("routes IMAGE to cloudinary, AUDIO to r2, and rejects retired cloud MP4 VIDEO routing")
+    void shouldRouteImagesToCloudinaryAudioToR2AndRejectRetiredVideoCloudRouting() {
         assertThat(routingService.resolveWriteProvider(MediaType.IMAGE, null))
                 .isEqualTo(StorageProviderId.of("cloudinary"));
         assertThat(routingService.resolveWriteProvider(MediaType.IMAGE, "wiki.article.cover"))
@@ -35,10 +35,12 @@ class MediaStorageRoutingServiceTest {
         assertThat(routingService.resolveWriteProvider(MediaType.AUDIO, "novel.chapter.audio"))
                 .isEqualTo(StorageProviderId.of("r2"));
 
-        assertThat(routingService.resolveWriteProvider(MediaType.VIDEO, null))
-                .isEqualTo(StorageProviderId.of("b2"));
-        assertThat(routingService.resolveWriteProvider(MediaType.VIDEO, "screen.entry"))
-                .isEqualTo(StorageProviderId.of("b2"));
+        assertThatThrownBy(() -> routingService.resolveWriteProvider(MediaType.VIDEO, null))
+                .isInstanceOf(StorageException.class)
+                .hasMessageContaining("retired");
+        assertThatThrownBy(() -> routingService.resolveWriteProvider(MediaType.VIDEO, "screen.entry"))
+                .isInstanceOf(StorageException.class)
+                .hasMessageContaining("retired");
     }
 
     @Test
@@ -238,10 +240,14 @@ class MediaStorageRoutingServiceTest {
     }
 
     @Test
-    @DisplayName("resolves bucket name correctly for B2, R2 and bucketless providers")
+    @DisplayName("resolves bucket name correctly for R2 and bucketless providers, rejecting retired B2/r2-movie")
     void shouldResolveBucketNameCorrectly() {
-        assertThat(routingService.resolveBucketName(MediaStorageRoutingService.B2_PROVIDER))
-                .isEqualTo("kiemlai-video-test");
+        assertThatThrownBy(() -> routingService.resolveBucketName(MediaStorageRoutingService.B2_PROVIDER))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("retired");
+        assertThatThrownBy(() -> routingService.resolveBucketName(MediaStorageRoutingService.R2_MOVIE_PROVIDER))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("retired");
         assertThat(routingService.resolveBucketName(MediaStorageRoutingService.R2_PROVIDER))
                 .isEqualTo("kiemlai-audio-test");
         assertThat(routingService.resolveBucketName(MediaStorageRoutingService.CLOUDINARY_PROVIDER))
@@ -249,22 +255,15 @@ class MediaStorageRoutingServiceTest {
     }
 
     @Test
-    @DisplayName("fails closed when B2 bucket is missing, blank, or sentinel")
+    @DisplayName("fails closed when retired B2 or r2-movie bucket resolution is requested")
     void shouldFailClosedWhenB2BucketIsInvalid() {
-        MediaStorageRoutingService nullB2Service = new MediaStorageRoutingService(null, "audio-bucket");
-        assertThatThrownBy(() -> nullB2Service.resolveBucketName(MediaStorageRoutingService.B2_PROVIDER))
+        MediaStorageRoutingService svc = new MediaStorageRoutingService("audio-bucket");
+        assertThatThrownBy(() -> svc.resolveBucketName(MediaStorageRoutingService.B2_PROVIDER))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("Storage provider 'b2' requires an authentic configured bucket");
-
-        MediaStorageRoutingService blankB2Service = new MediaStorageRoutingService("   ", "audio-bucket");
-        assertThatThrownBy(() -> blankB2Service.resolveBucketName(MediaStorageRoutingService.B2_PROVIDER))
+                .hasMessageContaining("retired");
+        assertThatThrownBy(() -> svc.resolveBucketName(MediaStorageRoutingService.R2_MOVIE_PROVIDER))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("Storage provider 'b2' requires an authentic configured bucket");
-
-        MediaStorageRoutingService sentinelB2Service = new MediaStorageRoutingService("NONE", "audio-bucket");
-        assertThatThrownBy(() -> sentinelB2Service.resolveBucketName(MediaStorageRoutingService.B2_PROVIDER))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("Storage provider 'b2' requires an authentic configured bucket");
+                .hasMessageContaining("retired");
     }
 
     @Test

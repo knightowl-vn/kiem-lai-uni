@@ -2,7 +2,8 @@ package com.universe.media.infrastructure.hls;
 
 import com.universe.media.application.exceptions.StorageException;
 import com.universe.media.application.hls.DownloadedSourceScope;
-import com.universe.media.application.hls.MediaVideoSourceSnapshot;
+import com.universe.media.application.hls.MediaAudioSourceSnapshot;
+import com.universe.media.domain.MediaVisibility;
 import com.universe.media.application.ports.storage.BinaryStoragePort;
 import com.universe.media.application.ports.storage.StoredBinaryObject;
 import com.universe.media.domain.ContentHash;
@@ -65,13 +66,13 @@ class HlsScratchOwnershipAndOrphanDiagnosticsTest {
         Path packagingRoot = Files.createDirectories(tempDir.resolve("pkg-root"));
         byte[] data = deterministicBytes(8192);
         UUID assetId = UUID.randomUUID();
-        MediaVideoSourceSnapshot snapshot = sourceSnapshot(assetId, data);
+        MediaAudioSourceSnapshot snapshot = sourceSnapshot(assetId, data);
 
         CountDownLatch midDownload = new CountDownLatch(1);
         CountDownLatch allowResume = new CountDownLatch(1);
         AtomicInteger deleteFailures = new AtomicInteger(1);
 
-        MediaVideoSourceDownloader downloader = new MediaVideoSourceDownloader(
+        MediaAudioSourceResolver downloader = new MediaAudioSourceResolver(
                 providerId -> rangeStoragePort(data),
                 sourceProps(sourceRoot),
                 null,
@@ -92,7 +93,7 @@ class HlsScratchOwnershipAndOrphanDiagnosticsTest {
         HlsScratchOrphanDiagnosticsService diagnostics = diagnosticsService(sourceRoot, packagingRoot);
         ExecutorService executor = Executors.newSingleThreadExecutor();
         try {
-            Future<DownloadedSourceScope> downloadFuture = executor.submit(() -> downloader.downloadVerifiedSource(snapshot));
+            Future<DownloadedSourceScope> downloadFuture = executor.submit(() -> downloader.downloadVerifiedAudioSource(snapshot));
             assertThat(midDownload.await(5, TimeUnit.SECONDS)).isTrue();
 
             // Mid-download: .mp4.part is locked via sibling .owner.lock and classified ACTIVE_OWNED_IN_CURRENT_JVM
@@ -107,7 +108,7 @@ class HlsScratchOwnershipAndOrphanDiagnosticsTest {
             assertThat(duringDownload.deletionPermitted()).isFalse();
             assertThat(duringDownload.findings()).singleElement().satisfies(f -> {
                 assertThat(f.stem()).isEqualTo(expectedStem);
-                assertThat(f.entryName()).isEqualTo(expectedStem + ".mp4.part");
+                assertThat(f.entryName()).isEqualTo(expectedStem + ".audio.part");
                 assertThat(f.classification())
                         .isEqualTo(HlsScratchOrphanDiagnosticsService.OrphanClassification.ACTIVE_OWNED_IN_CURRENT_JVM);
                 assertThat(f.disposition())
@@ -118,13 +119,13 @@ class HlsScratchOwnershipAndOrphanDiagnosticsTest {
             allowResume.countDown();
             DownloadedSourceScope scope = downloadFuture.get(5, TimeUnit.SECONDS);
             Path promotedFile = scope.sourceFile();
-            assertThat(promotedFile.getFileName().toString()).isEqualTo(expectedStem + ".mp4");
+            assertThat(promotedFile.getFileName().toString()).isEqualTo(expectedStem + ".audio");
             assertThat(listEntriesWithSuffix(sourceRoot, ".owner.lock")).containsExactly(expectedMarker);
 
             HlsScratchOrphanDiagnosticsService.HlsScratchOrphanReport afterPromote = diagnostics.scan();
             assertThat(afterPromote.findings()).singleElement().satisfies(f -> {
                 assertThat(f.stem()).isEqualTo(expectedStem);
-                assertThat(f.entryName()).isEqualTo(expectedStem + ".mp4");
+                assertThat(f.entryName()).isEqualTo(expectedStem + ".audio");
                 assertThat(f.markerPath()).isEqualTo(expectedMarker);
                 assertThat(f.classification())
                         .isEqualTo(HlsScratchOrphanDiagnosticsService.OrphanClassification.ACTIVE_OWNED_IN_CURRENT_JVM);
@@ -554,7 +555,7 @@ class HlsScratchOwnershipAndOrphanDiagnosticsTest {
         Path pkgRoot = Files.createDirectories(tempDir.resolve("unsup-pkg"));
         byte[] data = deterministicBytes(512);
 
-        MediaVideoSourceDownloader failingDownloader = new MediaVideoSourceDownloader(
+        MediaAudioSourceResolver failingDownloader = new MediaAudioSourceResolver(
                 providerId -> rangeStoragePort(data),
                 sourceProps(srcRoot),
                 null,
@@ -566,7 +567,7 @@ class HlsScratchOwnershipAndOrphanDiagnosticsTest {
                 Files::deleteIfExists,
                 unsupportedOwnership
         );
-        assertThatThrownBy(() -> failingDownloader.downloadVerifiedSource(sourceSnapshot(UUID.randomUUID(), data)))
+        assertThatThrownBy(() -> failingDownloader.downloadVerifiedAudioSource(sourceSnapshot(UUID.randomUUID(), data)))
                 .isInstanceOf(StorageException.class);
         assertThat(countEntries(srcRoot)).isZero();
 
@@ -682,7 +683,7 @@ class HlsScratchOwnershipAndOrphanDiagnosticsTest {
         Path srcRoot = Files.createDirectories(tempDir.resolve("retry-src"));
         byte[] data = deterministicBytes(8192);
         UUID assetId = UUID.randomUUID();
-        MediaVideoSourceSnapshot snapshot = sourceSnapshot(assetId, data);
+        MediaAudioSourceSnapshot snapshot = sourceSnapshot(assetId, data);
 
         AtomicInteger exclusiveAcquires = new AtomicInteger(0);
         AtomicInteger exclusiveChannelCloses = new AtomicInteger(0);
@@ -764,7 +765,7 @@ class HlsScratchOwnershipAndOrphanDiagnosticsTest {
                 "test-host"
         );
 
-        MediaVideoSourceDownloader downloader = new MediaVideoSourceDownloader(
+        MediaAudioSourceResolver downloader = new MediaAudioSourceResolver(
                 providerId -> rangeStoragePort(data),
                 sourceProps(srcRoot),
                 null,
@@ -780,8 +781,8 @@ class HlsScratchOwnershipAndOrphanDiagnosticsTest {
                 ownership
         );
 
-        MediaVideoSourceDownloader.LocalDownloadedSourceScope scope =
-                (MediaVideoSourceDownloader.LocalDownloadedSourceScope) downloader.downloadVerifiedSource(snapshot);
+        MediaAudioSourceResolver.LocalDownloadedSourceScope scope =
+                (MediaAudioSourceResolver.LocalDownloadedSourceScope) downloader.downloadVerifiedAudioSource(snapshot);
         Path promotedFile = scope.sourceFile();
         Path markerFile = listEntriesWithSuffix(srcRoot, ".owner.lock").get(0);
 
@@ -814,8 +815,8 @@ class HlsScratchOwnershipAndOrphanDiagnosticsTest {
 
         // Sub-case B: Replaced/foreign marker between failed delete and retry MUST NEVER be deleted
         failMarkerDelete.set(true);
-        MediaVideoSourceDownloader.LocalDownloadedSourceScope scope2 =
-                (MediaVideoSourceDownloader.LocalDownloadedSourceScope) downloader.downloadVerifiedSource(snapshot);
+        MediaAudioSourceResolver.LocalDownloadedSourceScope scope2 =
+                (MediaAudioSourceResolver.LocalDownloadedSourceScope) downloader.downloadVerifiedAudioSource(snapshot);
         Path marker2 = listEntriesWithSuffix(srcRoot, ".owner.lock").get(0);
         String stem2 = marker2.getFileName().toString()
                 .substring(1, marker2.getFileName().toString().length() - ".owner.lock".length());
@@ -1079,7 +1080,7 @@ class HlsScratchOwnershipAndOrphanDiagnosticsTest {
     }
 
     private static BinaryStoragePort rangeStoragePort(byte[] data) {
-        StorageProviderId providerId = StorageProviderId.of("b2");
+        StorageProviderId providerId = StorageProviderId.of("r2");
         return new BinaryStoragePort() {
             @Override
             public StorageProviderId providerId() {
@@ -1110,17 +1111,18 @@ class HlsScratchOwnershipAndOrphanDiagnosticsTest {
         };
     }
 
-    private static MediaVideoSourceSnapshot sourceSnapshot(UUID assetId, byte[] data) {
-        return new MediaVideoSourceSnapshot(
+    private static MediaAudioSourceSnapshot sourceSnapshot(UUID assetId, byte[] data) {
+        return new MediaAudioSourceSnapshot(
                 assetId,
                 UUID.randomUUID(),
                 1,
-                StorageProviderId.of("b2"),
-                StorageKey.of("videos/source.mp4"),
+                MediaVisibility.PRIVATE,
+                StorageProviderId.of("r2"),
+                StorageKey.of("audio/source.m4a"),
                 ContentHash.of(sha256Hex(data)),
                 ContentHashStatus.SERVER_COMPUTED,
                 data.length,
-                MimeType.of("video/mp4")
+                MimeType.of("audio/mp4")
         );
     }
 

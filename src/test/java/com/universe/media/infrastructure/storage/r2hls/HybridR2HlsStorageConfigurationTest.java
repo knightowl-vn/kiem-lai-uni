@@ -92,7 +92,6 @@ class HybridR2HlsStorageConfigurationTest {
             // Shared MEDIA_HLS_HYBRID_PUBLIC_CDN_BASE_URL reaches BOTH storage and playback with trailing slash stripped
             assertThat(storage.publicCdnBaseUrl()).contains(PUBLIC_CDN_URL);
             assertThat(playback.getPublicCdnBaseUrl()).isEqualTo(PUBLIC_CDN_URL);
-            assertThat(storage.sourceMp4PublicDeliveryEnabled()).isFalse();
             assertThat(playback.isEnabled()).isFalse();
         });
     }
@@ -105,7 +104,6 @@ class HybridR2HlsStorageConfigurationTest {
             assertThat(ctx).doesNotHaveBean(HybridR2HlsStorageProperties.class);
             assertThat(ctx).doesNotHaveBean(R2HlsDualDestinationStorageAdapter.class);
             assertThat(ctx.getEnvironment().getProperty("media.hls.hybrid.storage.enabled")).isEqualTo("false");
-            assertThat(ctx.getEnvironment().getProperty("media.hls.hybrid.public-source-delivery.enabled")).isEqualTo("false");
             assertThat(ctx.getEnvironment().getProperty("media.hls.hybrid.transitions.enabled")).isEqualTo("false");
             assertThat(ctx.getEnvironment().getProperty("media.storage.r2-hls-public.region")).isEqualTo("auto");
             assertThat(ctx.getEnvironment().getProperty("media.storage.r2-hls-private.region")).isEqualTo("auto");
@@ -183,25 +181,11 @@ class HybridR2HlsStorageConfigurationTest {
     }
 
     @Test
-    @DisplayName("8: Public-source delivery fails closed without valid CDN URL and activates with valid custom domain")
-    void publicSourceDeliveryRequiresValidCdnUrl() {
-        Map<String, Object> missingCdn = validSyntheticHybridEnv();
-        missingCdn.remove("MEDIA_HLS_HYBRID_PUBLIC_CDN_BASE_URL");
-        missingCdn.put("MEDIA_HLS_HYBRID_PUBLIC_SOURCE_DELIVERY_ENABLED", "true");
-        newRunnerWithApplicationProperties(missingCdn).run(ctx -> {
-            assertThat(ctx).hasFailed();
-            assertThat(ctx.getStartupFailure())
-                    .rootCause()
-                    .isInstanceOf(IllegalStateException.class)
-                    .hasMessageContaining("publicCdnBaseUrl");
-        });
-
-        Map<String, Object> validSourceDelivery = validSyntheticHybridEnv();
-        validSourceDelivery.put("MEDIA_HLS_HYBRID_PUBLIC_SOURCE_DELIVERY_ENABLED", "true");
-        newRunnerWithApplicationProperties(validSourceDelivery).run(ctx -> {
+    @DisplayName("8: Valid custom CDN base URL binds cleanly (legacy direct MP4 source public delivery retired)")
+    void publicCdnUrlBindsCleanlyWithoutDirectMp4Delivery() {
+        newRunnerWithApplicationProperties(validSyntheticHybridEnv()).run(ctx -> {
             assertThat(ctx).hasNotFailed();
             HybridR2HlsStorageProperties props = ctx.getBean(HybridR2HlsStorageProperties.class);
-            assertThat(props.sourceMp4PublicDeliveryEnabled()).isTrue();
             assertThat(props.publicCdnBaseUrl()).contains(PUBLIC_CDN_URL);
         });
     }
@@ -280,13 +264,13 @@ class HybridR2HlsStorageConfigurationTest {
             assertThat(storage.privateHls().uploadStageTimeout()).isEqualTo(Duration.ofSeconds(3600));
             assertThat(storage.publicHls().requestTimeout()).isEqualTo(Duration.ofSeconds(30));
             assertThat(storage.publicHls().totalAttemptTimeout()).isEqualTo(Duration.ofSeconds(120));
-            assertThat(ctx.getEnvironment().getProperty("media.storage.r2-hls.upload-stage-timeout-seconds")).isEqualTo("900");
+            assertThat(ctx.getEnvironment().getProperty("media.storage.r2-hls.upload-stage-timeout-seconds")).isNull();
         });
 
         // 3. Valid boundary values (120s min == totalAttemptTimeout, 14400s max) succeed
         for (int boundary : new int[]{
-                R2HlsStorageProperties.DEFAULT_TOTAL_ATTEMPT_TIMEOUT_SECONDS,
-                R2HlsStorageProperties.MAX_UPLOAD_STAGE_TIMEOUT_SECONDS
+                R2HlsBucketConfig.DEFAULT_TOTAL_ATTEMPT_TIMEOUT_SECONDS,
+                R2HlsBucketConfig.MAX_UPLOAD_STAGE_TIMEOUT_SECONDS
         }) {
             Map<String, Object> envBoundary = validSyntheticHybridEnv();
             envBoundary.put("MEDIA_HLS_HYBRID_STORAGE_UPLOAD_STAGE_TIMEOUT_SECONDS", String.valueOf(boundary));
@@ -321,17 +305,18 @@ class HybridR2HlsStorageConfigurationTest {
             assertThat(ctx).doesNotHaveBean(HybridR2HlsStorageProperties.class);
         });
 
-        // 6. Existing 13-arg and 14-arg constructors remain compatible and preserve 900s default
-        HybridR2HlsStorageProperties ctor13 = new HybridR2HlsStorageProperties(
+        // 6. Canonical 12-arg and 14-arg constructors preserve 900s default / explicit timeout
+        HybridR2HlsStorageProperties ctor12 = new HybridR2HlsStorageProperties(
                 true, PUBLIC_BUCKET, PUBLIC_ENDPOINT, "pub-ak", "pub-sk", "auto", PUBLIC_CDN_URL,
-                PRIVATE_BUCKET, PRIVATE_ENDPOINT, "priv-ak", "priv-sk", "auto", false
+                PRIVATE_BUCKET, PRIVATE_ENDPOINT, "priv-ak", "priv-sk", "auto"
         );
-        assertThat(ctor13.publicHls().uploadStageTimeout()).isEqualTo(Duration.ofSeconds(900));
-        assertThat(ctor13.privateHls().uploadStageTimeout()).isEqualTo(Duration.ofSeconds(900));
+        assertThat(ctor12.publicHls().uploadStageTimeout()).isEqualTo(Duration.ofSeconds(900));
+        assertThat(ctor12.privateHls().uploadStageTimeout()).isEqualTo(Duration.ofSeconds(900));
 
         HybridR2HlsStorageProperties ctor14 = new HybridR2HlsStorageProperties(
                 true, PUBLIC_BUCKET, PUBLIC_ENDPOINT, "pub-ak", "pub-sk", "auto", PUBLIC_CDN_URL, null,
-                PRIVATE_BUCKET, PRIVATE_ENDPOINT, "priv-ak", "priv-sk", "auto", false
+                PRIVATE_BUCKET, PRIVATE_ENDPOINT, "priv-ak", "priv-sk", "auto",
+                R2HlsBucketConfig.DEFAULT_UPLOAD_STAGE_TIMEOUT_SECONDS
         );
         assertThat(ctor14.publicHls().uploadStageTimeout()).isEqualTo(Duration.ofSeconds(900));
         assertThat(ctor14.privateHls().uploadStageTimeout()).isEqualTo(Duration.ofSeconds(900));

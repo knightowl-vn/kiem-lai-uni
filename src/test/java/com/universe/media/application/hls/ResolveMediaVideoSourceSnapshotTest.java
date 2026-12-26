@@ -7,6 +7,7 @@ import com.universe.media.application.exceptions.UploadContentMimeMismatchExcept
 import com.universe.media.application.ports.MediaAssetRepositoryPort;
 import com.universe.media.application.ports.MediaAssetVersionRepositoryPort;
 import com.universe.media.application.ports.storage.BinaryStoragePort;
+import com.universe.media.application.ports.storage.DirectLocalSourceFileResolver;
 import com.universe.media.application.ports.storage.StorageProviderResolverPort;
 import com.universe.media.domain.ContentHash;
 import com.universe.media.domain.ContentHashStatus;
@@ -20,7 +21,7 @@ import com.universe.media.domain.StorageKey;
 import com.universe.media.domain.StorageLocation;
 import com.universe.media.domain.StorageProviderId;
 import com.universe.media.infrastructure.hls.HlsSourceDownloadProperties;
-import com.universe.media.infrastructure.hls.MediaVideoSourceDownloader;
+import com.universe.media.infrastructure.hls.LocalFirstVideoSourceResolver;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -235,10 +236,12 @@ class ResolveMediaVideoSourceSnapshotTest {
     }
 
     @Test
-    @DisplayName("Transaction isolation: readOnly tx commits BEFORE StorageProviderResolverPort and openRange execute")
+    @DisplayName("Transaction isolation: readOnly tx commits BEFORE LocalFirstVideoSourceResolver resolves and verifies local MP4")
     void verifiesReadOnlyTransactionClosesBeforeStorageIo(@TempDir Path tempDir) throws Exception {
         byte[] payload = "synthetic-mp4-bytes-for-tx-boundary-proof".getBytes(StandardCharsets.UTF_8);
         ContentHash payloadHash = sha256(payload);
+        Path localMp4 = tempDir.resolve("tx-proof.mp4");
+        Files.write(localMp4, payload);
         UUID assetId = UUID.randomUUID();
         UUID versionId = UUID.randomUUID();
 
@@ -247,7 +250,7 @@ class ResolveMediaVideoSourceSnapshotTest {
         AtomicBoolean sawActiveTxDuringVersionLookup = new AtomicBoolean(false);
         AtomicBoolean sawReadOnlyTxDuringVersionLookup = new AtomicBoolean(false);
         AtomicBoolean sawActiveTxDuringStorageResolve = new AtomicBoolean(true);
-        AtomicBoolean sawActiveTxDuringOpenRange = new AtomicBoolean(true);
+        AtomicBoolean sawActiveTxDuringDirectResolve = new AtomicBoolean(true);
 
         try (AnnotationConfigApplicationContext ctx = new AnnotationConfigApplicationContext()) {
             ctx.registerBean("payload", byte[].class, () -> payload);
@@ -270,8 +273,8 @@ class ResolveMediaVideoSourceSnapshotTest {
                     sawReadOnlyTxDuringVersionLookup.set(TransactionSynchronizationManager.isCurrentTransactionReadOnly());
                     return Optional.of(MediaAssetVersion.rehydrate(
                             versionId, assetId, 1,
-                            StorageLocation.of("b2", "objects/tx-proof.mp4"),
-                            null, payloadHash, ContentHashStatus.CLIENT_DECLARED_UNVERIFIED,
+                            StorageLocation.of("local-source", "tx-proof.mp4"),
+                            null, payloadHash, ContentHashStatus.SERVER_COMPUTED,
                             MimeType.of("video/mp4"), payload.length, "tx-proof.mp4", NOW
                     ));
                 });
@@ -304,47 +307,34 @@ class ResolveMediaVideoSourceSnapshotTest {
             ctx.refresh();
 
             ResolveMediaVideoSourceSnapshotUseCase useCase = ctx.getBean(ResolveMediaVideoSourceSnapshotUseCase.class);
-            BinaryStoragePort fakeB2 = new BinaryStoragePort() {
-                @Override
-                public StorageProviderId providerId() {
-                    return StorageProviderId.of("b2");
-                }
-
-                @Override
-                public com.universe.media.application.ports.storage.StoredBinaryObject store(
+            interface DirectLocalPort extends BinaryStoragePort, DirectLocalSourceFileResolver {}
+            DirectLocalPort fakeLocalSource = new DirectLocalPort() {
+                @Override public StorageProviderId providerId() { return StorageProviderId.of("local-source"); }
+                @Override public com.universe.media.application.ports.storage.StoredBinaryObject store(
                         StorageKey key, InputStream content, long sizeBytes, MimeType mimeType) {
                     throw new UnsupportedOperationException();
                 }
-
-                @Override
-                public InputStream open(StorageKey key) {
-                    throw new AssertionError("Downloader must use openRange, not open()");
-                }
-
-                @Override
-                public InputStream openRange(StorageKey key, long startInclusive, long length) {
-                    sawActiveTxDuringOpenRange.set(TransactionSynchronizationManager.isActualTransactionActive());
-                    int start = (int) startInclusive;
-                    int len = (int) length;
-                    return new ByteArrayInputStream(payload, start, len);
-                }
-
-                @Override
-                public void delete(StorageKey key) {
+                @Override public InputStream open(StorageKey key) { throw new UnsupportedOperationException(); }
+                @Override public InputStream openRange(StorageKey key, long offset, long length) { throw new UnsupportedOperationException(); }
+                @Override public void delete(StorageKey key) {}
+                @Override public boolean preserveOriginalOnClose() { return true; }
+                @Override public Path resolveDirectReadableFile(StorageKey key) {
+                    sawActiveTxDuringDirectResolve.set(TransactionSynchronizationManager.isActualTransactionActive());
+                    return localMp4;
                 }
             };
 
             StorageProviderResolverPort resolver = providerId -> {
                 sawActiveTxDuringStorageResolve.set(TransactionSynchronizationManager.isActualTransactionActive());
-                return fakeB2;
+                return fakeLocalSource;
             };
 
-            MediaVideoSourceDownloader downloader = new MediaVideoSourceDownloader(
+            LocalFirstVideoSourceResolver videoResolver = new LocalFirstVideoSourceResolver(
                     resolver,
                     HlsSourceDownloadProperties.defaults(tempDir.resolve("sources"))
             );
 
-            assertThat(MediaVideoSourceDownloader.class.isAnnotationPresent(Transactional.class)).isFalse();
+            assertThat(LocalFirstVideoSourceResolver.class.isAnnotationPresent(Transactional.class)).isFalse();
 
             MediaVideoSourceSnapshot snapshot = useCase.resolve(leaseFor(assetId, versionId, 1));
             assertThat(txBegun.get()).isEqualTo(1);
@@ -352,21 +342,25 @@ class ResolveMediaVideoSourceSnapshotTest {
             assertThat(sawActiveTxDuringVersionLookup.get()).isTrue();
             assertThat(sawReadOnlyTxDuringVersionLookup.get()).isTrue();
 
-            try (DownloadedSourceScope scope = downloader.downloadVerifiedSource(snapshot)) {
+            try (DownloadedSourceScope scope = videoResolver.downloadVerifiedSource(snapshot)) {
                 assertThat(sawActiveTxDuringStorageResolve.get()).isFalse();
-                assertThat(sawActiveTxDuringOpenRange.get()).isFalse();
+                assertThat(sawActiveTxDuringDirectResolve.get()).isFalse();
+                assertThat(scope.sourceFile()).isEqualTo(localMp4.toRealPath());
                 assertThat(scope.verifiedSha256()).isEqualTo(payloadHash);
                 assertThat(scope.verifiedSizeBytes()).isEqualTo(payload.length);
             }
+            assertThat(Files.exists(localMp4)).isTrue();
         }
     }
 
     @Test
-    @DisplayName("Rejects download inside active Spring-managed transaction without provider resolution or temp files, and succeeds after commit")
+    @DisplayName("Rejects local-first video resolution inside active Spring-managed transaction and fails closed on retired remote cloud providers")
     void rejectsDownloadInsideActiveSpringManagedTransactionAndAllowsDownloadAfterCommit(@TempDir Path tempDir)
             throws Exception {
         byte[] payload = "synthetic-mp4-bytes-for-active-tx-guard".getBytes(StandardCharsets.UTF_8);
         ContentHash payloadHash = sha256(payload);
+        Path localMp4 = tempDir.resolve("active-tx-guard.mp4");
+        Files.write(localMp4, payload);
         UUID assetId = UUID.randomUUID();
         UUID versionId = UUID.randomUUID();
         Path sourceRoot = tempDir.resolve("sources");
@@ -374,7 +368,7 @@ class ResolveMediaVideoSourceSnapshotTest {
         AtomicInteger txBegun = new AtomicInteger();
         AtomicInteger txCommitted = new AtomicInteger();
         AtomicInteger resolveCalls = new AtomicInteger();
-        AtomicInteger openRangeCalls = new AtomicInteger();
+        AtomicInteger directResolveCalls = new AtomicInteger();
         AtomicBoolean sawActiveTxInsideBlock = new AtomicBoolean(false);
 
         PlatformTransactionManager txManager = new PlatformTransactionManager() {
@@ -414,8 +408,8 @@ class ResolveMediaVideoSourceSnapshotTest {
                 when(repo.findByAssetIdAndVersionNumber(assetId, 1)).thenReturn(Optional.of(
                         MediaAssetVersion.rehydrate(
                                 versionId, assetId, 1,
-                                StorageLocation.of("b2", "objects/active-tx-guard.mp4"),
-                                null, payloadHash, ContentHashStatus.CLIENT_DECLARED_UNVERIFIED,
+                                StorageLocation.of("local-source", "active-tx-guard.mp4"),
+                                null, payloadHash, ContentHashStatus.SERVER_COMPUTED,
                                 MimeType.of("video/mp4"), payload.length, "active-tx-guard.mp4", NOW
                         )
                 ));
@@ -427,40 +421,32 @@ class ResolveMediaVideoSourceSnapshotTest {
             ResolveMediaVideoSourceSnapshotUseCase useCase = ctx.getBean(ResolveMediaVideoSourceSnapshotUseCase.class);
             MediaVideoSourceSnapshot snapshot = useCase.resolve(leaseFor(assetId, versionId, 1));
 
-            BinaryStoragePort fakeB2 = new BinaryStoragePort() {
-                @Override
-                public StorageProviderId providerId() {
-                    return StorageProviderId.of("b2");
-                }
-
-                @Override
-                public com.universe.media.application.ports.storage.StoredBinaryObject store(
+            interface DirectLocalPort extends BinaryStoragePort, DirectLocalSourceFileResolver {}
+            DirectLocalPort fakeLocal = new DirectLocalPort() {
+                @Override public StorageProviderId providerId() { return StorageProviderId.of("local-source"); }
+                @Override public com.universe.media.application.ports.storage.StoredBinaryObject store(
                         StorageKey key, InputStream content, long sizeBytes, MimeType mimeType) {
                     throw new UnsupportedOperationException();
                 }
-
-                @Override
-                public InputStream open(StorageKey key) {
-                    throw new AssertionError("Whole-object open() must never be called");
-                }
-
-                @Override
-                public InputStream openRange(StorageKey key, long startInclusive, long length) {
-                    openRangeCalls.incrementAndGet();
-                    return new ByteArrayInputStream(payload, (int) startInclusive, (int) length);
-                }
-
-                @Override
-                public void delete(StorageKey key) {
+                @Override public InputStream open(StorageKey key) { throw new UnsupportedOperationException(); }
+                @Override public InputStream openRange(StorageKey key, long offset, long length) { throw new UnsupportedOperationException(); }
+                @Override public void delete(StorageKey key) {}
+                @Override public boolean preserveOriginalOnClose() { return true; }
+                @Override public Path resolveDirectReadableFile(StorageKey key) {
+                    directResolveCalls.incrementAndGet();
+                    return localMp4;
                 }
             };
 
             StorageProviderResolverPort resolver = providerId -> {
                 resolveCalls.incrementAndGet();
-                return fakeB2;
+                if ("local-source".equals(providerId.value())) {
+                    return fakeLocal;
+                }
+                return mock(BinaryStoragePort.class);
             };
 
-            MediaVideoSourceDownloader downloader = new MediaVideoSourceDownloader(
+            LocalFirstVideoSourceResolver videoResolver = new LocalFirstVideoSourceResolver(
                     resolver,
                     HlsSourceDownloadProperties.defaults(sourceRoot)
             );
@@ -468,7 +454,7 @@ class ResolveMediaVideoSourceSnapshotTest {
             TransactionTemplate txTemplate = new TransactionTemplate(txManager);
             txTemplate.executeWithoutResult(status -> {
                 sawActiveTxInsideBlock.set(TransactionSynchronizationManager.isActualTransactionActive());
-                assertThatThrownBy(() -> downloader.downloadVerifiedSource(snapshot))
+                assertThatThrownBy(() -> videoResolver.downloadVerifiedSource(snapshot))
                         .isInstanceOf(IllegalStateException.class)
                         .hasMessageContaining("active database transaction");
             });
@@ -477,17 +463,28 @@ class ResolveMediaVideoSourceSnapshotTest {
             assertThat(txBegun.get()).isEqualTo(2);
             assertThat(txCommitted.get()).isEqualTo(2);
             assertThat(resolveCalls.get()).isZero();
-            assertThat(openRangeCalls.get()).isZero();
+            assertThat(directResolveCalls.get()).isZero();
             assertThat(Files.exists(sourceRoot)).isFalse();
             assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
 
-            try (DownloadedSourceScope scope = downloader.downloadVerifiedSource(snapshot)) {
+            try (DownloadedSourceScope scope = videoResolver.downloadVerifiedSource(snapshot)) {
                 assertThat(resolveCalls.get()).isEqualTo(1);
-                assertThat(openRangeCalls.get()).isEqualTo(1);
+                assertThat(directResolveCalls.get()).isEqualTo(1);
                 assertThat(scope.verifiedSizeBytes()).isEqualTo(payload.length);
                 assertThat(scope.verifiedSha256()).isEqualTo(payloadHash);
-                assertThat(Files.isRegularFile(scope.sourceFile())).isTrue();
+                assertThat(scope.sourceFile()).isEqualTo(localMp4.toRealPath());
             }
+
+            // Retired remote cloud video providers fail closed immediately without copy/download
+            MediaVideoSourceSnapshot retiredCloudSnapshot = new MediaVideoSourceSnapshot(
+                    assetId, versionId, 1, StorageProviderId.of("b2"),
+                    StorageKey.of("objects/retired.mp4"), payloadHash,
+                    ContentHashStatus.CLIENT_DECLARED_UNVERIFIED,
+                    payload.length, MimeType.of("video/mp4")
+            );
+            assertThatThrownBy(() -> videoResolver.downloadVerifiedSource(retiredCloudSnapshot))
+                    .isInstanceOf(UnsupportedHlsSourceMediaException.class)
+                    .hasMessageContaining("local-first");
         }
     }
 

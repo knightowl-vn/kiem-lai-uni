@@ -410,17 +410,17 @@ class HlsIncrementalPublicationMySqlAcceptanceTest {
             System.out.printf("OPT04B_CLEAN_BOOTSTRAP: applied=%d maxVersion=%d%n",
                     cleanBootstrapMigrationCount, cleanBootstrapMaxVersion);
 
-            // Phase 2: Independent V113 -> V114 upgrade preparation with pre-seeded V113 historical data
+            // Phase 2: Independent V114 -> V115 upgrade verification on pre-seeded historical data
             TestDatabaseSupport.resetTestDatabase(target.schema());
-            Flyway v113Flyway = Flyway.configure()
+            Flyway v114Flyway = Flyway.configure()
                     .dataSource(target.jdbcUrl(), target.user(), target.password())
                     .locations("classpath:db/migration")
-                    .target("113")
+                    .target("114")
                     .baselineOnMigrate(false)
                     .validateOnMigrate(true)
                     .cleanDisabled(true)
                     .load();
-            v113Flyway.migrate();
+            v114Flyway.migrate();
             seedHistoricalV113Fixture(target);
             preBootExecuted = true;
         }
@@ -440,7 +440,6 @@ class HlsIncrementalPublicationMySqlAcceptanceTest {
         registry.add("media.hls.incremental-renditions.enabled", () -> true);
         registry.add("media.hls.packaging.enabled", () -> false);
         registry.add("media.hls.worker.enabled", () -> false);
-        registry.add("media.hls.hybrid.worker.enabled", () -> false);
         registry.add("media.hls.hybrid.storage.enabled", () -> false);
         registry.add("media.hls.storage.r2.enabled", () -> false);
         registry.add("media.hls.hybrid.playback.enabled", () -> true);
@@ -671,11 +670,11 @@ class HlsIncrementalPublicationMySqlAcceptanceTest {
 
     @Test
     @Order(1)
-    @DisplayName("CASE A: V1..V114 bootstrap, V113->V114 upgrade, Hibernate validate, historical preservation, and exact V114 constraint error codes")
+    @DisplayName("CASE A: V1..V115 bootstrap, V113->V115 upgrade, Hibernate validate, historical preservation, V115 constraint relaxation, and exact V114 constraint error codes")
     void caseASchemaMigrationHistoricalPreservationAndExactConstraints() throws Exception {
-        // 1. Verify clean bootstrap and V113->V114 upgrade + Hibernate ddl-auto=validate (already passed at boot!)
-        assertThat(cleanBootstrapMigrationCount).isEqualTo(114);
-        assertThat(cleanBootstrapMaxVersion).isEqualTo(114);
+        // 1. Verify clean bootstrap and V113->V115 upgrade + Hibernate ddl-auto=validate (already passed at boot!)
+        assertThat(cleanBootstrapMigrationCount).isEqualTo(115);
+        assertThat(cleanBootstrapMaxVersion).isEqualTo(115);
         assertThat(heldFixtureLease).isNotNull();
         assertThat(heldFixtureLease.isActive()).isTrue();
 
@@ -689,12 +688,17 @@ class HlsIncrementalPublicationMySqlAcceptanceTest {
             }
         }
 
-        // Verify V114 Flyway history row succeeded
+        // Verify V114 and V115 Flyway history rows succeeded
         Integer v114Success = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM flyway_schema_history WHERE version = '114' AND success = 1",
                 Integer.class
         );
         assertThat(v114Success).isEqualTo(1);
+        Integer v115Success = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM flyway_schema_history WHERE version = '115' AND success = 1",
+                Integer.class
+        );
+        assertThat(v115Success).isEqualTo(1);
 
         // Verify pre-existing V113 historical rows survived V113 -> V114 untouched with NULL new columns -> safe runtime defaults
         TrackPackageRecord histPkg = trackPackageAdapter.findById(HIST_V113_PKG_ID).orElseThrow();
@@ -947,9 +951,15 @@ class HlsIncrementalPublicationMySqlAcceptanceTest {
         assertThat(lease2.expectedActiveVideoPackageVersion()).isEqualTo(p1.persistenceVersion());
         assertThat(lease2.incrementalIntentJson()).isEqualTo(reloaded.getIncrementalIntentJson());
 
-        // Verify previous attempt package was abandoned cleanly on reclaim
-        MediaVideoHlsPackage oldAttemptPkg = legacyHlsPackageAdapter.findById(lease1.packageId()).orElseThrow();
-        assertThat(oldAttemptPkg.getStatus()).isEqualTo(MediaVideoHlsPackageStatus.ABANDONED);
+        // Verify V115 decoupling: claimNext MUST NOT insert legacy media_video_hls_packages tracking rows!
+        assertThat(lease1.packageId()).isNull();
+        assertThat(lease2.packageId()).isNull();
+        Integer legacyTrackingRows = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM media_video_hls_packages WHERE asset_id = ?",
+                Integer.class,
+                videoAssetId.toString()
+        );
+        assertThat(legacyTrackingRows).isZero();
 
         // Cancel active job cleanly so it does not linger in claimable queue for later cases
         assertThat(contractService.cancelActiveIncrementalJob(videoAssetId, enqueued.jobId(), "caseB complete")).isTrue();
@@ -1033,11 +1043,15 @@ class HlsIncrementalPublicationMySqlAcceptanceTest {
             assertThat(history.get(0).transitionType()).isEqualTo("INCREMENTAL_ACTIVATION");
             assertThat(history.get(0).jobId()).isEqualTo(f.jobId);
 
-            // Job SUCCEEDED and tracking attempt package ABANDONED atomically
+            // Job SUCCEEDED and ZERO legacy media_video_hls_packages tracking rows created under V115
             assertThat(jobAdapter.findById(f.jobId).orElseThrow().getStatus())
                     .isEqualTo(MediaVideoPackagingJobStatus.SUCCEEDED);
-            assertThat(legacyHlsPackageAdapter.findById(f.attemptPackageId).orElseThrow().getStatus())
-                    .isEqualTo(MediaVideoHlsPackageStatus.ABANDONED);
+            assertThat(f.attemptPackageId).isNull();
+            Integer legacyTrackingRows = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM media_video_hls_packages WHERE asset_id = ?",
+                    Integer.class, f.videoAssetId.toString()
+            );
+            assertThat(legacyTrackingRows).isZero();
         });
 
         System.out.println("OPT04B_CASE_C_ATOMIC_ACTIVATION: PASS (P1->SUPERSEDED/ROLLBACK_RETAINED, P2->READY/ACTIVE, R4K reused, A1 rebound + history, job SUCCEEDED)");
@@ -1532,7 +1546,7 @@ class HlsIncrementalPublicationMySqlAcceptanceTest {
         System.out.printf("OPT04B_CASE_G_PLAYBACK_HOT_PATH: sqlCount=%d newRenditionTableQueries=0 blobQueries=0 multiPrefix=VERIFIED privateAudioTokenized=VERIFIED%n",
                 playbackSql.size());
 
-        // 2. Verify legacy V113 EXCLUSIVE_PACKAGE_PREFIX playback still resolves cleanly
+        // 2. Verify retired Gen 2 EXCLUSIVE_PACKAGE_PREFIX playback fails closed (canonical Gen 3 only)
         UUID legacyAudioAsset = UUID.randomUUID();
         UUID legacyAudioVer = UUID.randomUUID();
         seedAssetVersion(legacyAudioAsset, legacyAudioVer, "AUDIO", "PUBLIC", AUDIO_SHA, "opt04b-caseG-legacy-aud");
@@ -1546,8 +1560,7 @@ class HlsIncrementalPublicationMySqlAcceptanceTest {
                         T0
                 )
         );
-        assertThat(legacyMaster).isPresent();
-        assertThat(legacyMaster.get()).contains("2160p/playlist.m3u8");
+        assertThat(legacyMaster).isEmpty();
 
         // 3. Real MySQL bounded storage accounting: unique bytes(R4K) + bytes(R1080) without double-counting R4K across P1 & P2
         CAPTURED_SQL.clear();
@@ -1597,20 +1610,27 @@ class HlsIncrementalPublicationMySqlAcceptanceTest {
         seedAssetVersion(audioAssetId, audioVerId, "AUDIO", "PUBLIC", AUDIO_SHA, "fix02-caseH-aud");
 
         // 1. Seed historical legacy READY video + READY audio (6s segments)
+        MediaHlsVideoRendition priorR4k = saveVerifiedRendition(videoAssetId, videoVerId, "2160p", 1_600_000_000L);
         UUID legacyVidPkgId = UUID.randomUUID();
         UUID legVidUuid = UUID.randomUUID();
         StorageKey legVidPfx = HlsPackageKeyValidator.buildCanonicalPrefix(
-                HlsPackageMode.VIDEO_ONLY, videoAssetId, 1, legVidUuid, HlsStorageKeyFormat.V1
+                HlsPackageMode.VIDEO_ONLY, videoAssetId, 1, legVidUuid, HlsStorageKeyFormat.V2
+        );
+        String priorRenditionsJson = buildSharedRenditionsJson(
+                HlsEncodingProfile.COMPAT_H264_V1, 6, "veryfast", List.of(priorR4k)
         );
         trackPackageAdapter.saveNewReadyPackage(new TrackPackageRecord(
                 legacyVidPkgId, videoAssetId, videoVerId, 1, legVidUuid,
                 HlsPackageMode.VIDEO_ONLY, HlsStorageDestination.PUBLIC_HLS, "r2-hls", "kiemlai-hls-public",
                 legVidPfx.value(), legVidPfx.value() + "master.m3u8", "a".repeat(64), null, 6, 21.64,
-                null, null,
-                "{\"profile\":\"compat-h264-v1\",\"segDur\":6,\"video\":[{\"tier\":\"2160p\",\"playlist\":\"video/2160p/playlist.m3u8\",\"w\":3840,\"h\":1608,\"codecs\":\"avc1.640033\",\"bandwidth\":12000000}]}",
+                null, null, priorRenditionsJson,
                 "{}", 900L, 12, "READY", T0.minusSeconds(3600), T0.minusSeconds(3600), T0.minusSeconds(3600),
-                null, null, HlsTrackPackageStorageLayout.EXCLUSIVE_PACKAGE_PREFIX, 0L
+                "compat-h264-v1", "veryfast", HlsTrackPackageStorageLayout.SHARED_IMMUTABLE_RENDITIONS, 0L
         ));
+        ownershipService.attachVerifiedRenditionsToPackage(
+                videoAssetId, legacyVidPkgId, List.of(new RenditionAttachmentSpec(priorR4k.getId(), 0)),
+                HlsPackageRenditionRefRole.ACTIVE_PACKAGE, null
+        );
         TrackPackageRecord legacyVid = trackPackageAdapter.findById(legacyVidPkgId).orElseThrow();
         UUID legacyAudPkgId = insertAudioTrackPackageRaw(audioAssetId, audioVerId, "PUBLIC_HLS", legacyVidPkgId, 21.64, 6, 1_500_000L);
 
@@ -1708,11 +1728,11 @@ class HlsIncrementalPublicationMySqlAcceptanceTest {
             )).extracting(TrackPackageRecord::id).containsExactly(candVidId);
         });
         assertThat(playbackContractService.composeAuthorizedMasterPlaylist(playbackReq))
-                .as("Playback while staged candidate is PROCESSING MUST still serve legacy READY video + audio")
+                .as("Playback while staged candidate is PROCESSING MUST still serve prior healthy READY video + audio")
                 .isPresent()
                 .get()
                 .asString()
-                .contains(legVidPfx.value())
+                .contains(priorR4k.getRenditionPrefix().value())
                 .contains(trackPackageAdapter.findById(legacyAudPkgId).orElseThrow().entryManifestKey());
         assertThatThrownBy(() -> ownershipService.reserveUnreferencedRenditionForDeletion(
                 videoAssetId, r4k.getId(), "fix02-caseH-del-check", Duration.ofMinutes(5)
@@ -1850,7 +1870,7 @@ class HlsIncrementalPublicationMySqlAcceptanceTest {
                         .as("Concurrent playback across atomic cutover MUST NEVER suffer a torn read / 404")
                         .isPresent();
                 String m = mOpt.get();
-                boolean isConsistentLegacy = m.contains(legVidPfx.value()) && m.contains(legacyAudManifestKey);
+                boolean isConsistentLegacy = m.contains(priorR4k.getRenditionPrefix().value()) && m.contains(legacyAudManifestKey);
                 boolean isConsistentNew = m.contains(r4k.getRenditionPrefix().value()) && m.contains(candAudManifestKey);
                 assertThat(isConsistentLegacy ^ isConsistentNew)
                         .as("Every concurrent playback manifest MUST pair video+audio from the exact same atomic snapshot")
@@ -1895,7 +1915,7 @@ class HlsIncrementalPublicationMySqlAcceptanceTest {
         UUID cancelPriorVidId = UUID.randomUUID();
         UUID cancelPriorUuid = UUID.randomUUID();
         StorageKey cancelPriorPfx = HlsPackageKeyValidator.buildCanonicalPrefix(
-                HlsPackageMode.VIDEO_ONLY, cancelVidAssetId, 1, cancelPriorUuid, HlsStorageKeyFormat.V1
+                HlsPackageMode.VIDEO_ONLY, cancelVidAssetId, 1, cancelPriorUuid, HlsStorageKeyFormat.V2
         );
         trackPackageAdapter.saveNewReadyPackage(new TrackPackageRecord(
                 cancelPriorVidId, cancelVidAssetId, cancelVidVerId, 1, cancelPriorUuid,
@@ -1956,6 +1976,606 @@ class HlsIncrementalPublicationMySqlAcceptanceTest {
     }
 
     // =========================================================================
+    // CASE I — RETIREMENT02-FINAL01: V115 + Checked 15-Row Stored Procedure
+    //          (dry-run, rollback on bad count, rollback on preservation fail,
+    //           NULL/V2 legacy catch, purge_after=NULL, Gen 3 preservation,
+    //           idempotent repeat, and post-transition 4K regeneration)
+    // =========================================================================
+
+    @Test
+    @Order(9)
+    @DisplayName("CASE I: RETIREMENT02-FINAL01 V115 decoupling + checked 15-row transition procedure, rollback gates, NULL/V2 catch, purge safety, Gen 3 preservation, idempotent repeat, and 4K regeneration")
+    void caseIRetirement02V115TransitionDmlAndPostTransitionRegeneration() throws Exception {
+        // Verify exact V115 CHECK constraint replacement (V114 -> V115 upgrade result)
+        Integer v115CheckCount = jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM information_schema.CHECK_CONSTRAINTS
+                WHERE CONSTRAINT_SCHEMA = DATABASE() AND CONSTRAINT_NAME = 'chk_hls_job_leased_fields_v115'
+                """, Integer.class);
+        Integer oldV100CheckCount = jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM information_schema.CHECK_CONSTRAINTS
+                WHERE CONSTRAINT_SCHEMA = DATABASE() AND CONSTRAINT_NAME = 'chk_hls_job_leased_fields'
+                """, Integer.class);
+        assertThat(v115CheckCount).isEqualTo(1);
+        assertThat(oldV100CheckCount).isZero();
+
+        // Capture baseline counts of existing test rows created by Cases A-H (cleaned up / isolated)
+        // Use a dedicated fresh snapshot of non-Gen3 vs Gen3 packages; first temporarily move any
+        // leftover READY packages from Cases A-H out of scope inside our test isolation check?
+        // Actually Case I runs inside kiemlai_test after Cases A-H: check exact pre-existing legacy rows.
+        // We assert deltas relative to pre-seeded state so Case I is deterministic both isolated and in-suite!
+        int preLegacyVid = jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM media_hls_track_packages
+                WHERE status = 'READY' AND package_mode = 'VIDEO_ONLY'
+                  AND (storage_layout IS NULL OR storage_layout = 'EXCLUSIVE_PACKAGE_PREFIX' OR base_prefix NOT LIKE 'hls/%')
+                """, Integer.class);
+        int preLegacyAud = jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM media_hls_track_packages a
+                WHERE a.status = 'READY' AND a.package_mode = 'AUDIO_ONLY'
+                  AND (
+                      a.base_prefix NOT LIKE 'hls/%'
+                      OR a.target_video_package_id IS NULL
+                      OR EXISTS (
+                          SELECT 1 FROM media_hls_track_packages v
+                          WHERE v.id = a.target_video_package_id
+                            AND v.package_mode = 'VIDEO_ONLY'
+                            AND (v.storage_layout IS NULL OR v.storage_layout = 'EXCLUSIVE_PACKAGE_PREFIX' OR v.base_prefix NOT LIKE 'hls/%')
+                      )
+                  )
+                """, Integer.class);
+
+        // 1. Seed exact Aiven-faithful 15-row legacy fixture + 1 preserved Gen 3 V2 episode
+        UUID titleLegacyId = UUID.randomUUID();
+        UUID entryLegacyId = UUID.randomUUID();
+        UUID titleGen3Id = UUID.randomUUID();
+        UUID entryGen3Id = UUID.randomUUID();
+        UUID subtitleAssetId = UUID.randomUUID();
+        UUID subtitleVerId = UUID.randomUUID();
+        UUID videoAssetId = UUID.randomUUID();
+        UUID videoVerId = UUID.randomUUID();
+        UUID videoV1AssetId = UUID.randomUUID();
+        UUID videoV1VerId = UUID.randomUUID();
+        UUID audioV2AssetId = UUID.randomUUID();
+        UUID audioV2VerId = UUID.randomUUID();
+        UUID audioV1AssetId = UUID.randomUUID();
+        UUID audioV1VerId = UUID.randomUUID();
+        UUID candVideoAssetId = UUID.randomUUID();
+        UUID candVideoVerId = UUID.randomUUID();
+        UUID candAudioAssetId = UUID.randomUUID();
+        UUID candAudioVerId = UUID.randomUUID();
+        UUID gen3VideoAssetId = UUID.randomUUID();
+        UUID gen3VideoVerId = UUID.randomUUID();
+        UUID gen3AudioAssetId = UUID.randomUUID();
+        UUID gen3AudioVerId = UUID.randomUUID();
+
+        seedAssetVersion(videoAssetId, videoVerId, "VIDEO", "PRIVATE", SOURCE_SHA, "screen.local-video:" + entryLegacyId);
+        seedAssetVersion(videoV1AssetId, videoV1VerId, "VIDEO", "PRIVATE", SOURCE_SHA, "screen.local-video:v1");
+        seedAssetVersion(audioV2AssetId, audioV2VerId, "AUDIO", "PUBLIC", AUDIO_SHA, "screen.local-audio:" + entryLegacyId);
+        seedAssetVersion(audioV1AssetId, audioV1VerId, "AUDIO", "PUBLIC", AUDIO_SHA, "screen.local-audio:v1");
+        seedAssetVersion(subtitleAssetId, subtitleVerId, "DOCUMENT", "PUBLIC", AUDIO_SHA, "screen.sub:" + entryLegacyId);
+        seedAssetVersion(candVideoAssetId, candVideoVerId, "VIDEO", "PRIVATE", SOURCE_SHA, "screen.repl-vid:caseI");
+        seedAssetVersion(candAudioAssetId, candAudioVerId, "AUDIO", "PUBLIC", AUDIO_SHA, "screen.repl-aud:caseI");
+        seedAssetVersion(gen3VideoAssetId, gen3VideoVerId, "VIDEO", "PRIVATE", SOURCE_SHA, "screen.local-video:" + entryGen3Id);
+        seedAssetVersion(gen3AudioAssetId, gen3AudioVerId, "AUDIO", "PUBLIC", AUDIO_SHA, "screen.local-audio:" + entryGen3Id);
+
+        Timestamp ts = Timestamp.from(T0.minusSeconds(1800));
+        List<UUID> createdAllocIds = new ArrayList<>();
+        List<UUID> createdSessionIds = new ArrayList<>();
+        String currentSchema = jdbcTemplate.queryForObject("SELECT DATABASE()", String.class);
+        String procSql = loadTrackedTransitionProcedureSql();
+        String testFailTrigger = "trg_ret02_caseI_fail_preservation";
+
+        try {
+            // Two preserved Screen titles & episodes (1 legacy published + 1 valid Gen 3 published)
+            jdbcTemplate.update("""
+                    INSERT INTO screen_titles (id, slug, title, structure, presentation, status, published_at, created_at, updated_at)
+                    VALUES (?, ?, 'Case I Legacy Title', 'SERIES', 'ANIMATION_3D', 'PUBLISHED', ?, ?, ?)
+                    """, titleLegacyId.toString(), "ret02-case-i-leg-" + titleLegacyId.toString().substring(0, 8), ts, ts, ts);
+            jdbcTemplate.update("""
+                    INSERT INTO screen_entries (id, title_id, slug, type, number, title, video_media_asset_id, status, published_at, created_at, updated_at)
+                    VALUES (?, ?, 'ep-1', 'EPISODE', 1, 'Tập 1', ?, 'PUBLISHED', ?, ?, ?)
+                    """, entryLegacyId.toString(), titleLegacyId.toString(), videoAssetId.toString(), ts, ts, ts);
+            jdbcTemplate.update("""
+                    INSERT INTO screen_entry_audio_tracks (
+                        id, screen_entry_id, audio_media_asset_id, track_kind, language_code, display_label,
+                        access_mode, publication_status, is_default, display_order, revocation_epoch,
+                        created_at, updated_at, persistence_version
+                    ) VALUES (?, ?, ?, 'ORIGINAL', 'zh', 'Âm thanh gốc', 'PUBLIC', 'PUBLISHED', 1, 0, 1, ?, ?, 0)
+                    """, UUID.randomUUID().toString(), entryLegacyId.toString(), audioV2AssetId.toString(), ts, ts);
+            jdbcTemplate.update("""
+                    INSERT INTO screen_entry_subtitles (
+                        id, screen_entry_id, subtitle_media_asset_id, language_code, display_label,
+                        format, access_mode, publication_status, is_default, display_order,
+                        created_at, updated_at, persistence_version
+                    ) VALUES (?, ?, ?, 'vi', 'Tiếng Việt', 'WEBVTT', 'PUBLIC', 'PUBLISHED', 1, 0, ?, ?, 0)
+                    """, UUID.randomUUID().toString(), entryLegacyId.toString(), subtitleAssetId.toString(), ts, ts);
+
+            jdbcTemplate.update("""
+                    INSERT INTO screen_titles (id, slug, title, structure, presentation, status, published_at, created_at, updated_at)
+                    VALUES (?, ?, 'Case I Valid Gen 3 Title', 'SERIES', 'ANIMATION_3D', 'PUBLISHED', ?, ?, ?)
+                    """, titleGen3Id.toString(), "ret02-case-i-g3-" + titleGen3Id.toString().substring(0, 8), ts, ts, ts);
+            jdbcTemplate.update("""
+                    INSERT INTO screen_entries (id, title_id, slug, type, number, title, video_media_asset_id, status, published_at, created_at, updated_at)
+                    VALUES (?, ?, 'ep-g3', 'EPISODE', 1, 'Tập Gen 3', ?, 'PUBLISHED', ?, ?, ?)
+                    """, entryGen3Id.toString(), titleGen3Id.toString(), gen3VideoAssetId.toString(), ts, ts, ts);
+
+            // T1a targets (2 rows): 1 V2_COMPACT with NULL storage_layout + 1 V1_LEGACY with NULL storage_layout
+            UUID legacyV2NullLayoutVidId = insertVideoTrackPackageRaw(
+                    videoAssetId, videoVerId, "READY", null, null, null, 20_000_000L
+            );
+            UUID legacyV1NullLayoutVidId = insertVideoTrackPackageRawWithCustomPrefix(
+                    videoV1AssetId, videoV1VerId, "READY", null,
+                    "objects/hls/video/" + videoV1AssetId + "/v1/" + UUID.randomUUID() + "/", 18_000_000L
+            );
+            // T1b targets (2 rows): 1 V2_COMPACT audio targeting V2 legacy video + 1 V1_LEGACY audio targeting V1 legacy video
+            UUID legacyV2AudId = insertAudioTrackPackageRaw(
+                    audioV2AssetId, audioV2VerId, "PUBLIC_HLS", legacyV2NullLayoutVidId, 21.64, 6, 1_200_000L
+            );
+            UUID legacyV1AudId = insertAudioTrackPackageRawWithCustomPrefix(
+                    audioV1AssetId, audioV1VerId, "PUBLIC_HLS", legacyV1NullLayoutVidId,
+                    "objects/hls/audio/" + audioV1AssetId + "/v1/" + UUID.randomUUID() + "/", 1_100_000L
+            );
+
+            // Valid Gen 3 SHARED_IMMUTABLE_RENDITIONS + V2 episode (MUST remain READY and untouched!)
+            MediaHlsVideoRendition gen3R4k = saveVerifiedRendition(gen3VideoAssetId, gen3VideoVerId, "2160p", 1_700_000_000L);
+            UUID gen3VidPkgId = insertSharedVideoTrackPackage(gen3VideoAssetId, gen3VideoVerId, "READY", List.of(gen3R4k), 512L);
+            ownershipService.attachVerifiedRenditionsToPackage(
+                    gen3VideoAssetId, gen3VidPkgId, List.of(new RenditionAttachmentSpec(gen3R4k.getId(), 0)),
+                    HlsPackageRenditionRefRole.ACTIVE_PACKAGE, null
+            );
+            UUID gen3AudPkgId = insertAudioTrackPackageRaw(
+                    gen3AudioAssetId, gen3AudioVerId, "PUBLIC_HLS", gen3VidPkgId, 21.64, 8, 1_500_000L
+            );
+
+            // Confirm canonical playback FAILS CLOSED on legacy V2 NULL-layout video before transition
+            UUID playbackTrackId = UUID.randomUUID();
+            MasterPlaylistCompositionRequest legacyPlaybackReq = new MasterPlaylistCompositionRequest(
+                    entryLegacyId, videoAssetId, 1, null,
+                    List.of(new AudioTrackPlaybackInput(playbackTrackId, audioV2AssetId, 1, "zh", "Gốc", true, false, 1L)),
+                    T0
+            );
+            assertThat(playbackContractService.composeAuthorizedMasterPlaylist(legacyPlaybackReq)).isEmpty();
+
+            // T2 target (1 row): stale READY_FOR_CUTOVER staged replacement
+            UUID staleReplId = UUID.randomUUID();
+            UUID staleReplJobId = UUID.randomUUID();
+            jdbcTemplate.update("""
+                    INSERT INTO screen_entry_video_replacements (
+                        id, screen_entry_id, idempotency_key, request_semantic_fingerprint_sha256,
+                        candidate_generation, preparation_attempt,
+                        base_live_video_media_asset_id, base_live_video_version_number,
+                        candidate_video_media_asset_id, candidate_video_version_number,
+                        candidate_video_relative_path, candidate_video_source_size_bytes,
+                        candidate_video_source_mtime_epoch_ms, candidate_video_source_mtime_subms_nanos,
+                        candidate_video_sha256, candidate_video_duration_seconds,
+                        candidate_original_audio_media_asset_id, candidate_original_audio_version_number,
+                        candidate_original_audio_language, candidate_original_audio_label,
+                        optional_dub_status, archive_superseded_original_audio, update_duration_on_cutover,
+                        packaging_job_id, packaging_job_created_at, status, initiated_by_principal_id,
+                        created_at, updated_at, ready_at, persistence_version
+                    ) VALUES (?, ?, ?, ?, 1, 1, ?, 1, ?, 1, 'ep1-new.mp4', 50000, 1700000000, 0, ?, 22,
+                              ?, 1, 'zh', 'Gốc', 'NONE', 1, 0, ?, ?, 'READY_FOR_CUTOVER', 'admin', ?, ?, ?, 0)
+                    """, staleReplId.toString(), entryLegacyId.toString(), "ret02-caseI-repl-" + staleReplId.toString().substring(0, 8),
+                    SOURCE_SHA.value(), videoAssetId.toString(), candVideoAssetId.toString(),
+                    SOURCE_SHA.value(), candAudioAssetId.toString(), staleReplJobId.toString(), ts, ts, ts, ts);
+
+            // T3 targets (7 rows) + 3 COMPLETED sessions (untouched) & T4 targets (3 RESERVED allocations)
+            // Group 1: 1 COMPLETING r2-movie (RESERVED alloc)
+            UUID sCompleting = seedSessionAndAlloc(createdSessionIds, createdAllocIds, entryLegacyId, "r2-movie", "screen", "COMPLETING", "NONE", "mpu-comp-1", "RESERVED", null, ts);
+            // Group 2: 1 ALLOCATED r2-movie (RESERVED alloc)
+            UUID sAllocR2 = seedSessionAndAlloc(createdSessionIds, createdAllocIds, entryLegacyId, "r2-movie", "screen", "ALLOCATED", "NONE", null, "RESERVED", null, ts);
+            // Group 3: 1 ALLOCATED b2 (RESERVED alloc)
+            UUID sAllocB2 = seedSessionAndAlloc(createdSessionIds, createdAllocIds, entryLegacyId, "b2", "SCREEN", "ALLOCATED", "NONE", null, "RESERVED", null, ts);
+            // Group 4: 4 ABORTED/PENDING b2 (TOMBSTONE allocs — NOT T4 targets)
+            List<UUID> sAbortedPendingB2 = new ArrayList<>();
+            for (int i = 0; i < 4; i++) {
+                sAbortedPendingB2.add(seedSessionAndAlloc(
+                        createdSessionIds, createdAllocIds, entryLegacyId, "b2", "screen", "ABORTED", "PENDING", "mpu-b2-" + i, "TOMBSTONE", null, ts
+                ));
+            }
+            // Control: 3 COMPLETED sessions (2 r2-movie + 1 b2) that MUST NOT be touched!
+            List<UUID> sCompletedUntouched = List.of(
+                    seedSessionAndAlloc(createdSessionIds, createdAllocIds, entryLegacyId, "r2-movie", "screen", "COMPLETED", "NONE", "mpu-done-1", "COMMITTED", videoAssetId, ts),
+                    seedSessionAndAlloc(createdSessionIds, createdAllocIds, entryLegacyId, "r2-movie", "screen", "COMPLETED", "NONE", "mpu-done-2", "COMMITTED", videoV1AssetId, ts),
+                    seedSessionAndAlloc(createdSessionIds, createdAllocIds, entryLegacyId, "b2", "screen", "COMPLETED", "NONE", "mpu-done-3", "COMMITTED", candVideoAssetId, ts)
+            );
+            int expectedVid = preLegacyVid + 2;
+            int expectedAud = preLegacyAud + 2;
+            int expectedRepl = 1;
+            int expectedSess = 7;
+            int expectedAlloc = 3;
+
+            // Temporarily tag synthetic Case A-H media assets with 'screen.case-i-prev:' so the
+            // stored procedure's strict non-Screen ownership precondition passes cleanly while running
+            // inside the shared kiemlai_test fixture (restored in finally!).
+            List<Map<String, Object>> untaggedPreExisting = jdbcTemplate.queryForList("""
+                    SELECT DISTINCT a.id, a.client_tag
+                    FROM media_assets a
+                    JOIN media_asset_versions v ON v.asset_id = a.id
+                    WHERE v.storage_provider_id IN ('r2-movie', 'b2', 'local-source')
+                      AND a.id NOT IN (SELECT video_media_asset_id FROM screen_entries WHERE video_media_asset_id IS NOT NULL)
+                      AND a.id NOT IN (SELECT audio_media_asset_id FROM screen_entry_audio_tracks WHERE audio_media_asset_id IS NOT NULL)
+                      AND a.id NOT IN (SELECT candidate_video_media_asset_id FROM screen_entry_video_replacements WHERE candidate_video_media_asset_id IS NOT NULL)
+                      AND a.id NOT IN (SELECT candidate_original_audio_media_asset_id FROM screen_entry_video_replacements WHERE candidate_original_audio_media_asset_id IS NOT NULL)
+                      AND a.id NOT IN (SELECT candidate_dubbed_audio_media_asset_id FROM screen_entry_video_replacements WHERE candidate_dubbed_audio_media_asset_id IS NOT NULL)
+                      AND (a.client_tag IS NULL OR a.client_tag NOT LIKE 'screen.%')
+                    """);
+            for (Map<String, Object> row : untaggedPreExisting) {
+                String aid = (String) row.get("id");
+                String prevTag = (String) row.get("client_tag");
+                jdbcTemplate.update(
+                        "UPDATE media_assets SET client_tag = ? WHERE id = ?",
+                        "screen.case-i-prev:" + (prevTag != null ? prevTag : "null"), aid
+                );
+            }
+            // Install the tracked stored procedure from tools/db/ms08-legacy-video-retirement-transition.sql
+            int dryRunTargetCount;
+            try {
+                try (Connection conn = dataSource.getConnection();
+                     java.sql.Statement st = conn.createStatement()) {
+                    st.execute("DROP PROCEDURE IF EXISTS sp_ms08_legacy_video_retirement_transition");
+                    st.execute(procSql);
+                }
+
+                // A. Dry-run (p_dry_run=1): returns exact targets and performs ZERO mutations
+                List<Map<String, Object>> dryRunRows = jdbcTemplate.queryForList(
+                        "CALL sp_ms08_legacy_video_retirement_transition(?, ?, ?, ?, ?, ?, 0, 1)",
+                        currentSchema, expectedVid, expectedAud, expectedRepl, expectedSess, expectedAlloc
+                );
+                dryRunTargetCount = dryRunRows.size();
+                assertThat(dryRunRows).hasSize(expectedVid + expectedAud + expectedRepl + expectedSess + expectedAlloc);
+                assertThat(dryRunRows.stream().map(r -> (String) r.get("target_id")))
+                        .contains(legacyV2NullLayoutVidId.toString(), legacyV1NullLayoutVidId.toString(),
+                                legacyV2AudId.toString(), legacyV1AudId.toString(), staleReplId.toString(),
+                                sCompleting.toString(), sAllocR2.toString(), sAllocB2.toString());
+                assertThat(trackPackageAdapter.findById(legacyV2NullLayoutVidId).orElseThrow().status()).isEqualTo("READY");
+                assertThat(trackPackageAdapter.findById(legacyV1NullLayoutVidId).orElseThrow().status()).isEqualTo("READY");
+
+                // B. Rollback gate #1: wrong expected count -> SQLSTATE 45000, ZERO partial mutations!
+                Throwable countMismatchEx = catchThrowable(() -> jdbcTemplate.queryForList(
+                        "CALL sp_ms08_legacy_video_retirement_transition(?, ?, ?, ?, ?, ?, 0, 0)",
+                        currentSchema, expectedVid - 1, expectedAud, expectedRepl, expectedSess, expectedAlloc
+                ));
+                assertThat(countMismatchEx).isNotNull();
+                assertThat(findSqlException(countMismatchEx).getSQLState()).isEqualTo("45000");
+                assertThat(findSqlException(countMismatchEx).getMessage()).contains("target count mismatch");
+                assertThat(trackPackageAdapter.findById(legacyV2NullLayoutVidId).orElseThrow().status()).isEqualTo("READY");
+                assertThat(trackPackageAdapter.findById(legacyV2AudId).orElseThrow().status()).isEqualTo("READY");
+                assertThat(jdbcTemplate.queryForObject("SELECT status FROM screen_entry_video_replacements WHERE id = ?", String.class, staleReplId.toString()))
+                        .isEqualTo("READY_FOR_CUTOVER");
+
+                // C. Rollback gate #2: AFTER UPDATE trigger injects a rogue screen_titles row during T4
+                //    so ALL 5 UPDATE statements (T1a, T1b, T2, T3, T4) execute and trip the procedure's own
+                //    v_post_titles <> v_pre_titles preservation check before COMMIT!
+                String rogueTitleId = UUID.randomUUID().toString();
+                try (Connection conn = dataSource.getConnection();
+                     java.sql.Statement st = conn.createStatement()) {
+                    st.execute("DROP TRIGGER IF EXISTS " + testFailTrigger);
+                    st.execute("""
+                            CREATE TRIGGER %s AFTER UPDATE ON media_storage_key_allocations
+                            FOR EACH ROW
+                            BEGIN
+                                IF NEW.allocation_status = 'TOMBSTONE' AND NOT EXISTS (
+                                    SELECT 1 FROM screen_titles WHERE id = '%s'
+                                ) THEN
+                                    INSERT INTO screen_titles (id, slug, title, structure, presentation, status, created_at, updated_at)
+                                    VALUES ('%s', 'rogue-case-i-title', 'Rogue Title', 'SERIES', 'ANIMATION_3D', 'DRAFT', UTC_TIMESTAMP(6), UTC_TIMESTAMP(6));
+                                END IF;
+                            END
+                            """.formatted(testFailTrigger, rogueTitleId, rogueTitleId));
+                }
+                try {
+                    Throwable presFailEx = catchThrowable(() -> jdbcTemplate.queryForList(
+                            "CALL sp_ms08_legacy_video_retirement_transition(?, ?, ?, ?, ?, ?, 0, 0)",
+                            currentSchema, expectedVid, expectedAud, expectedRepl, expectedSess, expectedAlloc
+                    ));
+                    assertThat(presFailEx).isNotNull();
+                    assertThat(findSqlException(presFailEx).getSQLState()).isEqualTo("45000");
+                    assertThat(findSqlException(presFailEx).getMessage()).contains("preservation check failed");
+                    // Verify ALL prior T1a/T1b/T2/T3/T4 mutations AND the rogue screen_titles row rolled back atomically!
+                    assertThat(trackPackageAdapter.findById(legacyV2NullLayoutVidId).orElseThrow().status()).isEqualTo("READY");
+                    assertThat(trackPackageAdapter.findById(legacyV1NullLayoutVidId).orElseThrow().status()).isEqualTo("READY");
+                    assertThat(trackPackageAdapter.findById(legacyV2AudId).orElseThrow().status()).isEqualTo("READY");
+                    assertThat(jdbcTemplate.queryForObject("SELECT status FROM screen_entry_video_replacements WHERE id = ?", String.class, staleReplId.toString()))
+                            .isEqualTo("READY_FOR_CUTOVER");
+                    assertThat(jdbcTemplate.queryForObject("SELECT status FROM media_upload_sessions WHERE id = ?", String.class, sCompleting.toString()))
+                            .isEqualTo("COMPLETING");
+                    assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM screen_titles WHERE id = ?", Integer.class, rogueTitleId))
+                            .isZero();
+                } finally {
+                    try (Connection conn = dataSource.getConnection();
+                         java.sql.Statement st = conn.createStatement()) {
+                        st.execute("DROP TRIGGER IF EXISTS " + testFailTrigger);
+                    }
+                }
+
+                // D. Successful checked transition (exact counts incl. 2+2+1+7+3 = 15 Case I legacy rows)
+                List<Map<String, Object>> commitSummary = jdbcTemplate.queryForList(
+                        "CALL sp_ms08_legacy_video_retirement_transition(?, ?, ?, ?, ?, ?, 0, 0)",
+                        currentSchema, expectedVid, expectedAud, expectedRepl, expectedSess, expectedAlloc
+                );
+                assertThat(commitSummary).hasSize(1);
+                assertThat(((Number) commitSummary.get(0).get("video_pkgs_superseded")).intValue()).isEqualTo(expectedVid);
+                assertThat(((Number) commitSummary.get(0).get("audio_pkgs_superseded")).intValue()).isEqualTo(expectedAud);
+                assertThat(((Number) commitSummary.get(0).get("replacements_cancelled")).intValue()).isEqualTo(expectedRepl);
+                assertThat(((Number) commitSummary.get(0).get("upload_sessions_aborted")).intValue()).isEqualTo(expectedSess);
+                assertThat(((Number) commitSummary.get(0).get("key_allocations_tombstoned")).intValue()).isEqualTo(expectedAlloc);
+
+                // E. Idempotent repeat execution (p_allow_idempotent_zero=1) updates 0/0/0/0/0 rows
+                List<Map<String, Object>> repeatSummary = jdbcTemplate.queryForList(
+                        "CALL sp_ms08_legacy_video_retirement_transition(?, ?, ?, ?, ?, ?, 1, 0)",
+                        currentSchema, expectedVid, expectedAud, expectedRepl, expectedSess, expectedAlloc
+                );
+                assertThat(repeatSummary).hasSize(1);
+                assertThat(((Number) repeatSummary.get(0).get("total_rows_updated")).intValue()).isZero();
+            } finally {
+                for (Map<String, Object> row : untaggedPreExisting) {
+                    jdbcTemplate.update(
+                            "UPDATE media_assets SET client_tag = ? WHERE id = ?",
+                            row.get("client_tag"), row.get("id")
+                    );
+                }
+            }
+
+            // Verify transitioned legacy packages are SUPERSEDED with purge_after IS NULL (no accidental purge!)
+            for (UUID legacyId : List.of(legacyV2NullLayoutVidId, legacyV1NullLayoutVidId, legacyV2AudId, legacyV1AudId)) {
+                Map<String, Object> pkgRow = jdbcTemplate.queryForMap(
+                        "SELECT status, purge_after FROM media_hls_track_packages WHERE id = ?", legacyId.toString()
+                );
+                assertThat(pkgRow.get("status")).isEqualTo("SUPERSEDED");
+                assertThat(pkgRow.get("purge_after")).as("Legacy retired package must keep purge_after NULL").isNull();
+            }
+            // Verify valid Gen 3 video + audio packages remained READY and untouched!
+            assertThat(trackPackageAdapter.findById(gen3VidPkgId).orElseThrow().status()).isEqualTo("READY");
+            assertThat(trackPackageAdapter.findById(gen3AudPkgId).orElseThrow().status()).isEqualTo("READY");
+
+            // Verify stale replacement cancelled, 3 COMPLETED sessions untouched, 7 sessions honestly closed
+            assertThat(jdbcTemplate.queryForObject("SELECT status FROM screen_entry_video_replacements WHERE id = ?", String.class, staleReplId.toString()))
+                    .isEqualTo("CANCELLED");
+            for (UUID doneId : sCompletedUntouched) {
+                assertThat(jdbcTemplate.queryForObject("SELECT status FROM media_upload_sessions WHERE id = ?", String.class, doneId.toString()))
+                        .isEqualTo("COMPLETED");
+            }
+            Map<String, Object> sCompRow = jdbcTemplate.queryForMap(
+                    "SELECT status, cleanup_status, cleanup_error_detail FROM media_upload_sessions WHERE id = ?", sCompleting.toString()
+            );
+            assertThat(sCompRow.get("status")).isEqualTo("ABORTED");
+            assertThat(sCompRow.get("cleanup_status")).isEqualTo("PENDING");
+            assertThat((String) sCompRow.get("cleanup_error_detail")).isEqualTo("RETIRED_UPLOAD_WORKFLOW_PENDING_AUTHORIZED_CLOUD_CLEANUP");
+            for (UUID uninitId : List.of(sAllocR2, sAllocB2)) {
+                Map<String, Object> row = jdbcTemplate.queryForMap(
+                        "SELECT status, cleanup_status, cleanup_error_detail FROM media_upload_sessions WHERE id = ?", uninitId.toString()
+                );
+                assertThat(row.get("status")).isEqualTo("ABORTED");
+                assertThat(row.get("cleanup_status")).isEqualTo("NONE");
+                assertThat((String) row.get("cleanup_error_detail")).isEqualTo("RETIRED_UPLOAD_WORKFLOW_NO_REMOTE_UPLOAD_INITIATED");
+            }
+            for (UUID pendId : sAbortedPendingB2) {
+                assertThat(jdbcTemplate.queryForObject("SELECT cleanup_status FROM media_upload_sessions WHERE id = ?", String.class, pendId.toString()))
+                        .isEqualTo("PENDING");
+            }
+
+            // Verify business data preserved 100%
+            assertThat(jdbcTemplate.queryForObject("SELECT status FROM screen_entries WHERE id = ?", String.class, entryLegacyId.toString()))
+                    .isEqualTo("PUBLISHED");
+            assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM screen_entry_audio_tracks WHERE screen_entry_id = ?", Integer.class, entryLegacyId.toString()))
+                    .isEqualTo(1);
+            assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM screen_entry_subtitles WHERE screen_entry_id = ?", Integer.class, entryLegacyId.toString()))
+                    .isEqualTo(1);
+
+            // F. Post-transition 4K-only immutable HLS regeneration on the preserved published episode (V115 NULL current_package_id!)
+            var regenReq = contractService.requestInitialImmutablePublication(
+                    new com.universe.media.contracts.interfaces.MediaHlsIncrementalRenditionContract.InitialImmutablePublicationRequest(
+                            videoAssetId, List.of("2160p"),
+                            HlsEncodingProfile.EFFICIENT_H264_V1.id(),
+                            "ret02-caseI-regen-" + UUID.randomUUID().toString().substring(0, 8)
+                    )
+            );
+            assertThat(regenReq.outcome()).isEqualTo(IncrementalRequestOutcome.ENQUEUED);
+
+            ClaimedVideoPackagingLease regenLease = claimJobUseCase.claimNext(
+                    "worker-ret02-caseI", Duration.ofMinutes(15),
+                    HlsPackageKeyValidator.REQUIRED_PROVIDER_ID, "kiemlai-hls-public",
+                    8, MediaVideoPackagingMode.HYBRID
+            ).orElseThrow();
+            assertThat(regenLease.jobId()).isEqualTo(regenReq.jobId());
+            assertThat(regenLease.packageId()).as("V115 canonical lease has NULL currentPackageId").isNull();
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM media_video_hls_packages WHERE asset_id = ?", Integer.class, videoAssetId.toString()
+            )).as("V115 canonical lease must insert ZERO rows into legacy media_video_hls_packages").isZero();
+
+            MediaHlsVideoRendition regen4k = saveVerifiedRendition(videoAssetId, videoVerId, "2160p", 1_700_000_000L);
+            fakeStorage.seedRenditionObjects(regen4k, regen4k.parsedAuthoritativeInventory().orElseThrow());
+            ReceiptProductionResult regenReceipt = remoteVerificationService.produceReceipt(regen4k, false, () -> false);
+            assertThat(regenReceipt.isVerified()).isTrue();
+
+            UUID newVidPkgId = UUID.randomUUID();
+            UUID newVidPkgUuid = UUID.randomUUID();
+            StorageKey newVidPfx = HlsPackageKeyValidator.buildCanonicalPrefix(
+                    HlsPackageMode.VIDEO_ONLY, videoAssetId, 1, newVidPkgUuid, HlsStorageKeyFormat.V2
+            );
+            String regenTok = "job:" + regenReq.jobId() + ":g1";
+            publicationUseCase.stageCandidatePackageAndProtectReusableRenditions(
+                    videoAssetId, regenReq.jobId(), null, "worker-ret02-caseI", 1L, videoVerId, 1,
+                    new TrackPackageRecord(
+                            newVidPkgId, videoAssetId, videoVerId, 1, newVidPkgUuid, HlsPackageMode.VIDEO_ONLY,
+                            HlsStorageDestination.PUBLIC_HLS, "r2-hls", "kiemlai-hls-public",
+                            newVidPfx.value(), newVidPfx.value() + "master.m3u8", null, null, 8, null, null, null,
+                            null, null, 0L, 0, "PROCESSING", T0, null, null, "efficient-h264-v1", "slow",
+                            HlsTrackPackageStorageLayout.SHARED_IMMUTABLE_RENDITIONS, 0L
+                    ),
+                    List.of(new RenditionAttachmentSpec(regen4k.getId(), 0)), regenTok, List.of()
+            );
+            TrackPackageRecord sealedRegenVid = new TrackPackageRecord(
+                    newVidPkgId, videoAssetId, videoVerId, 1, newVidPkgUuid, HlsPackageMode.VIDEO_ONLY,
+                    HlsStorageDestination.PUBLIC_HLS, "r2-hls", "kiemlai-hls-public",
+                    newVidPfx.value(), newVidPfx.value() + "master.m3u8", "c".repeat(64), null, 8, 21.64, null, null,
+                    buildSharedRenditionsJson(HlsEncodingProfile.EFFICIENT_H264_V1, 8, "slow", List.of(regen4k)),
+                    "{\"jobId\":\"" + regenReq.jobId() + "\"}", 512L, 1 + regen4k.getObjectCount(), "PROCESSING", T0, T0.plusSeconds(5), null,
+                    "efficient-h264-v1", "slow", HlsTrackPackageStorageLayout.SHARED_IMMUTABLE_RENDITIONS, 0L
+            );
+            publicationUseCase.sealVerifiedCandidateVideoPackage(
+                    videoAssetId, regenReq.jobId(), null, "worker-ret02-caseI", 1L, videoVerId, 1,
+                    newVidPkgId, sealedRegenVid, List.of(new RenditionAttachmentSpec(regen4k.getId(), 0)), regenTok, List.of()
+            );
+
+            UUID newAudPkgId = UUID.randomUUID();
+            UUID newAudPkgUuid = UUID.randomUUID();
+            StorageKey newAudPfx = HlsPackageKeyValidator.buildCanonicalPrefix(
+                    HlsPackageMode.AUDIO_ONLY, audioV2AssetId, 1, newAudPkgUuid, HlsStorageKeyFormat.V2
+            );
+            TrackPackageRecord stagedRegenAud = new TrackPackageRecord(
+                    newAudPkgId, audioV2AssetId, audioV2VerId, 1, newAudPkgUuid, HlsPackageMode.AUDIO_ONLY,
+                    HlsStorageDestination.PUBLIC_HLS, "r2-hls", "kiemlai-hls-public",
+                    newAudPfx.value(), newAudPfx.value() + "playlist.m3u8", "b".repeat(64),
+                    newVidPkgId, 8, 21.64, 48000, 2, "{\"audio\":{\"bandwidth\":128000}}", "{}", 1_500_000L, 5,
+                    "PROCESSING", T0, T0.plusSeconds(8), null, null, null,
+                    HlsTrackPackageStorageLayout.EXCLUSIVE_PACKAGE_PREFIX, 0L
+            );
+            publicationUseCase.stageVerifiedCandidateAudioPackage(
+                    videoAssetId, regenReq.jobId(), null, "worker-ret02-caseI", 1L, videoVerId, 1,
+                    newVidPkgId, audioV2AssetId, audioV2VerId, 1, HlsStorageDestination.PUBLIC_HLS, stagedRegenAud, List.of()
+            );
+
+            ActivationResult regenActivated = publicationUseCase.activateStagedVideoAndAudioPackagesAtomically(
+                    videoAssetId, regenReq.jobId(), null, "worker-ret02-caseI", 1L, videoVerId, 1,
+                    null, null, newVidPkgId, sealedRegenVid,
+                    List.of(new RenditionAttachmentSpec(regen4k.getId(), 0)),
+                    Map.of(regen4k.getId(), regenReceipt.receipt()), regenTok,
+                    List.of(new CompleteVerifiedIncrementalHlsPublicationUseCase.StagedAudioCandidate(
+                            newAudPkgId, audioV2AssetId, audioV2VerId, 1, HlsStorageDestination.PUBLIC_HLS, stagedRegenAud
+                    )),
+                    List.of()
+            );
+            assertThat(regenActivated.activeVideoPackage().id()).isEqualTo(newVidPkgId);
+            assertThat(jobAdapter.findById(regenReq.jobId()).orElseThrow().getStatus())
+                    .isEqualTo(MediaVideoPackagingJobStatus.SUCCEEDED);
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM media_video_hls_packages WHERE asset_id = ?", Integer.class, videoAssetId.toString()
+            )).isZero();
+
+            assertThat(playbackContractService.composeAuthorizedMasterPlaylist(legacyPlaybackReq))
+                    .isPresent().get().asString()
+                    .contains(regen4k.getRenditionPrefix().value())
+                    .contains(stagedRegenAud.entryManifestKey());
+
+            System.out.printf("RETIREMENT02_FINAL01_CASE_I: PASS (V114->V115 CHECK verified, dryRun=%d targets, countMismatchRollback=PASS, midTxRollback=PASS, committed=%d+%d+%d+%d+%d, idempotentRepeat=0, purgeAfter=NULL, gen3Preserved=PASS, regenPlayable=PASS)%n",
+                    dryRunTargetCount, expectedVid, expectedAud, expectedRepl, expectedSess, expectedAlloc);
+        } finally {
+            try (Connection conn = dataSource.getConnection();
+                 java.sql.Statement st = conn.createStatement()) {
+                st.execute("DROP TRIGGER IF EXISTS " + testFailTrigger);
+                st.execute("DROP PROCEDURE IF EXISTS sp_ms08_legacy_video_retirement_transition");
+            } catch (Exception ignored) {
+            }
+            for (UUID sid : createdSessionIds) {
+                jdbcTemplate.update("DELETE FROM media_upload_sessions WHERE id = ?", sid.toString());
+            }
+            for (UUID aid : createdAllocIds) {
+                jdbcTemplate.update("DELETE FROM media_storage_key_allocations WHERE id = ?", aid.toString());
+            }
+            jdbcTemplate.update("DELETE FROM screen_entry_video_replacements WHERE screen_entry_id = ?", entryLegacyId.toString());
+            jdbcTemplate.update("DELETE FROM screen_entry_subtitles WHERE screen_entry_id = ?", entryLegacyId.toString());
+            jdbcTemplate.update("DELETE FROM screen_entry_audio_tracks WHERE screen_entry_id = ?", entryLegacyId.toString());
+            jdbcTemplate.update("DELETE FROM screen_entries WHERE id IN (?, ?)", entryLegacyId.toString(), entryGen3Id.toString());
+            jdbcTemplate.update("DELETE FROM screen_titles WHERE id IN (?, ?)", titleLegacyId.toString(), titleGen3Id.toString());
+        }
+    }
+
+    private UUID seedSessionAndAlloc(
+            List<UUID> sessionIds, List<UUID> allocIds, UUID entryId,
+            String provider, String consumerCtx, String sessionStatus, String cleanupStatus,
+            String providerUploadId, String allocStatus, UUID registeredAssetId, Timestamp ts
+    ) {
+        UUID sid = UUID.randomUUID();
+        UUID aid = UUID.randomUUID();
+        sessionIds.add(sid);
+        allocIds.add(aid);
+        String bucket = "b2".equals(provider) ? "kiemlai-b2" : "kiemlai-movie";
+        String key = "legacy/" + provider + "/" + sid + ".mp4";
+        Timestamp completedAt = "COMPLETED".equals(sessionStatus) ? ts : null;
+        jdbcTemplate.update("""
+                INSERT INTO media_storage_key_allocations (
+                    id, storage_provider_id, storage_bucket_name, storage_key, allocation_status,
+                    allocated_by_type, allocated_by_id, created_at, updated_at, persistence_version
+                ) VALUES (?, ?, ?, ?, ?, 'UPLOAD_SESSION', ?, ?, ?, 0)
+                """, aid.toString(), provider, bucket, key, allocStatus, sid.toString(), ts, ts);
+        jdbcTemplate.update("""
+                INSERT INTO media_upload_sessions (
+                    id, initiator_principal_id, consumer_context, target_entity_type, target_entity_id,
+                    idempotency_key, media_type, declared_mime_type, declared_size_bytes,
+                    storage_provider_id, storage_bucket_name, storage_key, storage_allocation_id,
+                    provider_upload_id, part_size_bytes, expected_part_count, declared_content_hash,
+                    original_filename, client_tag, status, expires_at, registered_asset_id,
+                    cleanup_status, cleanup_retry_count, created_at, updated_at, completed_at, persistence_version
+                ) VALUES (?, 'admin', ?, 'SCREEN_ENTRY', ?, ?, 'VIDEO', 'video/mp4', 1048576,
+                          ?, ?, ?, ?, ?, 26214400, 1, ?, 'legacy.mp4', 'screen-video', ?, ?, ?,
+                          ?, 0, ?, ?, ?, 0)
+                """, sid.toString(), consumerCtx, entryId.toString(), "caseI-" + sid.toString().substring(0, 12),
+                provider, bucket, key, aid.toString(), providerUploadId, SOURCE_SHA.value(),
+                sessionStatus, Timestamp.from(T0.plusSeconds(3600)),
+                registeredAssetId != null ? registeredAssetId.toString() : null,
+                cleanupStatus, ts, ts, completedAt);
+        return sid;
+    }
+
+    private UUID insertVideoTrackPackageRawWithCustomPrefix(
+            UUID assetId, UUID verId, String status, String storageLayout, String prefix, long sizeBytes
+    ) {
+        UUID pkgId = UUID.randomUUID();
+        UUID pkgUuid = UUID.randomUUID();
+        Timestamp ts = Timestamp.from(T0);
+        jdbcTemplate.update("""
+                INSERT INTO media_hls_track_packages (
+                    id, asset_id, source_version_id, source_version_number, package_uuid,
+                    package_mode, storage_destination, storage_provider_id, storage_bucket_name,
+                    base_prefix, entry_manifest_key, entry_manifest_sha256, target_video_package_id,
+                    segment_duration_seconds, encoding_profile, effective_x264_preset, storage_layout,
+                    duration_seconds, renditions_json, artifacts_manifest_json, total_size_bytes,
+                    object_count, status, created_at, verified_at, ready_at, updated_at, persistence_version
+                ) VALUES (?, ?, ?, 1, ?, 'VIDEO_ONLY', 'PUBLIC_HLS', 'r2-hls', 'kiemlai-hls-public',
+                          ?, ?, ?, NULL, 6, 'compat-h264-v1', 'veryfast', ?, 21.64,
+                          '[]', '[]', ?, 4, ?, ?, ?, ?, ?, 0)
+                """, pkgId.toString(), assetId.toString(), verId.toString(), pkgUuid.toString(),
+                prefix, prefix + "master.m3u8", INIT_SHA.value(), storageLayout, sizeBytes, status, ts, ts, ts, ts);
+        return pkgId;
+    }
+
+    private UUID insertAudioTrackPackageRawWithCustomPrefix(
+            UUID audioAssetId, UUID audioVerId, String destination, UUID targetVideoPkgId, String prefix, long sizeBytes
+    ) {
+        UUID pkgId = UUID.randomUUID();
+        UUID pkgUuid = UUID.randomUUID();
+        String bucket = "PRIVATE_HLS".equals(destination) ? "kiemlai-hls-private" : "kiemlai-hls-public";
+        Timestamp ts = Timestamp.from(T0);
+        jdbcTemplate.update("""
+                INSERT INTO media_hls_track_packages (
+                    id, asset_id, source_version_id, source_version_number, package_uuid,
+                    package_mode, storage_destination, storage_provider_id, storage_bucket_name,
+                    base_prefix, entry_manifest_key, entry_manifest_sha256, target_video_package_id,
+                    segment_duration_seconds, encoding_profile, effective_x264_preset, duration_seconds,
+                    sample_rate_hz, channels, renditions_json, artifacts_manifest_json, total_size_bytes,
+                    object_count, status, created_at, verified_at, ready_at, updated_at, persistence_version
+                ) VALUES (?, ?, ?, 1, ?, 'AUDIO_ONLY', ?, 'r2-hls', ?,
+                          ?, ?, ?, ?, 6, 'compat-h264-v1', 'veryfast', 21.64,
+                          48000, 2, '{"audio":{"kbps":128,"peakBps":148000,"avgBps":128000}}', '[]', ?, 5,
+                          'READY', ?, ?, ?, ?, 0)
+                """, pkgId.toString(), audioAssetId.toString(), audioVerId.toString(), pkgUuid.toString(),
+                destination, bucket, prefix, prefix + "playlist.m3u8", INIT_SHA.value(),
+                targetVideoPkgId.toString(), sizeBytes, ts, ts, ts, ts);
+        return pkgId;
+    }
+
+    private static String loadTrackedTransitionProcedureSql() throws Exception {
+        java.nio.file.Path sqlPath = java.nio.file.Path.of("tools/db/ms08-legacy-video-retirement-transition.sql");
+        String content = java.nio.file.Files.readString(sqlPath, StandardCharsets.UTF_8);
+        int startIdx = content.indexOf("CREATE PROCEDURE sp_ms08_legacy_video_retirement_transition(");
+        int endIdx = content.indexOf("END$$", startIdx);
+        assertThat(startIdx).isGreaterThan(0);
+        assertThat(endIdx).isGreaterThan(startIdx);
+        return content.substring(startIdx, endIdx + "END".length());
+    }
+
+    // =========================================================================
     // Fixture & Assertion Helpers
     // =========================================================================
 
@@ -1992,8 +2612,12 @@ class HlsIncrementalPublicationMySqlAcceptanceTest {
             assertThat(trackPackageAdapter.findAudioBindingHistoryByToVideoPackageId(f.p2Id)).isEmpty();
             assertThat(jobAdapter.findById(f.jobId).orElseThrow().getStatus())
                     .isEqualTo(MediaVideoPackagingJobStatus.LEASED);
-            assertThat(legacyHlsPackageAdapter.findById(f.attemptPackageId).orElseThrow().getStatus())
-                    .isEqualTo(MediaVideoHlsPackageStatus.PROCESSING);
+            assertThat(f.attemptPackageId).isNull();
+            Integer legacyTrackingRows = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM media_video_hls_packages WHERE asset_id = ?",
+                    Integer.class, f.videoAssetId.toString()
+            );
+            assertThat(legacyTrackingRows).isZero();
         });
     }
 

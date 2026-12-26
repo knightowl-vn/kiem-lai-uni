@@ -36,7 +36,7 @@ import static org.mockito.Mockito.when;
 class HomepageMediaFolderRoutingTest {
 
     private final MediaStorageRoutingService routingService = new MediaStorageRoutingService(
-            "b2-bucket", "r2-bucket", "r2-movie-bucket", false, "kiemlai-screen", true
+            "r2-bucket", "kiemlai-screen", true
     );
 
     @Test

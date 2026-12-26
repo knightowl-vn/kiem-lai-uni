@@ -4,10 +4,11 @@ import com.universe.media.contracts.dto.ChangeMediaVisibilityRequestDTO;
 import com.universe.media.contracts.dto.MediaAssetDetailDTO;
 import com.universe.media.contracts.dto.MediaAssetStatusDTO;
 import com.universe.media.contracts.dto.MediaTypeDTO;
-import com.universe.media.contracts.dto.MediaUploadSessionResponseDTO;
 import com.universe.media.contracts.dto.MediaVersionDTO;
 import com.universe.media.contracts.dto.MediaVisibilityDTO;
 import com.universe.media.contracts.interfaces.MediaContract;
+import com.universe.media.contracts.interfaces.MediaHlsLocalFirstContract;
+import com.universe.media.contracts.interfaces.MediaHlsLocalFirstContract.LocalFirstAssetInfoDTO;
 import com.universe.screen.application.dto.ReconcileScreenVideoVisibilityResult;
 import com.universe.screen.application.dto.ScreenEntryDTO;
 import com.universe.screen.application.dto.ScreenTitleDTO;
@@ -73,6 +74,9 @@ class ScreenVideoVisibilityLifecycleTest {
 
     @Mock
     private MediaContract mediaContract;
+
+    @Mock
+    private MediaHlsLocalFirstContract localFirstContract;
 
     @Mock
     private ClockPort clockPort;
@@ -498,97 +502,74 @@ class ScreenVideoVisibilityLifecycleTest {
     }
 
     @Nested
-    @DisplayName("Security Gate: Authoritative Video Provenance Verification")
+    @DisplayName("Security Gate: Authoritative Local-First Video Provenance Verification")
     class VideoProvenanceSecurityTests {
 
-        @Test
-        @DisplayName("Provenance: fails closed and throws ScreenVideoProvenanceException if no upload session exists")
-        void makePublic_failsClosedWhenNoUploadSessionExists() {
-            ScreenMediaVisibilityAdapter adapter = new ScreenMediaVisibilityAdapter(mediaContract);
-            when(mediaContract.findCompletedSessionByAssetId(videoAssetId)).thenReturn(Optional.empty());
-
-            assertThatThrownBy(() -> adapter.makeVideoPublic(videoAssetId))
-                    .isInstanceOf(ScreenVideoProvenanceException.class)
-                    .hasMessageContaining("Không tìm thấy phiên tải lên hoàn tất");
-
-            verify(mediaContract, never()).changeVisibility(any());
-        }
-
-        private MediaUploadSessionResponseDTO createSession(String consumerContext, String targetEntityType, UUID targetEntityId) {
-            return new MediaUploadSessionResponseDTO(
-                    UUID.randomUUID(),
-                    "COMPLETED",
-                    "admin",
-                    consumerContext,
-                    targetEntityType,
-                    targetEntityId,
-                    1000L,
-                    1000L,
-                    1,
-                    "video.mp4",
-                    "screen-video",
-                    videoAssetId,
-                    t0,
-                    t0.plusSeconds(3600),
-                    tPublish
+        private LocalFirstAssetInfoDTO localVideoInfo(String clientTag, MediaTypeDTO mediaType, MediaAssetStatusDTO status) {
+            return new LocalFirstAssetInfoDTO(
+                    videoAssetId, mediaType, status, MediaVisibilityDTO.PRIVATE,
+                    1, clientTag, "video.mp4", "season1/video.mp4", 1048576L, "video/mp4"
             );
         }
 
         @Test
-        @DisplayName("Provenance: fails closed when video belongs to a foreign module (e.g. novel)")
+        @DisplayName("Provenance: fails closed and throws ScreenVideoProvenanceException if no local-first source exists")
+        void makePublic_failsClosedWhenNoLocalSourceExists() {
+            ScreenMediaVisibilityAdapter adapter = new ScreenMediaVisibilityAdapter(
+                    mediaContract, entryRepository, titleRepository, franchiseMembershipRepository, localFirstContract
+            );
+            when(localFirstContract.inspectLocalFirstAsset(videoAssetId)).thenReturn(Optional.empty());
+
+            assertThatThrownBy(() -> adapter.makeVideoPublic(videoAssetId))
+                    .isInstanceOf(ScreenVideoProvenanceException.class)
+                    .hasMessageContaining("Không thể xác thực nguồn gốc video");
+
+            verify(mediaContract, never()).changeVisibility(any());
+        }
+
+        @Test
+        @DisplayName("Provenance: fails closed when clientTag belongs to a foreign module (e.g. novel)")
         void makePublic_failsClosedWhenConsumerContextIsForeign() {
-            ScreenMediaVisibilityAdapter adapter = new ScreenMediaVisibilityAdapter(mediaContract);
-            MediaUploadSessionResponseDTO foreignSession = createSession("novel", "NOVEL_CHAPTER", UUID.randomUUID());
-            when(mediaContract.findCompletedSessionByAssetId(videoAssetId)).thenReturn(Optional.of(foreignSession));
+            ScreenMediaVisibilityAdapter adapter = new ScreenMediaVisibilityAdapter(
+                    mediaContract, entryRepository, titleRepository, franchiseMembershipRepository, localFirstContract
+            );
+            when(localFirstContract.inspectLocalFirstAsset(videoAssetId))
+                    .thenReturn(Optional.of(localVideoInfo("novel.chapter:" + UUID.randomUUID(), MediaTypeDTO.VIDEO, MediaAssetStatusDTO.ACTIVE)));
 
             assertThatThrownBy(() -> adapter.makeVideoPublic(videoAssetId))
-                    .isInstanceOf(ScreenVideoProvenanceException.class)
-                    .hasMessageContaining("Consumer context [novel] không khớp với Screen context");
+                    .isInstanceOf(ScreenVideoProvenanceException.class);
 
             verify(mediaContract, never()).changeVisibility(any());
         }
 
         @Test
-        @DisplayName("Provenance: fails closed when target entity type is not SCREEN_ENTRY")
-        void makePublic_failsClosedWhenTargetEntityTypeMismatch() {
-            ScreenMediaVisibilityAdapter adapter = new ScreenMediaVisibilityAdapter(mediaContract);
-            MediaUploadSessionResponseDTO wrongTargetSession = createSession("screen", "USER_AVATAR", UUID.randomUUID());
-            when(mediaContract.findCompletedSessionByAssetId(videoAssetId)).thenReturn(Optional.of(wrongTargetSession));
+        @DisplayName("Provenance: fails closed when media asset is not ACTIVE VIDEO")
+        void makePublic_failsClosedWhenMediaTypeNotVideo() {
+            ScreenMediaVisibilityAdapter adapter = new ScreenMediaVisibilityAdapter(
+                    mediaContract, entryRepository, titleRepository, franchiseMembershipRepository, localFirstContract
+            );
+            when(localFirstContract.inspectLocalFirstAsset(videoAssetId))
+                    .thenReturn(Optional.of(localVideoInfo("screen.local-video:" + entryId, MediaTypeDTO.AUDIO, MediaAssetStatusDTO.ACTIVE)));
 
             assertThatThrownBy(() -> adapter.makeVideoPublic(videoAssetId))
-                    .isInstanceOf(ScreenVideoProvenanceException.class)
-                    .hasMessageContaining("Target entity type [USER_AVATAR] không phải SCREEN_ENTRY");
+                    .isInstanceOf(ScreenVideoProvenanceException.class);
 
             verify(mediaContract, never()).changeVisibility(any());
         }
 
         @Test
-        @DisplayName("Provenance: successfully promotes to PUBLIC when upload session is COMPLETED in screen context")
-        void makePublic_succeedsWithValidScreenProvenance() {
-            ScreenMediaVisibilityAdapter adapter = new ScreenMediaVisibilityAdapter(mediaContract);
-            MediaUploadSessionResponseDTO validSession = createSession("screen", "SCREEN_ENTRY", entryId);
-            when(mediaContract.findCompletedSessionByAssetId(videoAssetId)).thenReturn(Optional.of(validSession));
-
-            adapter.makeVideoPublic(videoAssetId);
-
-            verify(mediaContract).changeVisibility(new ChangeMediaVisibilityRequestDTO(
-                    videoAssetId, MediaVisibilityDTO.PUBLIC
-            ));
-        }
-
-        @Test
-        @DisplayName("Provenance: matching target succeeds")
+        @DisplayName("Provenance: matching target keeps local-first source PRIVATE on makeVideoPublic")
         void makePublic_succeedsWhenTargetMatches() {
             ScreenMediaVisibilityAdapter adapter = new ScreenMediaVisibilityAdapter(
-                    mediaContract, entryRepository, titleRepository, franchiseMembershipRepository
+                    mediaContract, entryRepository, titleRepository, franchiseMembershipRepository, localFirstContract
             );
-            MediaUploadSessionResponseDTO validSession = createSession("screen", "SCREEN_ENTRY", entryId);
-            when(mediaContract.findCompletedSessionByAssetId(videoAssetId)).thenReturn(Optional.of(validSession));
+            when(localFirstContract.inspectLocalFirstAsset(videoAssetId))
+                    .thenReturn(Optional.of(localVideoInfo("screen.local-video:" + entryId, MediaTypeDTO.VIDEO, MediaAssetStatusDTO.ACTIVE)));
 
             adapter.makeVideoPublic(videoAssetId, entryId);
 
             verify(mediaContract).changeVisibility(new ChangeMediaVisibilityRequestDTO(
-                    videoAssetId, MediaVisibilityDTO.PUBLIC
+                    videoAssetId, MediaVisibilityDTO.PRIVATE
             ));
         }
 
@@ -608,20 +589,19 @@ class ScreenVideoVisibilityLifecycleTest {
             when(franchiseMembershipRepository.findByTitleId(otherTitleId)).thenReturn(List.of());
 
             ScreenMediaVisibilityAdapter adapter = new ScreenMediaVisibilityAdapter(
-                    mediaContract, entryRepository, titleRepository, franchiseMembershipRepository
+                    mediaContract, entryRepository, titleRepository, franchiseMembershipRepository, localFirstContract
             );
-            MediaUploadSessionResponseDTO session = createSession("screen", "SCREEN_ENTRY", originalTargetId);
-            when(mediaContract.findCompletedSessionByAssetId(videoAssetId)).thenReturn(Optional.of(session));
+            when(localFirstContract.inspectLocalFirstAsset(videoAssetId))
+                    .thenReturn(Optional.of(localVideoInfo("screen.local-video:" + originalTargetId, MediaTypeDTO.VIDEO, MediaAssetStatusDTO.ACTIVE)));
 
             assertThatThrownBy(() -> adapter.makeVideoPublic(videoAssetId, currentTargetId))
-                    .isInstanceOf(ScreenVideoProvenanceException.class)
-                    .hasMessageContaining("Vi phạm nguồn gốc video: Tái sử dụng asset không được phép");
+                    .isInstanceOf(ScreenVideoProvenanceException.class);
 
             verify(mediaContract, never()).changeVisibility(any());
         }
 
         @Test
-        @DisplayName("Provenance: authorized reuse under same ScreenTitle succeeds")
+        @DisplayName("Provenance: authorized reuse under same ScreenTitle succeeds and keeps local source PRIVATE")
         void makePublic_succeedsWithAuthorizedReuseUnderSameTitle() {
             UUID originalTargetId = UUID.randomUUID();
             UUID currentTargetId = UUID.randomUUID();
@@ -633,15 +613,15 @@ class ScreenVideoVisibilityLifecycleTest {
             when(entryRepository.findById(originalTargetId)).thenReturn(Optional.of(originalEntry));
 
             ScreenMediaVisibilityAdapter adapter = new ScreenMediaVisibilityAdapter(
-                    mediaContract, entryRepository, titleRepository, franchiseMembershipRepository
+                    mediaContract, entryRepository, titleRepository, franchiseMembershipRepository, localFirstContract
             );
-            MediaUploadSessionResponseDTO session = createSession("screen", "SCREEN_ENTRY", originalTargetId);
-            when(mediaContract.findCompletedSessionByAssetId(videoAssetId)).thenReturn(Optional.of(session));
+            when(localFirstContract.inspectLocalFirstAsset(videoAssetId))
+                    .thenReturn(Optional.of(localVideoInfo("screen.local-video:" + originalTargetId, MediaTypeDTO.VIDEO, MediaAssetStatusDTO.ACTIVE)));
 
             adapter.makeVideoPublic(videoAssetId, currentTargetId);
 
             verify(mediaContract).changeVisibility(new ChangeMediaVisibilityRequestDTO(
-                    videoAssetId, MediaVisibilityDTO.PUBLIC
+                    videoAssetId, MediaVisibilityDTO.PRIVATE
             ));
         }
 
@@ -666,51 +646,16 @@ class ScreenVideoVisibilityLifecycleTest {
             when(franchiseMembershipRepository.findByTitleId(otherTitleId)).thenReturn(List.of(mem2));
 
             ScreenMediaVisibilityAdapter adapter = new ScreenMediaVisibilityAdapter(
-                    mediaContract, entryRepository, titleRepository, franchiseMembershipRepository
+                    mediaContract, entryRepository, titleRepository, franchiseMembershipRepository, localFirstContract
             );
-            MediaUploadSessionResponseDTO session = createSession("screen", "SCREEN_ENTRY", originalTargetId);
-            when(mediaContract.findCompletedSessionByAssetId(videoAssetId)).thenReturn(Optional.of(session));
+            when(localFirstContract.inspectLocalFirstAsset(videoAssetId))
+                    .thenReturn(Optional.of(localVideoInfo("screen.local-video:" + originalTargetId, MediaTypeDTO.VIDEO, MediaAssetStatusDTO.ACTIVE)));
 
             adapter.makeVideoPublic(videoAssetId, currentTargetId);
 
             verify(mediaContract).changeVisibility(new ChangeMediaVisibilityRequestDTO(
-                    videoAssetId, MediaVisibilityDTO.PUBLIC
+                    videoAssetId, MediaVisibilityDTO.PRIVATE
             ));
-        }
-
-        @Test
-        @DisplayName("Provenance: published original entry alone does NOT authorize reuse under unrelated Title and Franchise")
-        void makePublic_failsWhenOriginalEntryIsPublishedUnderUnrelatedTitleAndFranchise() {
-            UUID originalTargetId = UUID.randomUUID();
-            UUID currentTargetId = UUID.randomUUID();
-            UUID otherTitleId = UUID.randomUUID();
-            UUID franchise1Id = UUID.randomUUID();
-            UUID franchise2Id = UUID.randomUUID();
-
-            ScreenEntry currentEntry = ScreenEntry.createDraft(currentTargetId, titleId, "ep-1", ScreenEntryType.EPISODE, 1, "Ep 1", t0);
-            ScreenEntry originalEntry = ScreenEntry.createDraft(originalTargetId, otherTitleId, "ep-x", ScreenEntryType.EPISODE, 1, "Ep X", t0);
-            originalEntry.updateMedia(videoAssetId, null, t0);
-            originalEntry.publish(tPublish);
-
-            when(entryRepository.findById(currentTargetId)).thenReturn(Optional.of(currentEntry));
-            when(entryRepository.findById(originalTargetId)).thenReturn(Optional.of(originalEntry));
-
-            ScreenFranchiseMembership memCurrent = new ScreenFranchiseMembership(UUID.randomUUID(), franchise1Id, titleId, 0);
-            ScreenFranchiseMembership memOriginal = new ScreenFranchiseMembership(UUID.randomUUID(), franchise2Id, otherTitleId, 0);
-            when(franchiseMembershipRepository.findByTitleId(titleId)).thenReturn(List.of(memCurrent));
-            when(franchiseMembershipRepository.findByTitleId(otherTitleId)).thenReturn(List.of(memOriginal));
-
-            ScreenMediaVisibilityAdapter adapter = new ScreenMediaVisibilityAdapter(
-                    mediaContract, entryRepository, titleRepository, franchiseMembershipRepository
-            );
-            MediaUploadSessionResponseDTO session = createSession("screen", "SCREEN_ENTRY", originalTargetId);
-            when(mediaContract.findCompletedSessionByAssetId(videoAssetId)).thenReturn(Optional.of(session));
-
-            assertThatThrownBy(() -> adapter.makeVideoPublic(videoAssetId, currentTargetId))
-                    .isInstanceOf(ScreenVideoProvenanceException.class)
-                    .hasMessageContaining("Tái sử dụng asset không được phép");
-
-            verify(mediaContract, never()).changeVisibility(any());
         }
 
         @Test
@@ -722,10 +667,7 @@ class ScreenVideoVisibilityLifecycleTest {
             UUID franchise1Id = UUID.randomUUID();
             UUID franchise2Id = UUID.randomUUID();
 
-            ScreenTitle currentTitle = ScreenTitle.createDraft(titleId, "series-b", "Series B", ScreenStructure.SERIES, ScreenPresentation.ANIMATION_3D, t0);
-            currentTitle.publish(tPublish);
             ScreenEntry currentEntry = ScreenEntry.createDraft(currentTargetId, titleId, "ep-b1", ScreenEntryType.EPISODE, 1, "Ep B1", t0);
-
             ScreenEntry originalEntry = ScreenEntry.createDraft(originalTargetId, otherTitleId, "ep-a1", ScreenEntryType.EPISODE, 1, "Ep A1", t0);
             originalEntry.updateMedia(videoAssetId, null, t0);
             originalEntry.publish(tPublish);
@@ -740,28 +682,26 @@ class ScreenVideoVisibilityLifecycleTest {
             when(franchiseMembershipRepository.findByTitleId(otherTitleId)).thenReturn(List.of(memOriginal));
 
             MediaVersionDTO version = new MediaVersionDTO(
-                    UUID.randomUUID(), videoAssetId, 1, "https://media.kiemlai.test/video.mp4",
+                    UUID.randomUUID(), videoAssetId, 1, null,
                     "video/mp4", 1048576L, "video.mp4", t0
             );
             MediaAssetDetailDTO detail = new MediaAssetDetailDTO(
-                    videoAssetId, MediaTypeDTO.VIDEO, MediaVisibilityDTO.PUBLIC, MediaAssetStatusDTO.ACTIVE,
+                    videoAssetId, MediaTypeDTO.VIDEO, MediaVisibilityDTO.PRIVATE, MediaAssetStatusDTO.ACTIVE,
                     1, t0, t0, version
             );
             when(mediaContract.lockAndValidateActiveAsset(videoAssetId, MediaTypeDTO.VIDEO)).thenReturn(detail);
-
-            MediaUploadSessionResponseDTO session = createSession("screen", "SCREEN_ENTRY", originalTargetId);
-            when(mediaContract.findCompletedSessionByAssetId(videoAssetId)).thenReturn(Optional.of(session));
+            when(localFirstContract.inspectLocalFirstAsset(videoAssetId))
+                    .thenReturn(Optional.of(localVideoInfo("screen.local-video:" + originalTargetId, MediaTypeDTO.VIDEO, MediaAssetStatusDTO.ACTIVE)));
 
             ScreenMediaVisibilityAdapter realAdapter = new ScreenMediaVisibilityAdapter(
-                    mediaContract, entryRepository, titleRepository, franchiseMembershipRepository
+                    mediaContract, entryRepository, titleRepository, franchiseMembershipRepository, localFirstContract
             );
             AttachScreenEntryVideoUseCase attachUseCase = new AttachScreenEntryVideoUseCase(
                     titleRepository, entryRepository, mediaValidationPort, realAdapter, clockPort
             );
 
             assertThatThrownBy(() -> attachUseCase.execute(titleId, currentTargetId, videoAssetId))
-                    .isInstanceOf(ScreenVideoProvenanceException.class)
-                    .hasMessageContaining("Tái sử dụng asset không được phép");
+                    .isInstanceOf(ScreenVideoProvenanceException.class);
 
             verify(entryRepository, never()).save(any());
             verify(mediaContract, never()).changeVisibility(any());
@@ -783,14 +723,13 @@ class ScreenVideoVisibilityLifecycleTest {
             when(franchiseMembershipRepository.findByTitleId(otherTitleId)).thenReturn(List.of());
 
             ScreenMediaVisibilityAdapter adapter = new ScreenMediaVisibilityAdapter(
-                    mediaContract, entryRepository, titleRepository, franchiseMembershipRepository
+                    mediaContract, entryRepository, titleRepository, franchiseMembershipRepository, localFirstContract
             );
-            MediaUploadSessionResponseDTO session = createSession("screen", "SCREEN_ENTRY", originalTargetId);
-            when(mediaContract.findCompletedSessionByAssetId(videoAssetId)).thenReturn(Optional.of(session));
+            when(localFirstContract.inspectLocalFirstAsset(videoAssetId))
+                    .thenReturn(Optional.of(localVideoInfo("screen.local-video:" + originalTargetId, MediaTypeDTO.VIDEO, MediaAssetStatusDTO.ACTIVE)));
 
             assertThatThrownBy(() -> adapter.makeVideoPrivate(videoAssetId, currentTargetId))
-                    .isInstanceOf(ScreenVideoProvenanceException.class)
-                    .hasMessageContaining("Vi phạm nguồn gốc video: Tái sử dụng asset không được phép");
+                    .isInstanceOf(ScreenVideoProvenanceException.class);
 
             verify(mediaContract, never()).changeVisibility(any());
         }

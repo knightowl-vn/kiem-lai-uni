@@ -71,9 +71,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
         JpaMediaHlsTrackPackageAdapter.class,
         MediaVideoHlsPackagePersistenceAdapter.class,
         com.universe.media.application.hls.CancelOrSupersedeMediaVideoPackagingUseCase.class,
-        com.universe.media.application.hls.HlsAutoEnqueueProperties.class,
         com.universe.media.application.hls.CreateMediaVideoPackagingJobUseCase.class,
-        com.universe.media.application.hls.OptInHlsPackagingEnqueueCoordinator.class,
         RegisterMediaAssetVersionUseCase.class,
         RasterContentSignatureValidator.class,
         VideoUploadValidator.class,
@@ -124,7 +122,7 @@ class MediaAssetConditionalVersionPersistenceIntegrationTest {
 
         @Bean
         public MediaStorageRoutingService mediaStorageRoutingService() {
-            return new MediaStorageRoutingService("kiemlai-video-test", "kiemlai-audio-test");
+            return new MediaStorageRoutingService("kiemlai-audio-test");
         }
 
         @Bean

@@ -38,9 +38,9 @@ import com.universe.media.domain.StorageLocation;
 import com.universe.media.domain.StorageProviderId;
 import com.universe.media.infrastructure.storage.localfirst.LocalFirstSourceStorageProperties;
 import com.universe.media.infrastructure.storage.r2hls.HybridR2HlsStorageProperties;
+import com.universe.media.infrastructure.storage.r2hls.R2HlsBucketClient;
+import com.universe.media.infrastructure.storage.r2hls.R2HlsBucketConfig;
 import com.universe.media.infrastructure.storage.r2hls.R2HlsDualDestinationStorageAdapter;
-import com.universe.media.infrastructure.storage.r2hls.R2HlsPackageStorageAdapter;
-import com.universe.media.infrastructure.storage.r2hls.R2HlsStorageProperties;
 import com.universe.shared.time.ClockPort;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -371,7 +371,6 @@ class MediaCp05aOperationalReadinessTest {
                 )
                 .withPropertyValues(
                         "media.hls.worker.enabled=false",
-                        "media.hls.hybrid.worker.enabled=false",
                         "media.hls.worker.schedule.enabled=false"
                 )
                 .run(ctx -> {
@@ -385,7 +384,7 @@ class MediaCp05aOperationalReadinessTest {
 
         // Startup preflight fails closed if LOCAL_FIRST_ONLY is requested without local-first enabled
         HlsWorkerStartupPreflightValidator invalidValidator = new HlsWorkerStartupPreflightValidator(
-                true, true, false, true, true, false,
+                true, true, true, false,
                 "jdbc:mysql://aiven.example:12345/defaultdb?sslMode=REQUIRED", "", "none",
                 false, "LOCAL_FIRST_ONLY"
         );
@@ -395,7 +394,7 @@ class MediaCp05aOperationalReadinessTest {
 
         // Startup preflight passes and reports sanitized AUTO(LOCAL_FIRST_ONLY) when local-first is enabled
         HlsWorkerStartupPreflightValidator validLocalWorker = new HlsWorkerStartupPreflightValidator(
-                true, true, false, true, true, false,
+                true, true, true, false,
                 "jdbc:mysql://aiven.example:12345/defaultdb?sslMode=REQUIRED", "", "none",
                 true, "AUTO"
         );
@@ -457,8 +456,7 @@ class MediaCp05aOperationalReadinessTest {
                 true,
                 r2Props(PUBLIC_BUCKET, 20_000),
                 r2Props(PRIVATE_BUCKET, 20_000),
-                "https://cdn-hls.kiemlai.example",
-                false
+                "https://cdn-hls.kiemlai.example"
         );
         RecordingS3Store publicS3 = new RecordingS3Store(PUBLIC_BUCKET);
         RecordingS3Store privateS3 = new RecordingS3Store(PRIVATE_BUCKET);
@@ -502,16 +500,16 @@ class MediaCp05aOperationalReadinessTest {
                     });
         }
 
-        // 4. Legacy standalone R2HlsPackageStorageAdapter leaves Cache-Control unset unless explicitly configured
-        RecordingS3Store legacyS3 = new RecordingS3Store("legacy-bucket-test");
-        try (R2HlsPackageStorageAdapter legacyAdapter =
-                     new R2HlsPackageStorageAdapter(r2Props("legacy-bucket-test", 5000), legacyS3.client)) {
+        // 4. Standalone R2HlsBucketClient leaves Cache-Control unset unless explicitly configured
+        RecordingS3Store standaloneS3 = new RecordingS3Store("standalone-bucket-test");
+        try (R2HlsBucketClient standaloneClient =
+                     new R2HlsBucketClient(r2Props("standalone-bucket-test", 5000), standaloneS3.client)) {
             TypedFixture fixture = createAudioOnlyFixture(HlsStorageDestination.PRIVATE_HLS);
-            legacyAdapter.uploadTypedPackage(
-                    new HlsTypedPackageUploadCommand(HlsStorageDestination.PRIVATE_HLS, "legacy-bucket-test", fixture.manifest, fixture.source)
+            standaloneClient.uploadTypedPackage(
+                    new HlsTypedPackageUploadCommand(HlsStorageDestination.PRIVATE_HLS, "standalone-bucket-test", fixture.manifest, fixture.source)
             );
-            assertThat(legacyS3.recordedPuts).hasSize(3);
-            assertThat(legacyS3.recordedPuts).allSatisfy(req -> assertThat(req.cacheControl()).isNull());
+            assertThat(standaloneS3.recordedPuts).hasSize(3);
+            assertThat(standaloneS3.recordedPuts).allSatisfy(req -> assertThat(req.cacheControl()).isNull());
         }
     }
 
@@ -520,8 +518,8 @@ class MediaCp05aOperationalReadinessTest {
     void r2RemoteVerificationFailsClosedWhenRemoteObjectsExceedMaxVerificationCount() {
         RecordingS3Store smallLimitStore = new RecordingS3Store(PUBLIC_BUCKET);
         // Configure strict maxVerificationCount=4 while injecting an extra unexpected 5th object under the prefix
-        try (R2HlsPackageStorageAdapter adapter =
-                     new R2HlsPackageStorageAdapter(r2Props(PUBLIC_BUCKET, 4), smallLimitStore.client)) {
+        try (R2HlsBucketClient adapter =
+                     new R2HlsBucketClient(r2Props(PUBLIC_BUCKET, 4), smallLimitStore.client)) {
             TypedFixture videoFixture = createVideoOnlyFixture(HlsStorageDestination.PUBLIC_HLS);
             String prefix = videoFixture.manifest.identity().basePrefix().value();
             // Pre-populate 5 valid keys under prefix so listing exceeds maxVerificationCount=4
@@ -588,11 +586,11 @@ class MediaCp05aOperationalReadinessTest {
         return env;
     }
 
-    private R2HlsStorageProperties r2Props(String bucket, int maxVerificationCount) {
-        return new R2HlsStorageProperties(
+    private R2HlsBucketConfig r2Props(String bucket, int maxVerificationCount) {
+        return new R2HlsBucketConfig(
                 bucket, ENDPOINT, "ak-test", "sk-test", "auto",
                 2, 30, 120, 900, 1, 64L * 1024L * 1024L,
-                maxVerificationCount, 60, 1000, 5000, false
+                maxVerificationCount, false
         );
     }
 
@@ -653,7 +651,6 @@ class MediaCp05aOperationalReadinessTest {
             @Override public List<MediaVideoHlsPackage> findBySourceVersionIdForUpdateOrderByIdAsc(UUID sv) { return List.of(); }
             @Override public List<MediaVideoHlsPackage> findByAssetIdForUpdateOrderByIdAsc(UUID a) { return List.of(); }
             @Override public List<MediaVideoHlsPackage> findByAssetId(UUID a) { return List.of(); }
-            @Override public List<com.universe.media.application.ports.MediaVideoHlsPackagePurgeCandidate> findPurgeEligibleCandidates(Instant now, int limit) { return List.of(); }
             @Override public boolean existsByAssetId(UUID assetId) { return false; }
         };
 

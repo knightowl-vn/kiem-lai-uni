@@ -56,14 +56,16 @@ public class HlsPlaybackTokenService {
             throw new IllegalArgumentException("revocationEpoch must be >= 1.");
         }
 
-        // Strict canonical AUDIO_ONLY prefix validation (V1 or V2) prevents issuing tokens for arbitrary prefixes.
-        // For V1, embedded assetId must match audioAssetId; for V2, authoritative ownership is bound via DB package row + signed aid/tid/eid claims.
+        // Strict canonical V2 compact AUDIO_ONLY prefix validation prevents issuing tokens for legacy V1 or arbitrary prefixes.
+        // Authoritative ownership is bound via DB package row + signed aid/tid/eid claims.
         var parsedPrefix = HlsPackageKeyValidator.parseAndValidateCanonicalPrefix(
                 HlsPackageMode.AUDIO_ONLY,
                 StorageKey.of(basePrefix)
         );
-        if (parsedPrefix.keyFormat() == HlsStorageKeyFormat.V1 && !audioAssetId.equals(parsedPrefix.assetId())) {
-            throw new IllegalArgumentException("audioAssetId does not match basePrefix.");
+        if (parsedPrefix.keyFormat() != HlsStorageKeyFormat.V2) {
+            throw new IllegalArgumentException(
+                    "Private audio playback tokens require canonical V2 compact prefix (hls/a/...), rejected: " + basePrefix
+            );
         }
 
         String workerBaseUrl = properties.getPrivateWorkerBaseUrl();

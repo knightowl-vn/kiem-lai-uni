@@ -39,41 +39,23 @@ public class MediaStorageRoutingService {
     public static final String SCREEN_SUBTITLE_TAG_PREFIX = "screen.subtitle";
     public static final String SCREEN_TAG_PREFIX = "screen.";
 
-    private final String b2Bucket;
     private final String r2Bucket;
-    private final String r2MovieBucket;
-    private final boolean movieR2Enabled;
     private final String r2HomepageBucket;
     private final boolean homepageR2Enabled;
 
     @Autowired
     public MediaStorageRoutingService(
-            @Value("${media.storage.b2.bucket:}") String b2Bucket,
             @Value("${media.storage.r2.bucket:}") String r2Bucket,
-            @Value("${media.storage.r2-movie.bucket:}") String r2MovieBucket,
-            @Value("${media.storage.routing.movie-r2-enabled:false}") boolean movieR2Enabled,
             @Value("${media.storage.r2-homepage.bucket:}") String r2HomepageBucket,
             @Value("${media.storage.r2-homepage.enabled:false}") boolean homepageR2Enabled
     ) {
-        this.b2Bucket = (b2Bucket != null && !b2Bucket.isBlank()) ? b2Bucket.trim() : null;
         this.r2Bucket = (r2Bucket != null && !r2Bucket.isBlank()) ? r2Bucket.trim() : null;
-        this.r2MovieBucket = (r2MovieBucket != null && !r2MovieBucket.isBlank()) ? r2MovieBucket.trim() : null;
-        this.movieR2Enabled = movieR2Enabled;
         this.r2HomepageBucket = (r2HomepageBucket != null && !r2HomepageBucket.isBlank()) ? r2HomepageBucket.trim() : null;
         this.homepageR2Enabled = homepageR2Enabled;
     }
 
-    public MediaStorageRoutingService(
-            String b2Bucket,
-            String r2Bucket,
-            String r2MovieBucket,
-            boolean movieR2Enabled
-    ) {
-        this(b2Bucket, r2Bucket, r2MovieBucket, movieR2Enabled, null, false);
-    }
-
-    public MediaStorageRoutingService(String b2Bucket, String r2Bucket) {
-        this(b2Bucket, r2Bucket, null, false, null, false);
+    public MediaStorageRoutingService(String r2Bucket) {
+        this(r2Bucket, null, false);
     }
 
     /**
@@ -90,23 +72,10 @@ public class MediaStorageRoutingService {
      */
     public String resolveBucketName(StorageProviderId providerId) {
         Objects.requireNonNull(providerId, "StorageProviderId cannot be null.");
-        if (B2_PROVIDER.equals(providerId)) {
-            if (this.b2Bucket == null || this.b2Bucket.isBlank()
-                    || StorageKeyAllocation.CANONICAL_BUCKETLESS_SENTINEL.equalsIgnoreCase(this.b2Bucket)) {
-                throw new IllegalStateException(
-                        "Storage provider 'b2' requires an authentic configured bucket ('media.storage.b2.bucket'), but none was configured."
-                );
-            }
-            return this.b2Bucket;
-        }
-        if (R2_MOVIE_PROVIDER.equals(providerId)) {
-            if (this.r2MovieBucket == null || this.r2MovieBucket.isBlank()
-                    || StorageKeyAllocation.CANONICAL_BUCKETLESS_SENTINEL.equalsIgnoreCase(this.r2MovieBucket)) {
-                throw new IllegalStateException(
-                        "Storage provider 'r2-movie' requires an authentic configured bucket ('media.storage.r2-movie.bucket'), but none was configured."
-                );
-            }
-            return this.r2MovieBucket;
+        if (B2_PROVIDER.equals(providerId) || R2_MOVIE_PROVIDER.equals(providerId)) {
+            throw new IllegalStateException(
+                    "Storage provider '" + providerId.value() + "' is retired and cannot be used for new writes."
+            );
         }
         if (R2_HOMEPAGE_PROVIDER.equals(providerId)) {
             if (this.r2HomepageBucket == null || this.r2HomepageBucket.isBlank()
@@ -152,7 +121,9 @@ public class MediaStorageRoutingService {
                     }
                     yield R2_HOMEPAGE_PROVIDER;
                 }
-                yield (movieR2Enabled && isScreenVideo(consumerContext, clientTag)) ? R2_MOVIE_PROVIDER : B2_PROVIDER;
+                throw new StorageException(
+                        "Cloud MP4 video upload routing (r2-movie/b2) is retired. Screen episodes must use Local-First Immutable HLS."
+                );
             }
             case DOCUMENT -> {
                 if (clientTag != null && clientTag.startsWith(SCREEN_SUBTITLE_TAG_PREFIX)) {

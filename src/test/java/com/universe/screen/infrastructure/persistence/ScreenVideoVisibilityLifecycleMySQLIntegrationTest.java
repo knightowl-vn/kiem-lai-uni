@@ -5,12 +5,12 @@ import com.universe.media.contracts.dto.ChangeMediaVisibilityRequestDTO;
 import com.universe.media.contracts.dto.MediaAssetDetailDTO;
 import com.universe.media.contracts.dto.MediaAssetInspectionDTO;
 import com.universe.media.contracts.dto.MediaAssetStatusDTO;
-import com.universe.media.contracts.dto.MediaUploadSessionResponseDTO;
 import com.universe.media.contracts.dto.MediaTypeDTO;
 import com.universe.media.contracts.dto.MediaVisibilityDTO;
 import com.universe.media.contracts.dto.MediaVersionDTO;
 import com.universe.media.contracts.interfaces.MediaContract;
-import com.universe.media.infrastructure.persistence.MediaUploadSessionPersistenceAdapter;
+import com.universe.media.contracts.interfaces.MediaHlsLocalFirstContract;
+import com.universe.media.contracts.interfaces.MediaHlsLocalFirstContract.LocalFirstAssetInfoDTO;
 import com.universe.screen.application.exceptions.ScreenVideoProvenanceException;
 import com.universe.screen.application.ports.ScreenEntryRepositoryPort;
 import com.universe.screen.application.ports.ScreenFranchiseMembershipRepositoryPort;
@@ -114,7 +114,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
         ScreenTitlePersistenceAdapter.class,
         ScreenFranchisePersistenceAdapter.class,
         ScreenFranchiseMembershipPersistenceAdapter.class,
-        MediaUploadSessionPersistenceAdapter.class,
         ScreenMediaValidationAdapter.class,
         ScreenMediaVisibilityAdapter.class,
         PublishScreenTitleUseCase.class,
@@ -190,8 +189,6 @@ class ScreenVideoVisibilityLifecycleMySQLIntegrationTest {
     private static final AtomicReference<Consumer<ChangeMediaVisibilityRequestDTO>> beforeChangeVisibilityHook = new AtomicReference<>();
 
     // Strict tracking for foreign-key ordered teardown
-    private final List<UUID> trackedSessionIds = Collections.synchronizedList(new ArrayList<>());
-    private final List<UUID> trackedAllocationIds = Collections.synchronizedList(new ArrayList<>());
     private final List<UUID> trackedEntryIds = Collections.synchronizedList(new ArrayList<>());
     private final List<UUID> trackedMembershipIds = Collections.synchronizedList(new ArrayList<>());
     private final List<UUID> trackedFranchiseIds = Collections.synchronizedList(new ArrayList<>());
@@ -233,18 +230,6 @@ class ScreenVideoVisibilityLifecycleMySQLIntegrationTest {
     }
 
     private void cleanupAll() {
-        synchronized (trackedSessionIds) {
-            for (UUID id : trackedSessionIds) {
-                jdbcTemplate.update("DELETE FROM media_upload_sessions WHERE id = ?", id.toString());
-            }
-            trackedSessionIds.clear();
-        }
-        synchronized (trackedAllocationIds) {
-            for (UUID id : trackedAllocationIds) {
-                jdbcTemplate.update("DELETE FROM media_storage_key_allocations WHERE id = ?", id.toString());
-            }
-            trackedAllocationIds.clear();
-        }
         synchronized (trackedEntryIds) {
             for (UUID id : trackedEntryIds) {
                 jdbcTemplate.update("DELETE FROM screen_entries WHERE id = ?", id.toString());
@@ -301,65 +286,22 @@ class ScreenVideoVisibilityLifecycleMySQLIntegrationTest {
                     id, asset_id, version_number, storage_provider_id, storage_key,
                     public_url, content_hash, mime_type, size_bytes, original_filename, created_at
                 ) VALUES (
-                    ?, ?, 1, 'b2', ?,
-                    ?, ?, 'video/mp4', 26214400, 'test.mp4', ?
+                    ?, ?, 1, 'local-source', ?,
+                    NULL, ?, 'video/mp4', 26214400, 'test.mp4', ?
                 )
                 """, versionId.toString(), assetId.toString(), storageKey,
-                "https://media.kiemlai.test/" + storageKey, DEFAULT_HASH, tsNow);
+                DEFAULT_HASH, tsNow);
         trackedVersionIds.add(versionId);
 
         return assetId;
     }
 
-    private void seedUploadSession(UUID assetId, UUID targetEntryId, String consumerContext, String targetEntityType, String status) {
-        UUID sessionId = UUID.randomUUID();
-        UUID allocId = UUID.randomUUID();
-        Instant now = Instant.now();
-        Timestamp tsNow = Timestamp.from(now);
-        Timestamp tsExpires = Timestamp.from(now.plusSeconds(3600));
-        String storageKey = "sessions/" + sessionId + "/video.mp4";
-
-        jdbcTemplate.update("""
-                INSERT INTO media_storage_key_allocations (
-                    id, storage_provider_id, storage_bucket_name, storage_key,
-                    allocation_status, allocated_by_type, allocated_by_id, created_at, updated_at, persistence_version
-                ) VALUES (?, 'b2', 'kiemlai-video', ?, 'COMMITTED', 'UPLOAD_SESSION', ?, ?, ?, 0)
-                """, allocId.toString(), storageKey, sessionId.toString(), tsNow, tsNow);
-        trackedAllocationIds.add(allocId);
-
-        jdbcTemplate.update("""
-                INSERT INTO media_upload_sessions (
-                    id, initiator_principal_id, consumer_context, target_entity_type, target_entity_id,
-                    idempotency_key, media_type, declared_mime_type, declared_size_bytes,
-                    storage_provider_id, storage_bucket_name, storage_key, storage_allocation_id,
-                    provider_upload_id, part_size_bytes, expected_part_count, declared_content_hash,
-                    original_filename, client_tag, status, expires_at, completed_at, cleanup_status, cleanup_retry_count,
-                    registered_asset_id, created_at, updated_at, persistence_version
-                ) VALUES (
-                    ?, 'admin', ?, ?, ?,
-                    ?, 'VIDEO', 'video/mp4', 26214400,
-                    'b2', 'kiemlai-video', ?, ?,
-                    'upload-id', 26214400, 1, ?,
-                    'video.mp4', 'tag', ?, ?, ?, 'NONE', 0,
-                    ?, ?, ?, 0
-                )
-                """,
-                sessionId.toString(),
-                consumerContext,
-                targetEntityType,
-                targetEntryId.toString(),
-                "idemp-" + sessionId.toString().substring(0, 8),
-                storageKey,
-                allocId.toString(),
-                DEFAULT_HASH,
-                status,
-                tsExpires,
-                tsNow,
-                assetId != null ? assetId.toString() : null,
-                tsNow,
-                tsNow
+    private void seedLocalVideoProvenance(UUID assetId, UUID targetEntryId) {
+        jdbcTemplate.update(
+                "UPDATE media_assets SET client_tag = ? WHERE id = ?",
+                "screen.local-video:" + targetEntryId,
+                assetId.toString()
         );
-        trackedSessionIds.add(sessionId);
     }
 
     private ScreenTitle seedTitle(String status) {
@@ -458,12 +400,12 @@ class ScreenVideoVisibilityLifecycleMySQLIntegrationTest {
     }
 
     @Test
-    @DisplayName("Scenario 1: Concurrent Publish Title & Publish Entry reconciles video to PUBLIC authoritatively")
+    @DisplayName("Scenario 1: Concurrent Publish Title & Publish Entry reconciles canonical local-first video safely to PRIVATE")
     void scenario1_concurrentPublishTitleAndPublishEntry() throws Exception {
         ScreenTitle title = seedTitle("DRAFT");
         UUID videoId = seedMediaAsset("PRIVATE");
         ScreenEntry entry = seedEntry(title.getId(), videoId, "DRAFT");
-        seedUploadSession(videoId, entry.getId(), "screen", "SCREEN_ENTRY", "COMPLETED");
+        seedLocalVideoProvenance(videoId, entry.getId());
 
         ExecutorService executor = Executors.newFixedThreadPool(2);
         try {
@@ -501,7 +443,7 @@ class ScreenVideoVisibilityLifecycleMySQLIntegrationTest {
 
             assertThat(updatedTitle.getStatus()).isEqualTo(ScreenPublicationStatus.PUBLISHED);
             assertThat(updatedEntry.getStatus()).isEqualTo(ScreenPublicationStatus.PUBLISHED);
-            assertThat(getMediaAssetVisibility(videoId)).isEqualTo("PUBLIC");
+            assertThat(getMediaAssetVisibility(videoId)).isEqualTo("PRIVATE");
         } finally {
             executor.shutdownNow();
         }
@@ -511,12 +453,12 @@ class ScreenVideoVisibilityLifecycleMySQLIntegrationTest {
     @DisplayName("Scenario 2: Concurrent Archive Title & Replace Video enforces legal serialization and leaves no orphaned PUBLIC video")
     void scenario2_concurrentArchiveTitleAndReplaceVideo() throws Exception {
         ScreenTitle title = seedTitle("PUBLISHED");
-        UUID oldVideoId = seedMediaAsset("PUBLIC");
+        UUID oldVideoId = seedMediaAsset("PRIVATE");
         UUID newVideoId = seedMediaAsset("PRIVATE");
         ScreenEntry entry = seedEntry(title.getId(), oldVideoId, "PUBLISHED");
 
-        seedUploadSession(oldVideoId, entry.getId(), "screen", "SCREEN_ENTRY", "COMPLETED");
-        seedUploadSession(newVideoId, entry.getId(), "screen", "SCREEN_ENTRY", "COMPLETED");
+        seedLocalVideoProvenance(oldVideoId, entry.getId());
+        seedLocalVideoProvenance(newVideoId, entry.getId());
 
         ExecutorService executor = Executors.newFixedThreadPool(2);
         try {
@@ -578,12 +520,12 @@ class ScreenVideoVisibilityLifecycleMySQLIntegrationTest {
     @DisplayName("Scenario 2a (Deterministic): Archive Title wins over concurrent Replace Video -> rejects replace with ARCHIVED invariant and preserves original attachment")
     void scenario2a_concurrentArchiveTitleAndReplaceVideo_archiveWinsRejectsReplace() throws Exception {
         ScreenTitle title = seedTitle("PUBLISHED");
-        UUID oldVideoId = seedMediaAsset("PUBLIC");
+        UUID oldVideoId = seedMediaAsset("PRIVATE");
         UUID newVideoId = seedMediaAsset("PRIVATE");
         ScreenEntry entry = seedEntry(title.getId(), oldVideoId, "PUBLISHED");
 
-        seedUploadSession(oldVideoId, entry.getId(), "screen", "SCREEN_ENTRY", "COMPLETED");
-        seedUploadSession(newVideoId, entry.getId(), "screen", "SCREEN_ENTRY", "COMPLETED");
+        seedLocalVideoProvenance(oldVideoId, entry.getId());
+        seedLocalVideoProvenance(newVideoId, entry.getId());
 
         CountDownLatch replaceEnteredBeforeLockLatch = new CountDownLatch(1);
         CountDownLatch archiveCommittedLatch = new CountDownLatch(1);
@@ -650,24 +592,24 @@ class ScreenVideoVisibilityLifecycleMySQLIntegrationTest {
     @DisplayName("Scenario 2b (Deterministic): Replace Video wins over concurrent Archive Title -> entry retains new video and both assets end PRIVATE")
     void scenario2b_concurrentArchiveTitleAndReplaceVideo_replaceWinsThenArchiveDemotesBoth() throws Exception {
         ScreenTitle title = seedTitle("PUBLISHED");
-        UUID oldVideoId = seedMediaAsset("PUBLIC");
+        UUID oldVideoId = seedMediaAsset("PRIVATE");
         UUID newVideoId = seedMediaAsset("PRIVATE");
         ScreenEntry entry = seedEntry(title.getId(), oldVideoId, "PUBLISHED");
 
-        seedUploadSession(oldVideoId, entry.getId(), "screen", "SCREEN_ENTRY", "COMPLETED");
-        seedUploadSession(newVideoId, entry.getId(), "screen", "SCREEN_ENTRY", "COMPLETED");
+        seedLocalVideoProvenance(oldVideoId, entry.getId());
+        seedLocalVideoProvenance(newVideoId, entry.getId());
 
         CountDownLatch replaceHoldingLocksLatch = new CountDownLatch(1);
         CountDownLatch archiveReadyToRunLatch = new CountDownLatch(1);
-        AtomicBoolean replacePromotedNewVideoPublic = new AtomicBoolean(false);
+        AtomicBoolean replaceReconciledNewVideo = new AtomicBoolean(false);
         AtomicBoolean archiveDemotedNewVideoPrivate = new AtomicBoolean(false);
 
         beforeChangeVisibilityHook.set(request -> {
             String threadName = Thread.currentThread().getName();
             if ("tx-replace".equals(threadName)
                     && newVideoId.equals(request.assetId())
-                    && request.newVisibility() == MediaVisibilityDTO.PUBLIC) {
-                replacePromotedNewVideoPublic.set(true);
+                    && request.newVisibility() == MediaVisibilityDTO.PRIVATE) {
+                replaceReconciledNewVideo.set(true);
                 replaceHoldingLocksLatch.countDown();
                 try {
                     assertThat(archiveReadyToRunLatch.await(10, TimeUnit.SECONDS))
@@ -700,7 +642,7 @@ class ScreenVideoVisibilityLifecycleMySQLIntegrationTest {
                 Thread.currentThread().setName("tx-archive");
                 try {
                     assertThat(replaceHoldingLocksLatch.await(10, TimeUnit.SECONDS))
-                            .as("Replace transaction must hold locks and reach visibility promotion before archive enters")
+                            .as("Replace transaction must hold locks and reach visibility reconciliation before archive enters")
                             .isTrue();
                     archiveReadyToRunLatch.countDown();
                     archiveTitleUseCase.execute(title.getId());
@@ -713,11 +655,11 @@ class ScreenVideoVisibilityLifecycleMySQLIntegrationTest {
             awaitOrFailWithCause(futureReplace, "Replace must succeed when it acquires locks before archive");
             awaitOrFailWithCause(futureArchive, "Archive must succeed after replace commits");
 
-            assertThat(replacePromotedNewVideoPublic.get())
-                    .as("Replace must promote the new video to PUBLIC before archive runs")
+            assertThat(replaceReconciledNewVideo.get())
+                    .as("Replace must reconcile local-first video visibility before archive runs")
                     .isTrue();
             assertThat(archiveDemotedNewVideoPrivate.get())
-                    .as("Archive must demote the newly attached video back to PRIVATE")
+                    .as("Archive must ensure the newly attached video remains PRIVATE")
                     .isTrue();
 
             ScreenTitle updatedTitle = titleRepository.findById(title.getId()).orElseThrow();
@@ -739,7 +681,7 @@ class ScreenVideoVisibilityLifecycleMySQLIntegrationTest {
         ScreenTitle title = seedTitle("PUBLISHED");
         UUID videoId = seedMediaAsset("PRIVATE");
         ScreenEntry entry = seedEntry(title.getId(), null, "PUBLISHED");
-        seedUploadSession(videoId, entry.getId(), "screen", "SCREEN_ENTRY", "COMPLETED");
+        seedLocalVideoProvenance(videoId, entry.getId());
 
         ExecutorService executor = Executors.newFixedThreadPool(2);
         try {
@@ -801,7 +743,7 @@ class ScreenVideoVisibilityLifecycleMySQLIntegrationTest {
         ScreenTitle title = seedTitle("PUBLISHED");
         UUID videoId = seedMediaAsset("PRIVATE");
         ScreenEntry entry = seedEntry(title.getId(), null, "PUBLISHED");
-        seedUploadSession(videoId, entry.getId(), "screen", "SCREEN_ENTRY", "COMPLETED");
+        seedLocalVideoProvenance(videoId, entry.getId());
 
         CountDownLatch attachEnteredBeforeLockLatch = new CountDownLatch(1);
         CountDownLatch archiveCommittedLatch = new CountDownLatch(1);
@@ -869,19 +811,19 @@ class ScreenVideoVisibilityLifecycleMySQLIntegrationTest {
         ScreenTitle title = seedTitle("PUBLISHED");
         UUID videoId = seedMediaAsset("PRIVATE");
         ScreenEntry entry = seedEntry(title.getId(), null, "PUBLISHED");
-        seedUploadSession(videoId, entry.getId(), "screen", "SCREEN_ENTRY", "COMPLETED");
+        seedLocalVideoProvenance(videoId, entry.getId());
 
         CountDownLatch attachHoldingLocksLatch = new CountDownLatch(1);
         CountDownLatch archiveReadyToRunLatch = new CountDownLatch(1);
-        AtomicBoolean attachPromotedVideoPublic = new AtomicBoolean(false);
+        AtomicBoolean attachReconciledVideo = new AtomicBoolean(false);
         AtomicBoolean archiveDemotedVideoPrivate = new AtomicBoolean(false);
 
         beforeChangeVisibilityHook.set(request -> {
             String threadName = Thread.currentThread().getName();
             if ("tx-attach".equals(threadName)
                     && videoId.equals(request.assetId())
-                    && request.newVisibility() == MediaVisibilityDTO.PUBLIC) {
-                attachPromotedVideoPublic.set(true);
+                    && request.newVisibility() == MediaVisibilityDTO.PRIVATE) {
+                attachReconciledVideo.set(true);
                 attachHoldingLocksLatch.countDown();
                 try {
                     assertThat(archiveReadyToRunLatch.await(10, TimeUnit.SECONDS))
@@ -914,7 +856,7 @@ class ScreenVideoVisibilityLifecycleMySQLIntegrationTest {
                 Thread.currentThread().setName("tx-archive");
                 try {
                     assertThat(attachHoldingLocksLatch.await(10, TimeUnit.SECONDS))
-                            .as("Attach transaction must hold locks and reach visibility promotion before archive enters")
+                            .as("Attach transaction must hold locks and reach visibility reconciliation before archive enters")
                             .isTrue();
                     archiveReadyToRunLatch.countDown();
                     archiveTitleUseCase.execute(title.getId());
@@ -927,11 +869,11 @@ class ScreenVideoVisibilityLifecycleMySQLIntegrationTest {
             awaitOrFailWithCause(futureAttach, "Attach must succeed when it acquires locks before archive");
             awaitOrFailWithCause(futureArchive, "Archive must succeed after attach commits");
 
-            assertThat(attachPromotedVideoPublic.get())
-                    .as("Attach must promote the video to PUBLIC before archive runs")
+            assertThat(attachReconciledVideo.get())
+                    .as("Attach must reconcile video visibility before archive runs")
                     .isTrue();
             assertThat(archiveDemotedVideoPrivate.get())
-                    .as("Archive must demote the newly attached video back to PRIVATE")
+                    .as("Archive must ensure the newly attached video remains PRIVATE")
                     .isTrue();
 
             ScreenTitle updatedTitle = titleRepository.findById(title.getId()).orElseThrow();
@@ -960,21 +902,21 @@ class ScreenVideoVisibilityLifecycleMySQLIntegrationTest {
         ScreenFranchiseMembership mem2 = franchiseMembershipRepository.save(new ScreenFranchiseMembership(UUID.randomUUID(), franchise.getId(), title2.getId(), 1));
         trackedMembershipIds.add(mem2.getId());
 
-        UUID sharedVideoId = seedMediaAsset("PUBLIC");
+        UUID sharedVideoId = seedMediaAsset("PRIVATE");
 
         ScreenEntry entry1 = seedEntry(title1.getId(), sharedVideoId, "PUBLISHED");
         ScreenEntry entry2 = seedEntry(title2.getId(), sharedVideoId, "PUBLISHED");
 
-        seedUploadSession(sharedVideoId, entry1.getId(), "screen", "SCREEN_ENTRY", "COMPLETED");
+        seedLocalVideoProvenance(sharedVideoId, entry1.getId());
 
-        // Archiving Title 1 must preserve sharedVideo as PUBLIC because Title 2's Entry 2 is still PUBLISHED
+        // Archiving Title 1 preserves sharedVideo safely while Title 2's Entry 2 is still PUBLISHED
         archiveTitleUseCase.execute(title1.getId());
 
         ScreenTitle updatedTitle1 = titleRepository.findById(title1.getId()).orElseThrow();
         assertThat(updatedTitle1.getStatus()).isEqualTo(ScreenPublicationStatus.ARCHIVED);
-        assertThat(getMediaAssetVisibility(sharedVideoId)).isEqualTo("PUBLIC");
+        assertThat(getMediaAssetVisibility(sharedVideoId)).isEqualTo("PRIVATE");
 
-        // Now archiving Title 2 demotes sharedVideo to PRIVATE
+        // Archiving Title 2 leaves sharedVideo PRIVATE
         archiveTitleUseCase.execute(title2.getId());
 
         ScreenTitle updatedTitle2 = titleRepository.findById(title2.getId()).orElseThrow();
@@ -998,22 +940,22 @@ class ScreenVideoVisibilityLifecycleMySQLIntegrationTest {
         ScreenFranchiseMembership mem2 = franchiseMembershipRepository.save(new ScreenFranchiseMembership(UUID.randomUUID(), franchise2.getId(), title2.getId(), 0));
         trackedMembershipIds.add(mem2.getId());
 
-        UUID videoId = seedMediaAsset("PUBLIC");
+        UUID videoId = seedMediaAsset("PRIVATE");
         // Original Entry 1 is PUBLISHED and references videoId under Title 1 / Franchise 1
         ScreenEntry entry1 = seedEntry(title1.getId(), videoId, "PUBLISHED");
         ScreenEntry entry2 = seedEntry(title2.getId(), null, "DRAFT");
 
-        // Video was uploaded for Entry 1 under Franchise 1
-        seedUploadSession(videoId, entry1.getId(), "screen", "SCREEN_ENTRY", "COMPLETED");
+        // Video was registered for Entry 1 under Franchise 1
+        seedLocalVideoProvenance(videoId, entry1.getId());
 
         // Attempting to attach to unrelated Entry 2 under Title 2 / Franchise 2 must fail provenance even though Entry 1 is PUBLISHED
         assertThatThrownBy(() -> attachEntryVideoUseCase.execute(title2.getId(), entry2.getId(), videoId))
                 .isInstanceOf(ScreenVideoProvenanceException.class);
 
-        // Verify transaction rolled back completely: Entry 2 has no video attached, Video remains PUBLIC for Entry 1
+        // Verify transaction rolled back completely: Entry 2 has no video attached, Video remains PRIVATE
         ScreenEntry reloadedEntry2 = entryRepository.findById(entry2.getId()).orElseThrow();
         assertThat(reloadedEntry2.getVideoMediaAssetId()).isNull();
-        assertThat(getMediaAssetVisibility(videoId)).isEqualTo("PUBLIC");
+        assertThat(getMediaAssetVisibility(videoId)).isEqualTo("PRIVATE");
     }
 
     @Test
@@ -1022,7 +964,7 @@ class ScreenVideoVisibilityLifecycleMySQLIntegrationTest {
         ScreenTitle title = seedTitle("PUBLISHED");
         UUID videoId = seedMediaAsset("PRIVATE");
         ScreenEntry entry = seedEntry(title.getId(), videoId, "DRAFT");
-        seedUploadSession(videoId, entry.getId(), "screen", "SCREEN_ENTRY", "COMPLETED");
+        seedLocalVideoProvenance(videoId, entry.getId());
 
         simulateVisibilityFailure.set(true);
 
@@ -1115,12 +1057,12 @@ class ScreenVideoVisibilityLifecycleMySQLIntegrationTest {
     @DisplayName("Scenario 8 (Finding A Regression): Archive Title forces L1 cache staleness via preliminary scan before concurrent Replace Video commits; detects changed binding and demotes B")
     void scenario8_archiveTitleDetectsChangedBindingDespiteHibernateL1Cache() throws Exception {
         ScreenTitle title = seedTitle("PUBLISHED");
-        UUID videoA = seedMediaAsset("PUBLIC");
+        UUID videoA = seedMediaAsset("PRIVATE");
         UUID videoB = seedMediaAsset("PRIVATE");
         ScreenEntry entry = seedEntry(title.getId(), videoA, "PUBLISHED");
 
-        seedUploadSession(videoA, entry.getId(), "screen", "SCREEN_ENTRY", "COMPLETED");
-        seedUploadSession(videoB, entry.getId(), "screen", "SCREEN_ENTRY", "COMPLETED");
+        seedLocalVideoProvenance(videoA, entry.getId());
+        seedLocalVideoProvenance(videoB, entry.getId());
 
         CountDownLatch txAPreliminaryScanCachedEntryLatch = new CountDownLatch(1);
         CountDownLatch txBReplacedAndCommittedLatch = new CountDownLatch(1);
@@ -1197,9 +1139,9 @@ class ScreenVideoVisibilityLifecycleMySQLIntegrationTest {
         // Entry 2 is initially DRAFT with videoC
         ScreenEntry entry2 = seedEntry(title.getId(), videoC, "DRAFT");
 
-        seedUploadSession(videoA, entry1.getId(), "screen", "SCREEN_ENTRY", "COMPLETED");
-        seedUploadSession(videoB, entry1.getId(), "screen", "SCREEN_ENTRY", "COMPLETED");
-        seedUploadSession(videoC, entry2.getId(), "screen", "SCREEN_ENTRY", "COMPLETED");
+        seedLocalVideoProvenance(videoA, entry1.getId());
+        seedLocalVideoProvenance(videoB, entry1.getId());
+        seedLocalVideoProvenance(videoC, entry2.getId());
 
         CountDownLatch txAPreliminaryScanCachedLatch = new CountDownLatch(1);
         CountDownLatch txBCommittedLatch = new CountDownLatch(1);
@@ -1262,8 +1204,8 @@ class ScreenVideoVisibilityLifecycleMySQLIntegrationTest {
             assertThat(updatedEntry2.getVideoMediaAssetId()).isEqualTo(videoC);
 
             assertThat(getMediaAssetVisibility(videoA)).isEqualTo("PRIVATE");
-            assertThat(getMediaAssetVisibility(videoB)).isEqualTo("PUBLIC");
-            assertThat(getMediaAssetVisibility(videoC)).isEqualTo("PUBLIC");
+            assertThat(getMediaAssetVisibility(videoB)).isEqualTo("PRIVATE");
+            assertThat(getMediaAssetVisibility(videoC)).isEqualTo("PRIVATE");
         } finally {
             executor.shutdownNow();
         }
@@ -1281,6 +1223,47 @@ class ScreenVideoVisibilityLifecycleMySQLIntegrationTest {
         @Primary
         public MediaContract testMediaContract(JdbcTemplate jdbcTemplate) {
             return new TestMediaContract(jdbcTemplate);
+        }
+
+        @Bean
+        @Primary
+        public MediaHlsLocalFirstContract testLocalFirstContract(JdbcTemplate jdbcTemplate) {
+            return new MediaHlsLocalFirstContract() {
+                @Override public boolean isLocalFirstEnabled() { return true; }
+                @Override public List<LocalSourceFileCandidateDTO> listLocalSources(LocalSourceMediaFilter filter) { return List.of(); }
+                @Override public LocalVideoSourceProbeDTO probeLocalVideoSource(String relativePath) { throw new UnsupportedOperationException(); }
+                @Override public LocalAudioSourceProbeDTO probeLocalAudioSource(String relativePath) { throw new UnsupportedOperationException(); }
+                @Override public RegisteredLocalSourceDTO registerLocalVideoSource(String relativePath, String clientTag) { throw new UnsupportedOperationException(); }
+                @Override public RegisteredLocalSourceDTO registerLocalAudioSource(String relativePath, MediaVisibilityDTO visibility, String clientTag) { throw new UnsupportedOperationException(); }
+                @Override
+                public Optional<LocalFirstAssetInfoDTO> inspectLocalFirstAsset(UUID mediaAssetId) {
+                    List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
+                            SELECT a.id, a.media_type, a.status, a.visibility, a.current_version_number, a.client_tag,
+                                   v.storage_provider_id, v.storage_key, v.original_filename, v.size_bytes, v.mime_type, v.content_hash
+                            FROM media_assets a
+                            JOIN media_asset_versions v
+                              ON v.asset_id = a.id AND v.version_number = a.current_version_number
+                            WHERE a.id = ? AND v.storage_provider_id = 'local-source'
+                            """, mediaAssetId.toString());
+                    if (rows.isEmpty()) {
+                        return Optional.empty();
+                    }
+                    Map<String, Object> r = rows.get(0);
+                    return Optional.of(new LocalFirstAssetInfoDTO(
+                            mediaAssetId,
+                            MediaTypeDTO.valueOf((String) r.get("media_type")),
+                            MediaAssetStatusDTO.valueOf((String) r.get("status")),
+                            MediaVisibilityDTO.valueOf((String) r.get("visibility")),
+                            ((Number) r.get("current_version_number")).intValue(),
+                            (String) r.get("client_tag"),
+                            (String) r.get("original_filename"),
+                            (String) r.get("storage_key"),
+                            ((Number) r.get("size_bytes")).longValue(),
+                            (String) r.get("mime_type"),
+                            (String) r.get("content_hash")
+                    ));
+                }
+            };
         }
     }
 
@@ -1353,35 +1336,6 @@ class ScreenVideoVisibilityLifecycleMySQLIntegrationTest {
                     MediaAssetStatusDTO.valueOf((String) row.get("status")),
                     ((Number) row.get("current_version_number")).intValue()
             );
-        }
-
-        @Override
-        public Optional<MediaUploadSessionResponseDTO> findCompletedSessionByAssetId(UUID assetId) {
-            List<Map<String, Object>> rows = jdbcTemplate.queryForList(
-                    "SELECT * FROM media_upload_sessions WHERE registered_asset_id = ? AND status = 'COMPLETED'",
-                    assetId.toString()
-            );
-            if (rows.isEmpty()) {
-                return Optional.empty();
-            }
-            Map<String, Object> row = rows.get(0);
-            return Optional.of(new MediaUploadSessionResponseDTO(
-                    UUID.fromString((String) row.get("id")),
-                    (String) row.get("status"),
-                    (String) row.get("initiator_principal_id"),
-                    (String) row.get("consumer_context"),
-                    (String) row.get("target_entity_type"),
-                    UUID.fromString((String) row.get("target_entity_id")),
-                    ((Number) row.get("declared_size_bytes")).longValue(),
-                    ((Number) row.get("declared_size_bytes")).longValue(),
-                    ((Number) row.get("expected_part_count")).intValue(),
-                    (String) row.get("original_filename"),
-                    (String) row.get("client_tag"),
-                    assetId,
-                    Instant.now(),
-                    Instant.now().plusSeconds(3600),
-                    Instant.now()
-            ));
         }
 
         @Override

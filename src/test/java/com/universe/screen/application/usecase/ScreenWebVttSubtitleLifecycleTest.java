@@ -17,7 +17,6 @@ import com.universe.media.domain.MediaType;
 import com.universe.media.domain.StorageProviderId;
 import com.universe.screen.application.dto.PublicScreenWatchDTO;
 import com.universe.screen.application.dto.ScreenEntrySubtitleDTO;
-import com.universe.screen.application.dto.ScreenPlaybackDeliveryInfo;
 import com.universe.screen.application.exceptions.ScreenMediaAssetNotFoundException;
 import com.universe.screen.application.ports.ScreenEntryAudioTrackRepositoryPort;
 import com.universe.screen.application.ports.ScreenEntryRepositoryPort;
@@ -29,7 +28,6 @@ import com.universe.screen.application.ports.ScreenTrackMediaContractPort.Active
 import com.universe.screen.application.ports.ScreenTrackMediaContractPort.ScreenTrackAssetSnapshot;
 import com.universe.screen.application.ports.ScreenTrackMediaContractPort.WebVttContentPayload;
 import com.universe.screen.application.ports.ScreenTrackMediaContractPort.WebVttVersionReference;
-import com.universe.screen.application.ports.ScreenVideoDeliveryPort;
 import com.universe.screen.domain.ScreenEntry;
 import com.universe.screen.domain.ScreenEntrySubtitle;
 import com.universe.screen.domain.ScreenEntryType;
@@ -97,9 +95,6 @@ class ScreenWebVttSubtitleLifecycleTest {
     @Mock
     private MediaContract mediaContract;
 
-    @Mock
-    private ScreenVideoDeliveryPort videoDeliveryPort;
-
     @Test
     void validatorAcceptsUtf8WebVttWithOptionalBomAndRejectsSrtBinaryAndOversized() throws Exception {
         byte[] vttBytes = VALID_VTT.getBytes(StandardCharsets.UTF_8);
@@ -143,7 +138,7 @@ class ScreenWebVttSubtitleLifecycleTest {
 
     @Test
     void routingServiceRoutesScreenSubtitleDocumentToR2WhileKeepingGenericDocumentFailClosed() {
-        MediaStorageRoutingService routing = new MediaStorageRoutingService("b2-bucket", "r2-bucket");
+        MediaStorageRoutingService routing = new MediaStorageRoutingService("r2-bucket");
         UUID entryId = UUID.randomUUID();
         UUID assetId = UUID.randomUUID();
 
@@ -281,15 +276,13 @@ class ScreenWebVttSubtitleLifecycleTest {
 
         when(titleRepository.findPublishedBySlug("kiem-lai")).thenReturn(Optional.of(title));
         when(entryRepository.findPublishedByTitleIdAndSlug(titleId, "tap-1")).thenReturn(Optional.of(entry));
-        when(videoDeliveryPort.resolvePlaybackDelivery(videoAssetId))
-                .thenReturn(Optional.of(new ScreenPlaybackDeliveryInfo(videoAssetId, "/media/assets/" + videoAssetId + "/content", "video/mp4")));
         when(entryRepository.findPublishedByTitleId(titleId)).thenReturn(List.of(entry));
         when(subtitleRepository.findByScreenEntryId(entryId)).thenReturn(List.of(pubSub, privSub, draftSub, archivedSub));
         when(trackMediaContractPort.findActiveAssetVersion(pubSubAsset, "DOCUMENT"))
                 .thenReturn(Optional.of(new ActiveAssetVersionInfo(pubSubAsset, 1, true)));
 
         GetPublicScreenWatchUseCase watchUseCase = new GetPublicScreenWatchUseCase(
-                titleRepository, entryRepository, videoDeliveryPort,
+                titleRepository, entryRepository,
                 (a, w) -> Optional.empty(), subtitleRepository, trackMediaContractPort
         );
 

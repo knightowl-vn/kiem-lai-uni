@@ -98,7 +98,7 @@ public class GenerateMediaImageVariantUseCase {
         );
         this.mediaStorageRoutingService = mediaStorageRoutingService != null
                 ? mediaStorageRoutingService
-                : new com.universe.media.application.storage.MediaStorageRoutingService(null, null);
+                : new com.universe.media.application.storage.MediaStorageRoutingService(null);
         this.storageKeyAllocationService = storageKeyAllocationService;
         this.cutoverBarrier = cutoverBarrier;
     }
@@ -145,7 +145,7 @@ public class GenerateMediaImageVariantUseCase {
                 imageVariantPublicUrlPorts,
                 imageProcessorPort,
                 clockPort,
-                new com.universe.media.application.storage.MediaStorageRoutingService(null, null),
+                new com.universe.media.application.storage.MediaStorageRoutingService(null),
                 null,
                 null
         );

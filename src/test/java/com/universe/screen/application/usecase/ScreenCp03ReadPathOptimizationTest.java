@@ -25,7 +25,6 @@ import com.universe.screen.application.ports.ScreenStageImageDeliveryPort;
 import com.universe.screen.application.ports.ScreenTitleRepositoryPort;
 import com.universe.screen.application.ports.ScreenTrackEntitlementPort;
 import com.universe.screen.application.ports.ScreenTrackMediaContractPort;
-import com.universe.screen.application.ports.ScreenVideoDeliveryPort;
 import com.universe.screen.contracts.dto.search.ScreenTitleSearchItemDTO;
 import com.universe.screen.domain.ScreenEntry;
 import com.universe.screen.domain.ScreenEntryAudioTrack;
@@ -44,7 +43,6 @@ import com.universe.screen.domain.ScreenTrackPublicationStatus;
 import com.universe.screen.entry.web.ScreenHybridPlaybackController;
 import com.universe.screen.infrastructure.media.ScreenHybridPlaybackAdapter;
 import com.universe.screen.infrastructure.media.ScreenTrackMediaContractAdapter;
-import com.universe.screen.infrastructure.media.ScreenVideoDeliveryAdapter;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
@@ -79,7 +77,6 @@ class ScreenCp03ReadPathOptimizationTest {
     void watchUseCaseEliminatesDuplicateQueriesAndSetsSafeHybridBootstrap() {
         ScreenTitleRepositoryPort titleRepo = mock(ScreenTitleRepositoryPort.class);
         ScreenEntryRepositoryPort entryRepo = mock(ScreenEntryRepositoryPort.class);
-        ScreenVideoDeliveryPort videoDeliveryPort = mock(ScreenVideoDeliveryPort.class);
         ScreenStageImageDeliveryPort imagePort = (id, width) -> Optional.empty();
         ScreenEntrySubtitleRepositoryPort subtitleRepo = mock(ScreenEntrySubtitleRepositoryPort.class);
         ScreenTrackMediaContractPort trackMediaPort = mock(ScreenTrackMediaContractPort.class);
@@ -103,7 +100,6 @@ class ScreenCp03ReadPathOptimizationTest {
         when(titleRepo.findPublishedBySlug("kiem-lai")).thenReturn(Optional.of(title));
         when(entryRepo.findPublishedByTitleIdAndSlug(titleId, "tap-1")).thenReturn(Optional.of(ep1));
         when(entryRepo.findPublishedByTitleId(titleId)).thenReturn(List.of(ep1, ep2));
-        when(videoDeliveryPort.resolvePlaybackDelivery(videoId)).thenReturn(Optional.empty());
         when(hybridUseCase.getPlaybackConfigForLoadedEntry(title, ep1, null)).thenReturn(
                 Optional.of(new GetScreenHybridPlaybackUseCase.HybridPlaybackConfigView(
                         true,
@@ -118,7 +114,7 @@ class ScreenCp03ReadPathOptimizationTest {
         );
 
         GetPublicScreenWatchUseCase watchUseCase = new GetPublicScreenWatchUseCase(
-                titleRepo, entryRepo, videoDeliveryPort, imagePort, subtitleRepo, trackMediaPort, hybridUseCase
+                titleRepo, entryRepo, imagePort, subtitleRepo, trackMediaPort, hybridUseCase
         );
 
         PublicScreenWatchDTO dto = watchUseCase.execute("kiem-lai", "tap-1");
@@ -170,7 +166,7 @@ class ScreenCp03ReadPathOptimizationTest {
         watchUseCase.verifyPublishedEntryExists("kiem-lai", "tap-1");
         verify(titleRepo, times(4)).findPublishedBySlug("kiem-lai");
         verify(entryRepo, times(4)).findPublishedByTitleIdAndSlug(titleId, "tap-1");
-        verify(videoDeliveryPort, times(3)).resolvePlaybackDelivery(any());
+        verify(hybridUseCase, times(3)).getPlaybackConfigForLoadedEntry(title, ep1, null);
 
         // Fallback subtitle batch lookup when hybrid disabled uses 1 batch call instead of N per-subtitle calls
         when(hybridUseCase.getPlaybackConfigForLoadedEntry(title, ep1, null)).thenReturn(Optional.empty());
@@ -197,7 +193,6 @@ class ScreenCp03ReadPathOptimizationTest {
         ScreenEntryRepositoryPort entryRepo = mock(ScreenEntryRepositoryPort.class);
         ScreenFranchiseMembershipRepositoryPort membershipRepo = mock(ScreenFranchiseMembershipRepositoryPort.class);
         ScreenFranchiseRepositoryPort franchiseRepo = mock(ScreenFranchiseRepositoryPort.class);
-        ScreenVideoDeliveryPort videoDeliveryPort = mock(ScreenVideoDeliveryPort.class);
         ScreenStageImageDeliveryPort imagePort = (id, width) -> Optional.empty();
         GetScreenHybridPlaybackUseCase hybridUseCase = mock(GetScreenHybridPlaybackUseCase.class);
 
@@ -222,7 +217,6 @@ class ScreenCp03ReadPathOptimizationTest {
 
         when(titleRepo.findPublishedBySlug("kiem-lai-hls")).thenReturn(Optional.of(title));
         when(entryRepo.findPublishedByTitleId(titleId)).thenReturn(List.of(ep12, ep1));
-        when(videoDeliveryPort.resolvePlaybackDelivery(videoId)).thenReturn(Optional.empty());
         when(hybridUseCase.isPublicPlaybackReadyForLoadedEntry(title, ep1)).thenReturn(true);
 
         when(membershipRepo.findByTitleId(titleId)).thenReturn(List.of(m1, m2));
@@ -235,7 +229,7 @@ class ScreenCp03ReadPathOptimizationTest {
         ));
 
         GetPublicScreenTitleDetailUseCase useCase = new GetPublicScreenTitleDetailUseCase(
-                titleRepo, entryRepo, membershipRepo, franchiseRepo, videoDeliveryPort, imagePort, hybridUseCase
+                titleRepo, entryRepo, membershipRepo, franchiseRepo, imagePort, hybridUseCase
         );
 
         PublicScreenTitleDetailDTO readyResult = useCase.execute("kiem-lai-hls");
@@ -436,11 +430,9 @@ class ScreenCp03ReadPathOptimizationTest {
                 new ScreenHybridPlaybackAdapter(playbackService),
                 new ScreenTrackMediaContractAdapter(mediaContract)
         );
-        ScreenVideoDeliveryAdapter realVideoDeliveryAdapter = new ScreenVideoDeliveryAdapter(mediaContract);
-
         GetPublicScreenTitleDetailUseCase realTitleDetailUseCase = new GetPublicScreenTitleDetailUseCase(
                 titleRepo, entryRepo, membershipRepo, franchiseRepo,
-                realVideoDeliveryAdapter, (id, width) -> Optional.empty(), realHybridUseCase
+                (id, width) -> Optional.empty(), realHybridUseCase
         );
 
         PublicScreenTitleDetailDTO dto = realTitleDetailUseCase.execute("kiem-lai-series");
@@ -451,7 +443,7 @@ class ScreenCp03ReadPathOptimizationTest {
         assertThat(playabilityById.get(ep2Id)).as("Non-default READY HLS-only").isTrue();
         assertThat(playabilityById.get(ep3Id)).as("Non-default unready HLS-only").isFalse();
         assertThat(playabilityById.get(ep4Id)).as("PRIVATE-only audio").isFalse();
-        assertThat(playabilityById.get(ep5Id)).as("Playable progressive MP4").isTrue();
+        assertThat(playabilityById.get(ep5Id)).as("Unpackaged legacy MP4 is unplayable (MP4 delivery retired)").isFalse();
         assertThat(playabilityById.get(ep6Id)).as("Published entry with no video").isFalse();
         assertThat(playabilityById.get(ep7Id)).as("Incompatible audio package targetVideoPackageId").isFalse();
 
@@ -462,8 +454,8 @@ class ScreenCp03ReadPathOptimizationTest {
         verify(batchPkgPort, times(1)).findReadyPackagesByAssetIds(anyCollection(), eq(HlsPackageMode.AUDIO_ONLY), eq(HlsStorageDestination.PUBLIC_HLS));
         verify(trackPkgPort, never()).findReadyPackage(any(), org.mockito.ArgumentMatchers.anyInt(), any(), any());
         verify(mediaContract, never()).getAssetDetail(any());
-        // Total Media metadata calls = 3 fixed batches (1 video MP4 check + 1 HLS VIDEO versions + 1 HLS AUDIO versions), independent of episode count!
-        verify(mediaContract, times(3)).getAssetsCurrentPlaybackMetadata(anyCollection());
+        // Total Media metadata calls = 2 fixed batches (HLS VIDEO versions + HLS AUDIO versions), independent of episode count!
+        verify(mediaContract, times(2)).getAssetsCurrentPlaybackMetadata(anyCollection());
     }
 
     private static TrackPackageRecord readyPkg(
@@ -479,7 +471,11 @@ class ScreenCp03ReadPathOptimizationTest {
                 mode, HlsStorageDestination.PUBLIC_HLS, "cloudflare-r2", "public-hls",
                 "hls/" + id, "hls/" + id + "/master.m3u8", "a".repeat(64),
                 targetVideoPkgId, 6, 1200.0, 48000, 2, renditionsJson,
-                null, 102400L, 20, "READY", NOW, NOW, NOW
+                null, 102400L, 20, "READY", NOW, NOW, NOW, null, null,
+                mode == HlsPackageMode.VIDEO_ONLY
+                        ? com.universe.media.domain.HlsTrackPackageStorageLayout.SHARED_IMMUTABLE_RENDITIONS
+                        : com.universe.media.domain.HlsTrackPackageStorageLayout.EXCLUSIVE_PACKAGE_PREFIX,
+                null
         );
     }
 }

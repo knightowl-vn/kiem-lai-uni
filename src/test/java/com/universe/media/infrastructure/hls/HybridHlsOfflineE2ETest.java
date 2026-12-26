@@ -6,13 +6,17 @@ import com.universe.media.application.hls.HlsMasterManifestComposer.AudioRenditi
 import com.universe.media.application.hls.HlsMasterManifestComposer.VideoVariant;
 import com.universe.media.application.hls.HlsPlaybackTokenService;
 import com.universe.media.application.hls.HlsRevocationOutboxDispatcher;
-import com.universe.media.application.hls.HybridHlsPackagingCoordinator;
-import com.universe.media.application.hls.HybridHlsPackagingCoordinator.StalePackagingLeaseException;
+import com.universe.media.application.hls.HybridHlsAudioPackagingCoordinator;
+import com.universe.media.application.hls.HybridHlsAudioPackagingCoordinator.StalePackagingLeaseException;
 import com.universe.media.application.hls.MediaHlsPlaybackContractService;
 import com.universe.media.application.ports.storage.HlsPackageMode;
 import com.universe.media.application.ports.storage.HlsRevocationKvTargetPort;
 import com.universe.media.application.ports.storage.HlsStorageDestination;
+import com.universe.media.application.ports.storage.HlsStorageKeyFormat;
+import com.universe.media.application.ports.storage.HlsTypedPackageUploadCommand;
 import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort;
+import com.universe.media.domain.HlsTrackPackageStorageLayout;
+import com.universe.media.domain.StorageProviderId;
 import com.universe.media.contracts.interfaces.MediaHlsPlaybackContract.AudioTrackPlaybackInput;
 import com.universe.media.contracts.interfaces.MediaHlsPlaybackContract.MasterPlaylistCompositionRequest;
 import com.universe.media.contracts.interfaces.MediaHlsPlaybackContract.PlaybackReadinessQuery;
@@ -112,8 +116,7 @@ class HybridHlsOfflineE2ETest {
         HybridR2HlsStorageProperties storageProps = new HybridR2HlsStorageProperties(
                 true,
                 PUBLIC_BUCKET, ENDPOINT, "pub-ak", "pub-sk", "auto", "https://cdn.kiemlai.vn",
-                PRIVATE_BUCKET, ENDPOINT, "priv-ak", "priv-sk", "auto",
-                true
+                PRIVATE_BUCKET, ENDPOINT, "priv-ak", "priv-sk", "auto"
         );
 
         HlsPackagingProperties packProps = HlsPackagingProperties.localDefaults(scratchDir);
@@ -128,30 +131,47 @@ class HybridHlsOfflineE2ETest {
         try (R2HlsDualDestinationStorageAdapter storageAdapter =
                      new R2HlsDualDestinationStorageAdapter(storageProps, publicS3.client, privateS3.client)) {
 
-            HybridHlsPackagingCoordinator coordinator = new HybridHlsPackagingCoordinator(engine, storageAdapter, pkgStore);
+            HybridHlsAudioPackagingCoordinator coordinator = new HybridHlsAudioPackagingCoordinator(engine, storageAdapter, pkgStore);
 
             UUID videoAssetId = UUID.randomUUID();
+            UUID videoVersionId = UUID.randomUUID();
             UUID origAudioAssetId = UUID.randomUUID();
             UUID dubAudioAssetId = UUID.randomUUID();
             UUID entryId = UUID.randomUUID();
             UUID origTrackId = UUID.randomUUID();
             UUID dubTrackId = UUID.randomUUID();
 
-            // 1. Package shared VIDEO_ONLY once into PUBLIC_HLS
-            var videoPkg = coordinator.ensureVideoOnlyPackagedOnce(
-                    videoAssetId, UUID.randomUUID(), 1, videoMp4, "lease-1", l -> true
-            );
+            // 1. Package canonical V2 VIDEO_ONLY into PUBLIC_HLS as SHARED_IMMUTABLE_RENDITIONS
+            UUID videoPkgUuid = UUID.randomUUID();
+            MediaHlsTrackPackagePort.TrackPackageRecord videoPkg;
+            try (var localVideo = engine.packageVideoOnlySource(videoMp4, null, HlsStorageKeyFormat.V2)) {
+                var inv = LocalHlsPackageInventory.fromVerifiedVideoResult(
+                        localVideo, videoAssetId, 1, videoPkgUuid,
+                        StorageProviderId.of("r2-hls"), HlsStorageDestination.PUBLIC_HLS, HlsStorageKeyFormat.V2
+                );
+                var verif = storageAdapter.uploadAndVerifyTypedPackage(new HlsTypedPackageUploadCommand(
+                        HlsStorageDestination.PUBLIC_HLS, PUBLIC_BUCKET, inv.expectedManifest(), inv.openArtifactStreamSource()
+                ));
+                Instant nowPkg = Instant.now();
+                videoPkg = pkgStore.saveNewReadyPackage(new MediaHlsTrackPackagePort.TrackPackageRecord(
+                        UUID.randomUUID(), videoAssetId, videoVersionId, 1, videoPkgUuid,
+                        HlsPackageMode.VIDEO_ONLY, HlsStorageDestination.PUBLIC_HLS,
+                        "r2-hls", PUBLIC_BUCKET,
+                        inv.expectedManifest().identity().basePrefix().value(),
+                        inv.expectedManifest().identity().entryManifestKey().value(),
+                        verif.entryManifestSha256().value(),
+                        null, localVideo.plan().segmentDurationSeconds(), localVideo.probedSource().durationSeconds(),
+                        null, null, localVideo.verificationReport().renditionsSummaryJson(),
+                        com.universe.media.application.hls.HlsTypedPackageManifestJsonCodec.serialize(inv.expectedManifest()),
+                        verif.verifiedTotalBytes(), verif.verifiedObjectCount(),
+                        "READY", nowPkg, verif.verifiedAt(), nowPkg,
+                        localVideo.plan().encodingProfile().id(), localVideo.plan().effectiveX264Preset(),
+                        HlsTrackPackageStorageLayout.SHARED_IMMUTABLE_RENDITIONS, null
+                ));
+            }
             assertThat(videoPkg.destination()).isEqualTo(HlsStorageDestination.PUBLIC_HLS);
             assertThat(publicS3.objects.keySet()).anyMatch(k -> k.startsWith(videoPkg.basePrefix()));
             assertThat(privateS3.objects).isEmpty();
-
-            // Repeating ensureVideoOnlyPackagedOnce reuses READY package with zero extra puts
-            int pubCountBeforeReuse = publicS3.objects.size();
-            var reusedVideoPkg = coordinator.ensureVideoOnlyPackagedOnce(
-                    videoAssetId, UUID.randomUUID(), 1, videoMp4, "lease-2", l -> true
-            );
-            assertThat(reusedVideoPkg.id()).isEqualTo(videoPkg.id());
-            assertThat(publicS3.objects).hasSize(pubCountBeforeReuse);
 
             // 2. Package ORIGINAL AUDIO_ONLY to PUBLIC_HLS
             var origAudioPkg = coordinator.packageAudioOnlyTrack(

@@ -525,12 +525,12 @@ test('polling integration handles FAILED, CANCELLED, incomplete SUCCEEDED, REUSE
 test('formatPackagingActionError handles 503 disabled, 409 conflict, and 413 oversized cleanly', () => {
     const disabled = adminHls.formatPackagingActionError(503, { code: 'HYBRID_PACKAGING_DISABLED' });
     assert.equal(disabled.disabled, true);
-    assert.match(disabled.message, /Tính năng chưa được bật/);
+    assert.match(disabled.message, /không khả dụng|kiểm tra cấu hình/i);
 
     const conflict = adminHls.formatPackagingActionError(409, { code: 'PACKAGING_MODE_CONFLICT' });
     assert.equal(conflict.disabled, false);
     assert.equal(conflict.level, 'warning');
-    assert.match(conflict.message, /LEGACY\/HYBRID/);
+    assert.match(conflict.message, /tác vụ xử lý HLS khác/i);
 
     const tooLarge = adminHls.formatPackagingActionError(413, { code: 'UPLOAD_TOO_LARGE' });
     assert.equal(tooLarge.level, 'error');
@@ -706,10 +706,11 @@ test('resolveSimpleProcessingState maps authoritative backend statuses to clear 
     assert.equal(failed.active, false);
     assert.equal(failed.showRetry, true);
 
-    const legacyMp4 = adminHls.resolveSimpleProcessingState(backendStatusPayload({ latestJobStatus: 'NONE', publicPlaybackReady: false, publicReadinessReason: 'VIDEO_NOT_READY' }), { hasVideo: true, videoIsLocalFirst: false, loadedOnce: true });
-    assert.equal(legacyMp4.key, 'LEGACY_MP4_READY');
-    assert.equal(legacyMp4.label, 'Sẵn sàng phát sóng (MP4)');
-    assert.equal(legacyMp4.showRetry, false);
+    const notPackaged = adminHls.resolveSimpleProcessingState(backendStatusPayload({ latestJobStatus: 'NONE', publicPlaybackReady: false, publicReadinessReason: 'VIDEO_NOT_READY' }), { hasVideo: true, videoIsLocalFirst: false, loadedOnce: true });
+    assert.equal(notPackaged.key, 'NOT_PACKAGED');
+    assert.equal(notPackaged.label, 'Chưa có gói HLS');
+    assert.equal(notPackaged.publicReady, false);
+    assert.equal(notPackaged.showRetry, false);
 });
 
 test('UX-01 & UX-03: lost network response and PARTIAL_INGEST_FAILURE reconcile authoritative backend state cleanly', async () => {

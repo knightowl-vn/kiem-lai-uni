@@ -45,8 +45,6 @@ public record ClaimedVideoPackagingLease(
         if (sourceVersionNumber < 1) {
             throw new IllegalArgumentException("sourceVersionNumber must be >= 1, got: " + sourceVersionNumber);
         }
-        Objects.requireNonNull(packageId, "packageId cannot be null.");
-        Objects.requireNonNull(packageUuid, "packageUuid cannot be null.");
         if (leaseGeneration < 1L) {
             throw new IllegalArgumentException("leaseGeneration must be >= 1, got: " + leaseGeneration);
         }
@@ -57,8 +55,6 @@ public record ClaimedVideoPackagingLease(
         if (storageBucketName == null || storageBucketName.isBlank()) {
             throw new IllegalArgumentException("storageBucketName cannot be blank.");
         }
-        Objects.requireNonNull(basePrefix, "basePrefix cannot be null.");
-        Objects.requireNonNull(masterManifestKey, "masterManifestKey cannot be null.");
         Objects.requireNonNull(leaseExpiresAt, "leaseExpiresAt cannot be null.");
         if (segmentDurationSeconds < MediaVideoHlsPackage.MIN_SEGMENT_DURATION_SECONDS
                 || segmentDurationSeconds > MediaVideoHlsPackage.MAX_SEGMENT_DURATION_SECONDS) {

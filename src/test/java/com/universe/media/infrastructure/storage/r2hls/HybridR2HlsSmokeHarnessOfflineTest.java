@@ -404,22 +404,22 @@ class HybridR2HlsSmokeHarnessOfflineTest {
     @Test
     @DisplayName("Failure propagation, digest mismatch, private-origin security stop, forbidden operations, budget exhaustion, residual reporting, and safe temp cleanup")
     void failurePropagationSecurityStopsBudgetsResidualsAndSafeCleanup() throws Exception {
-        // 1. Forbidden S3 operations (DeleteObject, DeleteObjects, HeadObject, CreateBucket) blocked before network
+        // 1. Forbidden S3 operations (DeleteObject, DeleteObjects, CreateBucket) blocked before network; HeadObject metered in GET/HEAD budget
         var interceptor = HybridR2HlsSmokeFixture.newDefaultPublicBudgetInterceptor();
         assertThatThrownBy(() -> interceptor.beforeExecution(
                 () -> DeleteObjectRequest.builder().bucket(PUBLIC_BUCKET).key("k").build(), new ExecutionAttributes()))
-                .isInstanceOf(IllegalStateException.class).hasMessageContaining("Forbidden delete");
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("forbids destructive S3 delete");
         assertThatThrownBy(() -> interceptor.beforeExecution(
                 () -> DeleteObjectsRequest.builder().bucket(PUBLIC_BUCKET).build(), new ExecutionAttributes()))
-                .isInstanceOf(IllegalStateException.class).hasMessageContaining("Forbidden delete");
-        assertThatThrownBy(() -> interceptor.beforeExecution(
-                () -> HeadObjectRequest.builder().bucket(PUBLIC_BUCKET).key("k").build(), new ExecutionAttributes()))
-                .isInstanceOf(IllegalStateException.class).hasMessageContaining("HeadObjectRequest");
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("forbids destructive S3 delete");
+        interceptor.beforeExecution(
+                () -> HeadObjectRequest.builder().bucket(PUBLIC_BUCKET).key("k").build(), new ExecutionAttributes());
         assertThatThrownBy(() -> interceptor.beforeExecution(
                 () -> CreateBucketRequest.builder().bucket(PUBLIC_BUCKET).build(), new ExecutionAttributes()))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("CreateBucketRequest");
         assertThat(interceptor.deleteCallCount()).isEqualTo(2);
-        assertThat(interceptor.forbiddenOperationCount()).isEqualTo(4);
+        assertThat(interceptor.getCallCount()).isEqualTo(1);
+        assertThat(interceptor.forbiddenOperationCount()).isEqualTo(3);
 
         // 2. Digest mismatch on remote PUBLIC_HLS aborts with HybridSmokeExecutionException carrying sanitized residuals and 0 DELETEs
         var cfg1 = HybridR2HlsSmokeFixture.validateAndBuildLiveConfig(validInputs(null, null));
@@ -460,7 +460,7 @@ class HybridR2HlsSmokeHarnessOfflineTest {
 
         // 3. Budget exhaustion aborts fail-closed with partial-failure residual report and 0 DELETEs
         var cfg2 = HybridR2HlsSmokeFixture.validateAndBuildLiveConfig(validInputs(null, null));
-        var tightPubBudget = new R2HlsSmokeFixture.SmokeRequestBudgetInterceptor(3, 10, 10, 10);
+        var tightPubBudget = new HybridR2HlsSmokeFixture.SmokeRequestBudgetInterceptor(3, 10, 10, 10);
         var privBudget2 = HybridR2HlsSmokeFixture.newDefaultPrivateBudgetInterceptor();
         SimulatedDualBucketS3 budgetPubS3 = new SimulatedDualBucketS3(PUBLIC_BUCKET, tightPubBudget);
         SimulatedDualBucketS3 budgetPrivS3 = new SimulatedDualBucketS3(PRIVATE_BUCKET, privBudget2);
@@ -942,9 +942,9 @@ class HybridR2HlsSmokeHarnessOfflineTest {
         assertThat(realFfmpegPair.videoOnlyPublic().generatedByRealFfmpeg()).isTrue();
         assertThat(realFfmpegPair.audioOnlyPrivate().generatedByRealFfmpeg()).isTrue();
         assertThat(videoManifest.identity().destination()).isEqualTo(HlsStorageDestination.PUBLIC_HLS);
-        assertThat(videoManifest.identity().basePrefix().value()).startsWith(HlsPackageKeyValidator.VIDEO_PREFIX_ROOT);
+        assertThat(videoManifest.identity().basePrefix().value()).startsWith(HlsPackageKeyValidator.V2_VIDEO_PREFIX_ROOT);
         assertThat(audioManifest.identity().destination()).isEqualTo(HlsStorageDestination.PRIVATE_HLS);
-        assertThat(audioManifest.identity().basePrefix().value()).startsWith(HlsPackageKeyValidator.AUDIO_PREFIX_ROOT);
+        assertThat(audioManifest.identity().basePrefix().value()).startsWith(HlsPackageKeyValidator.V2_AUDIO_PREFIX_ROOT);
         assertThat(videoManifest.objectCount()).isBetween(4, HybridR2HlsSmokeFixture.SMOKE_MAX_OBJECTS_PER_PACKAGE);
         assertThat(audioManifest.objectCount()).isBetween(3, HybridR2HlsSmokeFixture.SMOKE_MAX_OBJECTS_PER_PACKAGE);
         assertThat(videoManifest.totalSizeBytes() + audioManifest.totalSizeBytes())
@@ -1007,7 +1007,7 @@ class HybridR2HlsSmokeHarnessOfflineTest {
 
         private SimulatedDualBucketS3(
                 String expectedBucket,
-                R2HlsSmokeFixture.SmokeRequestBudgetInterceptor budgetInterceptor
+                HybridR2HlsSmokeFixture.SmokeRequestBudgetInterceptor budgetInterceptor
         ) {
             when(client.putObject(any(PutObjectRequest.class), any(RequestBody.class))).thenAnswer(inv -> {
                 PutObjectRequest req = inv.getArgument(0);

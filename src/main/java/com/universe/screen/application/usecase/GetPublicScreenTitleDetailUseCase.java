@@ -10,7 +10,6 @@ import com.universe.screen.application.ports.ScreenFranchiseMembershipRepository
 import com.universe.screen.application.ports.ScreenFranchiseRepositoryPort;
 import com.universe.screen.application.ports.ScreenStageImageDeliveryPort;
 import com.universe.screen.application.ports.ScreenTitleRepositoryPort;
-import com.universe.screen.application.ports.ScreenVideoDeliveryPort;
 import com.universe.screen.domain.ScreenEntry;
 import com.universe.screen.domain.ScreenEntryType;
 import com.universe.screen.domain.ScreenFranchise;
@@ -55,7 +54,6 @@ public class GetPublicScreenTitleDetailUseCase {
     private final ScreenEntryRepositoryPort entryRepositoryPort;
     private final ScreenFranchiseMembershipRepositoryPort franchiseMembershipRepositoryPort;
     private final ScreenFranchiseRepositoryPort franchiseRepositoryPort;
-    private final ScreenVideoDeliveryPort videoDeliveryPort;
     private final ScreenStageImageDeliveryPort stageImageDeliveryPort;
     private final GetScreenHybridPlaybackUseCase hybridPlaybackUseCase;
 
@@ -63,15 +61,13 @@ public class GetPublicScreenTitleDetailUseCase {
             ScreenTitleRepositoryPort titleRepositoryPort,
             ScreenEntryRepositoryPort entryRepositoryPort,
             ScreenFranchiseMembershipRepositoryPort franchiseMembershipRepositoryPort,
-            ScreenFranchiseRepositoryPort franchiseRepositoryPort,
-            ScreenVideoDeliveryPort videoDeliveryPort
+            ScreenFranchiseRepositoryPort franchiseRepositoryPort
     ) {
         this(
                 titleRepositoryPort,
                 entryRepositoryPort,
                 franchiseMembershipRepositoryPort,
                 franchiseRepositoryPort,
-                videoDeliveryPort,
                 (assetId, targetWidth) -> Optional.empty(),
                 (GetScreenHybridPlaybackUseCase) null
         );
@@ -82,7 +78,6 @@ public class GetPublicScreenTitleDetailUseCase {
             ScreenEntryRepositoryPort entryRepositoryPort,
             ScreenFranchiseMembershipRepositoryPort franchiseMembershipRepositoryPort,
             ScreenFranchiseRepositoryPort franchiseRepositoryPort,
-            ScreenVideoDeliveryPort videoDeliveryPort,
             ScreenStageImageDeliveryPort stageImageDeliveryPort
     ) {
         this(
@@ -90,7 +85,6 @@ public class GetPublicScreenTitleDetailUseCase {
                 entryRepositoryPort,
                 franchiseMembershipRepositoryPort,
                 franchiseRepositoryPort,
-                videoDeliveryPort,
                 stageImageDeliveryPort,
                 (GetScreenHybridPlaybackUseCase) null
         );
@@ -102,7 +96,6 @@ public class GetPublicScreenTitleDetailUseCase {
             ScreenEntryRepositoryPort entryRepositoryPort,
             ScreenFranchiseMembershipRepositoryPort franchiseMembershipRepositoryPort,
             ScreenFranchiseRepositoryPort franchiseRepositoryPort,
-            ScreenVideoDeliveryPort videoDeliveryPort,
             ScreenStageImageDeliveryPort stageImageDeliveryPort,
             ObjectProvider<GetScreenHybridPlaybackUseCase> hybridPlaybackUseCaseProvider
     ) {
@@ -111,7 +104,6 @@ public class GetPublicScreenTitleDetailUseCase {
                 entryRepositoryPort,
                 franchiseMembershipRepositoryPort,
                 franchiseRepositoryPort,
-                videoDeliveryPort,
                 stageImageDeliveryPort,
                 hybridPlaybackUseCaseProvider != null ? hybridPlaybackUseCaseProvider.getIfAvailable() : null
         );
@@ -122,7 +114,6 @@ public class GetPublicScreenTitleDetailUseCase {
             ScreenEntryRepositoryPort entryRepositoryPort,
             ScreenFranchiseMembershipRepositoryPort franchiseMembershipRepositoryPort,
             ScreenFranchiseRepositoryPort franchiseRepositoryPort,
-            ScreenVideoDeliveryPort videoDeliveryPort,
             ScreenStageImageDeliveryPort stageImageDeliveryPort,
             GetScreenHybridPlaybackUseCase hybridPlaybackUseCase
     ) {
@@ -130,7 +121,6 @@ public class GetPublicScreenTitleDetailUseCase {
         this.entryRepositoryPort = Objects.requireNonNull(entryRepositoryPort, "ScreenEntryRepositoryPort cannot be null.");
         this.franchiseMembershipRepositoryPort = Objects.requireNonNull(franchiseMembershipRepositoryPort, "ScreenFranchiseMembershipRepositoryPort cannot be null.");
         this.franchiseRepositoryPort = Objects.requireNonNull(franchiseRepositoryPort, "ScreenFranchiseRepositoryPort cannot be null.");
-        this.videoDeliveryPort = Objects.requireNonNull(videoDeliveryPort, "ScreenVideoDeliveryPort cannot be null.");
         this.stageImageDeliveryPort = Objects.requireNonNull(stageImageDeliveryPort, "ScreenStageImageDeliveryPort cannot be null.");
         this.hybridPlaybackUseCase = hybridPlaybackUseCase;
     }
@@ -346,39 +336,14 @@ public class GetPublicScreenTitleDetailUseCase {
 
         Set<UUID> playableEntryIds = new LinkedHashSet<>();
 
-        // Step A: Progressive MP4 resolution in ONE single batch query (falls back to default entry only on mock ports)
-        if (videoDeliveryPort.supportsBatchPlaybackDeliveryLookup()) {
-            Set<UUID> videoAssetIds = new LinkedHashSet<>();
-            for (ScreenEntry e : entriesWithVideo) {
-                videoAssetIds.add(e.getVideoMediaAssetId());
-            }
-            Map<UUID, com.universe.screen.application.dto.ScreenPlaybackDeliveryInfo> playableMp4 =
-                    videoDeliveryPort.resolvePlaybackDeliveries(videoAssetIds);
-            if (playableMp4 != null && !playableMp4.isEmpty()) {
-                for (ScreenEntry e : entriesWithVideo) {
-                    if (playableMp4.containsKey(e.getVideoMediaAssetId())) {
-                        playableEntryIds.add(e.getId());
-                    }
-                }
-            }
-        } else if (defaultMainEntry != null && defaultMainEntry.getVideoMediaAssetId() != null) {
-            if (videoDeliveryPort.resolvePlaybackDelivery(defaultMainEntry.getVideoMediaAssetId()).isPresent()) {
-                playableEntryIds.add(defaultMainEntry.getId());
-            }
-        }
-
-        // Step B: Hybrid HLS-only readiness for remaining entries with attached video (bounded O(1) batched queries)
-        List<ScreenEntry> hlsCandidates = entriesWithVideo.stream()
-                .filter(e -> !playableEntryIds.contains(e.getId()))
-                .toList();
-        if (!hlsCandidates.isEmpty() && hybridPlaybackUseCase != null) {
+        // Canonical Gen 3 immutable HLS readiness (bounded O(1) batched queries; direct MP4 delivery retired)
+        if (hybridPlaybackUseCase != null) {
             if (hybridPlaybackUseCase.supportsBatchPublicPlaybackReadiness()) {
-                Set<UUID> hlsReady = hybridPlaybackUseCase.findPublicPlaybackReadyEntryIds(title, hlsCandidates);
+                Set<UUID> hlsReady = hybridPlaybackUseCase.findPublicPlaybackReadyEntryIds(title, entriesWithVideo);
                 if (hlsReady != null) {
                     playableEntryIds.addAll(hlsReady);
                 }
             } else if (defaultMainEntry != null
-                    && !playableEntryIds.contains(defaultMainEntry.getId())
                     && defaultMainEntry.getVideoMediaAssetId() != null
                     && hybridPlaybackUseCase.isPublicPlaybackReadyForLoadedEntry(title, defaultMainEntry)) {
                 playableEntryIds.add(defaultMainEntry.getId());

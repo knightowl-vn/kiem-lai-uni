@@ -4,7 +4,6 @@ import com.universe.media.application.hls.ClaimedVideoPackagingLease;
 import com.universe.media.application.hls.HeartbeatMediaVideoPackagingJobUseCase;
 import com.universe.media.application.hls.HlsPackagingHeartbeatSupervisor;
 import com.universe.media.application.hls.HlsWorkerRuntimePolicy;
-import com.universe.media.application.hls.HybridHlsPackagingCoordinator;
 import com.universe.media.application.hls.MediaHlsHybridPackagingContractService;
 import com.universe.media.application.hls.SupervisedHlsPackagingLeaseGuard;
 import com.universe.media.application.ports.MediaAssetRepositoryPort;
@@ -492,15 +491,8 @@ class HlsProgressParserEtaAndHeartbeatTest {
             @Override public void putImmutablePublicTextArtifact(StorageKey k, byte[] c, MimeType m, String cc) {}
         };
 
-        MediaHlsTrackPackagePort trackPort = mock(MediaHlsTrackPackagePort.class);
-        when(trackPort.findReadyPackage(any(), eq(1), any(), any())).thenReturn(Optional.empty());
-        when(trackPort.saveNewReadyPackage(any())).thenAnswer(inv -> inv.getArgument(0));
-
         HlsSpoolUploaderProperties spoolProps = new HlsSpoolUploaderProperties(
-                true, 16, 8L * 1024L * 1024L, 32L * 1024L * 1024L, 2, 30L, 1, true
-        );
-        HybridHlsPackagingCoordinator coordinator = new HybridHlsPackagingCoordinator(
-                engine, storagePort, trackPort, HlsStorageKeyFormat.V2, spoolProps
+                true, 16, 8L * 1024L * 1024L, 32L * 1024L * 1024L, 2, 30L, 1
         );
 
         List<HlsPackagingProgressSnapshot> snapshots = new ArrayList<>();
@@ -509,22 +501,33 @@ class HlsProgressParserEtaAndHeartbeatTest {
         );
 
         UUID videoAssetId = UUID.randomUUID();
-        UUID verId = UUID.randomUUID();
-        var pkg = coordinator.ensureVideoOnlyPackagedOnce(
-                videoAssetId, verId, 1, videoSource, "lease-1", t -> true,
-                null, null, () -> {}, HlsRequestedRenditions.ofTiers(Set.of(HlsVideoRenditionTier.P720)),
-                tracker
+        UUID pkgUuid = UUID.randomUUID();
+        var spoolRes = engine.packageVideoOnlySourceWithSpool(
+                videoSource,
+                HlsRequestedRenditions.ofTiers(Set.of(HlsVideoRenditionTier.P720)),
+                HlsStorageKeyFormat.V2,
+                videoAssetId,
+                1,
+                pkgUuid,
+                StorageProviderId.of("r2-hls"),
+                HlsStorageDestination.PUBLIC_HLS,
+                "kiemlai-hls-public",
+                spoolProps,
+                storagePort,
+                () -> true,
+                null,
+                () -> {},
+                tracker,
+                null,
+                null
         );
-        assertThat(pkg.status()).isEqualTo("READY");
+        assertThat(spoolRes.spoolResult().verification().verifiedObjectCount()).isGreaterThanOrEqualTo(4);
         assertThat(snapshots).anyMatch(s -> s.phase() == HlsPackagingProgressPhase.PROBING_SOURCE);
         assertThat(snapshots).anyMatch(s -> s.phase() == HlsPackagingProgressPhase.ENCODING_VIDEO
                 && s.encodedSeconds() != null && s.encodedSeconds() > 0.0
                 && s.encodePercent() != null && s.encodePercent() > 0
                 && s.overallPercent() == null);
-        assertThat(snapshots).anyMatch(s -> s.phase() == HlsPackagingProgressPhase.UPLOADING_VIDEO
-                && s.uploadedFiles() > 0);
-        assertThat(snapshots).anyMatch(s -> s.phase() == HlsPackagingProgressPhase.VERIFYING_VIDEO
-                && s.sourceFenced());
+        assertThat(snapshots).anyMatch(s -> s.uploadedFiles() > 0);
         assertThat(snapshots).anyMatch(s -> s.tiers().stream()
                 .anyMatch(t -> "720p".equals(t.id()) && t.completedSegments() != null && t.completedSegments() > 0));
     }

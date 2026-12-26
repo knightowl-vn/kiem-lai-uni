@@ -553,7 +553,7 @@ public class LocalFfmpegHlsPackagingEngine {
 
     public LocalHlsPackagingResult packageVideoOnlySource(Path sourceFile)
             throws IOException, InterruptedException, TimeoutException {
-        return packageVideoOnlySource(sourceFile, (HlsRequestedRenditions) null, HlsStorageKeyFormat.V1);
+        return packageVideoOnlySource(sourceFile, (HlsRequestedRenditions) null, HlsStorageKeyFormat.V2);
     }
 
     public LocalHlsPackagingResult packageVideoOnlySource(
@@ -600,7 +600,7 @@ public class LocalFfmpegHlsPackagingEngine {
             HlsRequestedRenditions requestedRenditions
     ) throws IOException, InterruptedException, TimeoutException {
         return packageVideoOnlySource(
-                sourceFile, segmentDurationSeconds, below720Policy, hdrPolicy, requestedRenditions, HlsStorageKeyFormat.V1, null, null
+                sourceFile, segmentDurationSeconds, below720Policy, hdrPolicy, requestedRenditions, HlsStorageKeyFormat.V2, null, null
         );
     }
 

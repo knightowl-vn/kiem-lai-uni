@@ -1,8 +1,5 @@
 package com.universe.screen.infrastructure.media;
 
-import com.universe.media.application.hls.HlsDeliveryAvailabilityAndRecoveryService.DeliveryRecoveryAssessment;
-import com.universe.media.application.hls.HlsDeliveryAvailabilityAndRecoveryService.RenditionAvailabilityDetail;
-import com.universe.media.application.hls.HlsRenditionStorageAccountingService.AssetHlsStorageReport;
 import com.universe.media.contracts.exceptions.HybridHlsPackagingDisabledException;
 import com.universe.media.contracts.exceptions.InvalidHlsRenditionSelectionException;
 import com.universe.media.contracts.exceptions.MediaPackagingModeConflictException;
@@ -10,12 +7,15 @@ import com.universe.media.contracts.interfaces.MediaHlsHybridPackagingContract.P
 import com.universe.media.contracts.interfaces.MediaHlsIncrementalRenditionContract;
 import com.universe.media.contracts.interfaces.MediaHlsIncrementalRenditionContract.ActivePackagingJobDTO;
 import com.universe.media.contracts.interfaces.MediaHlsIncrementalRenditionContract.AddMissingRenditionsRequest;
+import com.universe.media.contracts.interfaces.MediaHlsIncrementalRenditionContract.DeliveryRecoveryAssessmentDTO;
 import com.universe.media.contracts.interfaces.MediaHlsIncrementalRenditionContract.ExplicitDeliveryRecoveryRequest;
 import com.universe.media.contracts.interfaces.MediaHlsIncrementalRenditionContract.IncrementalJobRequestResultDTO;
 import com.universe.media.contracts.interfaces.MediaHlsIncrementalRenditionContract.IncrementalRenditionStatusDTO;
 import com.universe.media.contracts.interfaces.MediaHlsIncrementalRenditionContract.InitialImmutablePublicationRequest;
 import com.universe.media.contracts.interfaces.MediaHlsIncrementalRenditionContract.ProtectedRollbackRequest;
 import com.universe.media.contracts.interfaces.MediaHlsIncrementalRenditionContract.ProtectedRollbackResultDTO;
+import com.universe.media.contracts.interfaces.MediaHlsIncrementalRenditionContract.RecordedStorageSummaryDTO;
+import com.universe.media.contracts.interfaces.MediaHlsIncrementalRenditionContract.RenditionAvailabilityDetailDTO;
 import com.universe.media.contracts.interfaces.MediaHlsIncrementalRenditionContract.RollbackCandidateDTO;
 import com.universe.media.contracts.interfaces.MediaHlsIncrementalRenditionContract.TierReuseEligibilityDTO;
 import com.universe.screen.application.exceptions.ScreenIncrementalHlsConflictException;
@@ -41,9 +41,16 @@ public class ScreenIncrementalHlsAdapter implements ScreenIncrementalHlsPort {
     private final MediaHlsIncrementalRenditionContract incrementalContract;
     private final boolean incrementalRenditionsEnabled;
 
+    @org.springframework.beans.factory.annotation.Autowired
+    public ScreenIncrementalHlsAdapter(
+            MediaHlsIncrementalRenditionContract incrementalContract
+    ) {
+        this(incrementalContract, true);
+    }
+
     public ScreenIncrementalHlsAdapter(
             MediaHlsIncrementalRenditionContract incrementalContract,
-            @Value("${media.hls.incremental-renditions.enabled:false}") boolean incrementalRenditionsEnabled
+            boolean incrementalRenditionsEnabled
     ) {
         this.incrementalContract = Objects.requireNonNull(
                 incrementalContract, "MediaHlsIncrementalRenditionContract cannot be null."
@@ -347,7 +354,7 @@ public class ScreenIncrementalHlsAdapter implements ScreenIncrementalHlsPort {
         );
     }
 
-    private static RecordedStorageSummaryView mapStorageReport(AssetHlsStorageReport r) {
+    private static RecordedStorageSummaryView mapStorageReport(RecordedStorageSummaryDTO r) {
         if (r == null) {
             return null;
         }
@@ -377,7 +384,7 @@ public class ScreenIncrementalHlsAdapter implements ScreenIncrementalHlsPort {
         );
     }
 
-    private static DeliveryRecoveryAssessmentView mapRecoveryAssessment(DeliveryRecoveryAssessment a) {
+    private static DeliveryRecoveryAssessmentView mapRecoveryAssessment(DeliveryRecoveryAssessmentDTO a) {
         if (a == null) {
             return null;
         }
@@ -385,10 +392,10 @@ public class ScreenIncrementalHlsAdapter implements ScreenIncrementalHlsPort {
                 ? a.renditionDetails().stream().map(ScreenIncrementalHlsAdapter::mapRenditionAvailability).toList()
                 : List.of();
         return new DeliveryRecoveryAssessmentView(
-                a.historicalMetadataState() != null ? a.historicalMetadataState().name() : null,
+                a.historicalMetadataState(),
                 a.activeVideoPackageId(),
-                a.physicalAvailabilityState() != null ? a.physicalAvailabilityState().name() : null,
-                a.decision() != null ? a.decision().name() : null,
+                a.physicalAvailabilityState(),
+                a.decision(),
                 a.safeForZeroCopyReuse(),
                 a.eligibleForExplicitDeliveryRebuild(),
                 a.sourceReplacementRequired(),
@@ -400,12 +407,12 @@ public class ScreenIncrementalHlsAdapter implements ScreenIncrementalHlsPort {
         );
     }
 
-    private static RenditionAvailabilityView mapRenditionAvailability(RenditionAvailabilityDetail d) {
+    private static RenditionAvailabilityView mapRenditionAvailability(RenditionAvailabilityDetailDTO d) {
         return new RenditionAvailabilityView(
                 d.renditionId(),
                 d.qualityTier(),
-                d.dbStatus() != null ? d.dbStatus().name() : null,
-                d.physicalState() != null ? d.physicalState().name() : null,
+                d.dbStatus(),
+                d.physicalState(),
                 d.missingRelativePaths() != null ? d.missingRelativePaths().size() : 0,
                 d.detail()
         );

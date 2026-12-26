@@ -1,7 +1,5 @@
 package com.universe.media.contracts.interfaces;
 
-import com.universe.media.application.hls.HlsDeliveryAvailabilityAndRecoveryService.DeliveryRecoveryAssessment;
-import com.universe.media.application.hls.HlsRenditionStorageAccountingService.AssetHlsStorageReport;
 import com.universe.media.contracts.interfaces.MediaHlsHybridPackagingContract.PackagingProgressDTO;
 
 import java.time.Instant;
@@ -92,6 +90,58 @@ public interface MediaHlsIncrementalRenditionContract {
     ) {
     }
 
+    record RecordedStorageSummaryDTO(
+            String metadataBasis,
+            boolean liveR2BillingVerified,
+            long verifiedUniqueRenditionBytes,
+            long logicalPackageReferencedBytes,
+            long deduplicatedSavedBytes,
+            long rollbackOnlyUniqueRenditionBytes,
+            long stagingKnownRenditionBytes,
+            long stagingUnknownSizeRenditionCount,
+            long missingUnverifiedRenditionBytes,
+            long missingUnverifiedRenditionCount,
+            long pendingPurgeRenditionBytes,
+            long purgedHistoricalRenditionBytes,
+            long exclusiveLegacyVideoPackageBytes,
+            long sharedRefVideoPackageManifestBytes,
+            long legacyCombinedVideoPackageBytes,
+            long audioOwnedPackageBytes,
+            long totalUniqueRecordedNonPurgedBytes,
+            boolean containsUnknownStagingBytes,
+            long verifiedRenditionCount,
+            long activePackageRefCount,
+            long rollbackRefCount,
+            long inProgressRefCount
+    ) {
+    }
+
+    record RenditionAvailabilityDetailDTO(
+            UUID renditionId,
+            String qualityTier,
+            String dbStatus,
+            String physicalState,
+            List<String> missingRelativePaths,
+            String detail
+    ) {
+    }
+
+    record DeliveryRecoveryAssessmentDTO(
+            String historicalMetadataState,
+            UUID activeVideoPackageId,
+            String physicalAvailabilityState,
+            String decision,
+            boolean safeForZeroCopyReuse,
+            boolean eligibleForExplicitDeliveryRebuild,
+            boolean sourceReplacementRequired,
+            List<RenditionAvailabilityDetailDTO> renditionDetails,
+            int remoteListRequestCount,
+            int remoteGetRequestCount,
+            String reasonCode,
+            String explanation
+    ) {
+    }
+
     record IncrementalRenditionStatusDTO(
             UUID videoAssetId,
             UUID sourceVersionId,
@@ -111,8 +161,8 @@ public interface MediaHlsIncrementalRenditionContract {
             ActivePackagingJobDTO activeJob,
             Map<String, Long> estimatedAdditionalBytesByMissingTier,
             String additionalStorageEstimateBasis,
-            AssetHlsStorageReport recordedStorageReport,
-            DeliveryRecoveryAssessment recoveryAssessment,
+            RecordedStorageSummaryDTO recordedStorageReport,
+            DeliveryRecoveryAssessmentDTO recoveryAssessment,
             List<RollbackCandidateDTO> rollbackCandidates,
             String controlledConflictOrRecoveryReason
     ) {

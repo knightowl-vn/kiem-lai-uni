@@ -91,14 +91,6 @@ public interface ScreenTrackMediaContractPort {
         }
     }
 
-    /**
-     * Returns {@code true} strictly when the given VIDEO asset is an active historical direct-MP4
-     * cloud asset (not a Local-First source placeholder) that can be streamed via Admin MP4 preview.
-     */
-    default boolean isHistoricalDirectMp4Video(UUID videoMediaAssetId) {
-        return false;
-    }
-
     default Optional<ActiveAssetVersionInfo> findActiveAssetVersion(UUID mediaAssetId, String expectedMediaType) {
         return Optional.empty();
     }

@@ -36,7 +36,6 @@ import com.universe.media.application.asset.UploadMediaAssetVersionConditionalUs
 import com.universe.media.application.asset.UploadMediaAssetVersionResult;
 import com.universe.media.application.asset.UploadMediaAssetVersionUseCase;
 import com.universe.media.application.exceptions.MediaAssetNotFoundException;
-import com.universe.media.application.hls.OptInHlsPackagingEnqueueCoordinator;
 import com.universe.media.application.ports.MediaAssetCandidate;
 import com.universe.media.application.asset.StreamMediaAssetUseCase;
 import com.universe.media.application.image.ResolveMediaPublicImageDeliveryUrlUseCase;
@@ -44,12 +43,7 @@ import com.universe.media.application.storage.MediaStorageRoutingService;
 import com.universe.media.application.video.ResolveMediaPublicDecorativeVideoDeliveryUrlUseCase;
 import com.universe.media.application.variant.GenerateMediaImageVariantCommand;
 import com.universe.media.application.variant.GenerateMediaImageVariantUseCase;
-import com.universe.media.application.storage.MediaUploadSessionService;
-import com.universe.media.application.storage.MultipartManifestPart;
-import com.universe.media.contracts.dto.AllocateUploadSessionRequestDTO;
 import com.universe.media.contracts.dto.ChangeMediaVisibilityRequestDTO;
-import com.universe.media.contracts.dto.ClaimCompletionIntentRequestDTO;
-import com.universe.media.contracts.dto.CompleteMultipartUploadRequestDTO;
 import com.universe.media.contracts.dto.FindActiveMediaAssetsKeysetQuery;
 import com.universe.media.contracts.dto.GenerateImageVariantRequestDTO;
 import com.universe.media.contracts.dto.MediaAssetCandidateDTO;
@@ -62,9 +56,6 @@ import com.universe.media.contracts.dto.MediaAssetVersionContentDTO;
 import com.universe.media.contracts.dto.MediaAssetVersionReferenceDTO;
 import com.universe.media.contracts.dto.MediaAssetVersionSnapshotDTO;
 import com.universe.media.contracts.dto.MediaTypeDTO;
-import com.universe.media.application.ports.MediaUploadSessionPage;
-import com.universe.media.contracts.dto.MediaUploadSessionPageDTO;
-import com.universe.media.contracts.dto.MediaUploadSessionResponseDTO;
 import com.universe.media.contracts.dto.MediaVersionDTO;
 import com.universe.media.contracts.dto.MediaVisibilityDTO;
 import com.universe.media.contracts.dto.UploadMediaAssetRequestDTO;
@@ -76,7 +67,6 @@ import com.universe.media.contracts.interfaces.MediaContract;
 import com.universe.media.domain.ImageVariantSpec;
 import com.universe.media.domain.MediaAssetStatus;
 import com.universe.media.domain.MediaType;
-import com.universe.media.domain.MediaUploadSession;
 import com.universe.media.domain.MediaVisibility;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -112,13 +102,11 @@ public class MediaFacade implements MediaContract {
     private final AssignMediaAssetClientTagUseCase assignMediaAssetClientTagUseCase;
     private final FindActiveMediaAssetsByClientTagKeysetUseCase findActiveMediaAssetsByClientTagKeysetUseCase;
     private final UploadMediaAssetVersionConditionalUseCase uploadMediaAssetVersionConditionalUseCase;
-    private final MediaUploadSessionService mediaUploadSessionService;
     private final StreamMediaAssetUseCase streamMediaAssetUseCase;
     private final LockAndValidateActiveMediaAssetUseCase lockAndValidateActiveMediaAssetUseCase;
     private final LockAndInspectMediaAssetUseCase lockAndInspectMediaAssetUseCase;
     private final ResolveMediaPublicImageDeliveryUrlUseCase resolveMediaPublicImageDeliveryUrlUseCase;
     private final ResolveMediaPublicDecorativeVideoDeliveryUrlUseCase resolveMediaPublicDecorativeVideoDeliveryUrlUseCase;
-    private final OptInHlsPackagingEnqueueCoordinator optInEnqueueCoordinator;
 
     @Autowired
     public MediaFacade(
@@ -138,248 +126,9 @@ public class MediaFacade implements MediaContract {
             UploadMediaAssetVersionConditionalUseCase uploadMediaAssetVersionConditionalUseCase,
             LockAndValidateActiveMediaAssetUseCase lockAndValidateActiveMediaAssetUseCase,
             LockAndInspectMediaAssetUseCase lockAndInspectMediaAssetUseCase,
-            OptInHlsPackagingEnqueueCoordinator optInEnqueueCoordinator,
-            @Autowired(required = false) MediaUploadSessionService mediaUploadSessionService,
             @Autowired(required = false) StreamMediaAssetUseCase streamMediaAssetUseCase,
             @Autowired(required = false) ResolveMediaPublicImageDeliveryUrlUseCase resolveMediaPublicImageDeliveryUrlUseCase,
             @Autowired(required = false) ResolveMediaPublicDecorativeVideoDeliveryUrlUseCase resolveMediaPublicDecorativeVideoDeliveryUrlUseCase
-    ) {
-        this(
-                getMediaAssetDetailUseCase,
-                getMediaAssetCurrentMetadataUseCase,
-                changeMediaVisibilityUseCase,
-                archiveMediaAssetUseCase,
-                restoreMediaAssetUseCase,
-                deleteMediaAssetUseCase,
-                uploadMediaAssetUseCase,
-                uploadMediaAssetVersionUseCase,
-                generateMediaImageVariantUseCase,
-                getCurrentMediaAssetVersionSnapshotUseCase,
-                openMediaAssetVersionContentUseCase,
-                assignMediaAssetClientTagUseCase,
-                findActiveMediaAssetsByClientTagKeysetUseCase,
-                uploadMediaAssetVersionConditionalUseCase,
-                lockAndValidateActiveMediaAssetUseCase,
-                lockAndInspectMediaAssetUseCase,
-                mediaUploadSessionService,
-                streamMediaAssetUseCase,
-                resolveMediaPublicImageDeliveryUrlUseCase,
-                resolveMediaPublicDecorativeVideoDeliveryUrlUseCase,
-                Objects.requireNonNull(optInEnqueueCoordinator, "OptInHlsPackagingEnqueueCoordinator cannot be null."),
-                true
-        );
-    }
-
-    public MediaFacade(
-            GetMediaAssetDetailUseCase getMediaAssetDetailUseCase,
-            GetMediaAssetCurrentMetadataUseCase getMediaAssetCurrentMetadataUseCase,
-            ChangeMediaVisibilityUseCase changeMediaVisibilityUseCase,
-            ArchiveMediaAssetUseCase archiveMediaAssetUseCase,
-            RestoreMediaAssetUseCase restoreMediaAssetUseCase,
-            DeleteMediaAssetUseCase deleteMediaAssetUseCase,
-            UploadMediaAssetUseCase uploadMediaAssetUseCase,
-            UploadMediaAssetVersionUseCase uploadMediaAssetVersionUseCase,
-            GenerateMediaImageVariantUseCase generateMediaImageVariantUseCase,
-            GetCurrentMediaAssetVersionSnapshotUseCase getCurrentMediaAssetVersionSnapshotUseCase,
-            OpenMediaAssetVersionContentUseCase openMediaAssetVersionContentUseCase,
-            AssignMediaAssetClientTagUseCase assignMediaAssetClientTagUseCase,
-            FindActiveMediaAssetsByClientTagKeysetUseCase findActiveMediaAssetsByClientTagKeysetUseCase,
-            UploadMediaAssetVersionConditionalUseCase uploadMediaAssetVersionConditionalUseCase,
-            LockAndValidateActiveMediaAssetUseCase lockAndValidateActiveMediaAssetUseCase,
-            LockAndInspectMediaAssetUseCase lockAndInspectMediaAssetUseCase,
-            OptInHlsPackagingEnqueueCoordinator optInEnqueueCoordinator,
-            MediaUploadSessionService mediaUploadSessionService,
-            StreamMediaAssetUseCase streamMediaAssetUseCase,
-            ResolveMediaPublicImageDeliveryUrlUseCase resolveMediaPublicImageDeliveryUrlUseCase
-    ) {
-        this(
-                getMediaAssetDetailUseCase,
-                getMediaAssetCurrentMetadataUseCase,
-                changeMediaVisibilityUseCase,
-                archiveMediaAssetUseCase,
-                restoreMediaAssetUseCase,
-                deleteMediaAssetUseCase,
-                uploadMediaAssetUseCase,
-                uploadMediaAssetVersionUseCase,
-                generateMediaImageVariantUseCase,
-                getCurrentMediaAssetVersionSnapshotUseCase,
-                openMediaAssetVersionContentUseCase,
-                assignMediaAssetClientTagUseCase,
-                findActiveMediaAssetsByClientTagKeysetUseCase,
-                uploadMediaAssetVersionConditionalUseCase,
-                lockAndValidateActiveMediaAssetUseCase,
-                lockAndInspectMediaAssetUseCase,
-                optInEnqueueCoordinator,
-                mediaUploadSessionService,
-                streamMediaAssetUseCase,
-                resolveMediaPublicImageDeliveryUrlUseCase,
-                null
-        );
-    }
-
-    public MediaFacade(
-            GetMediaAssetDetailUseCase getMediaAssetDetailUseCase,
-            GetMediaAssetCurrentMetadataUseCase getMediaAssetCurrentMetadataUseCase,
-            ChangeMediaVisibilityUseCase changeMediaVisibilityUseCase,
-            ArchiveMediaAssetUseCase archiveMediaAssetUseCase,
-            RestoreMediaAssetUseCase restoreMediaAssetUseCase,
-            DeleteMediaAssetUseCase deleteMediaAssetUseCase,
-            UploadMediaAssetUseCase uploadMediaAssetUseCase,
-            UploadMediaAssetVersionUseCase uploadMediaAssetVersionUseCase,
-            GenerateMediaImageVariantUseCase generateMediaImageVariantUseCase,
-            GetCurrentMediaAssetVersionSnapshotUseCase getCurrentMediaAssetVersionSnapshotUseCase,
-            OpenMediaAssetVersionContentUseCase openMediaAssetVersionContentUseCase,
-            AssignMediaAssetClientTagUseCase assignMediaAssetClientTagUseCase,
-            FindActiveMediaAssetsByClientTagKeysetUseCase findActiveMediaAssetsByClientTagKeysetUseCase,
-            UploadMediaAssetVersionConditionalUseCase uploadMediaAssetVersionConditionalUseCase,
-            LockAndValidateActiveMediaAssetUseCase lockAndValidateActiveMediaAssetUseCase,
-            LockAndInspectMediaAssetUseCase lockAndInspectMediaAssetUseCase,
-            MediaUploadSessionService mediaUploadSessionService,
-            StreamMediaAssetUseCase streamMediaAssetUseCase,
-            ResolveMediaPublicImageDeliveryUrlUseCase resolveMediaPublicImageDeliveryUrlUseCase
-    ) {
-        this(
-                getMediaAssetDetailUseCase,
-                getMediaAssetCurrentMetadataUseCase,
-                changeMediaVisibilityUseCase,
-                archiveMediaAssetUseCase,
-                restoreMediaAssetUseCase,
-                deleteMediaAssetUseCase,
-                uploadMediaAssetUseCase,
-                uploadMediaAssetVersionUseCase,
-                generateMediaImageVariantUseCase,
-                getCurrentMediaAssetVersionSnapshotUseCase,
-                openMediaAssetVersionContentUseCase,
-                assignMediaAssetClientTagUseCase,
-                findActiveMediaAssetsByClientTagKeysetUseCase,
-                uploadMediaAssetVersionConditionalUseCase,
-                lockAndValidateActiveMediaAssetUseCase,
-                lockAndInspectMediaAssetUseCase,
-                mediaUploadSessionService,
-                streamMediaAssetUseCase,
-                resolveMediaPublicImageDeliveryUrlUseCase,
-                null,
-                false
-        );
-    }
-
-    public MediaFacade(
-            GetMediaAssetDetailUseCase getMediaAssetDetailUseCase,
-            GetMediaAssetCurrentMetadataUseCase getMediaAssetCurrentMetadataUseCase,
-            ChangeMediaVisibilityUseCase changeMediaVisibilityUseCase,
-            ArchiveMediaAssetUseCase archiveMediaAssetUseCase,
-            RestoreMediaAssetUseCase restoreMediaAssetUseCase,
-            DeleteMediaAssetUseCase deleteMediaAssetUseCase,
-            UploadMediaAssetUseCase uploadMediaAssetUseCase,
-            UploadMediaAssetVersionUseCase uploadMediaAssetVersionUseCase,
-            GenerateMediaImageVariantUseCase generateMediaImageVariantUseCase,
-            GetCurrentMediaAssetVersionSnapshotUseCase getCurrentMediaAssetVersionSnapshotUseCase,
-            OpenMediaAssetVersionContentUseCase openMediaAssetVersionContentUseCase,
-            AssignMediaAssetClientTagUseCase assignMediaAssetClientTagUseCase,
-            FindActiveMediaAssetsByClientTagKeysetUseCase findActiveMediaAssetsByClientTagKeysetUseCase,
-            UploadMediaAssetVersionConditionalUseCase uploadMediaAssetVersionConditionalUseCase,
-            LockAndValidateActiveMediaAssetUseCase lockAndValidateActiveMediaAssetUseCase,
-            LockAndInspectMediaAssetUseCase lockAndInspectMediaAssetUseCase,
-            MediaUploadSessionService mediaUploadSessionService,
-            StreamMediaAssetUseCase streamMediaAssetUseCase
-    ) {
-        this(
-                getMediaAssetDetailUseCase,
-                getMediaAssetCurrentMetadataUseCase,
-                changeMediaVisibilityUseCase,
-                archiveMediaAssetUseCase,
-                restoreMediaAssetUseCase,
-                deleteMediaAssetUseCase,
-                uploadMediaAssetUseCase,
-                uploadMediaAssetVersionUseCase,
-                generateMediaImageVariantUseCase,
-                getCurrentMediaAssetVersionSnapshotUseCase,
-                openMediaAssetVersionContentUseCase,
-                assignMediaAssetClientTagUseCase,
-                findActiveMediaAssetsByClientTagKeysetUseCase,
-                uploadMediaAssetVersionConditionalUseCase,
-                lockAndValidateActiveMediaAssetUseCase,
-                lockAndInspectMediaAssetUseCase,
-                mediaUploadSessionService,
-                streamMediaAssetUseCase,
-                null,
-                null,
-                false
-        );
-    }
-
-    private MediaFacade(
-            GetMediaAssetDetailUseCase getMediaAssetDetailUseCase,
-            GetMediaAssetCurrentMetadataUseCase getMediaAssetCurrentMetadataUseCase,
-            ChangeMediaVisibilityUseCase changeMediaVisibilityUseCase,
-            ArchiveMediaAssetUseCase archiveMediaAssetUseCase,
-            RestoreMediaAssetUseCase restoreMediaAssetUseCase,
-            DeleteMediaAssetUseCase deleteMediaAssetUseCase,
-            UploadMediaAssetUseCase uploadMediaAssetUseCase,
-            UploadMediaAssetVersionUseCase uploadMediaAssetVersionUseCase,
-            GenerateMediaImageVariantUseCase generateMediaImageVariantUseCase,
-            GetCurrentMediaAssetVersionSnapshotUseCase getCurrentMediaAssetVersionSnapshotUseCase,
-            OpenMediaAssetVersionContentUseCase openMediaAssetVersionContentUseCase,
-            AssignMediaAssetClientTagUseCase assignMediaAssetClientTagUseCase,
-            FindActiveMediaAssetsByClientTagKeysetUseCase findActiveMediaAssetsByClientTagKeysetUseCase,
-            UploadMediaAssetVersionConditionalUseCase uploadMediaAssetVersionConditionalUseCase,
-            LockAndValidateActiveMediaAssetUseCase lockAndValidateActiveMediaAssetUseCase,
-            LockAndInspectMediaAssetUseCase lockAndInspectMediaAssetUseCase,
-            MediaUploadSessionService mediaUploadSessionService,
-            StreamMediaAssetUseCase streamMediaAssetUseCase,
-            ResolveMediaPublicImageDeliveryUrlUseCase resolveMediaPublicImageDeliveryUrlUseCase,
-            OptInHlsPackagingEnqueueCoordinator optInEnqueueCoordinator,
-            boolean strictAutoEnqueueWiring
-    ) {
-        this(
-                getMediaAssetDetailUseCase,
-                getMediaAssetCurrentMetadataUseCase,
-                changeMediaVisibilityUseCase,
-                archiveMediaAssetUseCase,
-                restoreMediaAssetUseCase,
-                deleteMediaAssetUseCase,
-                uploadMediaAssetUseCase,
-                uploadMediaAssetVersionUseCase,
-                generateMediaImageVariantUseCase,
-                getCurrentMediaAssetVersionSnapshotUseCase,
-                openMediaAssetVersionContentUseCase,
-                assignMediaAssetClientTagUseCase,
-                findActiveMediaAssetsByClientTagKeysetUseCase,
-                uploadMediaAssetVersionConditionalUseCase,
-                lockAndValidateActiveMediaAssetUseCase,
-                lockAndInspectMediaAssetUseCase,
-                mediaUploadSessionService,
-                streamMediaAssetUseCase,
-                resolveMediaPublicImageDeliveryUrlUseCase,
-                null,
-                optInEnqueueCoordinator,
-                strictAutoEnqueueWiring
-        );
-    }
-
-    private MediaFacade(
-            GetMediaAssetDetailUseCase getMediaAssetDetailUseCase,
-            GetMediaAssetCurrentMetadataUseCase getMediaAssetCurrentMetadataUseCase,
-            ChangeMediaVisibilityUseCase changeMediaVisibilityUseCase,
-            ArchiveMediaAssetUseCase archiveMediaAssetUseCase,
-            RestoreMediaAssetUseCase restoreMediaAssetUseCase,
-            DeleteMediaAssetUseCase deleteMediaAssetUseCase,
-            UploadMediaAssetUseCase uploadMediaAssetUseCase,
-            UploadMediaAssetVersionUseCase uploadMediaAssetVersionUseCase,
-            GenerateMediaImageVariantUseCase generateMediaImageVariantUseCase,
-            GetCurrentMediaAssetVersionSnapshotUseCase getCurrentMediaAssetVersionSnapshotUseCase,
-            OpenMediaAssetVersionContentUseCase openMediaAssetVersionContentUseCase,
-            AssignMediaAssetClientTagUseCase assignMediaAssetClientTagUseCase,
-            FindActiveMediaAssetsByClientTagKeysetUseCase findActiveMediaAssetsByClientTagKeysetUseCase,
-            UploadMediaAssetVersionConditionalUseCase uploadMediaAssetVersionConditionalUseCase,
-            LockAndValidateActiveMediaAssetUseCase lockAndValidateActiveMediaAssetUseCase,
-            LockAndInspectMediaAssetUseCase lockAndInspectMediaAssetUseCase,
-            MediaUploadSessionService mediaUploadSessionService,
-            StreamMediaAssetUseCase streamMediaAssetUseCase,
-            ResolveMediaPublicImageDeliveryUrlUseCase resolveMediaPublicImageDeliveryUrlUseCase,
-            ResolveMediaPublicDecorativeVideoDeliveryUrlUseCase resolveMediaPublicDecorativeVideoDeliveryUrlUseCase,
-            OptInHlsPackagingEnqueueCoordinator optInEnqueueCoordinator,
-            boolean strictAutoEnqueueWiring
     ) {
         this.getMediaAssetDetailUseCase = Objects.requireNonNull(
                 getMediaAssetDetailUseCase,
@@ -437,15 +186,96 @@ public class MediaFacade implements MediaContract {
                 uploadMediaAssetVersionConditionalUseCase,
                 "UploadMediaAssetVersionConditionalUseCase cannot be null."
         );
-        this.mediaUploadSessionService = mediaUploadSessionService;
         this.streamMediaAssetUseCase = streamMediaAssetUseCase;
         this.lockAndValidateActiveMediaAssetUseCase = lockAndValidateActiveMediaAssetUseCase;
         this.lockAndInspectMediaAssetUseCase = lockAndInspectMediaAssetUseCase;
         this.resolveMediaPublicImageDeliveryUrlUseCase = resolveMediaPublicImageDeliveryUrlUseCase;
         this.resolveMediaPublicDecorativeVideoDeliveryUrlUseCase = resolveMediaPublicDecorativeVideoDeliveryUrlUseCase;
-        this.optInEnqueueCoordinator = strictAutoEnqueueWiring
-                ? Objects.requireNonNull(optInEnqueueCoordinator, "OptInHlsPackagingEnqueueCoordinator cannot be null.")
-                : optInEnqueueCoordinator;
+    }
+
+    public MediaFacade(
+            GetMediaAssetDetailUseCase getMediaAssetDetailUseCase,
+            GetMediaAssetCurrentMetadataUseCase getMediaAssetCurrentMetadataUseCase,
+            ChangeMediaVisibilityUseCase changeMediaVisibilityUseCase,
+            ArchiveMediaAssetUseCase archiveMediaAssetUseCase,
+            RestoreMediaAssetUseCase restoreMediaAssetUseCase,
+            DeleteMediaAssetUseCase deleteMediaAssetUseCase,
+            UploadMediaAssetUseCase uploadMediaAssetUseCase,
+            UploadMediaAssetVersionUseCase uploadMediaAssetVersionUseCase,
+            GenerateMediaImageVariantUseCase generateMediaImageVariantUseCase,
+            GetCurrentMediaAssetVersionSnapshotUseCase getCurrentMediaAssetVersionSnapshotUseCase,
+            OpenMediaAssetVersionContentUseCase openMediaAssetVersionContentUseCase,
+            AssignMediaAssetClientTagUseCase assignMediaAssetClientTagUseCase,
+            FindActiveMediaAssetsByClientTagKeysetUseCase findActiveMediaAssetsByClientTagKeysetUseCase,
+            UploadMediaAssetVersionConditionalUseCase uploadMediaAssetVersionConditionalUseCase,
+            LockAndValidateActiveMediaAssetUseCase lockAndValidateActiveMediaAssetUseCase,
+            LockAndInspectMediaAssetUseCase lockAndInspectMediaAssetUseCase,
+            StreamMediaAssetUseCase streamMediaAssetUseCase,
+            ResolveMediaPublicImageDeliveryUrlUseCase resolveMediaPublicImageDeliveryUrlUseCase
+    ) {
+        this(
+                getMediaAssetDetailUseCase,
+                getMediaAssetCurrentMetadataUseCase,
+                changeMediaVisibilityUseCase,
+                archiveMediaAssetUseCase,
+                restoreMediaAssetUseCase,
+                deleteMediaAssetUseCase,
+                uploadMediaAssetUseCase,
+                uploadMediaAssetVersionUseCase,
+                generateMediaImageVariantUseCase,
+                getCurrentMediaAssetVersionSnapshotUseCase,
+                openMediaAssetVersionContentUseCase,
+                assignMediaAssetClientTagUseCase,
+                findActiveMediaAssetsByClientTagKeysetUseCase,
+                uploadMediaAssetVersionConditionalUseCase,
+                lockAndValidateActiveMediaAssetUseCase,
+                lockAndInspectMediaAssetUseCase,
+                streamMediaAssetUseCase,
+                resolveMediaPublicImageDeliveryUrlUseCase,
+                null
+        );
+    }
+
+    public MediaFacade(
+            GetMediaAssetDetailUseCase getMediaAssetDetailUseCase,
+            GetMediaAssetCurrentMetadataUseCase getMediaAssetCurrentMetadataUseCase,
+            ChangeMediaVisibilityUseCase changeMediaVisibilityUseCase,
+            ArchiveMediaAssetUseCase archiveMediaAssetUseCase,
+            RestoreMediaAssetUseCase restoreMediaAssetUseCase,
+            DeleteMediaAssetUseCase deleteMediaAssetUseCase,
+            UploadMediaAssetUseCase uploadMediaAssetUseCase,
+            UploadMediaAssetVersionUseCase uploadMediaAssetVersionUseCase,
+            GenerateMediaImageVariantUseCase generateMediaImageVariantUseCase,
+            GetCurrentMediaAssetVersionSnapshotUseCase getCurrentMediaAssetVersionSnapshotUseCase,
+            OpenMediaAssetVersionContentUseCase openMediaAssetVersionContentUseCase,
+            AssignMediaAssetClientTagUseCase assignMediaAssetClientTagUseCase,
+            FindActiveMediaAssetsByClientTagKeysetUseCase findActiveMediaAssetsByClientTagKeysetUseCase,
+            UploadMediaAssetVersionConditionalUseCase uploadMediaAssetVersionConditionalUseCase,
+            LockAndValidateActiveMediaAssetUseCase lockAndValidateActiveMediaAssetUseCase,
+            LockAndInspectMediaAssetUseCase lockAndInspectMediaAssetUseCase,
+            StreamMediaAssetUseCase streamMediaAssetUseCase
+    ) {
+        this(
+                getMediaAssetDetailUseCase,
+                getMediaAssetCurrentMetadataUseCase,
+                changeMediaVisibilityUseCase,
+                archiveMediaAssetUseCase,
+                restoreMediaAssetUseCase,
+                deleteMediaAssetUseCase,
+                uploadMediaAssetUseCase,
+                uploadMediaAssetVersionUseCase,
+                generateMediaImageVariantUseCase,
+                getCurrentMediaAssetVersionSnapshotUseCase,
+                openMediaAssetVersionContentUseCase,
+                assignMediaAssetClientTagUseCase,
+                findActiveMediaAssetsByClientTagKeysetUseCase,
+                uploadMediaAssetVersionConditionalUseCase,
+                lockAndValidateActiveMediaAssetUseCase,
+                lockAndInspectMediaAssetUseCase,
+                streamMediaAssetUseCase,
+                null,
+                null
+        );
     }
 
     public MediaFacade(
@@ -483,9 +313,7 @@ public class MediaFacade implements MediaContract {
                 null,
                 null,
                 null,
-                null,
-                null,
-                false
+                null
         );
     }
 
@@ -524,10 +352,8 @@ public class MediaFacade implements MediaContract {
                 null,
                 null,
                 null,
-                null,
                 resolveMediaPublicImageDeliveryUrlUseCase,
-                null,
-                false
+                null
         );
     }
 
@@ -567,9 +393,7 @@ public class MediaFacade implements MediaContract {
                 null,
                 null,
                 null,
-                null,
-                null,
-                false
+                null
         );
     }
 
@@ -610,9 +434,7 @@ public class MediaFacade implements MediaContract {
                 lockAndInspectMediaAssetUseCase,
                 null,
                 null,
-                null,
-                null,
-                false
+                null
         );
     }
 
@@ -836,9 +658,6 @@ public class MediaFacade implements MediaContract {
         restoreMediaAssetUseCase.execute(
                 new RestoreMediaAssetCommand(assetId)
         );
-        if (optInEnqueueCoordinator != null) {
-            optInEnqueueCoordinator.enqueueRestoredCurrentVersionIfEnabledSafely(assetId);
-        }
     }
 
     @Override
@@ -985,177 +804,6 @@ public class MediaFacade implements MediaContract {
             case ARCHIVED -> MediaAssetStatusDTO.ARCHIVED;
             case DELETED -> MediaAssetStatusDTO.DELETED;
         };
-    }
-
-    @Override
-    public MediaUploadSessionResponseDTO allocateUploadSession(AllocateUploadSessionRequestDTO request) {
-        Objects.requireNonNull(request, "AllocateUploadSessionRequestDTO cannot be null.");
-        ensureUploadSessionServiceAvailable();
-        MediaUploadSession session = mediaUploadSessionService.allocateSession(
-                request.initiatorPrincipalId(),
-                request.consumerContext(),
-                request.targetEntityType(),
-                request.targetEntityId(),
-                request.idempotencyKey(),
-                request.declaredSizeBytes(),
-                request.originalFilename(),
-                request.clientTag()
-        );
-        return toUploadSessionResponseDTO(session);
-    }
-
-    @Override
-    public MediaUploadSessionResponseDTO initiateUploadSession(UUID sessionId, String requestingPrincipalId) {
-        Objects.requireNonNull(sessionId, "sessionId cannot be null.");
-        Objects.requireNonNull(requestingPrincipalId, "requestingPrincipalId cannot be null.");
-        ensureUploadSessionServiceAvailable();
-        MediaUploadSession session = mediaUploadSessionService.initiateMultipartUpload(sessionId, requestingPrincipalId);
-        return toUploadSessionResponseDTO(session);
-    }
-
-    @Override
-    public String generatePresignedPartUploadUrl(UUID sessionId, int partNumber, String requestingPrincipalId) {
-        Objects.requireNonNull(sessionId, "sessionId cannot be null.");
-        Objects.requireNonNull(requestingPrincipalId, "requestingPrincipalId cannot be null.");
-        ensureUploadSessionServiceAvailable();
-        return mediaUploadSessionService.generatePresignedPartUploadUrl(sessionId, partNumber, requestingPrincipalId);
-    }
-
-    @Override
-    public MediaUploadSessionResponseDTO claimCompletionIntent(ClaimCompletionIntentRequestDTO request) {
-        Objects.requireNonNull(request, "ClaimCompletionIntentRequestDTO cannot be null.");
-        ensureUploadSessionServiceAvailable();
-        List<MultipartManifestPart> domainManifest = request.manifest().stream()
-                .map(p -> new MultipartManifestPart(p.partNumber(), p.sizeBytes(), p.eTag()))
-                .toList();
-        MediaUploadSession session = mediaUploadSessionService.claimCompletionIntent(
-                request.sessionId(),
-                request.requestingPrincipalId(),
-                request.targetEntityType(),
-                request.targetEntityId(),
-                request.declaredContentHash(),
-                domainManifest
-        );
-        return toUploadSessionResponseDTO(session);
-    }
-
-    @Override
-    public MediaUploadSessionResponseDTO completeMultipartUpload(CompleteMultipartUploadRequestDTO request) {
-        Objects.requireNonNull(request, "CompleteMultipartUploadRequestDTO cannot be null.");
-        ensureUploadSessionServiceAvailable();
-        List<MultipartManifestPart> domainManifest = (request.manifest() != null)
-                ? request.manifest().stream().map(p -> new MultipartManifestPart(p.partNumber(), p.sizeBytes(), p.eTag())).toList()
-                : null;
-        MediaUploadSession session = mediaUploadSessionService.completeMultipartUpload(
-                request.sessionId(),
-                request.requestingPrincipalId(),
-                domainManifest
-        );
-        return toUploadSessionResponseDTO(session);
-    }
-
-    @Override
-    public MediaUploadSessionResponseDTO abortUploadSession(UUID sessionId, String requestingPrincipalId) {
-        Objects.requireNonNull(sessionId, "sessionId cannot be null.");
-        Objects.requireNonNull(requestingPrincipalId, "requestingPrincipalId cannot be null.");
-        ensureUploadSessionServiceAvailable();
-        MediaUploadSession session = mediaUploadSessionService.abortSession(sessionId, requestingPrincipalId);
-        return toUploadSessionResponseDTO(session);
-    }
-
-    @Override
-    public Optional<MediaUploadSessionResponseDTO> getUploadSession(UUID sessionId) {
-        Objects.requireNonNull(sessionId, "sessionId cannot be null.");
-        ensureUploadSessionServiceAvailable();
-        return mediaUploadSessionService.findById(sessionId)
-                .map(this::toUploadSessionResponseDTO);
-    }
-
-    @Override
-    public Optional<MediaUploadSessionResponseDTO> findCompletedSessionByAssetId(UUID assetId) {
-        if (assetId == null) {
-            return Optional.empty();
-        }
-        ensureUploadSessionServiceAvailable();
-        return mediaUploadSessionService.findCompletedSessionByAssetId(assetId)
-                .map(this::toUploadSessionResponseDTO);
-    }
-
-    @Override
-    public MediaUploadSessionPageDTO findCompletedUploadSessions(
-            String initiatorPrincipalId,
-            String consumerContext,
-            String targetEntityType,
-            String mediaType,
-            UUID targetEntityId,
-            int page,
-            int size
-    ) {
-        ensureUploadSessionServiceAvailable();
-        MediaUploadSessionPage sessionPage = mediaUploadSessionService.findCompletedSessions(
-                initiatorPrincipalId,
-                consumerContext,
-                targetEntityType,
-                mediaType,
-                targetEntityId,
-                page,
-                size
-        );
-
-        List<MediaUploadSessionResponseDTO> items = sessionPage.items().stream()
-                .map(this::toUploadSessionResponseDTO)
-                .toList();
-
-        return new MediaUploadSessionPageDTO(
-                items,
-                sessionPage.page(),
-                sessionPage.size(),
-                sessionPage.totalElements(),
-                sessionPage.totalPages(),
-                sessionPage.isFirst(),
-                sessionPage.isLast()
-        );
-    }
-
-    @Override
-    public MediaUploadSessionPageDTO findCompletedUploadSessions(
-            String initiatorPrincipalId,
-            String consumerContext,
-            String targetEntityType,
-            UUID targetEntityId,
-            int page,
-            int size
-    ) {
-        return findCompletedUploadSessions(initiatorPrincipalId, consumerContext, targetEntityType, null, targetEntityId, page, size);
-    }
-
-    private MediaUploadSessionResponseDTO toUploadSessionResponseDTO(MediaUploadSession session) {
-        if (session == null) {
-            return null;
-        }
-        return new MediaUploadSessionResponseDTO(
-                session.getId(),
-                session.getStatus().name(),
-                session.getInitiatorPrincipalId(),
-                session.getConsumerContext(),
-                session.getTargetEntityType(),
-                session.getTargetEntityId(),
-                session.getDeclaredSizeBytes(),
-                session.getPartSizeBytes(),
-                session.getExpectedPartCount(),
-                session.getOriginalFilename(),
-                session.getClientTag(),
-                session.getRegisteredAssetId(),
-                session.getCreatedAt(),
-                session.getExpiresAt(),
-                session.getCompletedAt()
-        );
-    }
-
-    private void ensureUploadSessionServiceAvailable() {
-        if (mediaUploadSessionService == null) {
-            throw new IllegalStateException("MediaUploadSessionService is not configured or available.");
-        }
     }
 
     @Override

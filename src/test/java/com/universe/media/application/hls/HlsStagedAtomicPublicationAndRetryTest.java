@@ -578,8 +578,8 @@ class HlsStagedAtomicPublicationAndRetryTest {
     }
 
     @Test
-    @DisplayName("Case Q: Feature flag disabled preserves legacy HybridHlsPackagingCoordinator path without invoking staged incremental coordinator")
-    void featureFlagDisabledPreservesLegacyPath() throws Exception {
+    @DisplayName("Case Q: Canonical immutable pipeline stays active even when legacy flag input is false (Gen 2 writer retired)")
+    void canonicalImmutablePipelineRemainsActiveWithoutLegacyFallback() throws Exception {
         Harness h = new Harness(tempDir, false);
         h.seedFreshDraftEpisodeWithoutPackages();
 
@@ -588,17 +588,17 @@ class HlsStagedAtomicPublicationAndRetryTest {
                 "2160p",
                 null,
                 null,
-                "legacy-flag-off-1"
+                "canonical-no-legacy-fallback-1"
         );
 
         ClaimedVideoPackagingLease lease1 = h.claimJob(jobId, "worker-1");
         HlsPackagingAttemptOutcome out1 = h.processor.process(lease1, "worker-1", h.liveGuard());
         assertThat(out1.status())
-                .as("Legacy flag-off path out=" + out1)
+                .as("Canonical immutable path out=" + out1)
                 .isEqualTo(HlsPackagingOutcomeStatus.SUCCESS);
-        assertThat(h.renditions).isEmpty();
+        assertThat(h.renditions).isNotEmpty();
         assertThat(h.findReadyVideo().orElseThrow().effectiveStorageLayout())
-                .isEqualTo(HlsTrackPackageStorageLayout.EXCLUSIVE_PACKAGE_PREFIX);
+                .isEqualTo(HlsTrackPackageStorageLayout.SHARED_IMMUTABLE_RENDITIONS);
     }
 
     // -------------------------------------------------------------------------
@@ -653,13 +653,13 @@ class HlsStagedAtomicPublicationAndRetryTest {
         final HlsRenditionOwnershipService ownershipService;
         final HlsRenditionRemoteVerificationService remoteVerifier;
         final CompleteVerifiedIncrementalHlsPublicationUseCase publicationUseCase;
-        final CompleteVerifiedHybridHlsPackagingJobUseCase completeHybridJobUseCase;
+        final HlsPackagingRetentionPolicy retentionPolicy;
         final FailMediaVideoPackagingJobUseCase failJobUseCase;
         final CancelOrSupersedeMediaVideoPackagingUseCase cancelUseCase;
         final RollbackHlsVideoPackageUseCase rollbackUseCase;
         final MediaHlsIncrementalRenditionContractService incrementalContractService;
         final IncrementalHlsRenditionCoordinator incrementalCoordinator;
-        final HybridHlsPackagingCoordinator hybridCoordinator;
+        final HybridHlsAudioPackagingCoordinator audioCoordinator;
         final ProcessClaimedHybridHlsPackagingLeaseUseCase processor;
         final MediaHlsPlaybackContractService playbackService;
 
@@ -676,8 +676,8 @@ class HlsStagedAtomicPublicationAndRetryTest {
             this.publicationUseCase = new CompleteVerifiedIncrementalHlsPublicationUseCase(
                     assetRepo, null, jobRepo, legacyPkgRepo, trackPort, rndPort, ownershipService, remoteVerifier, clock::get
             );
-            this.completeHybridJobUseCase = new CompleteVerifiedHybridHlsPackagingJobUseCase(
-                    assetRepo, null, jobRepo, legacyPkgRepo, trackPort, clock::get
+            this.retentionPolicy = new HlsPackagingRetentionPolicy(
+                    assetRepo, null, jobRepo, trackPort, clock::get
             );
             this.failJobUseCase = new FailMediaVideoPackagingJobUseCase(
                     assetRepo, jobRepo, legacyPkgRepo, clock::get
@@ -700,8 +700,8 @@ class HlsStagedAtomicPublicationAndRetryTest {
             this.incrementalCoordinator = new IncrementalHlsRenditionCoordinator(
                     engine, storagePort, trackPort, rndPort, remoteVerifier, publicationUseCase, clock::get, HlsStorageKeyFormat.V2
             );
-            this.hybridCoordinator = new HybridHlsPackagingCoordinator(
-                    engine, storagePort, trackPort, HlsStorageKeyFormat.V2, null
+            this.audioCoordinator = new HybridHlsAudioPackagingCoordinator(
+                    engine, storagePort, trackPort
             );
 
             ResolveMediaVideoSourceSnapshotUseCase resolveVideo = mock(ResolveMediaVideoSourceSnapshotUseCase.class);
@@ -756,10 +756,10 @@ class HlsStagedAtomicPublicationAndRetryTest {
             };
 
             this.processor = new ProcessClaimedHybridHlsPackagingLeaseUseCase(
-                    resolveVideo, resolveAudio, videoDl, audioDl, hybridCoordinator, trackPort,
-                    List.of(provider), completeHybridJobUseCase, failJobUseCase,
+                    resolveVideo, resolveAudio, videoDl, audioDl, audioCoordinator, trackPort,
+                    List.of(provider), retentionPolicy, failJobUseCase,
                     HlsPackageKeyValidator.REQUIRED_PROVIDER_ID, "pub-bucket",
-                    HlsPackagingArtifactLimits.defaults(), incrementalCoordinator, incrementalEnabled
+                    HlsPackagingArtifactLimits.defaults(), incrementalCoordinator
             );
 
             HybridHlsPlaybackProperties props = new HybridHlsPlaybackProperties();
@@ -1274,7 +1274,7 @@ class HlsStagedAtomicPublicationAndRetryTest {
             seedFreshDraftEpisodeWithoutPackages();
             legacyVideoPkgId = UUID.randomUUID();
             UUID legVidUuid = UUID.randomUUID();
-            StorageKey legVidPfx = HlsPackageKeyValidator.buildCanonicalPrefix(HlsPackageMode.VIDEO_ONLY, videoAssetId, 1, legVidUuid, HlsStorageKeyFormat.V1);
+            StorageKey legVidPfx = HlsPackageKeyValidator.buildCanonicalPrefix(HlsPackageMode.VIDEO_ONLY, videoAssetId, 1, legVidUuid, HlsStorageKeyFormat.V2);
             TrackPackageRecord legVid = new TrackPackageRecord(
                     legacyVideoPkgId, videoAssetId, videoVerId, 1, legVidUuid,
                     HlsPackageMode.VIDEO_ONLY, HlsStorageDestination.PUBLIC_HLS, "r2-hls", "pub-bucket",
@@ -1282,13 +1282,13 @@ class HlsStagedAtomicPublicationAndRetryTest {
                     null, null,
                     "{\"profile\":\"compat-h264-v1\",\"segDur\":6,\"video\":[{\"tier\":\"2160p\",\"playlist\":\"video/2160p/playlist.m3u8\",\"w\":3840,\"h\":1608,\"codecs\":\"avc1.640033\",\"bandwidth\":12000000}]}",
                     "{}", 900L, 12, "READY", T0.minusSeconds(3600), T0.minusSeconds(3600), T0.minusSeconds(3600),
-                    null, null, HlsTrackPackageStorageLayout.EXCLUSIVE_PACKAGE_PREFIX, 1L
+                    null, null, HlsTrackPackageStorageLayout.SHARED_IMMUTABLE_RENDITIONS, 1L
             );
             packages.put(legacyVideoPkgId, legVid);
 
             legacyAudioPkgId = UUID.randomUUID();
             UUID legAudUuid = UUID.randomUUID();
-            StorageKey legAudPfx = HlsPackageKeyValidator.buildCanonicalPrefix(HlsPackageMode.AUDIO_ONLY, publicAudioAssetId, 1, legAudUuid, HlsStorageKeyFormat.V1);
+            StorageKey legAudPfx = HlsPackageKeyValidator.buildCanonicalPrefix(HlsPackageMode.AUDIO_ONLY, publicAudioAssetId, 1, legAudUuid, HlsStorageKeyFormat.V2);
             TrackPackageRecord legAud = new TrackPackageRecord(
                     legacyAudioPkgId, publicAudioAssetId, publicAudioVerId, 1, legAudUuid,
                     HlsPackageMode.AUDIO_ONLY, HlsStorageDestination.PUBLIC_HLS, "r2-hls", "pub-bucket",

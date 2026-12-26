@@ -18,15 +18,14 @@ import java.util.Optional;
 @ConditionalOnProperty(prefix = "media.hls.hybrid.storage", name = "enabled", havingValue = "true")
 public class HybridR2HlsStorageProperties {
 
-    public static final int DEFAULT_MAX_VERIFICATION_COUNT = R2HlsStorageProperties.DEFAULT_MAX_VERIFICATION_COUNT;
+    public static final int DEFAULT_MAX_VERIFICATION_COUNT = R2HlsBucketConfig.DEFAULT_MAX_VERIFICATION_COUNT;
     public static final int MIN_MAX_VERIFICATION_COUNT = 4;
     public static final int MAX_VERIFICATION_COUNT_CEILING = 20_000;
 
     private final boolean enabled;
-    private final R2HlsStorageProperties publicHls;
-    private final R2HlsStorageProperties privateHls;
+    private final R2HlsBucketConfig publicHls;
+    private final R2HlsBucketConfig privateHls;
     private final String publicCdnBaseUrl;
-    private final boolean sourceMp4PublicDeliveryEnabled;
 
     public HybridR2HlsStorageProperties(
             boolean enabled,
@@ -40,8 +39,7 @@ public class HybridR2HlsStorageProperties {
             String privateEndpoint,
             String privateAccessKeyId,
             String privateSecretKey,
-            String privateRegion,
-            boolean sourceMp4PublicDeliveryEnabled
+            String privateRegion
     ) {
         this(
                 enabled,
@@ -57,7 +55,8 @@ public class HybridR2HlsStorageProperties {
                 privateAccessKeyId,
                 privateSecretKey,
                 privateRegion,
-                sourceMp4PublicDeliveryEnabled
+                R2HlsBucketConfig.DEFAULT_UPLOAD_STAGE_TIMEOUT_SECONDS,
+                DEFAULT_MAX_VERIFICATION_COUNT
         );
     }
 
@@ -75,42 +74,6 @@ public class HybridR2HlsStorageProperties {
             String privateAccessKeyId,
             String privateSecretKey,
             String privateRegion,
-            boolean sourceMp4PublicDeliveryEnabled
-    ) {
-        this(
-                enabled,
-                publicBucket,
-                publicEndpoint,
-                publicAccessKeyId,
-                publicSecretKey,
-                publicRegion,
-                publicCdnBaseUrl,
-                legacyStoragePublicCdnBaseUrl,
-                privateBucket,
-                privateEndpoint,
-                privateAccessKeyId,
-                privateSecretKey,
-                privateRegion,
-                sourceMp4PublicDeliveryEnabled,
-                R2HlsStorageProperties.DEFAULT_UPLOAD_STAGE_TIMEOUT_SECONDS
-        );
-    }
-
-    public HybridR2HlsStorageProperties(
-            boolean enabled,
-            String publicBucket,
-            String publicEndpoint,
-            String publicAccessKeyId,
-            String publicSecretKey,
-            String publicRegion,
-            String publicCdnBaseUrl,
-            String legacyStoragePublicCdnBaseUrl,
-            String privateBucket,
-            String privateEndpoint,
-            String privateAccessKeyId,
-            String privateSecretKey,
-            String privateRegion,
-            boolean sourceMp4PublicDeliveryEnabled,
             int uploadStageTimeoutSeconds
     ) {
         this(
@@ -127,7 +90,6 @@ public class HybridR2HlsStorageProperties {
                 privateAccessKeyId,
                 privateSecretKey,
                 privateRegion,
-                sourceMp4PublicDeliveryEnabled,
                 uploadStageTimeoutSeconds,
                 DEFAULT_MAX_VERIFICATION_COUNT
         );
@@ -148,9 +110,8 @@ public class HybridR2HlsStorageProperties {
             @Value("${media.storage.r2-hls-private.access-key-id:}") String privateAccessKeyId,
             @Value("${media.storage.r2-hls-private.secret-access-key:}") String privateSecretKey,
             @Value("${media.storage.r2-hls-private.region:auto}") String privateRegion,
-            @Value("${media.hls.hybrid.public-source-delivery.enabled:false}") boolean sourceMp4PublicDeliveryEnabled,
             @Value("${media.hls.hybrid.storage.upload-stage-timeout-seconds:"
-                    + R2HlsStorageProperties.DEFAULT_UPLOAD_STAGE_TIMEOUT_SECONDS + "}")
+                    + R2HlsBucketConfig.DEFAULT_UPLOAD_STAGE_TIMEOUT_SECONDS + "}")
             int uploadStageTimeoutSeconds,
             @Value("${media.hls.hybrid.storage.max-verification-count:"
                     + DEFAULT_MAX_VERIFICATION_COUNT + "}")
@@ -166,17 +127,15 @@ public class HybridR2HlsStorageProperties {
                         privateBucket, privateEndpoint, privateAccessKeyId, privateSecretKey, privateRegion,
                         uploadStageTimeoutSeconds, validateMaxVerificationCount(maxVerificationCount)
                 ),
-                resolveEffectivePublicCdnBaseUrl(publicCdnBaseUrl, legacyStoragePublicCdnBaseUrl),
-                sourceMp4PublicDeliveryEnabled
+                resolveEffectivePublicCdnBaseUrl(publicCdnBaseUrl, legacyStoragePublicCdnBaseUrl)
         );
     }
 
     public HybridR2HlsStorageProperties(
             boolean enabled,
-            R2HlsStorageProperties publicHls,
-            R2HlsStorageProperties privateHls,
-            String publicCdnBaseUrl,
-            boolean sourceMp4PublicDeliveryEnabled
+            R2HlsBucketConfig publicHls,
+            R2HlsBucketConfig privateHls,
+            String publicCdnBaseUrl
     ) {
         this.enabled = enabled;
         this.publicHls = Objects.requireNonNull(publicHls, "publicHls properties cannot be null.");
@@ -187,12 +146,6 @@ public class HybridR2HlsStorageProperties {
             );
         }
         this.publicCdnBaseUrl = normalizeOptionalPublicCdnBaseUrl(publicCdnBaseUrl);
-        if (sourceMp4PublicDeliveryEnabled && this.publicCdnBaseUrl == null) {
-            throw new IllegalStateException(
-                    "sourceMp4PublicDeliveryEnabled requires a valid custom-domain publicCdnBaseUrl."
-            );
-        }
-        this.sourceMp4PublicDeliveryEnabled = sourceMp4PublicDeliveryEnabled;
     }
 
     private static int validateMaxVerificationCount(int maxVerificationCount) {
@@ -207,7 +160,7 @@ public class HybridR2HlsStorageProperties {
         return maxVerificationCount;
     }
 
-    private static R2HlsStorageProperties defaultProperties(
+    private static R2HlsBucketConfig defaultProperties(
             String bucket,
             String endpoint,
             String accessKeyId,
@@ -216,22 +169,19 @@ public class HybridR2HlsStorageProperties {
             int uploadStageTimeoutSeconds,
             int maxVerificationCount
     ) {
-        return new R2HlsStorageProperties(
+        return new R2HlsBucketConfig(
                 bucket,
                 endpoint,
                 accessKeyId,
                 secretKey,
                 region,
-                R2HlsStorageProperties.DEFAULT_MAX_CONCURRENT_UPLOADS,
-                R2HlsStorageProperties.DEFAULT_REQUEST_TIMEOUT_SECONDS,
-                R2HlsStorageProperties.DEFAULT_TOTAL_ATTEMPT_TIMEOUT_SECONDS,
+                R2HlsBucketConfig.DEFAULT_MAX_CONCURRENT_UPLOADS,
+                R2HlsBucketConfig.DEFAULT_REQUEST_TIMEOUT_SECONDS,
+                R2HlsBucketConfig.DEFAULT_TOTAL_ATTEMPT_TIMEOUT_SECONDS,
                 uploadStageTimeoutSeconds,
-                R2HlsStorageProperties.DEFAULT_MAX_RETRIES,
-                R2HlsStorageProperties.DEFAULT_MAX_ARTIFACT_SIZE_BYTES,
+                R2HlsBucketConfig.DEFAULT_MAX_RETRIES,
+                R2HlsBucketConfig.DEFAULT_MAX_ARTIFACT_SIZE_BYTES,
                 maxVerificationCount,
-                R2HlsStorageProperties.DEFAULT_PURGE_MAX_DURATION_SECONDS,
-                R2HlsStorageProperties.DEFAULT_PURGE_BATCH_SIZE,
-                R2HlsStorageProperties.DEFAULT_PURGE_MAX_KEYS,
                 false
         );
     }
@@ -315,19 +265,15 @@ public class HybridR2HlsStorageProperties {
         return enabled;
     }
 
-    public R2HlsStorageProperties publicHls() {
+    public R2HlsBucketConfig publicHls() {
         return publicHls;
     }
 
-    public R2HlsStorageProperties privateHls() {
+    public R2HlsBucketConfig privateHls() {
         return privateHls;
     }
 
     public Optional<String> publicCdnBaseUrl() {
         return Optional.ofNullable(publicCdnBaseUrl);
-    }
-
-    public boolean sourceMp4PublicDeliveryEnabled() {
-        return sourceMp4PublicDeliveryEnabled;
     }
 }

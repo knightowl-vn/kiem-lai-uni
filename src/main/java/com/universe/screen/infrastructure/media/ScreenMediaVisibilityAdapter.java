@@ -5,7 +5,6 @@ import com.universe.media.contracts.dto.MediaAssetDetailDTO;
 import com.universe.media.contracts.dto.MediaAssetInspectionDTO;
 import com.universe.media.contracts.dto.MediaAssetStatusDTO;
 import com.universe.media.contracts.dto.MediaTypeDTO;
-import com.universe.media.contracts.dto.MediaUploadSessionResponseDTO;
 import com.universe.media.contracts.dto.MediaVersionDTO;
 import com.universe.media.contracts.dto.MediaVisibilityDTO;
 import com.universe.media.contracts.interfaces.MediaContract;
@@ -247,51 +246,7 @@ public class ScreenMediaVisibilityAdapter implements ScreenMediaVisibilityPort {
         if (videoMediaAssetId == null) {
             return;
         }
-
-        Optional<MediaUploadSessionResponseDTO> sessionOpt = mediaContract.findCompletedSessionByAssetId(videoMediaAssetId);
-        if (sessionOpt.isEmpty()) {
-            validateLocalFirstVideoProvenance(videoMediaAssetId, expectedEntryId);
-            return;
-        }
-
-        MediaUploadSessionResponseDTO session = sessionOpt.get();
-        if (!"screen".equalsIgnoreCase(session.consumerContext())) {
-            throw new ScreenVideoProvenanceException(
-                    "Vi phạm nguồn gốc video: Consumer context [" + session.consumerContext()
-                            + "] không khớp với Screen context."
-            );
-        }
-
-        if (!"SCREEN_ENTRY".equalsIgnoreCase(session.targetEntityType())) {
-            throw new ScreenVideoProvenanceException(
-                    "Vi phạm nguồn gốc video: Target entity type [" + session.targetEntityType()
-                            + "] không phải SCREEN_ENTRY."
-            );
-        }
-
-        if (!"COMPLETED".equalsIgnoreCase(session.status())) {
-            throw new ScreenVideoProvenanceException(
-                    "Vi phạm nguồn gốc video: Phiên tải lên [" + session.sessionId()
-                            + "] chưa hoàn tất (status=" + session.status() + ")."
-            );
-        }
-
-        UUID originalTargetEntryId = session.targetEntityId();
-        if (expectedEntryId != null) {
-            if (expectedEntryId.equals(originalTargetEntryId)) {
-                return; // Exact target binding match
-            }
-
-            // Verify server-verifiable authorized reuse relationship
-            boolean isAuthorizedReuse = isAuthorizedServerReuse(originalTargetEntryId, expectedEntryId);
-            if (!isAuthorizedReuse) {
-                throw new ScreenVideoProvenanceException(
-                        "Vi phạm nguồn gốc video: Tái sử dụng asset không được phép. Target gốc [" + originalTargetEntryId
-                                + "] và target hiện tại [" + expectedEntryId
-                                + "] không có quan hệ tái sử dụng được phê duyệt (khác Title và khác Franchise)."
-                );
-            }
-        }
+        validateLocalFirstVideoProvenance(videoMediaAssetId, expectedEntryId);
     }
 
     private boolean isAuthorizedServerReuse(UUID originalTargetEntryId, UUID currentEntryId) {

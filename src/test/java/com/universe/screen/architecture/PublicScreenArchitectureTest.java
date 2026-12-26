@@ -101,9 +101,9 @@ public class PublicScreenArchitectureTest {
                     .because("GetPublicScreenWatchUseCase must remain decoupled from infrastructure, persistence, and foreign modules");
 
     @ArchTest
-    public static final ArchRule publicVideoDeliveryPortMustNotDependOnJpaOrPersistence =
+    public static final ArchRule publicHybridPlaybackPortMustNotDependOnJpaOrPersistence =
             noClasses()
-                    .that().haveSimpleName("ScreenVideoDeliveryPort")
+                    .that().haveSimpleName("ScreenHybridPlaybackPort")
                     .should().dependOnClassesThat().resideInAnyPackage(
                             "com.universe.screen.infrastructure..",
                             "jakarta.persistence..",
@@ -111,7 +111,7 @@ public class PublicScreenArchitectureTest {
                             "org.hibernate..",
                             "com.universe.media.."
                     )
-                    .because("ScreenVideoDeliveryPort must remain pure application port decoupled from infrastructure and foreign modules");
+                    .because("ScreenHybridPlaybackPort must remain pure application port decoupled from infrastructure and foreign modules");
 
     @ArchTest
     public static final ArchRule publicExceptionHandlerMustNotDependOnPersistenceOrStorage =

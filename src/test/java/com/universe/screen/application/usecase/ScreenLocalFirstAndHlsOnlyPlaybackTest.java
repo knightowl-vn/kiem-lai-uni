@@ -57,7 +57,6 @@ import com.universe.screen.application.ports.ScreenLocalFirstSourcePort.Register
 import com.universe.screen.application.ports.ScreenMediaValidationPort;
 import com.universe.screen.application.ports.ScreenMediaVisibilityPort;
 import com.universe.screen.application.ports.ScreenTitleRepositoryPort;
-import com.universe.screen.application.ports.ScreenVideoDeliveryPort;
 import com.universe.screen.application.usecase.GetScreenHybridPlaybackUseCase.HybridPlaybackConfigView;
 import com.universe.screen.application.usecase.ManageScreenEntryLocalFirstIngestUseCase.IngestLocalVideoCommand;
 import com.universe.screen.domain.ScreenAudioTrackSourceOrigin;
@@ -77,7 +76,6 @@ import com.universe.screen.infrastructure.media.ScreenHybridPackagingAdapter;
 import com.universe.screen.infrastructure.media.ScreenHybridPlaybackAdapter;
 import com.universe.screen.infrastructure.media.ScreenMediaVisibilityAdapter;
 import com.universe.screen.infrastructure.media.ScreenTrackMediaContractAdapter;
-import com.universe.screen.infrastructure.media.ScreenVideoDeliveryAdapter;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -118,7 +116,6 @@ class ScreenLocalFirstAndHlsOnlyPlaybackTest {
         UUID otherEntryId = UUID.randomUUID();
         UUID videoAssetId = UUID.randomUUID();
 
-        when(mediaContract.findCompletedSessionByAssetId(videoAssetId)).thenReturn(Optional.empty());
         when(localContract.inspectLocalFirstAsset(videoAssetId)).thenReturn(Optional.of(new LocalFirstAssetInfoDTO(
                 videoAssetId, MediaTypeDTO.VIDEO, MediaAssetStatusDTO.ACTIVE, MediaVisibilityDTO.PRIVATE,
                 1, "screen.local-video:" + entryId, "ep01.mp4", "movies/ep01.mp4", 4096L, "video/mp4"
@@ -225,37 +222,17 @@ class ScreenLocalFirstAndHlsOnlyPlaybackTest {
     }
 
     @Test
-    @DisplayName("ScreenVideoDeliveryAdapter omits MP4 URL for local-first sources while GetPublicScreenWatchUseCase enables verified HLS-only playback")
+    @DisplayName("GetPublicScreenWatchUseCase enables canonical verified HLS-only playback without direct MP4 URLs")
     void shouldSupportHlsOnlyPublicWatchWithoutCloudMp4Url() {
-        // 1. ScreenVideoDeliveryAdapter never returns /media/assets/{id}/content for local-first source
-        MediaContract mediaContract = mock(MediaContract.class);
-        MediaHlsLocalFirstContract localContract = mock(MediaHlsLocalFirstContract.class);
-        ScreenVideoDeliveryAdapter deliveryAdapter = new ScreenVideoDeliveryAdapter(mediaContract, localContract);
-
         UUID localVideoId = UUID.randomUUID();
-        UUID cloudVideoId = UUID.randomUUID();
-        when(localContract.inspectLocalFirstAsset(localVideoId)).thenReturn(Optional.of(new LocalFirstAssetInfoDTO(
-                localVideoId, MediaTypeDTO.VIDEO, MediaAssetStatusDTO.ACTIVE, MediaVisibilityDTO.PRIVATE,
-                1, "screen.local-video:" + UUID.randomUUID(), "ep01.mp4", "movies/ep01.mp4", 4096L, "video/mp4"
-        )));
-        when(localContract.inspectLocalFirstAsset(cloudVideoId)).thenReturn(Optional.empty());
-        when(mediaContract.getAssetDetail(cloudVideoId)).thenReturn(Optional.of(new MediaAssetDetailDTO(
-                cloudVideoId, MediaTypeDTO.VIDEO, MediaVisibilityDTO.PUBLIC, MediaAssetStatusDTO.ACTIVE, 1, NOW, NOW,
-                new MediaVersionDTO(UUID.randomUUID(), cloudVideoId, 1, null, "video/mp4", 4096L, "cloud.mp4", NOW)
-        )));
 
-        assertThat(deliveryAdapter.resolvePlaybackDelivery(localVideoId)).isEmpty();
-        assertThat(deliveryAdapter.resolvePlaybackDelivery(cloudVideoId)).isPresent()
-                .get().extracting(i -> i.deliveryUrl()).isEqualTo("/media/assets/" + cloudVideoId + "/content");
-
-        // 2. GetPublicScreenWatchUseCase marks local-first HLS-only entry playable with videoDeliveryUrl == null when HLS READY
+        // GetPublicScreenWatchUseCase marks local-first HLS-only entry playable with videoDeliveryUrl == null when HLS READY
         ScreenTitleRepositoryPort titleRepo = mock(ScreenTitleRepositoryPort.class);
         ScreenEntryRepositoryPort entryRepo = mock(ScreenEntryRepositoryPort.class);
-        ScreenVideoDeliveryPort videoDeliveryPort = mock(ScreenVideoDeliveryPort.class);
         GetScreenHybridPlaybackUseCase hybridPlayback = mock(GetScreenHybridPlaybackUseCase.class);
 
         GetPublicScreenWatchUseCase watchUseCase = new GetPublicScreenWatchUseCase(
-                titleRepo, entryRepo, videoDeliveryPort,
+                titleRepo, entryRepo,
                 (id, w) -> Optional.empty(), null, null, hybridPlayback
         );
 
@@ -269,7 +246,6 @@ class ScreenLocalFirstAndHlsOnlyPlaybackTest {
         when(titleRepo.findPublishedBySlug("kiem-lai")).thenReturn(Optional.of(title));
         when(entryRepo.findPublishedByTitleIdAndSlug(titleId, "tap-1")).thenReturn(Optional.of(entry));
         when(entryRepo.findPublishedByTitleId(titleId)).thenReturn(List.of(entry));
-        when(videoDeliveryPort.resolvePlaybackDelivery(localVideoId)).thenReturn(Optional.empty());
 
         // HLS READY -> playable HLS-only (videoDeliveryUrl == null)
         when(hybridPlayback.getPlaybackConfigForLoadedEntry(title, entry, null)).thenReturn(Optional.of(new HybridPlaybackConfigView(
@@ -299,8 +275,18 @@ class ScreenLocalFirstAndHlsOnlyPlaybackTest {
         ManageScreenEntryTracksUseCase tracksUseCase = mock(ManageScreenEntryTracksUseCase.class);
         ManageScreenEntryHybridPackagingUseCase hybridUseCase = mock(ManageScreenEntryHybridPackagingUseCase.class);
 
+        com.universe.screen.application.ports.ScreenIncrementalHlsPort incrementalPort =
+                mock(com.universe.screen.application.ports.ScreenIncrementalHlsPort.class);
+        when(incrementalPort.isIncrementalRenditionsEnabled()).thenReturn(true);
+        when(incrementalPort.requestInitialImmutablePublication(any(), any(), any(), any())).thenAnswer(inv ->
+                new com.universe.screen.application.ports.ScreenIncrementalHlsPort.IncrementalJobRequestOutcomeView(
+                        "ENQUEUED", UUID.randomUUID(), "INITIAL_OR_FULL", "PENDING",
+                        inv.getArgument(0), 1, List.of("2160p"), List.of("2160p"), List.of(), "Enqueued"
+                )
+        );
+
         ManageScreenEntryLocalFirstIngestUseCase ingestUseCase = new ManageScreenEntryLocalFirstIngestUseCase(
-                titleRepo, entryRepo, audioRepo, localPort, attachVideo, replaceVideo, tracksUseCase, hybridUseCase
+                titleRepo, entryRepo, audioRepo, localPort, attachVideo, replaceVideo, tracksUseCase, hybridUseCase, incrementalPort
         );
         AdminScreenEntryLocalFirstController controller = new AdminScreenEntryLocalFirstController(ingestUseCase);
 
@@ -609,7 +595,9 @@ class ScreenLocalFirstAndHlsOnlyPlaybackTest {
                 HlsPackageMode.VIDEO_ONLY, HlsStorageDestination.PUBLIC_HLS, "r2-hls", "kiemlai-hls-public",
                 videoPrefix, videoPrefix + "video/2160p/playlist.m3u8", "a".repeat(64), null,
                 6, 1200.0, null, null, videoRenditionsJson, "{}",
-                120_000_000L, 400, MediaVideoHlsPackageStatus.READY.name(), NOW, NOW, NOW
+                120_000_000L, 400, MediaVideoHlsPackageStatus.READY.name(), NOW, NOW, NOW,
+                null, null, com.universe.media.domain.HlsTrackPackageStorageLayout.SHARED_IMMUTABLE_RENDITIONS,
+                null
         ));
         readyPackages.put(privAudioId + ":1:AUDIO_ONLY:PRIVATE_HLS", new TrackPackageRecord(
                 privAudioPkgId, privAudioId, mediaVersions.get(privAudioId).getId(), 1, privAudioPkgId,
@@ -637,7 +625,6 @@ class ScreenLocalFirstAndHlsOnlyPlaybackTest {
         );
         when(mediaContract.getAssetDetail(localVideoId)).thenReturn(Optional.of(localVideoDetail));
         when(mediaContract.lockAndValidateActiveAsset(localVideoId, MediaTypeDTO.VIDEO)).thenReturn(localVideoDetail);
-        when(mediaContract.findCompletedSessionByAssetId(localVideoId)).thenReturn(Optional.empty());
         when(mediaContract.getAssetDetail(pubAudioId)).thenReturn(Optional.of(new MediaAssetDetailDTO(
                 pubAudioId, MediaTypeDTO.AUDIO, MediaVisibilityDTO.PUBLIC, MediaAssetStatusDTO.ACTIVE, 1, NOW, NOW,
                 new MediaVersionDTO(mediaVersions.get(pubAudioId).getId(), pubAudioId, 1, null, "audio/mp4", 500_000_000L, "ep01-4k.mp4", NOW)
@@ -656,9 +643,6 @@ class ScreenLocalFirstAndHlsOnlyPlaybackTest {
         ScreenTrackMediaContractAdapter realTrackMediaAdapter = new ScreenTrackMediaContractAdapter(mediaContract);
         ScreenMediaVisibilityAdapter realVisibilityAdapter = new ScreenMediaVisibilityAdapter(
                 mediaContract, null, null, null, cloudWebLocalFirstContract
-        );
-        ScreenVideoDeliveryAdapter realDeliveryAdapter = new ScreenVideoDeliveryAdapter(
-                mediaContract, cloudWebLocalFirstContract
         );
 
         // Screen repositories
@@ -735,7 +719,7 @@ class ScreenLocalFirstAndHlsOnlyPlaybackTest {
                 realTrackMediaAdapter
         );
         GetPublicScreenWatchUseCase realPublicWatchUseCase = new GetPublicScreenWatchUseCase(
-                titleRepo, entryRepo, realDeliveryAdapter,
+                titleRepo, entryRepo,
                 (id, w) -> Optional.empty(), null, null, realHybridPlaybackUseCase
         );
 
@@ -759,12 +743,12 @@ class ScreenLocalFirstAndHlsOnlyPlaybackTest {
                 .doesNotContain("ep01-4k.mp4")
                 .doesNotContain("/media/assets/");
 
-        // 4. Existing cloud MP4 entry remains 100% playable via direct MP4 URL
+        // 4. Unpackaged legacy cloud MP4 entry has zero direct MP4 fallback (fails closed as unplayable)
         when(entryRepo.findById(cloudEntryId)).thenReturn(Optional.of(cloudEntry));
         when(audioRepo.findByScreenEntryId(cloudEntryId)).thenReturn(List.of());
         PublicScreenWatchDTO cloudWatch = realPublicWatchUseCase.execute("kiem-lai", "tap-cloud");
-        assertThat(cloudWatch.isPlayable()).isTrue();
-        assertThat(cloudWatch.videoDeliveryUrl()).isEqualTo("/media/assets/" + cloudVideoId + "/content");
+        assertThat(cloudWatch.isPlayable()).isFalse();
+        assertThat(cloudWatch.videoDeliveryUrl()).isNull();
     }
 
     @Test
@@ -800,8 +784,18 @@ class ScreenLocalFirstAndHlsOnlyPlaybackTest {
         ManageScreenEntryTracksUseCase tracksUseCase = mock(ManageScreenEntryTracksUseCase.class);
         ManageScreenEntryHybridPackagingUseCase hybridUseCase = mock(ManageScreenEntryHybridPackagingUseCase.class);
 
+        com.universe.screen.application.ports.ScreenIncrementalHlsPort incrementalPort =
+                mock(com.universe.screen.application.ports.ScreenIncrementalHlsPort.class);
+        when(incrementalPort.isIncrementalRenditionsEnabled()).thenReturn(true);
+        when(incrementalPort.requestInitialImmutablePublication(any(), any(), any(), any())).thenAnswer(inv ->
+                new com.universe.screen.application.ports.ScreenIncrementalHlsPort.IncrementalJobRequestOutcomeView(
+                        "ENQUEUED", UUID.randomUUID(), "INITIAL_OR_FULL", "PENDING",
+                        inv.getArgument(0), 1, List.of("2160p"), List.of("2160p"), List.of(), "Enqueued"
+                )
+        );
+
         ManageScreenEntryLocalFirstIngestUseCase ingestUseCase = new ManageScreenEntryLocalFirstIngestUseCase(
-                titleRepo, entryRepo, audioRepo, localPort, attachVideo, replaceVideo, tracksUseCase, hybridUseCase
+                titleRepo, entryRepo, audioRepo, localPort, attachVideo, replaceVideo, tracksUseCase, hybridUseCase, incrementalPort
         );
 
         UUID titleId = UUID.randomUUID();
@@ -889,8 +883,8 @@ class ScreenLocalFirstAndHlsOnlyPlaybackTest {
         assertThat(result.dubbedAudioTrack().isDefault()).isFalse();
         assertThat(result.dubbedAudioTrack().displayLabel()).isEqualTo("Tập 01 - Lồng tiếng");
         assertThat(result.packagingOutcome()).isNotNull();
-        // Exactly ONE Hybrid packaging request enqueued for video + original + dubbed together
-        verify(hybridUseCase).requestHybridPackaging(titleId, entryId);
+        // Exactly ONE canonical immutable HLS publication request enqueued for video + original + dubbed together
+        verify(incrementalPort).requestInitialImmutablePublication(eq(videoId), any(), any(), any());
 
         // Video with NO embedded audio sets embeddedAudioMissing=true with clear Vietnamese guidance
         LocalVideoProbeView probeSilent = new LocalVideoProbeView(
@@ -924,8 +918,18 @@ class ScreenLocalFirstAndHlsOnlyPlaybackTest {
         ManageScreenEntryTracksUseCase tracksUseCase = mock(ManageScreenEntryTracksUseCase.class);
         ManageScreenEntryHybridPackagingUseCase hybridUseCase = mock(ManageScreenEntryHybridPackagingUseCase.class);
 
+        com.universe.screen.application.ports.ScreenIncrementalHlsPort incrementalPort =
+                mock(com.universe.screen.application.ports.ScreenIncrementalHlsPort.class);
+        when(incrementalPort.isIncrementalRenditionsEnabled()).thenReturn(true);
+        when(incrementalPort.requestInitialImmutablePublication(any(), any(), any(), any())).thenAnswer(inv ->
+                new com.universe.screen.application.ports.ScreenIncrementalHlsPort.IncrementalJobRequestOutcomeView(
+                        "ENQUEUED", UUID.randomUUID(), "INITIAL_OR_FULL", "PENDING",
+                        inv.getArgument(0), 1, List.of("2160p"), List.of("2160p"), List.of(), "Enqueued"
+                )
+        );
+
         ManageScreenEntryLocalFirstIngestUseCase ingestUseCase = new ManageScreenEntryLocalFirstIngestUseCase(
-                titleRepo, entryRepo, audioRepo, localPort, attachVideo, replaceVideo, tracksUseCase, hybridUseCase
+                titleRepo, entryRepo, audioRepo, localPort, attachVideo, replaceVideo, tracksUseCase, hybridUseCase, incrementalPort
         );
         AdminScreenEntryLocalFirstController controller = new AdminScreenEntryLocalFirstController(ingestUseCase);
 
@@ -1007,8 +1011,18 @@ class ScreenLocalFirstAndHlsOnlyPlaybackTest {
         ManageScreenEntryTracksUseCase tracksUseCase = mock(ManageScreenEntryTracksUseCase.class);
         ManageScreenEntryHybridPackagingUseCase hybridUseCase = mock(ManageScreenEntryHybridPackagingUseCase.class);
 
+        com.universe.screen.application.ports.ScreenIncrementalHlsPort incrementalPort =
+                mock(com.universe.screen.application.ports.ScreenIncrementalHlsPort.class);
+        when(incrementalPort.isIncrementalRenditionsEnabled()).thenReturn(true);
+        when(incrementalPort.requestInitialImmutablePublication(any(), any(), any(), any())).thenAnswer(inv ->
+                new com.universe.screen.application.ports.ScreenIncrementalHlsPort.IncrementalJobRequestOutcomeView(
+                        "ENQUEUED", UUID.randomUUID(), "INITIAL_OR_FULL", "PENDING",
+                        inv.getArgument(0), 1, List.of("2160p"), List.of("2160p"), List.of(), "Enqueued"
+                )
+        );
+
         ManageScreenEntryLocalFirstIngestUseCase ingestUseCase = new ManageScreenEntryLocalFirstIngestUseCase(
-                titleRepo, entryRepo, audioRepo, localPort, attachVideo, replaceVideo, tracksUseCase, hybridUseCase
+                titleRepo, entryRepo, audioRepo, localPort, attachVideo, replaceVideo, tracksUseCase, hybridUseCase, incrementalPort
         );
 
         UUID titleId = UUID.randomUUID();
@@ -1075,8 +1089,18 @@ class ScreenLocalFirstAndHlsOnlyPlaybackTest {
         ManageScreenEntryTracksUseCase tracksUseCase = mock(ManageScreenEntryTracksUseCase.class);
         ManageScreenEntryHybridPackagingUseCase hybridUseCase = mock(ManageScreenEntryHybridPackagingUseCase.class);
 
+        com.universe.screen.application.ports.ScreenIncrementalHlsPort incrementalPort =
+                mock(com.universe.screen.application.ports.ScreenIncrementalHlsPort.class);
+        when(incrementalPort.isIncrementalRenditionsEnabled()).thenReturn(true);
+        when(incrementalPort.requestInitialImmutablePublication(any(), any(), any(), any())).thenAnswer(inv ->
+                new com.universe.screen.application.ports.ScreenIncrementalHlsPort.IncrementalJobRequestOutcomeView(
+                        "ENQUEUED", UUID.randomUUID(), "INITIAL_OR_FULL", "PENDING",
+                        inv.getArgument(0), 1, List.of("2160p"), List.of("2160p"), List.of(), "Enqueued"
+                )
+        );
+
         ManageScreenEntryLocalFirstIngestUseCase ingestUseCase = new ManageScreenEntryLocalFirstIngestUseCase(
-                titleRepo, entryRepo, audioRepo, localPort, attachVideo, replaceVideo, tracksUseCase, hybridUseCase
+                titleRepo, entryRepo, audioRepo, localPort, attachVideo, replaceVideo, tracksUseCase, hybridUseCase, incrementalPort
         );
         AdminScreenEntryLocalFirstController controller = new AdminScreenEntryLocalFirstController(ingestUseCase);
 
@@ -1145,7 +1169,7 @@ class ScreenLocalFirstAndHlsOnlyPlaybackTest {
                 any(), any(), any(), eq(true), eq(0)
         )).thenReturn(origDto);
         when(tracksUseCase.publishAudioTrack(titleId, entryId, origTrackId)).thenReturn(origDto);
-        when(hybridUseCase.requestHybridPackaging(titleId, entryId))
+        when(incrementalPort.requestInitialImmutablePublication(any(), any(), any(), any()))
                 .thenThrow(new RuntimeException("Transient packaging queue error"));
 
         assertThatThrownBy(() -> ingestUseCase.ingestLocalVideo(new IngestLocalVideoCommand(
@@ -1246,8 +1270,18 @@ class ScreenLocalFirstAndHlsOnlyPlaybackTest {
         ManageScreenEntryTracksUseCase tracksUseCase = mock(ManageScreenEntryTracksUseCase.class);
         ManageScreenEntryHybridPackagingUseCase hybridUseCase = mock(ManageScreenEntryHybridPackagingUseCase.class);
 
+        com.universe.screen.application.ports.ScreenIncrementalHlsPort incrementalPort =
+                mock(com.universe.screen.application.ports.ScreenIncrementalHlsPort.class);
+        when(incrementalPort.isIncrementalRenditionsEnabled()).thenReturn(true);
+        when(incrementalPort.requestInitialImmutablePublication(any(), any(), any(), any())).thenAnswer(inv ->
+                new com.universe.screen.application.ports.ScreenIncrementalHlsPort.IncrementalJobRequestOutcomeView(
+                        "ENQUEUED", UUID.randomUUID(), "INITIAL_OR_FULL", "PENDING",
+                        inv.getArgument(0), 1, List.of("2160p"), List.of("2160p"), List.of(), "Enqueued"
+                )
+        );
+
         ManageScreenEntryLocalFirstIngestUseCase ingestUseCase = new ManageScreenEntryLocalFirstIngestUseCase(
-                titleRepo, entryRepo, audioRepo, localPort, attachVideo, replaceVideo, tracksUseCase, hybridUseCase
+                titleRepo, entryRepo, audioRepo, localPort, attachVideo, replaceVideo, tracksUseCase, hybridUseCase, incrementalPort
         );
 
         UUID titleId = UUID.randomUUID();
@@ -1399,8 +1433,18 @@ class ScreenLocalFirstAndHlsOnlyPlaybackTest {
         ManageScreenEntryTracksUseCase tracksUseCase = mock(ManageScreenEntryTracksUseCase.class);
         ManageScreenEntryHybridPackagingUseCase hybridUseCase = mock(ManageScreenEntryHybridPackagingUseCase.class);
 
+        com.universe.screen.application.ports.ScreenIncrementalHlsPort incrementalPort =
+                mock(com.universe.screen.application.ports.ScreenIncrementalHlsPort.class);
+        when(incrementalPort.isIncrementalRenditionsEnabled()).thenReturn(true);
+        when(incrementalPort.requestInitialImmutablePublication(any(), any(), any(), any())).thenAnswer(inv ->
+                new com.universe.screen.application.ports.ScreenIncrementalHlsPort.IncrementalJobRequestOutcomeView(
+                        "ENQUEUED", UUID.randomUUID(), "INITIAL_OR_FULL", "PENDING",
+                        inv.getArgument(0), 1, List.of("2160p"), List.of("2160p"), List.of(), "Enqueued"
+                )
+        );
+
         ManageScreenEntryLocalFirstIngestUseCase ingestUseCase = new ManageScreenEntryLocalFirstIngestUseCase(
-                titleRepo, entryRepo, audioRepo, localPort, attachVideo, replaceVideo, tracksUseCase, hybridUseCase
+                titleRepo, entryRepo, audioRepo, localPort, attachVideo, replaceVideo, tracksUseCase, hybridUseCase, incrementalPort
         );
 
         UUID titleId = UUID.randomUUID();

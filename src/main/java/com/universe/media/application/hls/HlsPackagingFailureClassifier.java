@@ -52,7 +52,7 @@ public final class HlsPackagingFailureClassifier {
 
         Throwable matched;
         if ((matched = findInChain(failure, StalePackagingLeaseException.class)) != null
-                || (matched = findInChain(failure, HybridHlsPackagingCoordinator.StalePackagingLeaseException.class)) != null) {
+                || (matched = findInChain(failure, HybridHlsAudioPackagingCoordinator.StalePackagingLeaseException.class)) != null) {
             return new Classification(
                     HlsPackagingOutcomeStatus.STALE_OR_CANCELLED,
                     null,

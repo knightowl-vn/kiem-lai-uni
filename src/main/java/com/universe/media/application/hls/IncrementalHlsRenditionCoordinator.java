@@ -35,6 +35,7 @@ import com.universe.media.domain.HlsTrackPackageStorageLayout;
 import com.universe.media.domain.MediaHlsPackageRenditionRef;
 import com.universe.media.domain.MediaHlsVideoRendition;
 import com.universe.media.domain.MediaHlsVideoRendition.VerifiedRenditionEvidence;
+import com.universe.media.domain.MediaVideoPackagingJob;
 import com.universe.media.domain.StorageKey;
 import com.universe.media.infrastructure.hls.HlsLadderPlanner;
 import com.universe.media.infrastructure.hls.HlsMediaTimelineEvidenceExtractor;
@@ -46,10 +47,6 @@ import com.universe.media.infrastructure.storage.r2hls.R2HlsDualDestinationStora
 import com.universe.shared.time.ClockPort;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.io.IOException;
@@ -92,8 +89,6 @@ import java.util.function.BooleanSupplier;
  * OUTSIDE any active database transaction. Never silently re-encodes or copies compatible existing
  * renditions, and fails closed when reuse invariants or remote objects are unavailable.
  */
-@Service
-@ConditionalOnProperty(prefix = "media.hls.hybrid.worker", name = "enabled", havingValue = "true")
 public class IncrementalHlsRenditionCoordinator {
 
     private static final Logger log = LoggerFactory.getLogger(IncrementalHlsRenditionCoordinator.class);
@@ -111,7 +106,6 @@ public class IncrementalHlsRenditionCoordinator {
     private final HlsRenditionReusePolicy reusePolicy = new HlsRenditionReusePolicy();
     private final HlsMasterManifestComposer manifestComposer = new HlsMasterManifestComposer();
 
-    @Autowired
     public IncrementalHlsRenditionCoordinator(
             LocalFfmpegHlsPackagingEngine packagingEngine,
             HlsDualDestinationStoragePort storagePort,
@@ -119,8 +113,7 @@ public class IncrementalHlsRenditionCoordinator {
             MediaHlsVideoRenditionPort renditionPort,
             HlsRenditionRemoteVerificationService remoteVerificationService,
             CompleteVerifiedIncrementalHlsPublicationUseCase publicationUseCase,
-            ClockPort clockPort,
-            @Value("${media.hls.storage.key-format:V2}") String storageKeyFormat
+            ClockPort clockPort
     ) {
         this(
                 packagingEngine,
@@ -130,7 +123,7 @@ public class IncrementalHlsRenditionCoordinator {
                 remoteVerificationService,
                 publicationUseCase,
                 clockPort,
-                HlsStorageKeyFormat.fromPropertyOrDefault(storageKeyFormat)
+                HlsStorageKeyFormat.V2
         );
     }
 
@@ -153,7 +146,12 @@ public class IncrementalHlsRenditionCoordinator {
         );
         this.publicationUseCase = Objects.requireNonNull(publicationUseCase, "publicationUseCase cannot be null.");
         this.clockPort = Objects.requireNonNull(clockPort, "clockPort cannot be null.");
-        this.storageKeyFormat = storageKeyFormat != null ? storageKeyFormat : HlsStorageKeyFormat.V2;
+        if (storageKeyFormat == HlsStorageKeyFormat.V1) {
+            throw new IllegalArgumentException(
+                    "Legacy V1 HLS storage key format is retired for canonical immutable rendition writes; V2 is required."
+            );
+        }
+        this.storageKeyFormat = HlsStorageKeyFormat.V2;
     }
 
     /**
@@ -255,8 +253,8 @@ public class IncrementalHlsRenditionCoordinator {
             String workerId,
             ContentHash verifiedSourceSha256,
             Path localVideoSourcePath,
-            HybridHlsPackagingCoordinator.LeaseFencingCheck leaseCheck,
-            HybridHlsPackagingCoordinator.SourceStabilityCheck sourceStabilityCheck,
+            HybridHlsAudioPackagingCoordinator.LeaseFencingCheck leaseCheck,
+            HybridHlsAudioPackagingCoordinator.SourceStabilityCheck sourceStabilityCheck,
             HlsPackagingProgressTracker progressTracker,
             List<MediaHlsAudioTrackTargetProvider> audioTrackTargetProviders
     ) {
@@ -695,7 +693,7 @@ public class IncrementalHlsRenditionCoordinator {
                 continue;
             }
             if (cand.sourceVersionNumber() != lease.sourceVersionNumber()) continue;
-            if (!CompleteVerifiedHybridHlsPackagingJobUseCase.matchesEncodingProfileAndSegmentDuration(
+            if (!HlsPackagingRetentionPolicy.matchesEncodingProfileAndSegmentDuration(
                     cand, effectiveProfile, effectiveSegDur, effectivePreset)) {
                 continue;
             }
@@ -723,7 +721,7 @@ public class IncrementalHlsRenditionCoordinator {
             String jobTokenPrefix,
             String newReservationToken,
             String leaseToken,
-            HybridHlsPackagingCoordinator.LeaseFencingCheck leaseCheck,
+            HybridHlsAudioPackagingCoordinator.LeaseFencingCheck leaseCheck,
             BooleanSupplier cancelCheck,
             List<MediaHlsAudioTrackTargetProvider> audioTrackTargetProviders
     ) {
@@ -914,8 +912,8 @@ public class IncrementalHlsRenditionCoordinator {
             String workerId,
             ContentHash verifiedSourceSha256,
             Path localVideoSourcePath,
-            HybridHlsPackagingCoordinator.LeaseFencingCheck leaseCheck,
-            HybridHlsPackagingCoordinator.SourceStabilityCheck sourceStabilityCheck,
+            HybridHlsAudioPackagingCoordinator.LeaseFencingCheck leaseCheck,
+            HybridHlsAudioPackagingCoordinator.SourceStabilityCheck sourceStabilityCheck,
             HlsPackagingProgressTracker progressTracker,
             List<MediaHlsAudioTrackTargetProvider> audioTrackTargetProviders
     ) {
@@ -1217,8 +1215,8 @@ public class IncrementalHlsRenditionCoordinator {
             String workerId,
             ContentHash verifiedSourceSha256,
             Path localVideoSourcePath,
-            HybridHlsPackagingCoordinator.LeaseFencingCheck leaseCheck,
-            HybridHlsPackagingCoordinator.SourceStabilityCheck sourceStabilityCheck,
+            HybridHlsAudioPackagingCoordinator.LeaseFencingCheck leaseCheck,
+            HybridHlsAudioPackagingCoordinator.SourceStabilityCheck sourceStabilityCheck,
             HlsPackagingProgressTracker progressTracker,
             boolean completeJobAtomically,
             List<MediaHlsAudioTrackTargetProvider> audioTrackTargetProviders
@@ -2055,6 +2053,28 @@ public class IncrementalHlsRenditionCoordinator {
         }
     }
 
+    public MediaVideoPackagingJob completeIncrementalJobAfterAudioReady(
+            ClaimedVideoPackagingLease lease,
+            String workerId,
+            UUID activeVideoPackageId,
+            List<MediaHlsAudioTrackTargetProvider> audioTrackTargetProviders
+    ) {
+        assertOutsideTransaction("completeIncrementalJobAfterAudioReady");
+        return CompleteVerifiedIncrementalHlsPublicationUseCase.executeWithBoundedLockRetry(
+                3,
+                () -> publicationUseCase.completeJobAfterAudioReady(
+                        lease.assetId(),
+                        lease.jobId(),
+                        lease.packageId(),
+                        workerId,
+                        lease.leaseGeneration(),
+                        lease.sourceVersionNumber(),
+                        activeVideoPackageId,
+                        audioTrackTargetProviders
+                )
+        );
+    }
+
     private static Path resolveTierDirectory(Path packageRoot, String tierLabel, HlsStorageKeyFormat keyFormat) {
         Path compact = packageRoot.resolve(tierLabel);
         if (Files.isDirectory(compact)) {
@@ -2081,9 +2101,9 @@ public class IncrementalHlsRenditionCoordinator {
         return raw.length() <= 64 ? raw : raw.substring(0, 64);
     }
 
-    private static void requireLeaseHeld(String leaseToken, HybridHlsPackagingCoordinator.LeaseFencingCheck leaseCheck) {
+    private static void requireLeaseHeld(String leaseToken, HybridHlsAudioPackagingCoordinator.LeaseFencingCheck leaseCheck) {
         if (leaseCheck != null && !leaseCheck.isLeaseStillHeld(leaseToken)) {
-            throw new HybridHlsPackagingCoordinator.StalePackagingLeaseException(
+            throw new HybridHlsAudioPackagingCoordinator.StalePackagingLeaseException(
                     "Stale or lost worker lease: " + leaseToken
             );
         }

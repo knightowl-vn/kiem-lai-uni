@@ -986,6 +986,10 @@ public final class HlsScratchOwnership {
             stem = fileName.substring(0, fileName.length() - SOURCE_PART_SUFFIX.length());
         } else if (fileName.endsWith(SOURCE_VERIFIED_SUFFIX)) {
             stem = fileName.substring(0, fileName.length() - SOURCE_VERIFIED_SUFFIX.length());
+        } else if (fileName.endsWith(AUDIO_PART_SUFFIX)) {
+            stem = fileName.substring(0, fileName.length() - AUDIO_PART_SUFFIX.length());
+        } else if (fileName.endsWith(AUDIO_VERIFIED_SUFFIX)) {
+            stem = fileName.substring(0, fileName.length() - AUDIO_VERIFIED_SUFFIX.length());
         } else {
             return Optional.empty();
         }

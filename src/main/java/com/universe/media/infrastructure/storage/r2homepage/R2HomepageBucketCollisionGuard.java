@@ -2,8 +2,6 @@ package com.universe.media.infrastructure.storage.r2homepage;
 
 import com.universe.media.infrastructure.storage.r2.R2StorageProperties;
 import com.universe.media.infrastructure.storage.r2hls.HybridR2HlsStorageProperties;
-import com.universe.media.infrastructure.storage.r2hls.R2HlsStorageProperties;
-import com.universe.media.infrastructure.storage.r2movie.R2MovieStorageProperties;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
@@ -33,51 +31,29 @@ public class R2HomepageBucketCollisionGuard {
     @Autowired
     public R2HomepageBucketCollisionGuard(
             R2HomepageVideoStorageProperties homepageProperties,
-            @Autowired(required = false) R2MovieStorageProperties r2MovieProperties,
             @Autowired(required = false) R2StorageProperties r2StorageProperties,
-            @Autowired(required = false) R2HlsStorageProperties r2HlsProperties,
             @Autowired(required = false) HybridR2HlsStorageProperties hybridR2HlsProperties
     ) {
         validateNoPhysicalBucketCollision(
                 homepageProperties,
-                r2MovieProperties,
                 r2StorageProperties,
-                r2HlsProperties,
                 hybridR2HlsProperties
         );
     }
 
     static void validateNoPhysicalBucketCollision(
             R2HomepageVideoStorageProperties homepageProperties,
-            R2MovieStorageProperties r2MovieProperties,
             R2StorageProperties r2StorageProperties,
-            R2HlsStorageProperties r2HlsProperties,
             HybridR2HlsStorageProperties hybridR2HlsProperties
     ) {
         Objects.requireNonNull(homepageProperties, "homepageProperties must not be null");
 
-        if (r2MovieProperties != null) {
-            assertDistinctPhysicalBucket(
-                    homepageProperties,
-                    "r2-movie",
-                    r2MovieProperties.endpoint(),
-                    r2MovieProperties.bucket()
-            );
-        }
         if (r2StorageProperties != null) {
             assertDistinctPhysicalBucket(
                     homepageProperties,
                     "r2",
                     r2StorageProperties.endpoint(),
                     r2StorageProperties.bucket()
-            );
-        }
-        if (r2HlsProperties != null) {
-            assertDistinctPhysicalBucket(
-                    homepageProperties,
-                    "r2-hls",
-                    r2HlsProperties.endpoint(),
-                    r2HlsProperties.bucket()
             );
         }
         if (hybridR2HlsProperties != null) {

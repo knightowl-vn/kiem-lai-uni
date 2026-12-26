@@ -3,7 +3,6 @@ package com.universe.media.infrastructure.hls;
 import com.universe.media.application.hls.HlsMasterManifestComposer;
 import com.universe.media.application.hls.HlsPlaybackTokenService;
 import com.universe.media.application.hls.HlsTypedPackageManifestJsonCodec;
-import com.universe.media.application.hls.HybridHlsPackagingCoordinator;
 import com.universe.media.application.hls.MediaHlsPlaybackContractService;
 import com.universe.media.application.ports.storage.HlsArtifactType;
 import com.universe.media.application.ports.storage.HlsCompactPackageToken;
@@ -225,16 +224,13 @@ class HlsCompactStorageKeyV2Test {
     }
 
     @Test
-    void coordinatorDefaultsToV1DormantFormatAndMasterComposerEmitsCompactV2Urls() {
-        HybridHlsPackagingCoordinator defaultCoord = new HybridHlsPackagingCoordinator(
-                mock(LocalFfmpegHlsPackagingEngine.class),
-                mock(HlsDualDestinationStoragePort.class),
-                mock(MediaHlsTrackPackagePort.class)
-        );
-        assertThat(defaultCoord.storageKeyFormat()).isEqualTo(HlsStorageKeyFormat.V1);
-        assertThat(HlsStorageKeyFormat.fromPropertyOrDefault(null)).isEqualTo(HlsStorageKeyFormat.V1);
-        assertThat(HlsStorageKeyFormat.fromPropertyOrDefault("  ")).isEqualTo(HlsStorageKeyFormat.V1);
+    void storageKeyFormatEnforcesCanonicalV2AndMasterComposerEmitsCompactV2Urls() {
+        assertThat(HlsStorageKeyFormat.fromPropertyOrDefault(null)).isEqualTo(HlsStorageKeyFormat.V2);
+        assertThat(HlsStorageKeyFormat.fromPropertyOrDefault("  ")).isEqualTo(HlsStorageKeyFormat.V2);
         assertThat(HlsStorageKeyFormat.fromPropertyOrDefault("V2")).isEqualTo(HlsStorageKeyFormat.V2);
+        assertThatThrownBy(() -> HlsStorageKeyFormat.fromPropertyOrDefault("V1"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("retired");
 
         // Master playlist composition works cleanly with V2 compact video & audio prefixes
         String v2VideoPrefix = "hls/v/" + HlsCompactPackageToken.encode(UUID.randomUUID()) + "/";

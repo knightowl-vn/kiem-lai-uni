@@ -125,13 +125,13 @@ function buildMockHlsEnv(baseLoadBehavior) {
     return { FakeHls, getHls: () => createdHls };
 }
 
-test('dormant 404 or missing hls.js library preserves progressive MP4 fallback', async () => {
+test('dormant 404 or missing hls.js library fails closed to honest HLS_UNAVAILABLE (zero MP4 fallback)', async () => {
     const { doc, elements } = makeDoc();
     const r404 = await ScreenPlayerHls.init(doc, {
         fetch: async () => ({ ok: false, status: 404 }),
         Hls: null
     });
-    assert.equal(r404.mode, 'MP4_FALLBACK');
+    assert.equal(r404.mode, 'HLS_UNAVAILABLE');
     assert.equal(elements.screenPlayerHybridSettings.hidden, true);
 
     const rNoLib = await ScreenPlayerHls.init(doc, {
@@ -142,7 +142,7 @@ test('dormant 404 or missing hls.js library preserves progressive MP4 fallback',
         }),
         Hls: null
     });
-    assert.equal(rNoLib.mode, 'MP4_FALLBACK');
+    assert.equal(rNoLib.mode, 'HLS_UNAVAILABLE');
 });
 
 test('proactive token expiry before segment fetch renews token once and rewrites segment URL', async () => {
@@ -286,7 +286,7 @@ test('safari native HLS permits public-only playback and restricts private token
     assert.equal(resPub.mode, 'NATIVE_HLS_SAFARI');
     assert.match(elements.screenWatchVideo.src, /playback-manifest\.m3u8$/);
 
-    // Entitled private session on Safari native restricts unsupported private loader renewal -> preserves MP4 fallback
+    // Entitled private session on Safari native restricts unsupported private loader renewal -> fails closed to HLS_UNAVAILABLE (no MP4 fallback)
     const resPriv = await ScreenPlayerHls.init(doc, {
         fetch: async () => ({
             ok: true,
@@ -300,11 +300,11 @@ test('safari native HLS permits public-only playback and restricts private token
         }),
         Hls: null
     });
-    assert.equal(resPriv.mode, 'MP4_FALLBACK');
-    assert.equal(elements.screenPlayerWrap.getAttribute('data-playback-mode'), 'MP4_FALLBACK');
+    assert.equal(resPriv.mode, 'HLS_UNAVAILABLE');
+    assert.equal(elements.screenPlayerWrap.getAttribute('data-playback-mode'), 'HLS_UNAVAILABLE');
 });
 
-test('fatal HLS error falls back to progressive MP4 preserving currentTime and distinct playback mode attribute', async () => {
+test('fatal HLS error fails closed to honest HLS_UNAVAILABLE without falling back to MP4', async () => {
     const { doc, elements } = makeDoc();
     elements.screenWatchVideo.currentTime = 88.25;
     const { FakeHls } = buildMockHlsEnv((_ctx, _cfg, cb) => cb.onSuccess({ data: new Uint8Array([1]) }, { total: 1 }, _ctx, null));
@@ -329,9 +329,8 @@ test('fatal HLS error falls back to progressive MP4 preserving currentTime and d
     res.hls.emit('hlsError', 'hlsError', { fatal: true, type: 'networkError' });
     assert.equal(res.hls.destroyed, true);
     assert.equal(elements.screenPlayerHybridSettings.hidden, true);
-    assert.equal(elements.screenPlayerWrap.getAttribute('data-playback-mode'), 'MP4_FALLBACK_AFTER_HLS_ERROR');
-    assert.equal(elements.screenWatchVideo.src, '/media/assets/fallback/content');
-    assert.equal(elements.screenWatchVideo.currentTime, 88.25);
+    assert.equal(elements.screenPlayerWrap.getAttribute('data-playback-mode'), 'HLS_UNAVAILABLE');
+    assert.notEqual(elements.screenWatchVideo.src, '/media/assets/fallback/content');
 });
 
 test('attachWebVttSubtitles deduplicates existing track src entries', () => {
@@ -1295,7 +1294,7 @@ test('CP03-R2: Safari native HLS stale SSR bootstrap refreshes authoritative con
     assert.match(elements.screenWatchVideo.src, /expectedSource=hls%3Aasset-safari%3Av2/);
 });
 
-test('IMP-07: MP4_FALLBACK binds textTracks addtrack/change listeners so late subtitle tracks render and destroy cleans up', async () => {
+test('IMP-07: canonical HLS-only disables MP4 fallback even when stale data-video-src is present and cleans up cleanly on destroy', async () => {
     const { doc, elements } = makeDoc();
     const subSection = makeNode('div', 'screenPlayerSubtitleSettings');
     subSection.hidden = true;
@@ -1308,18 +1307,6 @@ test('IMP-07: MP4_FALLBACK binds textTracks addtrack/change listeners so late su
     };
     elements.screenPlayerWrap.setAttribute('data-video-src', '/media/assets/mp4-1/content');
 
-    const textTrackListeners = { addtrack: [], change: [] };
-    const trackList = [];
-    trackList.addEventListener = (ev, fn) => {
-        if (textTrackListeners[ev]) textTrackListeners[ev].push(fn);
-    };
-    trackList.removeEventListener = (ev, fn) => {
-        if (!textTrackListeners[ev]) return;
-        const idx = textTrackListeners[ev].indexOf(fn);
-        if (idx >= 0) textTrackListeners[ev].splice(idx, 1);
-    };
-    elements.screenWatchVideo.textTracks = trackList;
-
     const initRes = await ScreenPlayerHls.init(doc, {
         fetch: async () => ({
             ok: true,
@@ -1329,18 +1316,8 @@ test('IMP-07: MP4_FALLBACK binds textTracks addtrack/change listeners so late su
         Hls: null
     });
 
-    assert.equal(initRes.mode, 'MP4_FALLBACK');
-    assert.equal(textTrackListeners.addtrack.length, 1);
-    assert.equal(textTrackListeners.change.length, 1);
-
-    // Late <track> added after MP4_FALLBACK initialized -> addtrack updates subtitle options UI
-    trackList.push({ kind: 'subtitles', label: 'Tiếng Việt', language: 'vi', mode: 'showing' });
-    textTrackListeners.addtrack[0]();
-    assert.equal(subSection.hidden, false);
-    assert.ok(subOptions.children.length >= 2);
-
-    // Destroy removes both textTrack listeners cleanly
+    assert.equal(initRes.mode, 'HLS_UNAVAILABLE');
+    assert.equal(elements.screenPlayerWrap.getAttribute('data-playback-mode'), 'HLS_UNAVAILABLE');
+    assert.equal(ScreenPlayerHls.hasMp4Fallback(elements.screenPlayerWrap), false);
     initRes.destroy();
-    assert.equal(textTrackListeners.addtrack.length, 0);
-    assert.equal(textTrackListeners.change.length, 0);
 });

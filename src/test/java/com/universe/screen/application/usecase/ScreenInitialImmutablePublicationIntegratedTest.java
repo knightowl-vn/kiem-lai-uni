@@ -421,27 +421,22 @@ class ScreenInitialImmutablePublicationIntegratedTest {
     }
 
     @Test
-    @DisplayName("Scenario C: Disabled flag preserves legacy hybrid packaging workflow without creating immutable job")
-    void scenarioC_disabledFlagPreservesLegacyWorkflow() {
+    @DisplayName("Scenario C: Unavailable canonical immutable port fails closed without falling back to retired legacy hybrid packaging")
+    void scenarioC_unavailableImmutablePortFailsClosedWithoutLegacyFallback() {
         stubSuccessfulLocalVideoProbeAndAttach();
-        UUID legacyJobId = UUID.randomUUID();
-        when(legacyHybridPackagingUseCase.requestHybridPackaging(titleId, entryId, List.of("2160p"), "efficient-h264-v1"))
-                .thenReturn(new HybridPackagingRequestOutcomeView("ENQUEUED", legacyJobId, "PENDING", videoAssetId, 1, null));
 
         ManageScreenEntryLocalFirstIngestUseCase ingestUseCase = buildIngestUseCase(false);
-        LocalFirstVideoIngestResult result = ingestUseCase.ingestLocalVideo(new IngestLocalVideoCommand(
+        assertThatThrownBy(() -> ingestUseCase.ingestLocalVideo(new IngestLocalVideoCommand(
                 titleId, entryId, "kiem-lai/ep01-4k.mp4", false, null,
                 true, "zh", "Âm thanh gốc", true, true,
                 null, null, null,
-                List.of("2160p"), "efficient-h264-v1", "ignored-when-disabled"
-        ));
+                List.of("2160p"), "efficient-h264-v1", "fail-closed-when-unavailable"
+        )))
+                .isInstanceOf(ScreenLocalFirstPartialIngestException.class)
+                .hasCauseInstanceOf(com.universe.screen.application.exceptions.ScreenIncrementalHlsDisabledException.class);
 
-        assertThat(result.packagingJobIntent()).isEqualTo("LEGACY_HYBRID");
-        assertThat(result.packagingStorageLayoutMode()).isEqualTo("LEGACY_EXCLUSIVE_PACKAGE");
-        assertThat(result.packagingOutcome().jobId()).isEqualTo(legacyJobId);
         assertThat(savedJobs).isEmpty();
-        verify(legacyHybridPackagingUseCase, times(1))
-                .requestHybridPackaging(titleId, entryId, List.of("2160p"), "efficient-h264-v1");
+        verify(legacyHybridPackagingUseCase, never()).requestHybridPackaging(any(), any(), any(), any());
     }
 
     @Test

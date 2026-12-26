@@ -3,10 +3,13 @@ package com.universe.screen.infrastructure.persistence;
 import com.universe.media.application.hls.CancelOrSupersedeMediaVideoPackagingUseCase;
 import com.universe.media.application.hls.ClaimMediaVideoPackagingJobUseCase;
 import com.universe.media.application.hls.ClaimedVideoPackagingLease;
-import com.universe.media.application.hls.CompleteVerifiedHybridHlsPackagingJobUseCase;
+import com.universe.media.application.hls.CompleteVerifiedIncrementalHlsPublicationUseCase;
 import com.universe.media.application.hls.CreateMediaVideoPackagingJobUseCase;
 import com.universe.media.application.hls.FailMediaVideoPackagingJobUseCase;
 import com.universe.media.application.hls.HeartbeatMediaVideoPackagingJobUseCase;
+import com.universe.media.application.hls.HlsPackagingRetentionPolicy;
+import com.universe.media.application.hls.HlsRenditionOwnershipService;
+import com.universe.media.application.hls.HlsRenditionRemoteVerificationService;
 import com.universe.media.application.hls.HlsWorkerSourceLocalityFilter;
 import com.universe.media.application.hls.MediaHlsHybridPackagingContractService;
 import com.universe.media.application.ports.MediaAssetRepositoryPort;
@@ -23,6 +26,7 @@ import com.universe.media.domain.HlsPackagingProgressPhase;
 import com.universe.media.domain.HlsPackagingProgressSnapshot;
 import com.universe.media.domain.HlsPackagingProgressSnapshot.TierProgress;
 import com.universe.media.domain.HlsRequestedRenditions;
+import com.universe.media.domain.HlsTrackPackageStorageLayout;
 import com.universe.media.domain.MediaAsset;
 import com.universe.media.domain.MediaAssetVersion;
 import com.universe.media.domain.MediaType;
@@ -36,6 +40,7 @@ import com.universe.media.domain.StorageKey;
 import com.universe.media.domain.StorageLocation;
 import com.universe.media.domain.StorageProviderId;
 import com.universe.media.infrastructure.persistence.JpaMediaHlsTrackPackageAdapter;
+import com.universe.media.infrastructure.persistence.JpaMediaHlsVideoRenditionAdapter;
 import com.universe.media.infrastructure.persistence.MediaAssetPersistenceAdapter;
 import com.universe.media.infrastructure.persistence.MediaAssetVersionPersistenceAdapter;
 import com.universe.media.infrastructure.persistence.MediaVideoHlsPackagePersistenceAdapter;
@@ -140,6 +145,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
         MediaVideoHlsPackagePersistenceAdapter.class,
         MediaVideoPackagingJobPersistenceAdapter.class,
         JpaMediaHlsTrackPackageAdapter.class,
+        JpaMediaHlsVideoRenditionAdapter.class,
         ScreenTitlePersistenceAdapter.class,
         ScreenEntryPersistenceAdapter.class,
         ScreenEntryVideoReplacementPersistenceAdapter.class,
@@ -147,7 +153,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
         ClaimMediaVideoPackagingJobUseCase.class,
         HeartbeatMediaVideoPackagingJobUseCase.class,
         FailMediaVideoPackagingJobUseCase.class,
-        CompleteVerifiedHybridHlsPackagingJobUseCase.class,
+        HlsPackagingRetentionPolicy.class,
+        HlsRenditionOwnershipService.class,
+        HlsRenditionRemoteVerificationService.class,
+        CompleteVerifiedIncrementalHlsPublicationUseCase.class,
         CancelOrSupersedeMediaVideoPackagingUseCase.class,
         MediaHlsHybridPackagingContractService.class,
         ScreenV107ProductionPathsMySQLIntegrationTest.TestWiringConfig.class
@@ -196,8 +205,6 @@ class ScreenV107ProductionPathsMySQLIntegrationTest {
     private HeartbeatMediaVideoPackagingJobUseCase heartbeatJobUseCase;
     @Autowired
     private FailMediaVideoPackagingJobUseCase failJobUseCase;
-    @Autowired
-    private CompleteVerifiedHybridHlsPackagingJobUseCase completeHybridJobUseCase;
     @Autowired
     private MediaHlsHybridPackagingContractService hybridContractService;
 
@@ -539,29 +546,37 @@ class ScreenV107ProductionPathsMySQLIntegrationTest {
 
     @Test
     @Order(6)
-    @DisplayName("P6: Real MySQL repackaging transaction allows audio-less supersession and rejects audio-backed in-place repackaging")
+    @DisplayName("P6: Real MySQL candidate validation and audio-backed live playback continuity fail-closed")
     void repackagingTransactionRespectsAudioBackedLivePlaybackContinuityInMySQL() {
-        // Case A: Audio-less READY VIDEO_ONLY allows safe atomic in-place supersession
+        // Case A: Candidate video validation enforces requested renditions parity against locked job
         UUID draftVideoId = seedActiveVideoAsset("v107.p6.draft");
         UUID draftVerId = mediaAssetVersionRepository.findByAssetIdAndVersionNumber(draftVideoId, 1).orElseThrow().getId();
-        TrackPackageRecord oldDraftVideo = seedReadyVideoPackage(draftVideoId, draftVerId, "[{\"label\":\"1080p\",\"w\":1920,\"h\":1080,\"segs\":4}]");
 
         MediaVideoPackagingJob draftJob = createJobUseCase.execute(
                 draftVideoId, MediaVideoPackagingMode.HYBRID, "2160p,1080p", 3
         );
         createdPackagingJobIds.add(draftJob.getId());
         ClaimedVideoPackagingLease draftLease = claimSpecificJob("worker-p6a", draftJob.getId(), Duration.ofMinutes(5));
+        assertThat(draftLease.packageId())
+                .as("V115 canonical HYBRID lease must not allocate a legacy media_video_hls_packages tracking row")
+                .isNull();
 
-        TrackPackageRecord newDraftCandidate = buildReadyVideoCandidate(draftVideoId, draftVerId, "[{\"label\":\"2160p\",\"w\":3840,\"h\":2160,\"segs\":4},{\"label\":\"1080p\",\"w\":1920,\"h\":1080,\"segs\":4}]");
-        createdTrackPackageIds.add(newDraftCandidate.id());
-        TrackPackageRecord published = completeHybridJobUseCase.publishVerifiedVideoOnlyReadyPackage(
-                draftVideoId, draftJob.getId(), draftLease.packageId(), "worker-p6a",
-                draftLease.leaseGeneration(), draftVerId, 1, newDraftCandidate
+        MediaVideoPackagingJob lockedJob = packagingJobRepository.findById(draftJob.getId()).orElseThrow();
+        HlsRequestedRenditions expected = HlsRequestedRenditions.fromCanonicalCsvOrNull(lockedJob.getRequestedRenditions());
+        TrackPackageRecord matchingCandidate = buildReadyVideoCandidate(
+                draftVideoId, draftVerId,
+                "[{\"label\":\"2160p\",\"w\":3840,\"h\":2160,\"segs\":4},{\"label\":\"1080p\",\"w\":1920,\"h\":1080,\"segs\":4}]"
         );
-        assertThat(published.id()).isEqualTo(newDraftCandidate.id());
-        assertThat(trackPackagePort.findById(oldDraftVideo.id()).orElseThrow().status()).isEqualTo("SUPERSEDED");
-        assertThat(trackPackagePort.findReadyPackage(draftVideoId, 1, HlsPackageMode.VIDEO_ONLY, HlsStorageDestination.PUBLIC_HLS))
-                .isPresent().get().extracting(TrackPackageRecord::id).isEqualTo(newDraftCandidate.id());
+        HlsPackagingRetentionPolicy.validateCandidateVideoPackageAgainstLockedJob(lockedJob, expected, matchingCandidate);
+
+        TrackPackageRecord mismatchedCandidate = buildReadyVideoCandidate(
+                draftVideoId, draftVerId,
+                "[{\"label\":\"1080p\",\"w\":1920,\"h\":1080,\"segs\":4}]"
+        );
+        assertThatThrownBy(() -> HlsPackagingRetentionPolicy.validateCandidateVideoPackageAgainstLockedJob(
+                lockedJob, expected, mismatchedCandidate
+        )).isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("requestedRenditions");
 
         // Case B: Audio-backed READY VIDEO_ONLY rejects rendition-changing in-place repackaging fail-closed!
         UUID liveVideoId = seedActiveVideoAsset("v107.p6.live");

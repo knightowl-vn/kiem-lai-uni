@@ -372,20 +372,10 @@
                             </p>
                         </div>
 
-                        <!-- Compact Active Video Summary & Genuine Preview (Only when attached) -->
+                        <!-- Compact Active Video Summary (Only when attached) -->
                         <div id="simpleAttachedVideoBox"
                              th:style="${entry.videoMediaAssetId != null} ? 'display: block;' : 'display: none;'">
-                            <div th:class="${entry.videoMediaAssetId != null and videoIsLocalFirst != true} ? 'screen-video-layout has-preview' : 'screen-video-layout'">
-                                <!-- Genuine Cloud MP4 Preview Only (never fabricated for Local-First HLS-only) -->
-                                <div th:if="${entry.videoMediaAssetId != null and videoIsLocalFirst != true}" class="screen-video-preview-box">
-                                    <video id="adminAttachedVideoPlayer"
-                                           controls
-                                           preload="metadata"
-                                           th:src="@{/admin/screen/titles/{titleId}/entries/{entryId}/video/content(titleId=${title.id}, entryId=${entry.id})}">
-                                        Trình duyệt của bạn không hỗ trợ phát video HTML5.
-                                    </video>
-                                </div>
-
+                            <div class="screen-video-layout">
                                 <div class="screen-video-summary">
                                     <div class="screen-video-name-row">
                                         <span id="simpleVideoDisplayName" class="screen-video-filename" th:text="${videoDisplayName}">Tập 01 - Video</span>
@@ -410,8 +400,7 @@
                                         </span>
                                         <span class="screen-video-fact">
                                             <span>Định dạng:</span>
-                                            <strong id="videoCardFormatText" th:if="${videoIsLocalFirst == true}">HLS</strong>
-                                            <strong id="videoCardFormatText" th:unless="${videoIsLocalFirst == true}">MP4</strong>
+                                            <strong id="videoCardFormatText">HLS</strong>
                                         </span>
                                         <span class="screen-video-fact" id="simpleLocalFirstSummaryBox"
                                               th:style="${videoIsLocalFirst == true} ? 'display: inline-flex;' : 'display: none;'">
@@ -431,8 +420,7 @@
                             <!-- Method A1: PUBLISHED + Staged Replacement Eligible (swap to a DIFFERENT local MP4 file) -->
                             <button type="button"
                                     id="openStagedReplacementBtn"
-                                    th:class="${incrementalRenditionsEnabled == true} ? 'admin-secondary-button' : 'admin-primary-button'"
-                                    class="admin-primary-button"
+                                    class="admin-secondary-button"
                                     th:if="${stagedReplacementEligible == true}"
                                     title="Chọn tệp MP4 khác thay cho tệp gốc hiện tại"
                                     aria-expanded="false"
@@ -489,11 +477,8 @@
                              th:if="${localFirstEnabled == true and entry.status.name() == 'PUBLISHED' and title.status.name() != 'ARCHIVED' and stagedReplacementEligible != true}"
                              class="hls-subtext screen-inline-note"
                              style="margin-top: 10px;">
-                            <span th:if="${incrementalRenditionsEnabled == true}">
+                            <span>
                                 Chưa hỗ trợ thay thế trực tiếp video Local-First sang tệp khác; bạn có thể tạo lại gói HLS từ tệp gốc bên dưới.
-                            </span>
-                            <span th:unless="${incrementalRenditionsEnabled == true}">
-                                Tập phim đang ở trạng thái Đã xuất bản — chưa hỗ trợ thay thế trực tiếp video Local-First.
                             </span>
                         </div>
 
@@ -1176,45 +1161,10 @@
                                 </form>
                             </div>
 
-                            <!-- Legacy MP4 Upload Session Recovery (Inspect & Guarded Discard Only; Lazy-loaded on open) -->
-                            <details class="screen-inline-advanced" id="advRecoveryGroup">
-                                <summary>Phiên tải lên MP4 cũ — Kiểm tra &amp; Hủy an toàn (Legacy)</summary>
-                                <div class="screen-inline-advanced-body">
-                                    <div id="videoRecoveryPanel"
-                                         th:data-title-id="${title.id}"
-                                         th:data-entry-id="${entry.id}"
-                                         th:data-expected-video-asset-id="${entry.videoMediaAssetId}">
-                                        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px;">
-                                            <span class="hls-subtext" style="margin: 0;">
-                                                Chỉ dùng để kiểm tra và hủy an toàn các phiên tải lên MP4 cũ chưa gắn.
-                                            </span>
-                                            <button type="button" id="refreshRecoveryBtn" class="admin-secondary-button hls-btn-sm">
-                                                Làm mới danh sách ⟳
-                                            </button>
-                                        </div>
-                                        <div id="recoveryAlertBox" style="display: none; padding: 10px 12px; border-radius: 8px; margin-bottom: 10px; font-size: 13px;"></div>
-                                        <div id="recoveryLoadingSpinner" style="display: none; color: #5f6368; font-size: 13px; padding: 8px 0;">
-                                            Đang kiểm tra các phiên tải lên...
-                                        </div>
-                                        <div id="recoveryEmptyMessage" style="display: none; color: #5f6368; font-size: 13px; font-style: italic; padding: 10px 12px; background: #fff; border: 1px dashed #d1d5db; border-radius: 8px;">
-                                            Không có phiên tải lên nào cần khôi phục.
-                                        </div>
-                                        <div id="recoverySessionList" style="display: flex; flex-direction: column; gap: 10px;"></div>
-                                    </div>
-                                </div>
-                            </details>
-
                             <!-- Video-Specific Technical Links & Protected Detach Action -->
                             <div th:if="${entry.videoMediaAssetId != null}" class="hls-subcard" id="videoDangerAndLinksCard">
                                 <h4>Gỡ bỏ video</h4>
                                 <div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center;">
-                                    <a th:if="${videoIsLocalFirst != true}"
-                                       th:href="@{/admin/screen/titles/{titleId}/entries/{entryId}/video/content(titleId=${title.id}, entryId=${entry.id})}"
-                                       target="_blank"
-                                       class="admin-secondary-button hls-btn-sm">
-                                        Mở luồng video trực tiếp ↗
-                                    </a>
-
                                     <form th:if="${entry.status.name() != 'PUBLISHED' and !isArchived}"
                                           method="post"
                                           th:action="@{/admin/screen/titles/{titleId}/entries/{entryId}/video/detach(titleId=${title.id}, entryId=${entry.id})}"
@@ -2296,7 +2246,6 @@
 
 <script th:src="@{/js/screen/screen-admin-entry-tabs.js}"></script>
 <script th:src="@{/js/screen/screen-admin-characters.js}"></script>
-<script th:src="@{/js/screen/screen-video-recovery.js}"></script>
 <script th:src="@{/js/screen/screen-admin-hls-progress.js}"></script>
 <script th:src="@{/js/screen/screen-webvtt-formatter-core.js}"></script>
 <script th:src="@{/js/screen/screen-webvtt-editing-core.js}"></script>
@@ -2310,9 +2259,9 @@
 <script th:src="@{/js/screen/screen-admin-staged-replacement.js}"></script>
 <script>
 document.addEventListener('DOMContentLoaded', function () {
-    const recoveryPanel = document.getElementById('videoRecoveryPanel');
-    const titleId = (recoveryPanel && recoveryPanel.getAttribute('data-title-id')) || '';
-    const entryId = (recoveryPanel && recoveryPanel.getAttribute('data-entry-id')) || '';
+    const workspaceRoot = document.getElementById('screenEntryWorkspace') || document.querySelector('[data-title-id][data-entry-id]');
+    const titleId = (workspaceRoot && workspaceRoot.getAttribute('data-title-id')) || '';
+    const entryId = (workspaceRoot && workspaceRoot.getAttribute('data-entry-id')) || '';
 
     function getCsrfHeaders(headers = {}) {
         const token = document.querySelector('meta[name="_csrf"]')?.getAttribute('content');
@@ -2423,75 +2372,6 @@ document.addEventListener('DOMContentLoaded', function () {
                 isReconciling = false;
             }
         });
-    }
-
-    const STORAGE_KEY = 'screen_video_attempt_' + entryId;
-    const Recovery = window.ScreenVideoRecovery || window.KiemLai?.ScreenVideoRecovery;
-
-    function clearMatchingSavedAttempt(targetSessionId) {
-        if (Recovery && typeof Recovery.clearMatchingLocalAttempt === 'function') {
-            return Recovery.clearMatchingLocalAttempt(sessionStorage, entryId, targetSessionId);
-        }
-        try {
-            const raw = sessionStorage.getItem(STORAGE_KEY);
-            if (!raw) return false;
-            const attempt = JSON.parse(raw);
-            if (attempt && attempt.sessionId && attempt.sessionId === targetSessionId) {
-                sessionStorage.removeItem(STORAGE_KEY);
-                return true;
-            }
-        } catch (e) {}
-        return false;
-    }
-
-    if (Recovery && titleId && entryId) {
-        const initialAttachedAssetId = (recoveryPanel && recoveryPanel.getAttribute('data-expected-video-asset-id')) || null;
-
-        const recoveryCoordinator = new Recovery.RecoveryCoordinator({
-            titleId: titleId,
-            entryId: entryId,
-            currentAttachedAssetId: initialAttachedAssetId,
-            getCsrfHeaders: getCsrfHeaders,
-            uploaderCoordinator: null,
-            canAttach: function () {
-                return {
-                    allowed: false,
-                    reason: 'Gắn hoặc thay thế video MP4 trực tiếp đã ngừng hỗ trợ. Chỉ hỗ trợ kiểm tra và hủy an toàn phiên tải lên cũ.'
-                };
-            }
-        });
-
-        const recoveryRenderer = new Recovery.RecoveryViewRenderer({
-            sessionListContainer: document.getElementById('recoverySessionList'),
-            emptyMessage: document.getElementById('recoveryEmptyMessage'),
-            loadingSpinner: document.getElementById('recoveryLoadingSpinner'),
-            refreshBtn: document.getElementById('refreshRecoveryBtn'),
-            alertBox: document.getElementById('recoveryAlertBox')
-        }, recoveryCoordinator, {
-            allowLegacyAttach: false,
-            onDiscarded: function (discardData, session) {
-                if (session && session.sessionId) {
-                    clearMatchingSavedAttempt(session.sessionId);
-                }
-            }
-        });
-
-        // Lazy-load legacy recoverable sessions ONLY when Admin expands the Legacy Recovery disclosure inside Video tab
-        const advRecoveryGroup = document.getElementById('advRecoveryGroup');
-        let recoveryLoadedOnce = false;
-        function loadRecoveryIfNeeded() {
-            if (!recoveryLoadedOnce) {
-                recoveryLoadedOnce = true;
-                recoveryRenderer.load();
-            }
-        }
-        if (advRecoveryGroup) {
-            advRecoveryGroup.addEventListener('toggle', function () {
-                if (advRecoveryGroup.open) {
-                    loadRecoveryIfNeeded();
-                }
-            });
-        }
     }
 });
 </script>

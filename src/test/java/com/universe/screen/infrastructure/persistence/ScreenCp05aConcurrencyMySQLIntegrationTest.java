@@ -4,8 +4,10 @@ import com.universe.media.application.exceptions.StalePackagingLeaseException;
 import com.universe.media.application.hls.CancelOrSupersedeMediaVideoPackagingUseCase;
 import com.universe.media.application.hls.ClaimMediaVideoPackagingJobUseCase;
 import com.universe.media.application.hls.ClaimedVideoPackagingLease;
-import com.universe.media.application.hls.CompleteVerifiedHybridHlsPackagingJobUseCase;
+import com.universe.media.application.hls.CompleteVerifiedIncrementalHlsPublicationUseCase;
 import com.universe.media.application.hls.CreateMediaVideoPackagingJobUseCase;
+import com.universe.media.application.hls.HlsRenditionOwnershipService;
+import com.universe.media.application.hls.HlsRenditionRemoteVerificationService;
 import com.universe.media.application.hls.HlsWorkerSourceLocalityFilter;
 import com.universe.media.application.hls.MediaHlsHybridPackagingContractService;
 import com.universe.media.application.ports.MediaAssetRepositoryPort;
@@ -30,6 +32,7 @@ import com.universe.media.domain.StorageLocation;
 import com.universe.media.domain.StorageProviderId;
 import com.universe.media.infrastructure.hls.HlsWorkerSourceLocalityMode;
 import com.universe.media.infrastructure.persistence.JpaMediaHlsTrackPackageAdapter;
+import com.universe.media.infrastructure.persistence.JpaMediaHlsVideoRenditionAdapter;
 import com.universe.media.infrastructure.persistence.MediaAssetPersistenceAdapter;
 import com.universe.media.infrastructure.persistence.MediaAssetVersionPersistenceAdapter;
 import com.universe.media.infrastructure.persistence.MediaVideoHlsPackagePersistenceAdapter;
@@ -157,6 +160,7 @@ import static org.assertj.core.api.Assertions.assertThat;
         MediaVideoHlsPackagePersistenceAdapter.class,
         MediaVideoPackagingJobPersistenceAdapter.class,
         JpaMediaHlsTrackPackageAdapter.class,
+        JpaMediaHlsVideoRenditionAdapter.class,
         ScreenTitlePersistenceAdapter.class,
         ScreenEntryPersistenceAdapter.class,
         ScreenEntryAudioTrackPersistenceAdapter.class,
@@ -166,7 +170,9 @@ import static org.assertj.core.api.Assertions.assertThat;
         CreateMediaVideoPackagingJobUseCase.class,
         CancelOrSupersedeMediaVideoPackagingUseCase.class,
         ClaimMediaVideoPackagingJobUseCase.class,
-        CompleteVerifiedHybridHlsPackagingJobUseCase.class,
+        HlsRenditionOwnershipService.class,
+        HlsRenditionRemoteVerificationService.class,
+        CompleteVerifiedIncrementalHlsPublicationUseCase.class,
         MediaHlsHybridPackagingContractService.class,
         ScreenHybridPackagingAdapter.class,
         ArchiveScreenEntryUseCase.class,
@@ -225,7 +231,7 @@ class ScreenCp05aConcurrencyMySQLIntegrationTest {
     @Autowired
     private ClaimMediaVideoPackagingJobUseCase claimPackagingJobUseCase;
     @Autowired
-    private CompleteVerifiedHybridHlsPackagingJobUseCase completeHybridJobUseCase;
+    private CompleteVerifiedIncrementalHlsPublicationUseCase completeIncrementalUseCase;
     @Autowired
     private ArchiveScreenEntryUseCase archiveScreenEntryUseCase;
     @Autowired
@@ -653,12 +659,13 @@ class ScreenCp05aConcurrencyMySQLIntegrationTest {
                 ready.countDown();
                 try {
                     go.await(15, TimeUnit.SECONDS);
-                    completeHybridJobUseCase.completeVerifiedHybridJob(
+                    completeIncrementalUseCase.completeJobAfterAudioReady(
                             candVideoId,
                             jobId,
                             lease.packageId(),
                             "c10-worker",
                             lease.leaseGeneration(),
+                            1,
                             readyVidPkgId,
                             List.of(audioTrackTargetAdapter)
                     );

@@ -715,7 +715,6 @@ public final class MediaVideoPackagingJob {
         if (workerId.isBlank() || workerId.trim().length() > 100) {
             throw new IllegalArgumentException("workerId must be 1..100 characters.");
         }
-        Objects.requireNonNull(attemptPackageId, "attemptPackageId cannot be null.");
         Objects.requireNonNull(leaseDuration, "leaseDuration cannot be null.");
         if (leaseDuration.isNegative() || leaseDuration.isZero()) {
             throw new IllegalArgumentException("leaseDuration must be strictly positive.");
@@ -826,8 +825,7 @@ public final class MediaVideoPackagingJob {
             Instant now
     ) {
         assertValidActiveLease(workerId, expectedLeaseGeneration, now);
-        Objects.requireNonNull(expectedPackageId, "expectedPackageId cannot be null.");
-        if (!expectedPackageId.equals(this.currentPackageId)) {
+        if (!Objects.equals(expectedPackageId, this.currentPackageId)) {
             throw new IllegalStateException("Package mismatch completing job [" + id + "].");
         }
 

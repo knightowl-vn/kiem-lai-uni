@@ -438,7 +438,7 @@ public class RollbackHlsVideoPackageUseCase {
         trackPackagePort.markSupersededWithoutRemoteDelete(
                 currentActive.id(),
                 lockedNow,
-                lockedNow.plus(CompleteVerifiedHybridHlsPackagingJobUseCase.SUPERSEDED_RETENTION_GRACE)
+                lockedNow.plus(HlsPackagingRetentionPolicy.SUPERSEDED_RETENTION_GRACE)
         );
         List<MediaHlsPackageRenditionRef> currentActiveRefs =
                 renditionPort.findRefsByPackageIdForUpdateOrderBySortOrderAsc(currentActive.id());

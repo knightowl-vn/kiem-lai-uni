@@ -510,15 +510,15 @@
             };
         }
         return {
-            key: 'LEGACY_MP4_READY',
-            label: 'Sẵn sàng phát sóng (MP4)',
-            badgeClass: 'hls-badge-success',
+            key: 'NOT_PACKAGED',
+            label: 'Chưa có gói HLS',
+            badgeClass: 'hls-badge-neutral',
             active: false,
             showRetry: false,
-            publicReady: true,
+            publicReady: false,
             dubNotice: null,
             dubNoticeLevel: null,
-            subtext: 'Video đang sử dụng tệp MP4 tải lên trực tiếp (chế độ tương thích cũ, tách biệt với trạng thái đóng gói Hybrid HLS).'
+            subtext: 'Tập phim chưa có gói phát sóng HLS bất biến. Chọn chất lượng bên dưới để xử lý và tải lên R2.'
         };
     }
 
@@ -544,14 +544,14 @@
             return {
                 disabled: true,
                 level: 'warning',
-                message: 'Tính năng chưa được bật (media.hls.hybrid.request.enabled=false). Vui lòng kiểm tra cấu hình máy chủ.'
+                message: 'Hàng đợi xử lý HLS hiện không khả dụng trên máy chủ. Vui lòng kiểm tra cấu hình.'
             };
         }
         if (httpStatus === 409 || code === 'PACKAGING_MODE_CONFLICT') {
             return {
                 disabled: false,
                 level: 'warning',
-                message: 'Đang có tác vụ đóng gói ở chế độ khác (LEGACY/HYBRID) đang hoạt động cho phiên bản video này. Vui lòng chờ tác vụ đó kết thúc trước khi gửi yêu cầu mới.'
+                message: 'Đang có tác vụ xử lý HLS khác đang hoạt động cho phiên bản video này. Vui lòng chờ tác vụ đó kết thúc trước khi gửi yêu cầu mới.'
             };
         }
         if (httpStatus === 413 || code === 'UPLOAD_TOO_LARGE') {

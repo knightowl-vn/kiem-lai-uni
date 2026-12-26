@@ -2,7 +2,7 @@ package com.universe.media.infrastructure.hls;
 
 import com.universe.media.application.exceptions.StorageException;
 import com.universe.media.application.exceptions.StorageObjectAlreadyExistsException;
-import com.universe.media.application.hls.HybridHlsPackagingCoordinator;
+import com.universe.media.application.hls.HybridHlsAudioPackagingCoordinator;
 import com.universe.media.application.ports.storage.HlsDualDestinationStoragePort;
 import com.universe.media.application.ports.storage.HlsPackageMode;
 import com.universe.media.application.ports.storage.HlsPhysicalUploadLifecycleObserver;
@@ -128,7 +128,7 @@ class HlsBoundedConcurrentSpoolUploaderTest {
         );
 
         HlsSpoolUploaderProperties spoolProps = new HlsSpoolUploaderProperties(
-                true, 32, 16L * 1024L * 1024L, 64L * 1024L * 1024L, 4, 30L, 2, true, 3, 8L * 1024L * 1024L
+                true, 32, 16L * 1024L * 1024L, 64L * 1024L * 1024L, 4, 30L, 2, 3, 8L * 1024L * 1024L
         );
 
         LocalFfmpegHlsPackagingEngine.SpoolVideoPackagingResult lastSpoolRes = null;
@@ -415,13 +415,6 @@ class HlsBoundedConcurrentSpoolUploaderTest {
 
         // Dormant default check
         assertThat(HlsSpoolUploaderProperties.disabledDefaults().enabled()).isFalse();
-        assertThat(HlsSpoolUploaderProperties.disabledDefaults().allowPreLf02PublicBinaryUpload()).isFalse();
-        HybridHlsPackagingCoordinator defaultCoord = new HybridHlsPackagingCoordinator(
-                mock(LocalFfmpegHlsPackagingEngine.class),
-                storage,
-                mock(MediaHlsTrackPackagePort.class)
-        );
-        assertThat(defaultCoord.isStreamingSpoolEnabled()).isFalse();
     }
 
     @Test
@@ -518,7 +511,7 @@ class HlsBoundedConcurrentSpoolUploaderTest {
         };
 
         BoundedHlsSpoolUploader uploader = new BoundedHlsSpoolUploader(
-                new HlsSpoolUploaderProperties(true, 16, 4L * 1024L * 1024L, 8L * 1024L * 1024L, 1, 20L, 0, true, 1, 2L * 1024L * 1024L),
+                new HlsSpoolUploaderProperties(true, 16, 4L * 1024L * 1024L, 8L * 1024L * 1024L, 1, 20L, 0, 1, 2L * 1024L * 1024L),
                 storage,
                 interruptResistantUploader,
                 new LocalHlsPackageVerifier(mockValid1080pProbe()),
@@ -565,104 +558,25 @@ class HlsBoundedConcurrentSpoolUploaderTest {
     }
 
     @Test
-    void corrective01R6EnforcesFailClosedPreLf02PublicBinaryUploadPolicy(@TempDir Path tempDir) throws Exception {
-        Path fakeSource = tempDir.resolve("source.mp4");
-        Files.writeString(fakeSource, "dummy");
-        LocalFfmpegHlsPackagingEngine engine = mock(LocalFfmpegHlsPackagingEngine.class);
-        HlsDualDestinationStoragePort storage = mock(HlsDualDestinationStoragePort.class);
-        MediaHlsTrackPackagePort trackPort = mock(MediaHlsTrackPackagePort.class);
-        when(storage.configuredBucketFor(HlsStorageDestination.PUBLIC_HLS)).thenReturn("kiemlai-hls-public");
-        when(trackPort.findReadyPackage(any(), org.mockito.ArgumentMatchers.eq(1), any(), any())).thenReturn(Optional.empty());
-
-        // Streaming spool enabled, BUT allowPreLf02PublicBinaryUpload=false (default fail-closed!)
-        HlsSpoolUploaderProperties failClosedSpoolProps = new HlsSpoolUploaderProperties(
-                true, 16, 4L * 1024L * 1024L, 8L * 1024L * 1024L, 2, 50L, 1, false
-        );
-        HybridHlsPackagingCoordinator coord = new HybridHlsPackagingCoordinator(
-                engine, storage, trackPort, HlsStorageKeyFormat.V2, failClosedSpoolProps
-        );
-
-        when(engine.packageVideoOnlySource(any(), any(), any())).thenThrow(new IOException("batch-path-invoked"));
-
-        // With an active LF-02 source stability check, coordinator MUST fail closed to batch mode (never call spool!)
-        assertThatThrownBy(() -> coord.ensureVideoOnlyPackagedOnce(
-                UUID.randomUUID(), UUID.randomUUID(), 1, fakeSource, "lease-1", t -> true,
-                null, null, () -> {}, HlsRequestedRenditions.ofTiers(Set.of(HlsVideoRenditionTier.P1080)), null
-        )).hasMessageContaining("batch-path-invoked");
-
-        org.mockito.Mockito.verify(engine, org.mockito.Mockito.never()).packageVideoOnlySourceWithSpool(
-                any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any(), any(), any(), any(),
-                any(), any(), any(), any(), any(), any(), any(), any()
-        );
-    }
-
-    @Test
-    void finalGate01R6EnforcesVisibilityPolicyRoutingPrivateAudioExclusionAndSafeAbort(@TempDir Path tempDir) throws Exception {
+    void finalGate01R6EnforcesPrivateAudioBatchIsolation(@TempDir Path tempDir) throws Exception {
         Path fakeSource = tempDir.resolve("source.mp4");
         Files.writeString(fakeSource, "dummy");
         HlsDualDestinationStoragePort storage = mock(HlsDualDestinationStoragePort.class);
         MediaHlsTrackPackagePort trackPort = mock(MediaHlsTrackPackagePort.class);
         when(storage.configuredBucketFor(HlsStorageDestination.PUBLIC_HLS)).thenReturn("kiemlai-hls-public");
         when(storage.configuredBucketFor(HlsStorageDestination.PRIVATE_HLS)).thenReturn("kiemlai-hls-private");
-        when(trackPort.findReadyPackage(any(), org.mockito.ArgumentMatchers.eq(1), any(), any())).thenReturn(Optional.empty());
 
-        // 1. Default dormant configuration (enabled=false, allowPreLf02PublicBinaryUpload=false) ALWAYS uses batch mode
-        HlsSpoolUploaderProperties defaults = HlsSpoolUploaderProperties.disabledDefaults();
-        assertThat(defaults.enabled()).isFalse();
-        assertThat(defaults.allowPreLf02PublicBinaryUpload()).isFalse();
-        LocalFfmpegHlsPackagingEngine engineDefault = mock(LocalFfmpegHlsPackagingEngine.class);
-        when(engineDefault.packageVideoOnlySource(any(), any(), any())).thenThrow(new IOException("default-batch-invoked"));
-        HybridHlsPackagingCoordinator coordDefault = new HybridHlsPackagingCoordinator(
-                engineDefault, storage, trackPort, HlsStorageKeyFormat.V2, defaults
-        );
-        assertThatThrownBy(() -> coordDefault.ensureVideoOnlyPackagedOnce(
-                UUID.randomUUID(), UUID.randomUUID(), 1, fakeSource, "lease-1", t -> true,
-                null, null, () -> {}, HlsRequestedRenditions.ofTiers(Set.of(HlsVideoRenditionTier.P1080)), null
-        )).hasMessageContaining("default-batch-invoked");
-        org.mockito.Mockito.verify(engineDefault, org.mockito.Mockito.never()).packageVideoOnlySourceWithSpool(
-                any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any(), any(), any(), any(),
-                any(), any(), any(), any(), any(), any(), any(), any()
-        );
-
-        // 2. Explicit opt-in (enabled=true, allowPreLf02PublicBinaryUpload=true) routes VIDEO_ONLY to spool,
-        //    and LF-02 source mutation failure aborts without READY publication or remote deletion.
-        HlsSpoolUploaderProperties optIn = new HlsSpoolUploaderProperties(
-                true, 16, 4L * 1024L * 1024L, 8L * 1024L * 1024L, 2, 50L, 1, true, 8, 4L * 1024L * 1024L
-        );
-        LocalFfmpegHlsPackagingEngine engineOptIn = mock(LocalFfmpegHlsPackagingEngine.class);
-        when(engineOptIn.packageVideoOnlySourceWithSpool(
-                any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any(), any(), any(), any(),
-                any(), any(), any(), any(), any(), any(), any(), any()
-        )).thenAnswer(inv -> {
-            Runnable postEncodeBarrier = inv.getArgument(13);
-            if (postEncodeBarrier != null) {
-                postEncodeBarrier.run();
-            }
-            throw new AssertionError("Expected LF-02 barrier to abort before returning spool result");
-        });
-        HybridHlsPackagingCoordinator coordOptIn = new HybridHlsPackagingCoordinator(
-                engineOptIn, storage, trackPort, HlsStorageKeyFormat.V2, optIn
-        );
-        assertThatThrownBy(() -> coordOptIn.ensureVideoOnlyPackagedOnce(
-                UUID.randomUUID(), UUID.randomUUID(), 1, fakeSource, "lease-1", t -> true,
-                null, null,
-                () -> { throw new IllegalStateException("LF-02 source hash mutated during encode"); },
-                HlsRequestedRenditions.ofTiers(Set.of(HlsVideoRenditionTier.P1080)), null
-        )).hasMessageContaining("LF-02 source hash mutated during encode");
-        org.mockito.Mockito.verify(trackPort, org.mockito.Mockito.never()).saveNewReadyPackage(any());
-        org.mockito.Mockito.verify(storage, org.mockito.Mockito.never()).verifyRemoteTypedPackage(any());
-
-        // 3. PRIVATE_HLS audio packaging NEVER uses public streaming spool even with explicit video opt-in
+        // PRIVATE_HLS audio packaging NEVER uses public streaming spool
         LocalFfmpegHlsPackagingEngine engineAudio = mock(LocalFfmpegHlsPackagingEngine.class);
         when(engineAudio.packageAudioOnlySource(any(), org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt(), any(), org.mockito.ArgumentMatchers.anyDouble()))
                 .thenThrow(new IOException("private-audio-batch-invoked"));
-        HybridHlsPackagingCoordinator coordAudio = new HybridHlsPackagingCoordinator(
-                engineAudio, storage, trackPort, HlsStorageKeyFormat.V2, optIn
+        HybridHlsAudioPackagingCoordinator coordAudio = new HybridHlsAudioPackagingCoordinator(
+                engineAudio, storage, trackPort
         );
         assertThatThrownBy(() -> coordAudio.packageAudioOnlyTrack(
                 UUID.randomUUID(), UUID.randomUUID(), 1, fakeSource, HlsStorageDestination.PRIVATE_HLS,
                 UUID.randomUUID(), 0, 120.0, 2.0, 6, "lease-1", t -> true, null, null,
-                HybridHlsPackagingCoordinator.SourceStabilityCheck.NO_OP
+                HybridHlsAudioPackagingCoordinator.SourceStabilityCheck.NO_OP
         )).hasMessageContaining("private-audio-batch-invoked");
         org.mockito.Mockito.verify(engineAudio, org.mockito.Mockito.never()).packageVideoOnlySourceWithSpool(
                 any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any(), any(), any(), any(),
@@ -687,7 +601,7 @@ class HlsBoundedConcurrentSpoolUploaderTest {
         Files.write(tier1.resolve("seg_00003.m4s"), "CORRUPT_LATER_SEGMENT".getBytes(StandardCharsets.UTF_8));
         InMemoryRecordingStoragePort s1 = new InMemoryRecordingStoragePort(0L);
         BoundedHlsSpoolUploader u1 = new BoundedHlsSpoolUploader(
-                new HlsSpoolUploaderProperties(true, 16, 4L * 1024L * 1024L, 8L * 1024L * 1024L, 2, 20L, 0, true, 2, 2L * 1024L * 1024L),
+                new HlsSpoolUploaderProperties(true, 16, 4L * 1024L * 1024L, 8L * 1024L * 1024L, 2, 20L, 0, 2, 2L * 1024L * 1024L),
                 s1, new LocalHlsPackageVerifier(mockValid1080pProbe())
         );
         try (var session = u1.startVideoOnlySession(laterCorruptRoot, plan, identity, "kiemlai-hls-public", () -> true, null, null)) {
@@ -717,7 +631,7 @@ class HlsBoundedConcurrentSpoolUploaderTest {
         });
         InMemoryRecordingStoragePort s2 = new InMemoryRecordingStoragePort(0L);
         BoundedHlsSpoolUploader u2 = new BoundedHlsSpoolUploader(
-                new HlsSpoolUploaderProperties(true, 16, 4L * 1024L * 1024L, 8L * 1024L * 1024L, 2, 20L, 0, true, 2, 2L * 1024L * 1024L),
+                new HlsSpoolUploaderProperties(true, 16, 4L * 1024L * 1024L, 8L * 1024L * 1024L, 2, 20L, 0, 2, 2L * 1024L * 1024L),
                 s2, new LocalHlsPackageVerifier(win2FailProbe)
         );
         try (var session = u2.startVideoOnlySession(win2FailRoot, plan, identity, "kiemlai-hls-public", () -> true, null, null)) {
@@ -744,7 +658,7 @@ class HlsBoundedConcurrentSpoolUploaderTest {
                 "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080,CODECS=\"avc1.640028\"\n1080p/playlist.m3u8\n");
         InMemoryRecordingStoragePort s3 = new InMemoryRecordingStoragePort(0L);
         BoundedHlsSpoolUploader u3 = new BoundedHlsSpoolUploader(
-                new HlsSpoolUploaderProperties(true, 16, 4L * 1024L * 1024L, 8L * 1024L * 1024L, 2, 20L, 0, true, 2, 2L * 1024L * 1024L),
+                new HlsSpoolUploaderProperties(true, 16, 4L * 1024L * 1024L, 8L * 1024L * 1024L, 2, 20L, 0, 2, 2L * 1024L * 1024L),
                 s3, new LocalHlsPackageVerifier(mockValid1080pProbe())
         );
         try (var session = u3.startVideoOnlySession(nonMonoRoot, plan, identity, "kiemlai-hls-public", () -> true, null, null)) {
@@ -817,7 +731,7 @@ class HlsBoundedConcurrentSpoolUploaderTest {
         Files.write(bogusTier.resolve("seg_00001.m4s"), validSyntheticSegmentBytes(256));
         InMemoryRecordingStoragePort s5 = new InMemoryRecordingStoragePort(0L);
         BoundedHlsSpoolUploader u5 = new BoundedHlsSpoolUploader(
-                new HlsSpoolUploaderProperties(true, 16, 4L * 1024L * 1024L, 8L * 1024L * 1024L, 2, 20L, 0, true, 2, 2L * 1024L * 1024L),
+                new HlsSpoolUploaderProperties(true, 16, 4L * 1024L * 1024L, 8L * 1024L * 1024L, 2, 20L, 0, 2, 2L * 1024L * 1024L),
                 s5, new LocalHlsPackageVerifier(mockValid1080pProbe())
         );
         try (var session = u5.startVideoOnlySession(extraTierRoot, plan, identity, "kiemlai-hls-public", () -> true, null, null)) {
@@ -863,7 +777,7 @@ class HlsBoundedConcurrentSpoolUploaderTest {
 
         InMemoryRecordingStoragePort storage = new InMemoryRecordingStoragePort(15L);
         HlsSpoolUploaderProperties spoolProps = new HlsSpoolUploaderProperties(
-                true, 16, 8L * 1024L * 1024L, 32L * 1024L * 1024L, 2, 25L, 1, true, 3, 4L * 1024L * 1024L
+                true, 16, 8L * 1024L * 1024L, 32L * 1024L * 1024L, 2, 25L, 1, 3, 4L * 1024L * 1024L
         );
 
         var res = engine.packageVideoOnlySourceWithSpool(
@@ -917,7 +831,7 @@ class HlsBoundedConcurrentSpoolUploaderTest {
 
         InMemoryRecordingStoragePort storage = new InMemoryRecordingStoragePort(0L);
         BoundedHlsSpoolUploader uploader = new BoundedHlsSpoolUploader(
-                new HlsSpoolUploaderProperties(true, 16, 4L * 1024L * 1024L, 8L * 1024L * 1024L, 1, 20L, 0, true, 1, 2L * 1024L * 1024L),
+                new HlsSpoolUploaderProperties(true, 16, 4L * 1024L * 1024L, 8L * 1024L * 1024L, 1, 20L, 0, 1, 2L * 1024L * 1024L),
                 storage,
                 storage::putImmutableTypedArtifact,
                 new LocalHlsPackageVerifier(blockingProbe),

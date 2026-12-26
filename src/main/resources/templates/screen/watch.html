@@ -58,9 +58,8 @@
                           data-entry-type=${watchView.entryType.name()},
                           data-entry-label=${watchView.displayHeading()},
                           data-entry-title=${watchView.entryTitle},
-                          data-video-src=${watchView.videoDeliveryUrl != null ? watchView.videoDeliveryUrl : ''},
                           data-progress-source-key=${watchView.progressSourceKey() != null ? watchView.progressSourceKey() : ''},
-                          data-hls-only=${watchView.isPlayable() and (watchView.videoDeliveryUrl == null or watchView.videoDeliveryUrl.isBlank()) ? 'true' : 'false'},
+                          data-hls-only='true',
                           data-hybrid-bootstrap=${watchView.hybridBootstrapManifestUrl != null and !watchView.hybridBootstrapManifestUrl.isBlank() ? 'true' : 'false'},
                           data-hybrid-manifest-url=${watchView.hybridBootstrapManifestUrl != null ? watchView.hybridBootstrapManifestUrl : ''},
                           data-duration-seconds=${watchView.durationSeconds != null ? watchView.durationSeconds : ''},
@@ -93,9 +92,6 @@
                        class="screen-watch-video"
                        id="screenWatchVideo"
                        aria-label="Trình phát video">
-                    <source th:if="${watchView.videoDeliveryUrl != null and !watchView.videoDeliveryUrl.isBlank()}"
-                            th:src="${watchView.videoDeliveryUrl}"
-                            th:type="${watchView.videoMimeType}">
                     <track th:each="sub : ${watchView.subtitles}"
                            kind="subtitles"
                            th:src="${sub.url}"

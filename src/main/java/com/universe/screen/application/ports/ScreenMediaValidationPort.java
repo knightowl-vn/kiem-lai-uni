@@ -1,8 +1,6 @@
 package com.universe.screen.application.ports;
 
 import com.universe.screen.application.dto.ScreenMediaAssetInspectionDTO;
-import com.universe.screen.application.dto.ScreenUploadSessionInfoDTO;
-import com.universe.screen.application.dto.ScreenUploadSessionPageDTO;
 
 import java.util.Optional;
 import java.util.UUID;
@@ -48,14 +46,6 @@ public interface ScreenMediaValidationPort {
     void lockAndValidateVideoMediaAsset(UUID mediaAssetId);
 
     /**
-     * Retrieves upload session information for a video upload session.
-     *
-     * @param sessionId scalar UUID of the upload session
-     * @return Optional containing session info if found, empty otherwise
-     */
-    Optional<ScreenUploadSessionInfoDTO> getUploadSession(UUID sessionId);
-
-    /**
      * Atomically locks and inspects a video MediaAsset under pessimistic row lock.
      * Requires an active ambient transaction.
      *
@@ -70,22 +60,6 @@ public interface ScreenMediaValidationPort {
      * @param mediaAssetId scalar UUID of the media asset to soft-delete
      */
     void deleteMediaAsset(UUID mediaAssetId);
-
-    /**
-     * Finds completed Screen video upload sessions for the authenticated initiator with bounded pagination.
-     *
-     * @param initiatorPrincipalId authenticated initiator principal ID
-     * @param targetEntityId optional target ScreenEntry UUID filter, or null for actor-wide discovery
-     * @param page zero-based page index
-     * @param size page size (1..50)
-     * @return paginated session info container
-     */
-    ScreenUploadSessionPageDTO findCompletedUploadSessions(
-            String initiatorPrincipalId,
-            UUID targetEntityId,
-            int page,
-            int size
-    );
 
     /**
      * Inspects a media asset using a non-locking, read-only query.

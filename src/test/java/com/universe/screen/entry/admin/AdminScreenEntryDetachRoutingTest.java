@@ -18,7 +18,6 @@ import com.universe.screen.application.dto.ScreenTitleDTO;
 import com.universe.screen.application.usecase.ArchiveScreenEntryUseCase;
 import com.universe.screen.application.usecase.CreateScreenEntryUseCase;
 import com.universe.screen.application.usecase.DetachScreenEntryVideoUseCase;
-import com.universe.screen.application.usecase.DiscardScreenEntryVideoUploadUseCase;
 import com.universe.screen.application.usecase.GetScreenEntryDetailUseCase;
 import com.universe.screen.application.usecase.GetScreenTitleDetailUseCase;
 import com.universe.screen.application.usecase.PublishScreenEntryUseCase;
@@ -155,9 +154,6 @@ class AdminScreenEntryDetachRoutingTest {
 
     @MockBean
     private MediaContract mediaContract;
-
-    @MockBean
-    private DiscardScreenEntryVideoUploadUseCase discardScreenEntryVideoUploadUseCase;
 
     @MockBean
     private ReconcileScreenEntryVideoVisibilityUseCase reconcileScreenEntryVideoVisibilityUseCase;

@@ -12,6 +12,7 @@ import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort;
 import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort.TrackPackageRecord;
 import com.universe.media.contracts.interfaces.MediaHlsPlaybackContract;
 import com.universe.media.domain.HlsEncodingProfile;
+import com.universe.media.domain.HlsTrackPackageStorageLayout;
 import com.universe.media.domain.StorageKey;
 import com.universe.media.infrastructure.hls.HybridHlsPlaybackProperties;
 import org.springframework.stereotype.Service;
@@ -129,12 +130,7 @@ public class MediaHlsPlaybackContractService implements MediaHlsPlaybackContract
         // Key by (assetId, sourceVersionNumber) preserving first deterministic winner (readyAt DESC, id ASC)
         Map<AssetVersionKey, TrackPackageRecord> readyVideoByKey = new HashMap<>();
         for (TrackPackageRecord rec : videoPkgs) {
-            if (rec != null
-                    && "READY".equals(rec.status())
-                    && rec.packageMode() == HlsPackageMode.VIDEO_ONLY
-                    && rec.destination() == HlsStorageDestination.PUBLIC_HLS
-                    && rec.assetId() != null
-                    && rec.sourceVersionNumber() >= 1) {
+            if (isCanonicalPlayableVideoPackage(rec)) {
                 readyVideoByKey.putIfAbsent(new AssetVersionKey(rec.assetId(), rec.sourceVersionNumber()), rec);
             }
         }
@@ -389,13 +385,22 @@ public class MediaHlsPlaybackContractService implements MediaHlsPlaybackContract
             return Optional.empty();
         }
         TrackPackageRecord rec = opt.get();
-        if (!"READY".equals(rec.status())
-                || rec.packageMode() != HlsPackageMode.VIDEO_ONLY
-                || rec.destination() != HlsStorageDestination.PUBLIC_HLS
-                || rec.sourceVersionNumber() != videoSourceVersionNumber) {
+        if (!isCanonicalPlayableVideoPackage(rec) || rec.sourceVersionNumber() != videoSourceVersionNumber) {
             return Optional.empty();
         }
         return Optional.of(rec);
+    }
+
+    private static boolean isCanonicalPlayableVideoPackage(TrackPackageRecord rec) {
+        return rec != null
+                && "READY".equals(rec.status())
+                && rec.packageMode() == HlsPackageMode.VIDEO_ONLY
+                && rec.destination() == HlsStorageDestination.PUBLIC_HLS
+                && rec.assetId() != null
+                && rec.sourceVersionNumber() >= 1
+                && rec.effectiveStorageLayout() == HlsTrackPackageStorageLayout.SHARED_IMMUTABLE_RENDITIONS
+                && rec.basePrefix() != null
+                && rec.basePrefix().startsWith("hls/");
     }
 
     private Optional<TrackPackageRecord> resolveCompatibleReadyAudioPackage(

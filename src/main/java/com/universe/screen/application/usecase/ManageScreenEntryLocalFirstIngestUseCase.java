@@ -601,115 +601,80 @@ public class ManageScreenEntryLocalFirstIngestUseCase {
             }
         }
 
-        // 3E. Enqueue asynchronous HLS packaging job (idempotent on retries).
-        // When media.hls.incremental-renditions.enabled=true, initial creation routes EXCLUSIVELY
-        // through ScreenIncrementalHlsPort.requestInitialImmutablePublication() so an INITIAL_OR_FULL
-        // immutable shared-rendition job is admitted (never creating a duplicate legacy job and never
-        // silently falling back to legacy packaging on failure).
+        // 3E. Enqueue canonical asynchronous immutable HLS publication job (idempotent on retries).
+        // Initial creation routes EXCLUSIVELY through ScreenIncrementalHlsPort.requestInitialImmutablePublication()
+        // so an INITIAL_OR_FULL immutable shared-rendition job is admitted with zero legacy fallback.
         HybridPackagingRequestOutcomeView packagingOutcome = null;
         String packagingNotice = null;
         String admittedJobIntent = null;
         String admittedStorageLayoutMode = null;
         if (command.enqueueHybridPackaging()) {
-            boolean useImmutableInitialAdmission = incrementalHlsPort != null
-                    && incrementalHlsPort.isIncrementalRenditionsEnabled();
-            if (useImmutableInitialAdmission) {
-                try {
-                    List<String> effectiveInitialRenditions = canonicalRequestedRenditions != null
-                            ? canonicalRequestedRenditions
-                            : resolveEligibleTierNamesFromProbe(effectiveVideoProbe);
-                    IncrementalJobRequestOutcomeView immutableOutcome =
-                            incrementalHlsPort.requestInitialImmutablePublication(
-                                    effectiveVideoAssetId,
-                                    effectiveInitialRenditions,
-                                    normalizedEncodingProfile,
-                                    normalizeIdempotencyKeyOrNull(command.idempotencyKey())
-                            );
-                    HybridPackagingStatusView statusSnapshot = null;
-                    try {
-                        statusSnapshot = hybridPackagingUseCase.getHybridPackagingStatus(
-                                command.titleId(), command.entryId()
+            if (incrementalHlsPort == null || !incrementalHlsPort.isIncrementalRenditionsEnabled()) {
+                throw new ScreenLocalFirstPartialIngestException(
+                        "ENQUEUE_PACKAGING",
+                        videoCommitted,
+                        effectiveVideoAssetId,
+                        originalAudioDone,
+                        dubbedAudioDone,
+                        false,
+                        true,
+                        "Video"
+                                + (originalAudioDone ? ", âm thanh gốc" : "")
+                                + (dubbedAudioDone ? " và file lồng tiếng" : "")
+                                + " đã được lưu vào tập phim, nhưng dịch vụ xuất bản HLS bất biến chưa sẵn sàng trên máy chủ.",
+                        new ScreenIncrementalHlsDisabledException("Canonical immutable HLS publication port is unavailable.")
+                );
+            }
+            try {
+                List<String> effectiveInitialRenditions = canonicalRequestedRenditions != null
+                        ? canonicalRequestedRenditions
+                        : resolveEligibleTierNamesFromProbe(effectiveVideoProbe);
+                IncrementalJobRequestOutcomeView immutableOutcome =
+                        incrementalHlsPort.requestInitialImmutablePublication(
+                                effectiveVideoAssetId,
+                                effectiveInitialRenditions,
+                                normalizedEncodingProfile,
+                                normalizeIdempotencyKeyOrNull(command.idempotencyKey())
                         );
-                    } catch (RuntimeException ignored) {
-                        // Best-effort status enrichment; admission already committed durably
-                    }
-                    packagingOutcome = new HybridPackagingRequestOutcomeView(
-                            immutableOutcome.outcome(),
-                            immutableOutcome.jobId(),
-                            immutableOutcome.jobStatus(),
-                            immutableOutcome.videoAssetId(),
-                            immutableOutcome.sourceVersionNumber(),
-                            statusSnapshot
-                    );
-                    admittedJobIntent = immutableOutcome.jobIntent() != null
-                            ? immutableOutcome.jobIntent()
-                            : "INITIAL_OR_FULL";
-                    admittedStorageLayoutMode = "SHARED_IMMUTABLE_RENDITIONS";
-                } catch (ScreenIncrementalHlsDisabledException disabledEx) {
-                    packagingNotice = "Đã gắn nguồn Local-First thành công, nhưng hàng đợi xuất bản HLS bất biến đang tắt "
-                            + "(media.hls.incremental-renditions.enabled=false).";
-                } catch (RuntimeException ex) {
-                    throw new ScreenLocalFirstPartialIngestException(
-                            "ENQUEUE_PACKAGING",
-                            videoCommitted,
-                            effectiveVideoAssetId,
-                            originalAudioDone,
-                            dubbedAudioDone,
-                            false,
-                            true,
-                            "Video"
-                                    + (originalAudioDone ? ", âm thanh gốc" : "")
-                                    + (dubbedAudioDone ? " và file lồng tiếng" : "")
-                                    + " đã được lưu vào tập phim, nhưng chưa thể khởi tạo tác vụ xuất bản HLS bất biến: "
-                                    + safeErrorDetail(ex)
-                                    + ". Vui lòng thử lại hoặc dùng mục 'Quản lý chất lượng HLS' (không cần gắn lại tệp gốc).",
-                            ex
-                    );
-                }
-            } else {
+                HybridPackagingStatusView statusSnapshot = null;
                 try {
-                    if (normalizedEncodingProfile != null) {
-                        packagingOutcome = hybridPackagingUseCase.requestHybridPackaging(
-                                command.titleId(),
-                                command.entryId(),
-                                canonicalRequestedRenditions,
-                                normalizedEncodingProfile
-                        );
-                    } else {
-                        packagingOutcome = canonicalRequestedRenditions != null
-                                ? hybridPackagingUseCase.requestHybridPackaging(
-                                        command.titleId(),
-                                        command.entryId(),
-                                        canonicalRequestedRenditions
-                                )
-                                : hybridPackagingUseCase.requestHybridPackaging(
-                                        command.titleId(),
-                                        command.entryId()
-                                );
-                    }
-                    admittedJobIntent = "LEGACY_HYBRID";
-                    admittedStorageLayoutMode = "LEGACY_EXCLUSIVE_PACKAGE";
-                } catch (ScreenHybridPackagingDisabledException disabledEx) {
-                    packagingNotice = "Đã gắn nguồn Local-First thành công, nhưng hàng đợi đóng gói Hybrid HLS đang tắt "
-                            + "(media.hls.hybrid.request.enabled=false).";
-                } catch (RuntimeException ex) {
-                    throw new ScreenLocalFirstPartialIngestException(
-                            "ENQUEUE_PACKAGING",
-                            videoCommitted,
-                            effectiveVideoAssetId,
-                            originalAudioDone,
-                            dubbedAudioDone,
-                            false,
-                            true,
-                            "Video"
-                                    + (originalAudioDone ? ", âm thanh gốc" : "")
-                                    + (dubbedAudioDone ? " và file lồng tiếng" : "")
-                                    + " đã được lưu vào tập phim, nhưng chưa thể đưa vào hàng đợi xử lý nền: "
-                                    + safeErrorDetail(ex)
-                                    + ". Vui lòng nhấn 'Thử xử lý lại' để bắt đầu xử lý mà không cần chọn lại tệp.",
-                            ex
+                    statusSnapshot = hybridPackagingUseCase.getHybridPackagingStatus(
+                            command.titleId(), command.entryId()
                     );
+                } catch (RuntimeException ignored) {
+                    // Best-effort status enrichment; admission already committed durably
                 }
+                packagingOutcome = new HybridPackagingRequestOutcomeView(
+                        immutableOutcome.outcome(),
+                        immutableOutcome.jobId(),
+                        immutableOutcome.jobStatus(),
+                        immutableOutcome.videoAssetId(),
+                        immutableOutcome.sourceVersionNumber(),
+                        statusSnapshot
+                );
+                admittedJobIntent = immutableOutcome.jobIntent() != null
+                        ? immutableOutcome.jobIntent()
+                        : "INITIAL_OR_FULL";
+                admittedStorageLayoutMode = "SHARED_IMMUTABLE_RENDITIONS";
+            } catch (ScreenIncrementalHlsDisabledException disabledEx) {
+                packagingNotice = "Đã gắn nguồn Local-First thành công, nhưng hàng đợi xuất bản HLS bất biến hiện chưa sẵn sàng.";
+            } catch (RuntimeException ex) {
+                throw new ScreenLocalFirstPartialIngestException(
+                        "ENQUEUE_PACKAGING",
+                        videoCommitted,
+                        effectiveVideoAssetId,
+                        originalAudioDone,
+                        dubbedAudioDone,
+                        false,
+                        true,
+                        "Video"
+                                + (originalAudioDone ? ", âm thanh gốc" : "")
+                                + (dubbedAudioDone ? " và file lồng tiếng" : "")
+                                + " đã được lưu vào tập phim, nhưng chưa thể khởi tạo tác vụ xuất bản HLS bất biến: "
+                                + safeErrorDetail(ex)
+                                + ". Vui lòng thử lại hoặc dùng mục 'Quản lý chất lượng HLS' (không cần gắn lại tệp gốc).",
+                        ex
+                );
             }
         }
         if (embeddedAudioMissing) {

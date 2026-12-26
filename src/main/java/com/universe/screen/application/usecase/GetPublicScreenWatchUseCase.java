@@ -3,7 +3,6 @@ package com.universe.screen.application.usecase;
 import com.universe.screen.application.dto.PublicScreenEntryDTO;
 import com.universe.screen.application.dto.PublicScreenSubtitleDTO;
 import com.universe.screen.application.dto.PublicScreenWatchDTO;
-import com.universe.screen.application.dto.ScreenPlaybackDeliveryInfo;
 import com.universe.screen.application.exceptions.PublishedScreenEntryNotFoundException;
 import com.universe.screen.application.exceptions.PublishedScreenTitleNotFoundException;
 import com.universe.screen.application.ports.ScreenEntryRepositoryPort;
@@ -12,7 +11,6 @@ import com.universe.screen.application.ports.ScreenStageImageDeliveryPort;
 import com.universe.screen.application.ports.ScreenTitleRepositoryPort;
 import com.universe.screen.application.ports.ScreenTrackMediaContractPort;
 import com.universe.screen.application.ports.ScreenTrackMediaContractPort.ActiveAssetVersionInfo;
-import com.universe.screen.application.ports.ScreenVideoDeliveryPort;
 import com.universe.screen.domain.EffectiveScreenTimeline;
 import com.universe.screen.domain.ScreenEntry;
 import com.universe.screen.domain.ScreenEntrySubtitle;
@@ -58,7 +56,6 @@ public class GetPublicScreenWatchUseCase {
 
     private final ScreenTitleRepositoryPort titleRepositoryPort;
     private final ScreenEntryRepositoryPort entryRepositoryPort;
-    private final ScreenVideoDeliveryPort videoDeliveryPort;
     private final ScreenStageImageDeliveryPort stageImageDeliveryPort;
     private final ScreenEntrySubtitleRepositoryPort subtitleRepositoryPort;
     private final ScreenTrackMediaContractPort trackMediaContractPort;
@@ -66,13 +63,11 @@ public class GetPublicScreenWatchUseCase {
 
     public GetPublicScreenWatchUseCase(
             ScreenTitleRepositoryPort titleRepositoryPort,
-            ScreenEntryRepositoryPort entryRepositoryPort,
-            ScreenVideoDeliveryPort videoDeliveryPort
+            ScreenEntryRepositoryPort entryRepositoryPort
     ) {
         this(
                 titleRepositoryPort,
                 entryRepositoryPort,
-                videoDeliveryPort,
                 (assetId, targetWidth) -> Optional.empty(),
                 (ScreenEntrySubtitleRepositoryPort) null,
                 (ScreenTrackMediaContractPort) null,
@@ -83,13 +78,11 @@ public class GetPublicScreenWatchUseCase {
     public GetPublicScreenWatchUseCase(
             ScreenTitleRepositoryPort titleRepositoryPort,
             ScreenEntryRepositoryPort entryRepositoryPort,
-            ScreenVideoDeliveryPort videoDeliveryPort,
             ScreenStageImageDeliveryPort stageImageDeliveryPort
     ) {
         this(
                 titleRepositoryPort,
                 entryRepositoryPort,
-                videoDeliveryPort,
                 stageImageDeliveryPort,
                 (ScreenEntrySubtitleRepositoryPort) null,
                 (ScreenTrackMediaContractPort) null,
@@ -101,7 +94,6 @@ public class GetPublicScreenWatchUseCase {
     public GetPublicScreenWatchUseCase(
             ScreenTitleRepositoryPort titleRepositoryPort,
             ScreenEntryRepositoryPort entryRepositoryPort,
-            ScreenVideoDeliveryPort videoDeliveryPort,
             ScreenStageImageDeliveryPort stageImageDeliveryPort,
             ObjectProvider<ScreenEntrySubtitleRepositoryPort> subtitleRepositoryProvider,
             ObjectProvider<ScreenTrackMediaContractPort> trackMediaContractProvider,
@@ -110,7 +102,6 @@ public class GetPublicScreenWatchUseCase {
         this(
                 titleRepositoryPort,
                 entryRepositoryPort,
-                videoDeliveryPort,
                 stageImageDeliveryPort,
                 subtitleRepositoryProvider != null ? subtitleRepositoryProvider.getIfAvailable() : null,
                 trackMediaContractProvider != null ? trackMediaContractProvider.getIfAvailable() : null,
@@ -121,7 +112,6 @@ public class GetPublicScreenWatchUseCase {
     public GetPublicScreenWatchUseCase(
             ScreenTitleRepositoryPort titleRepositoryPort,
             ScreenEntryRepositoryPort entryRepositoryPort,
-            ScreenVideoDeliveryPort videoDeliveryPort,
             ScreenStageImageDeliveryPort stageImageDeliveryPort,
             ScreenEntrySubtitleRepositoryPort subtitleRepositoryPort,
             ScreenTrackMediaContractPort trackMediaContractPort
@@ -129,7 +119,6 @@ public class GetPublicScreenWatchUseCase {
         this(
                 titleRepositoryPort,
                 entryRepositoryPort,
-                videoDeliveryPort,
                 stageImageDeliveryPort,
                 subtitleRepositoryPort,
                 trackMediaContractPort,
@@ -140,7 +129,6 @@ public class GetPublicScreenWatchUseCase {
     public GetPublicScreenWatchUseCase(
             ScreenTitleRepositoryPort titleRepositoryPort,
             ScreenEntryRepositoryPort entryRepositoryPort,
-            ScreenVideoDeliveryPort videoDeliveryPort,
             ScreenStageImageDeliveryPort stageImageDeliveryPort,
             ScreenEntrySubtitleRepositoryPort subtitleRepositoryPort,
             ScreenTrackMediaContractPort trackMediaContractPort,
@@ -148,7 +136,6 @@ public class GetPublicScreenWatchUseCase {
     ) {
         this.titleRepositoryPort = Objects.requireNonNull(titleRepositoryPort, "ScreenTitleRepositoryPort cannot be null.");
         this.entryRepositoryPort = Objects.requireNonNull(entryRepositoryPort, "ScreenEntryRepositoryPort cannot be null.");
-        this.videoDeliveryPort = Objects.requireNonNull(videoDeliveryPort, "ScreenVideoDeliveryPort cannot be null.");
         this.stageImageDeliveryPort = Objects.requireNonNull(stageImageDeliveryPort, "ScreenStageImageDeliveryPort cannot be null.");
         this.subtitleRepositoryPort = subtitleRepositoryPort;
         this.trackMediaContractPort = trackMediaContractPort;
@@ -192,64 +179,52 @@ public class GetPublicScreenWatchUseCase {
         ScreenEntry entry = entryRepositoryPort.findPublishedByTitleIdAndSlug(title.getId(), normalizedEntrySlug)
                 .orElseThrow(() -> new PublishedScreenEntryNotFoundException(entrySlug));
 
-        // 1. Playable video reference resolution (MP4-backed OR verified HLS-only)
+        // 1. Canonical Gen 3 Immutable HLS playback resolution (direct MP4 delivery retired)
         boolean isPlayable = false;
         String videoDeliveryUrl = null;
         String videoMimeType = null;
         String videoProgressKey = null;
         String hybridBootstrapManifestUrl = null;
         List<PublicScreenSubtitleDTO> preResolvedSubtitles = null;
-        if (entry.getVideoMediaAssetId() != null) {
-            Optional<ScreenPlaybackDeliveryInfo> deliveryInfoOpt =
-                    videoDeliveryPort.resolvePlaybackDelivery(entry.getVideoMediaAssetId());
-            if (deliveryInfoOpt.isPresent()) {
-                ScreenPlaybackDeliveryInfo deliveryInfo = deliveryInfoOpt.get();
+        if (entry.getVideoMediaAssetId() != null && hybridPlaybackUseCase != null) {
+            Optional<GetScreenHybridPlaybackUseCase.HybridPlaybackConfigView> hybridCfgOpt =
+                    hybridPlaybackUseCase.getPlaybackConfigForLoadedEntry(title, entry, null);
+            if (hybridCfgOpt == null) {
+                // Fallback strictly for unit-test Mockito mocks that only stub getPlaybackConfig(entryId, null)
+                hybridCfgOpt = hybridPlaybackUseCase.getPlaybackConfig(entry.getId(), null);
+            }
+            if (hybridCfgOpt != null && hybridCfgOpt.isPresent()) {
+                // Canonical HLS-only playback: ZERO cloud MP4 fallback URL.
+                GetScreenHybridPlaybackUseCase.HybridPlaybackConfigView hybridCfg = hybridCfgOpt.get();
                 isPlayable = true;
-                videoDeliveryUrl = deliveryInfo.deliveryUrl();
-                videoMimeType = deliveryInfo.mimeType();
-                videoProgressKey = "asset:" + entry.getVideoMediaAssetId();
-            } else if (hybridPlaybackUseCase != null) {
-                Optional<GetScreenHybridPlaybackUseCase.HybridPlaybackConfigView> hybridCfgOpt =
-                        hybridPlaybackUseCase.getPlaybackConfigForLoadedEntry(title, entry, null);
-                if (hybridCfgOpt == null) {
-                    // Fallback strictly for unit-test Mockito mocks that only stub getPlaybackConfig(entryId, null)
-                    hybridCfgOpt = hybridPlaybackUseCase.getPlaybackConfig(entry.getId(), null);
+                String sourceIdentity = hybridCfg.sourceIdentity();
+                videoProgressKey = (sourceIdentity != null && !sourceIdentity.isBlank())
+                        ? sourceIdentity
+                        : "hls:" + entry.getVideoMediaAssetId();
+                // Only bootstrap strictly public, user-neutral manifest URLs pinned to an explicit sourceIdentity.
+                // Never bootstrap when private token renewal is active OR when published PRIVATE audio tracks exist.
+                if (hybridCfg.enabled()
+                        && hybridCfg.manifestUrl() != null
+                        && !hybridCfg.manifestUrl().isBlank()
+                        && hybridCfg.tokenRenewalUrl() == null
+                        && !hybridCfg.hasPublishedPrivateAudioTracks()
+                        && sourceIdentity != null
+                        && !sourceIdentity.isBlank()) {
+                    hybridBootstrapManifestUrl = pinManifestUrlWithExpectedSource(
+                            hybridCfg.manifestUrl(),
+                            sourceIdentity
+                    );
                 }
-                if (hybridCfgOpt != null && hybridCfgOpt.isPresent()) {
-                    // HLS-only playback (e.g., Local-First source): playable via Hybrid HLS with ZERO cloud MP4 URL.
-                    GetScreenHybridPlaybackUseCase.HybridPlaybackConfigView hybridCfg = hybridCfgOpt.get();
-                    isPlayable = true;
-                    String sourceIdentity = hybridCfg.sourceIdentity();
-                    videoProgressKey = (sourceIdentity != null && !sourceIdentity.isBlank())
-                            ? sourceIdentity
-                            : "hls:" + entry.getVideoMediaAssetId();
-                    // Only bootstrap strictly public, user-neutral manifest URLs pinned to an explicit sourceIdentity.
-                    // Never bootstrap when private token renewal is active OR when published PRIVATE audio tracks exist
-                    // (ensuring authenticated/private config is never suppressed if private entitlement is enabled).
-                    if (hybridCfg.enabled()
-                            && hybridCfg.manifestUrl() != null
-                            && !hybridCfg.manifestUrl().isBlank()
-                            && hybridCfg.tokenRenewalUrl() == null
-                            && !hybridCfg.hasPublishedPrivateAudioTracks()
-                            && sourceIdentity != null
-                            && !sourceIdentity.isBlank()) {
-                        hybridBootstrapManifestUrl = pinManifestUrlWithExpectedSource(
-                                hybridCfg.manifestUrl(),
-                                sourceIdentity
-                        );
-                    }
-                    // Reuse subtitles already validated by Hybrid config resolution to avoid duplicate subtitle queries
-                    if (hybridCfg.subtitles() != null) {
-                        preResolvedSubtitles = hybridCfg.subtitles().stream()
-                                .map(s -> new PublicScreenSubtitleDTO(
-                                        s.subtitleId(),
-                                        s.languageCode(),
-                                        s.displayLabel(),
-                                        s.isDefault(),
-                                        s.url()
-                                ))
-                                .toList();
-                    }
+                if (hybridCfg.subtitles() != null) {
+                    preResolvedSubtitles = hybridCfg.subtitles().stream()
+                            .map(s -> new PublicScreenSubtitleDTO(
+                                    s.subtitleId(),
+                                    s.languageCode(),
+                                    s.displayLabel(),
+                                    s.isDefault(),
+                                    s.url()
+                            ))
+                            .toList();
                 }
             }
         }

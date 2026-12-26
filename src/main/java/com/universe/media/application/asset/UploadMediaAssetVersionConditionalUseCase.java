@@ -3,7 +3,6 @@ package com.universe.media.application.asset;
 import com.universe.media.application.exceptions.MediaAssetNotFoundException;
 import com.universe.media.application.exceptions.StorageException;
 import com.universe.media.application.exceptions.UploadContentMimeMismatchException;
-import com.universe.media.application.hls.OptInHlsPackagingEnqueueCoordinator;
 import com.universe.media.application.ports.MediaAssetRepositoryPort;
 import com.universe.media.application.ports.storage.BinaryStoragePort;
 import com.universe.media.application.ports.storage.StorageProviderResolverPort;
@@ -47,7 +46,6 @@ public class UploadMediaAssetVersionConditionalUseCase {
     private final VideoUploadValidator videoUploadValidator;
     private final StorageKeyAllocationService storageKeyAllocationService;
     private final MediaStorageCutoverBarrier cutoverBarrier;
-    private final OptInHlsPackagingEnqueueCoordinator optInEnqueueCoordinator;
 
     @Autowired
     public UploadMediaAssetVersionConditionalUseCase(
@@ -58,45 +56,16 @@ public class UploadMediaAssetVersionConditionalUseCase {
             RegisterMediaAssetVersionUseCase registerMediaAssetVersionUseCase,
             VideoUploadValidator videoUploadValidator,
             StorageKeyAllocationService storageKeyAllocationService,
-            MediaStorageCutoverBarrier cutoverBarrier,
-            OptInHlsPackagingEnqueueCoordinator optInEnqueueCoordinator
-    ) {
-        this(
-                mediaAssetRepositoryPort,
-                mediaStorageRoutingService,
-                storageProviderResolverPort,
-                rasterContentSignatureValidator,
-                registerMediaAssetVersionUseCase,
-                videoUploadValidator,
-                storageKeyAllocationService,
-                cutoverBarrier,
-                Objects.requireNonNull(optInEnqueueCoordinator, "OptInHlsPackagingEnqueueCoordinator cannot be null."),
-                true
-        );
-    }
-
-    public UploadMediaAssetVersionConditionalUseCase(
-            MediaAssetRepositoryPort mediaAssetRepositoryPort,
-            MediaStorageRoutingService mediaStorageRoutingService,
-            StorageProviderResolverPort storageProviderResolverPort,
-            RasterContentSignatureValidator rasterContentSignatureValidator,
-            RegisterMediaAssetVersionUseCase registerMediaAssetVersionUseCase,
-            VideoUploadValidator videoUploadValidator,
-            StorageKeyAllocationService storageKeyAllocationService,
             MediaStorageCutoverBarrier cutoverBarrier
     ) {
-        this(
-                mediaAssetRepositoryPort,
-                mediaStorageRoutingService,
-                storageProviderResolverPort,
-                rasterContentSignatureValidator,
-                registerMediaAssetVersionUseCase,
-                videoUploadValidator,
-                storageKeyAllocationService,
-                cutoverBarrier,
-                null,
-                false
-        );
+        this.mediaAssetRepositoryPort = Objects.requireNonNull(mediaAssetRepositoryPort, "MediaAssetRepositoryPort cannot be null.");
+        this.mediaStorageRoutingService = Objects.requireNonNull(mediaStorageRoutingService, "MediaStorageRoutingService cannot be null.");
+        this.storageProviderResolverPort = Objects.requireNonNull(storageProviderResolverPort, "StorageProviderResolverPort cannot be null.");
+        this.rasterContentSignatureValidator = Objects.requireNonNull(rasterContentSignatureValidator, "RasterContentSignatureValidator cannot be null.");
+        this.registerMediaAssetVersionUseCase = Objects.requireNonNull(registerMediaAssetVersionUseCase, "RegisterMediaAssetVersionUseCase cannot be null.");
+        this.videoUploadValidator = Objects.requireNonNull(videoUploadValidator, "VideoUploadValidator cannot be null.");
+        this.storageKeyAllocationService = storageKeyAllocationService;
+        this.cutoverBarrier = cutoverBarrier;
     }
 
     public UploadMediaAssetVersionConditionalUseCase(
@@ -116,9 +85,7 @@ public class UploadMediaAssetVersionConditionalUseCase {
                 registerMediaAssetVersionUseCase,
                 videoUploadValidator,
                 storageKeyAllocationService,
-                null,
-                null,
-                false
+                null
         );
     }
 
@@ -138,9 +105,7 @@ public class UploadMediaAssetVersionConditionalUseCase {
                 registerMediaAssetVersionUseCase,
                 videoUploadValidator,
                 null,
-                null,
-                null,
-                false
+                null
         );
     }
 
@@ -159,35 +124,8 @@ public class UploadMediaAssetVersionConditionalUseCase {
                 registerMediaAssetVersionUseCase,
                 new VideoUploadValidator(),
                 null,
-                null,
-                null,
-                false
+                null
         );
-    }
-
-    private UploadMediaAssetVersionConditionalUseCase(
-            MediaAssetRepositoryPort mediaAssetRepositoryPort,
-            MediaStorageRoutingService mediaStorageRoutingService,
-            StorageProviderResolverPort storageProviderResolverPort,
-            RasterContentSignatureValidator rasterContentSignatureValidator,
-            RegisterMediaAssetVersionUseCase registerMediaAssetVersionUseCase,
-            VideoUploadValidator videoUploadValidator,
-            StorageKeyAllocationService storageKeyAllocationService,
-            MediaStorageCutoverBarrier cutoverBarrier,
-            OptInHlsPackagingEnqueueCoordinator optInEnqueueCoordinator,
-            boolean strictAutoEnqueueWiring
-    ) {
-        this.mediaAssetRepositoryPort = Objects.requireNonNull(mediaAssetRepositoryPort, "MediaAssetRepositoryPort cannot be null.");
-        this.mediaStorageRoutingService = Objects.requireNonNull(mediaStorageRoutingService, "MediaStorageRoutingService cannot be null.");
-        this.storageProviderResolverPort = Objects.requireNonNull(storageProviderResolverPort, "StorageProviderResolverPort cannot be null.");
-        this.rasterContentSignatureValidator = Objects.requireNonNull(rasterContentSignatureValidator, "RasterContentSignatureValidator cannot be null.");
-        this.registerMediaAssetVersionUseCase = Objects.requireNonNull(registerMediaAssetVersionUseCase, "RegisterMediaAssetVersionUseCase cannot be null.");
-        this.videoUploadValidator = Objects.requireNonNull(videoUploadValidator, "VideoUploadValidator cannot be null.");
-        this.storageKeyAllocationService = storageKeyAllocationService;
-        this.cutoverBarrier = cutoverBarrier;
-        this.optInEnqueueCoordinator = strictAutoEnqueueWiring
-                ? Objects.requireNonNull(optInEnqueueCoordinator, "OptInHlsPackagingEnqueueCoordinator cannot be null.")
-                : optInEnqueueCoordinator;
     }
 
     public UploadMediaAssetVersionConditionalResult execute(
@@ -367,14 +305,6 @@ public class UploadMediaAssetVersionConditionalUseCase {
                 return UploadMediaAssetVersionConditionalResult.unchanged(
                         registerResult.assetId(),
                         registerResult.versionNumber()
-                );
-            }
-
-            if (asset.getMediaType() == MediaType.VIDEO && optInEnqueueCoordinator != null) {
-                optInEnqueueCoordinator.enqueueVideoVersionIfEnabledSafely(
-                        registerResult.assetId(),
-                        registerResult.versionNumber(),
-                        registerResult.versionId()
                 );
             }
 

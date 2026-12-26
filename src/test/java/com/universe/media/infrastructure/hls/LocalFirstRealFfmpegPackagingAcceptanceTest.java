@@ -3,8 +3,7 @@ package com.universe.media.infrastructure.hls;
 import com.universe.media.application.exceptions.MediaAssetVersionContentHashMismatchException;
 import com.universe.media.application.exceptions.StorageObjectNotFoundException;
 import com.universe.media.application.hls.DownloadedSourceScope;
-import com.universe.media.application.hls.HlsLocalPackagingPort;
-import com.universe.media.application.hls.HybridHlsPackagingCoordinator;
+import com.universe.media.application.hls.HybridHlsAudioPackagingCoordinator;
 import com.universe.media.application.hls.MediaAudioSourceSnapshot;
 import com.universe.media.application.hls.MediaHlsLocalFirstContractService;
 import com.universe.media.application.hls.MediaVideoSourceSnapshot;
@@ -15,11 +14,13 @@ import com.universe.media.application.ports.storage.HlsDualDestinationStoragePor
 import com.universe.media.application.ports.storage.HlsPackageMode;
 import com.universe.media.application.ports.storage.HlsRemoteIntegrityProof;
 import com.universe.media.application.ports.storage.HlsStorageDestination;
+import com.universe.media.application.ports.storage.HlsStorageKeyFormat;
 import com.universe.media.application.ports.storage.HlsTypedPackageUploadCommand;
 import com.universe.media.application.ports.storage.HlsTypedPackageVerification;
 import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort;
 import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort.TrackPackageRecord;
 import com.universe.media.application.ports.storage.StorageProviderResolverPort;
+import com.universe.media.domain.StorageProviderId;
 import com.universe.media.contracts.dto.MediaVisibilityDTO;
 import com.universe.media.contracts.interfaces.MediaHlsLocalFirstContract.LocalVideoSourceProbeDTO;
 import com.universe.media.contracts.interfaces.MediaHlsLocalFirstContract.RegisteredLocalSourceDTO;
@@ -222,17 +223,17 @@ class LocalFirstRealFfmpegPackagingAcceptanceTest {
         assertThat(regVideo.visibility()).isEqualTo(MediaVisibilityDTO.PRIVATE);
         assertThat(regVideo.contentHash()).isEqualTo(original4kShaBefore);
 
-        // 3. Zero-copy downloader verification + HybridHlsPackagingCoordinator upload recording
+        // 3. Zero-copy local-first video/audio resolvers + HybridHlsAudioPackagingCoordinator upload recording
         StorageProviderResolverPort providerResolver = id -> localStorage;
-        MediaVideoSourceDownloader downloader = new MediaVideoSourceDownloader(
-                providerResolver,
-                new HlsSourceDownloadProperties(dlTempDir, 8 * 1024 * 1024, 50L * 1024 * 1024 * 1024, 3, 100L, Duration.ofMinutes(5), 1024L),
-                pkgProps
+        HlsSourceDownloadProperties dlProps = new HlsSourceDownloadProperties(
+                dlTempDir, 8 * 1024 * 1024, 50L * 1024 * 1024 * 1024, 3, 100L, Duration.ofMinutes(5), 1024L
         );
+        LocalFirstVideoSourceResolver videoResolver = new LocalFirstVideoSourceResolver(providerResolver, dlProps);
+        MediaAudioSourceResolver audioResolver = new MediaAudioSourceResolver(providerResolver, dlProps, pkgProps);
 
         RecordingDualHlsStorage recordingStorage = new RecordingDualHlsStorage();
         MediaHlsTrackPackagePort trackPackagePort = buildInMemoryTrackPackagePort();
-        HybridHlsPackagingCoordinator coordinator = new HybridHlsPackagingCoordinator(
+        HybridHlsAudioPackagingCoordinator coordinator = new HybridHlsAudioPackagingCoordinator(
                 engine, recordingStorage, trackPackagePort
         );
 
@@ -244,20 +245,41 @@ class LocalFirstRealFfmpegPackagingAcceptanceTest {
         );
 
         TrackPackageRecord readyVideoPkg;
-        try (DownloadedSourceScope videoScope = downloader.downloadVerifiedSource(videoSnap)) {
+        try (DownloadedSourceScope videoScope = videoResolver.downloadVerifiedSource(videoSnap)) {
             assertThat(videoScope.sourceFile().toRealPath()).isEqualTo(movie4k.toRealPath());
-            readyVideoPkg = coordinator.ensureVideoOnlyPackagedOnce(
-                    regVideo.assetId(), videoVer.getId(), 1, videoScope.sourceFile(), "lease-1", token -> true
-            );
+            UUID videoPkgUuid = UUID.randomUUID();
+            try (var localVideo = engine.packageVideoOnlySource(videoScope.sourceFile(), null, HlsStorageKeyFormat.V2)) {
+                videoScope.verifySourceUnchanged();
+                var inv = LocalHlsPackageInventory.fromVerifiedVideoResult(
+                        localVideo, regVideo.assetId(), 1, videoPkgUuid,
+                        StorageProviderId.of("r2-hls"), HlsStorageDestination.PUBLIC_HLS, HlsStorageKeyFormat.V2
+                );
+                var verif = recordingStorage.uploadAndVerifyTypedPackage(new HlsTypedPackageUploadCommand(
+                        HlsStorageDestination.PUBLIC_HLS, recordingStorage.configuredBucketFor(HlsStorageDestination.PUBLIC_HLS),
+                        inv.expectedManifest(), inv.openArtifactStreamSource()
+                ));
+                readyVideoPkg = trackPackagePort.saveNewReadyPackage(new TrackPackageRecord(
+                        UUID.randomUUID(), regVideo.assetId(), videoVer.getId(), 1, videoPkgUuid,
+                        HlsPackageMode.VIDEO_ONLY, HlsStorageDestination.PUBLIC_HLS,
+                        "r2-hls", recordingStorage.configuredBucketFor(HlsStorageDestination.PUBLIC_HLS),
+                        inv.expectedManifest().identity().basePrefix().value(),
+                        inv.expectedManifest().identity().entryManifestKey().value(),
+                        verif.entryManifestSha256().value(),
+                        null, localVideo.plan().segmentDurationSeconds(), localVideo.probedSource().durationSeconds(),
+                        null, null, localVideo.verificationReport().renditionsSummaryJson(),
+                        "{}", verif.verifiedTotalBytes(), verif.verifiedObjectCount(),
+                        "READY", NOW, NOW, NOW
+                ));
+            }
         }
 
         // Verify VIDEO_ONLY uploaded ONLY to PUBLIC_HLS with exact 3 renditions (no MP4 source upload!)
         assertThat(readyVideoPkg.packageMode()).isEqualTo(HlsPackageMode.VIDEO_ONLY);
         assertThat(readyVideoPkg.destination()).isEqualTo(HlsStorageDestination.PUBLIC_HLS);
         assertThat(recordingStorage.uploadedByDestination.get(HlsStorageDestination.PUBLIC_HLS))
-                .anyMatch(k -> k.endsWith("video/2160p/playlist.m3u8"))
-                .anyMatch(k -> k.endsWith("video/1080p/playlist.m3u8"))
-                .anyMatch(k -> k.endsWith("video/720p/playlist.m3u8"))
+                .anyMatch(k -> k.endsWith("2160p/playlist.m3u8"))
+                .anyMatch(k -> k.endsWith("1080p/playlist.m3u8"))
+                .anyMatch(k -> k.endsWith("720p/playlist.m3u8"))
                 .noneMatch(k -> k.contains("1440p") || k.contains("480p") || k.contains("360p"))
                 .noneMatch(k -> k.contains("kiem-lai-3840x1608.mp4"));
 
@@ -269,7 +291,7 @@ class LocalFirstRealFfmpegPackagingAcceptanceTest {
                 origAudioVer.getContentHash(), ContentHashStatus.SERVER_COMPUTED, origAudioVer.getSizeBytes(), MimeType.of("audio/mp4")
         );
         TrackPackageRecord readyOrigAudioPkg;
-        try (DownloadedSourceScope audioScope = downloader.downloadVerifiedAudioSource(origAudioSnap)) {
+        try (DownloadedSourceScope audioScope = audioResolver.downloadVerifiedAudioSource(origAudioSnap)) {
             readyOrigAudioPkg = coordinator.packageAudioOnlyTrack(
                     regOrigAudio.assetId(), origAudioVer.getId(), 1,
                     audioScope.sourceFile(), HlsStorageDestination.PUBLIC_HLS, readyVideoPkg.id(),
@@ -289,7 +311,7 @@ class LocalFirstRealFfmpegPackagingAcceptanceTest {
                 privAudioVer.getContentHash(), ContentHashStatus.SERVER_COMPUTED, privAudioVer.getSizeBytes(), MimeType.of("audio/mp4")
         );
         TrackPackageRecord readyPrivAudioPkg;
-        try (DownloadedSourceScope privScope = downloader.downloadVerifiedAudioSource(privAudioSnap)) {
+        try (DownloadedSourceScope privScope = audioResolver.downloadVerifiedAudioSource(privAudioSnap)) {
             readyPrivAudioPkg = coordinator.packageAudioOnlyTrack(
                     regPrivAudio.assetId(), privAudioVer.getId(), 1,
                     privScope.sourceFile(), HlsStorageDestination.PRIVATE_HLS, readyVideoPkg.id(),
@@ -306,20 +328,20 @@ class LocalFirstRealFfmpegPackagingAcceptanceTest {
         try (LocalFfmpegHlsPackagingEngine.LocalHlsPackagingResult res1080 = engine.packageVideoOnlySource(movie1080)) {
             assertThat(res1080.plan().videoTiers()).extracting(HlsLadderPlanner.VideoTierSpec::label)
                     .containsExactly("720p", "1080p");
-            var pl1080 = probe.probeHlsMediaPlaylist(res1080.packageRoot().resolve("video/1080p/playlist.m3u8"));
-            var pl720 = probe.probeHlsMediaPlaylist(res1080.packageRoot().resolve("video/720p/playlist.m3u8"));
+            var pl1080 = probe.probeHlsMediaPlaylist(res1080.packageRoot().resolve("1080p/playlist.m3u8"));
+            var pl720 = probe.probeHlsMediaPlaylist(res1080.packageRoot().resolve("720p/playlist.m3u8"));
             assertThat(pl1080.width()).isEqualTo(1920);
             assertThat(pl1080.height()).isEqualTo(1080);
             assertThat(pl720.width()).isEqualTo(1280);
             assertThat(pl720.height()).isEqualTo(720);
-            assertThat(Files.exists(res1080.packageRoot().resolve("video/2160p"))).isFalse();
+            assertThat(Files.exists(res1080.packageRoot().resolve("2160p"))).isFalse();
         }
 
         // 5. Verify 720p produces ONLY 720p
         try (LocalFfmpegHlsPackagingEngine.LocalHlsPackagingResult res720 = engine.packageVideoOnlySource(movie720)) {
             assertThat(res720.plan().videoTiers()).extracting(HlsLadderPlanner.VideoTierSpec::label)
                     .containsExactly("720p");
-            assertThat(Files.exists(res720.packageRoot().resolve("video/1080p"))).isFalse();
+            assertThat(Files.exists(res720.packageRoot().resolve("1080p"))).isFalse();
         }
 
         // 6. Verify <720p (854x480) is explicitly rejected everywhere (probe, register, packageVideoOnlySource)
@@ -399,17 +421,13 @@ class LocalFirstRealFfmpegPackagingAcceptanceTest {
             }
         };
 
-        MediaVideoSourceDownloader downloader = new MediaVideoSourceDownloader(
+        LocalFirstVideoSourceResolver videoResolver = new LocalFirstVideoSourceResolver(
                 id -> localStorage,
-                new HlsSourceDownloadProperties(dlTempDir, 8 * 1024 * 1024, 50L * 1024 * 1024 * 1024, 3, 100L, Duration.ofMinutes(5), 1024L),
-                pkgProps
+                new HlsSourceDownloadProperties(dlTempDir, 8 * 1024 * 1024, 50L * 1024 * 1024 * 1024, 3, 100L, Duration.ofMinutes(5), 1024L)
         );
 
         RecordingDualHlsStorage recordingStorage = new RecordingDualHlsStorage();
         MediaHlsTrackPackagePort trackPackagePort = buildInMemoryTrackPackagePort();
-        HybridHlsPackagingCoordinator coordinator = new HybridHlsPackagingCoordinator(
-                mutatingEngine, recordingStorage, trackPackagePort
-        );
 
         UUID videoAssetId = UUID.randomUUID();
         UUID versionId = UUID.randomUUID();
@@ -421,16 +439,14 @@ class LocalFirstRealFfmpegPackagingAcceptanceTest {
 
         // 1. Mutation during real FFmpeg encode -> MUST abort BEFORE upload & BEFORE READY commit
         long tStart = System.nanoTime();
-        try (DownloadedSourceScope scope = downloader.downloadVerifiedSource(snap)) {
+        try (DownloadedSourceScope scope = videoResolver.downloadVerifiedSource(snap)) {
             assertThat(scope.requiresPostEncodeStabilityCheck()).isTrue();
-            assertThatThrownBy(() -> coordinator.ensureVideoOnlyPackagedOnce(
-                    videoAssetId, versionId, 1, scope.sourceFile(), "lease-lf02-mut", token -> true,
-                    com.universe.media.application.ports.storage.HlsPhysicalUploadLifecycleObserver.NO_OP,
-                    null,
-                    scope::verifySourceUnchanged,
-                    null,
-                    null
-            )).isInstanceOf(MediaAssetVersionContentHashMismatchException.class);
+            assertThatThrownBy(() -> {
+                try (var localRes = mutatingEngine.packageVideoOnlySource(scope.sourceFile())) {
+                    scope.verifySourceUnchanged();
+                    throw new AssertionError("Should have failed LF-02 before upload");
+                }
+            }).isInstanceOf(MediaAssetVersionContentHashMismatchException.class);
         }
         long elapsedMs = (System.nanoTime() - tStart) / 1_000_000L;
 
@@ -456,18 +472,13 @@ class LocalFirstRealFfmpegPackagingAcceptanceTest {
                 return res;
             }
         };
-        HybridHlsPackagingCoordinator deletingCoordinator = new HybridHlsPackagingCoordinator(
-                deletingEngine, recordingStorage, trackPackagePort
-        );
-        try (DownloadedSourceScope scope = downloader.downloadVerifiedSource(snap)) {
-            assertThatThrownBy(() -> deletingCoordinator.ensureVideoOnlyPackagedOnce(
-                    videoAssetId, versionId, 1, scope.sourceFile(), "lease-lf02-del", token -> true,
-                    com.universe.media.application.ports.storage.HlsPhysicalUploadLifecycleObserver.NO_OP,
-                    null,
-                    scope::verifySourceUnchanged,
-                    null,
-                    null
-            )).isInstanceOf(StorageObjectNotFoundException.class);
+        try (DownloadedSourceScope scope = videoResolver.downloadVerifiedSource(snap)) {
+            assertThatThrownBy(() -> {
+                try (var localRes = deletingEngine.packageVideoOnlySource(scope.sourceFile())) {
+                    scope.verifySourceUnchanged();
+                    throw new AssertionError("Should have failed LF-02 before upload");
+                }
+            }).isInstanceOf(StorageObjectNotFoundException.class);
         }
         assertThat(recordingStorage.uploadedByDestination.get(HlsStorageDestination.PUBLIC_HLS)).isEmpty();
         assertThat(trackPackagePort.findReadyPackage(videoAssetId, 1, HlsPackageMode.VIDEO_ONLY, HlsStorageDestination.PUBLIC_HLS)).isEmpty();

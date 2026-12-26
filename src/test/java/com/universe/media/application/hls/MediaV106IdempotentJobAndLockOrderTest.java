@@ -180,18 +180,22 @@ class MediaV106IdempotentJobAndLockOrderTest {
                 .thenReturn(Optional.of(readyVideo));
         when(jobRepo.save(any(MediaVideoPackagingJob.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        CompleteVerifiedHybridHlsPackagingJobUseCase useCase = new CompleteVerifiedHybridHlsPackagingJobUseCase(
-                assetRepo, versionRepo, jobRepo, hlsPackageRepo, trackPackagePort, CLOCK
+        CompleteVerifiedIncrementalHlsPublicationUseCase useCase = new CompleteVerifiedIncrementalHlsPublicationUseCase(
+                assetRepo, versionRepo, jobRepo, hlsPackageRepo, trackPackagePort,
+                mock(com.universe.media.application.ports.storage.MediaHlsVideoRenditionPort.class),
+                mock(HlsRenditionOwnershipService.class),
+                mock(HlsRenditionRemoteVerificationService.class),
+                CLOCK
         );
-        useCase.completeVerifiedHybridJob(assetId, jobId, attemptPkgId, "worker-1", 1L, videoTrackPkgId, List.of(allowingFence));
+        useCase.completeJobAfterAudioReady(assetId, jobId, attemptPkgId, "worker-1", 1L, 1, videoTrackPkgId, List.of(allowingFence));
 
-        // Verify strict lock order: T1 (asset) -> T2 (job) -> T5 (fence) -> T7a (media_video_hls_packages) -> T7b (media_hls_track_packages)
-        InOrder order = inOrder(assetRepo, jobRepo, allowingFence, hlsPackageRepo, trackPackagePort);
+        // Verify strict lock order: T1 (asset) -> T2 (job) -> T5 (fence) -> T7 (track_packages & optional legacy attempt)
+        InOrder order = inOrder(assetRepo, jobRepo, allowingFence, trackPackagePort, hlsPackageRepo);
         order.verify(assetRepo).findByIdForUpdate(assetId);
         order.verify(jobRepo).findByIdForUpdate(jobId);
         order.verify(allowingFence).assessPackagingJobFence(assetId, jobId, asset.getClientTag());
-        order.verify(hlsPackageRepo).findByIdForUpdate(attemptPkgId);
         order.verify(trackPackagePort).findReadyPackageForUpdate(assetId, 1, HlsPackageMode.VIDEO_ONLY, HlsStorageDestination.PUBLIC_HLS);
+        order.verify(hlsPackageRepo).findByIdForUpdate(attemptPkgId);
 
         // Now verify terminal/cancelled candidate fence ABORTS before touching T7!
         MediaHlsAudioTrackTargetProvider cancellingFence = mock(MediaHlsAudioTrackTargetProvider.class);
@@ -205,8 +209,8 @@ class MediaV106IdempotentJobAndLockOrderTest {
         );
         when(jobRepo.findByIdForUpdate(jobId)).thenReturn(Optional.of(leasedJob2));
 
-        assertThatThrownBy(() -> useCase.completeVerifiedHybridJob(
-                assetId, jobId, attemptPkgId, "worker-1", 1L, videoTrackPkgId, List.of(cancellingFence)
+        assertThatThrownBy(() -> useCase.completeJobAfterAudioReady(
+                assetId, jobId, attemptPkgId, "worker-1", 1L, 1, videoTrackPkgId, List.of(cancellingFence)
         )).isInstanceOf(StalePackagingLeaseException.class);
     }
 

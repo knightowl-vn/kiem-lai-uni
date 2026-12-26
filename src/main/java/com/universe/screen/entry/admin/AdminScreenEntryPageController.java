@@ -100,8 +100,29 @@ public class AdminScreenEntryPageController {
             @Autowired(required = false) MediaContract mediaContract,
             @Autowired(required = false) MediaHlsLocalFirstContract mediaHlsLocalFirstContract,
             @Value("${media.hls.local-first.staged-replacement.enabled:false}") boolean stagedReplacementEnabled,
-            @Value("${media.hls.incremental-renditions.enabled:false}") boolean incrementalRenditionsEnabled,
             @Value("${media.hls.packaging.profile:compat-h264-v1}") String defaultHlsEncodingProfile
+    ) {
+        this(
+                getScreenTitleDetailUseCase,
+                getScreenEntryListUseCase,
+                getScreenEntryDetailUseCase,
+                mediaContract,
+                mediaHlsLocalFirstContract,
+                stagedReplacementEnabled,
+                true,
+                defaultHlsEncodingProfile
+        );
+    }
+
+    public AdminScreenEntryPageController(
+            GetScreenTitleDetailUseCase getScreenTitleDetailUseCase,
+            GetScreenEntryListUseCase getScreenEntryListUseCase,
+            GetScreenEntryDetailUseCase getScreenEntryDetailUseCase,
+            MediaContract mediaContract,
+            MediaHlsLocalFirstContract mediaHlsLocalFirstContract,
+            boolean stagedReplacementEnabled,
+            boolean incrementalRenditionsEnabled,
+            String defaultHlsEncodingProfile
     ) {
         this.getScreenTitleDetailUseCase = Objects.requireNonNull(getScreenTitleDetailUseCase, "GetScreenTitleDetailUseCase cannot be null.");
         this.getScreenEntryListUseCase = Objects.requireNonNull(getScreenEntryListUseCase, "GetScreenEntryListUseCase cannot be null.");

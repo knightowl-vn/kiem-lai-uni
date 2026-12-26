@@ -230,7 +230,9 @@ function createUX01Fixture(customAttrs = {}) {
     wrap.setAttribute('data-entry-slug', customAttrs.entrySlug || 'tap-1');
     wrap.setAttribute('data-entry-type', customAttrs.entryType || 'EPISODE');
     wrap.setAttribute('data-entry-label', customAttrs.entryLabel || 'Tập 1');
-    wrap.setAttribute('data-video-src', customAttrs.videoSrc || '/media/assets/123/content');
+    if (customAttrs.videoSrc) {
+        base.source.setAttribute('src', customAttrs.videoSrc);
+    }
     if (customAttrs.durationSeconds !== undefined) {
         wrap.setAttribute('data-duration-seconds', String(customAttrs.durationSeconds));
     }

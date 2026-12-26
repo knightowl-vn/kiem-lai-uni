@@ -50,7 +50,6 @@ public class HlsSpoolUploaderProperties {
     private final int maxInFlightUploads;
     private final long pollIntervalMs;
     private final int maxUploadRetries;
-    private final boolean allowPreLf02PublicBinaryUpload;
     private final int verificationWindowSegments;
     private final long verificationWindowMaxBytes;
 
@@ -71,31 +70,6 @@ public class HlsSpoolUploaderProperties {
                 maxInFlightUploads,
                 pollIntervalMs,
                 maxUploadRetries,
-                false,
-                DEFAULT_VERIFICATION_WINDOW_SEGMENTS,
-                Math.min(DEFAULT_VERIFICATION_WINDOW_MAX_BYTES, maxSpoolBytes)
-        );
-    }
-
-    public HlsSpoolUploaderProperties(
-            boolean enabled,
-            int maxPendingSegments,
-            long maxSpoolBytes,
-            long hardSpoolCapBytes,
-            int maxInFlightUploads,
-            long pollIntervalMs,
-            int maxUploadRetries,
-            boolean allowPreLf02PublicBinaryUpload
-    ) {
-        this(
-                enabled,
-                maxPendingSegments,
-                maxSpoolBytes,
-                hardSpoolCapBytes,
-                maxInFlightUploads,
-                pollIntervalMs,
-                maxUploadRetries,
-                allowPreLf02PublicBinaryUpload,
                 DEFAULT_VERIFICATION_WINDOW_SEGMENTS,
                 Math.min(DEFAULT_VERIFICATION_WINDOW_MAX_BYTES, maxSpoolBytes)
         );
@@ -110,7 +84,6 @@ public class HlsSpoolUploaderProperties {
             @Value("${media.hls.packaging.streaming-spool.max-in-flight-uploads:4}") int maxInFlightUploads,
             @Value("${media.hls.packaging.streaming-spool.poll-interval-ms:250}") long pollIntervalMs,
             @Value("${media.hls.packaging.streaming-spool.max-upload-retries:3}") int maxUploadRetries,
-            @Value("${media.hls.packaging.streaming-spool.allow-pre-lf02-public-binary-upload:false}") boolean allowPreLf02PublicBinaryUpload,
             @Value("${media.hls.packaging.streaming-spool.verification-window-segments:8}") int verificationWindowSegments,
             @Value("${media.hls.packaging.streaming-spool.verification-window-max-bytes:67108864}") long verificationWindowMaxBytes
     ) {
@@ -152,7 +125,6 @@ public class HlsSpoolUploaderProperties {
         this.maxInFlightUploads = maxInFlightUploads;
         this.pollIntervalMs = pollIntervalMs;
         this.maxUploadRetries = maxUploadRetries;
-        this.allowPreLf02PublicBinaryUpload = allowPreLf02PublicBinaryUpload;
         this.verificationWindowSegments = verificationWindowSegments;
         this.verificationWindowMaxBytes = verificationWindowMaxBytes;
     }
@@ -166,7 +138,6 @@ public class HlsSpoolUploaderProperties {
                 DEFAULT_MAX_IN_FLIGHT_UPLOADS,
                 DEFAULT_POLL_INTERVAL_MS,
                 DEFAULT_MAX_UPLOAD_RETRIES,
-                false,
                 DEFAULT_VERIFICATION_WINDOW_SEGMENTS,
                 DEFAULT_VERIFICATION_WINDOW_MAX_BYTES
         );
@@ -198,10 +169,6 @@ public class HlsSpoolUploaderProperties {
 
     public int maxUploadRetries() {
         return maxUploadRetries;
-    }
-
-    public boolean allowPreLf02PublicBinaryUpload() {
-        return allowPreLf02PublicBinaryUpload;
     }
 
     public int verificationWindowSegments() {

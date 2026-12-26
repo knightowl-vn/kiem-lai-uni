@@ -258,28 +258,21 @@ class AdminScreenEntryViewRenderingTest {
 
     @Test
     @WithMockUser(username = ADMIN_EMAIL, roles = {"ADMIN"})
-    @DisplayName("Rendering: GET entry-detail page renders legacy video recovery panel (inspect/discard-only) without retired uploader script")
-    void shouldRenderEntryDetailPageWithVideoRecoveryPanel() throws Exception {
+    @DisplayName("Rendering: GET entry-detail page omits retired legacy multipart recovery panel and uploader scripts")
+    void shouldNotRenderRetiredLegacyMultipartRecoveryPanel() throws Exception {
         when(getScreenTitleDetailUseCase.execute(TITLE_ID)).thenReturn(sampleTitle);
         when(getScreenEntryDetailUseCase.execute(TITLE_ID, ENTRY_ID)).thenReturn(sampleEntry);
 
         mockMvc.perform(get("/admin/screen/titles/{titleId}/entries/{entryId}", TITLE_ID, ENTRY_ID))
                 .andExpect(status().isOk())
-                .andExpect(content().string(containsString("id=\"videoRecoveryPanel\"")))
-                .andExpect(content().string(containsString("Phiên tải lên MP4 cũ — Kiểm tra &amp; Hủy an toàn (Legacy)")))
-                .andExpect(content().string(containsString("id=\"refreshRecoveryBtn\"")))
-                .andExpect(content().string(containsString("id=\"recoveryAlertBox\"")))
-                .andExpect(content().string(containsString("id=\"recoveryLoadingSpinner\"")))
-                .andExpect(content().string(containsString("id=\"recoveryEmptyMessage\"")))
-                .andExpect(content().string(containsString("id=\"recoverySessionList\"")))
-                .andExpect(content().string(containsString("allowLegacyAttach: false")))
+                .andExpect(content().string(not(containsString("id=\"videoRecoveryPanel\""))))
                 .andExpect(content().string(not(containsString("/js/screen/screen-video-uploader.js"))))
-                .andExpect(content().string(containsString("/js/screen/screen-video-recovery.js")));
+                .andExpect(content().string(not(containsString("/js/screen/screen-video-recovery.js"))));
     }
 
     @Test
     @WithMockUser(username = ADMIN_EMAIL, roles = {"ADMIN"})
-    @DisplayName("Rendering: GET entry-detail page does not expose video detach form or legacy MP4 upload when entry is PUBLISHED (C5)")
+    @DisplayName("Rendering: GET entry-detail page does not expose video detach form or legacy MP4 upload/player when entry is PUBLISHED (C5)")
     void shouldNotRenderVideoDetachFormWhenEntryIsPublished() throws Exception {
         ScreenEntryDTO publishedEntry = new ScreenEntryDTO(
                 ENTRY_ID, TITLE_ID, "tap-1", ScreenEntryType.EPISODE, 1, "Tập 1: Xuất Thế",
@@ -292,7 +285,7 @@ class AdminScreenEntryViewRenderingTest {
         mockMvc.perform(get("/admin/screen/titles/{titleId}/entries/{entryId}", TITLE_ID, ENTRY_ID))
                 .andExpect(status().isOk())
                 .andExpect(content().string(containsString("Tập phim đang ở trạng thái PUBLISHED")))
-                .andExpect(content().string(containsString("id=\"adminAttachedVideoPlayer\"")))
+                .andExpect(content().string(not(containsString("id=\"adminAttachedVideoPlayer\""))))
                 .andExpect(content().string(not(containsString("id=\"uploadVideoView\""))))
                 .andExpect(content().string(not(containsString("id=\"toggleReplaceBtn\""))))
                 .andExpect(content().string(not(containsString("/video/detach"))));
@@ -653,7 +646,7 @@ class AdminScreenEntryViewRenderingTest {
         org.assertj.core.api.Assertions.assertThat(videoTabHtml)
                 .doesNotContain("id=\"toggleReplaceBtn\"")
                 .doesNotContain("id=\"uploadVideoView\"")
-                .contains("id=\"videoRecoveryPanel\"")
+                .doesNotContain("id=\"videoRecoveryPanel\"")
                 .contains("id=\"videoAdvancedOptionsGroup\"")
                 .contains("id=\"localFirstIngestCard\"")
                 .contains("id=\"hybridOverallBadge\"");
@@ -712,7 +705,7 @@ class AdminScreenEntryViewRenderingTest {
         String html = mockMvc.perform(get("/admin/screen/titles/{titleId}/entries/{entryId}", TITLE_ID, ENTRY_ID))
                 .andExpect(status().isOk())
                 .andExpect(content().string(containsString("id=\"simplePublishedReplacementNotice\"")))
-                .andExpect(content().string(containsString("chưa hỗ trợ thay thế trực tiếp video Local-First")))
+                .andExpect(content().string(containsString("Chưa hỗ trợ thay thế trực tiếp video Local-First")))
                 .andExpect(content().string(not(containsString("V106"))))
                 .andReturn()
                 .getResponse()

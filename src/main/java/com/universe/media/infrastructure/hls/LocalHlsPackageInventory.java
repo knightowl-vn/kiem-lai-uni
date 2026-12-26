@@ -1,13 +1,9 @@
 package com.universe.media.infrastructure.hls;
 
-import com.universe.media.application.ports.storage.HlsArtifactDescriptor;
 import com.universe.media.application.ports.storage.HlsArtifactStreamSource;
 import com.universe.media.application.ports.storage.HlsArtifactType;
-import com.universe.media.application.ports.storage.HlsExpectedArtifactManifest;
-import com.universe.media.application.ports.storage.HlsPackageIdentity;
 import com.universe.media.application.ports.storage.HlsPackageKeyValidator;
 import com.universe.media.application.ports.storage.HlsPackageMode;
-import com.universe.media.application.ports.storage.HlsPackageUploadCommand;
 import com.universe.media.application.ports.storage.HlsStorageDestination;
 import com.universe.media.application.ports.storage.HlsStorageKeyFormat;
 import com.universe.media.application.ports.storage.HlsTypedArtifactDescriptor;
@@ -147,209 +143,10 @@ public final class LocalHlsPackageInventory {
         }
     }
 
-    private final LocalFfmpegHlsPackagingEngine.LocalHlsPackagingResult owningResult;
-    private final Path realPackageRoot;
-    private final HlsExpectedArtifactManifest expectedManifest;
-    private final Map<StorageKey, LocalArtifactEntry> entriesByKey;
-
     private record LocalArtifactEntry(Path realFilePath, long expectedSizeBytes) {
     }
 
-    private LocalHlsPackageInventory(
-            LocalFfmpegHlsPackagingEngine.LocalHlsPackagingResult owningResult,
-            Path realPackageRoot,
-            HlsExpectedArtifactManifest expectedManifest,
-            Map<StorageKey, LocalArtifactEntry> entriesByKey
-    ) {
-        this.owningResult = owningResult;
-        this.realPackageRoot = realPackageRoot;
-        this.expectedManifest = expectedManifest;
-        this.entriesByKey = Collections.unmodifiableMap(new LinkedHashMap<>(entriesByKey));
-    }
-
-    public static LocalHlsPackageInventory fromVerifiedResult(
-            LocalFfmpegHlsPackagingEngine.LocalHlsPackagingResult result,
-            UUID assetId,
-            int sourceVersionNumber,
-            UUID packageUuid,
-            StorageProviderId providerId
-    ) throws IOException {
-        return fromVerifiedResult(
-                result,
-                assetId,
-                sourceVersionNumber,
-                packageUuid,
-                providerId,
-                DEFAULT_MAX_OBJECT_COUNT,
-                DEFAULT_MAX_SINGLE_OBJECT_BYTES
-        );
-    }
-
-    public static LocalHlsPackageInventory fromVerifiedResult(
-            LocalFfmpegHlsPackagingEngine.LocalHlsPackagingResult result,
-            UUID assetId,
-            int sourceVersionNumber,
-            UUID packageUuid,
-            StorageProviderId providerId,
-            InventoryLimits limits
-    ) throws IOException {
-        Objects.requireNonNull(limits, "InventoryLimits cannot be null.");
-        return fromVerifiedResult(
-                result,
-                assetId,
-                sourceVersionNumber,
-                packageUuid,
-                providerId,
-                limits.maxObjectCount(),
-                limits.maxSingleObjectBytes()
-        );
-    }
-
-    public static LocalHlsPackageInventory fromVerifiedResult(
-            LocalFfmpegHlsPackagingEngine.LocalHlsPackagingResult result,
-            UUID assetId,
-            int sourceVersionNumber,
-            UUID packageUuid,
-            StorageProviderId providerId,
-            int maxObjectCount,
-            long maxSingleObjectBytes
-    ) throws IOException {
-        Objects.requireNonNull(result, "LocalHlsPackagingResult cannot be null.");
-        validateLimits(maxObjectCount, maxSingleObjectBytes);
-
-        try (HlsArtifactStreamSource.ActiveUploadScope inventoryPin = result.acquireUsagePin()) {
-            Path packageRoot = result.packageRoot();
-            if (!Files.isDirectory(packageRoot, LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(packageRoot)) {
-                throw new IllegalStateException("Local HLS package root is missing or is a symbolic link: " + packageRoot);
-            }
-            Path realRoot = packageRoot.toRealPath();
-
-            HlsPackageIdentity identity =
-                    HlsPackageIdentity.ofCanonical(assetId, sourceVersionNumber, packageUuid, providerId);
-            HlsLadderPlanner.HlsPackagingPlan plan = result.plan();
-            LocalHlsPackageVerifier.LocalHlsVerificationReport report = result.verificationReport();
-
-            Set<String> allowedVideoDirs = new HashSet<>();
-            for (HlsLadderPlanner.VideoTierSpec tier : plan.videoTiers()) {
-                allowedVideoDirs.add("video/" + tier.label());
-            }
-
-            List<HlsArtifactDescriptor> descriptors = new ArrayList<>();
-            Map<StorageKey, LocalArtifactEntry> rawEntriesByKey = new HashMap<>();
-            int[] observedFiles = new int[]{0};
-
-            Files.walkFileTree(
-                    realRoot,
-                    EnumSet.noneOf(FileVisitOption.class),
-                    MAX_DIRECTORY_DEPTH,
-                    new SimpleFileVisitor<>() {
-                        @Override
-                        public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) throws IOException {
-                            if (inventoryPin.isCloseRequested()) {
-                                throw new IllegalStateException("Owning LocalHlsPackagingResult closed during inventory.");
-                            }
-                            if (attrs.isSymbolicLink() || Files.isSymbolicLink(dir)) {
-                                throw new IllegalStateException("Symbolic link directory rejected inside HLS package: " + dir);
-                            }
-                            Path normalized = dir.toAbsolutePath().normalize();
-                            if (!normalized.startsWith(realRoot) || !normalized.toRealPath().startsWith(realRoot)) {
-                                throw new IllegalStateException("Directory escapes HLS package root: " + dir);
-                            }
-                            if (!dir.equals(realRoot)) {
-                                String relDir = realRoot.relativize(normalized).toString().replace('\\', '/');
-                                validateAllowedDirectory(relDir, allowedVideoDirs, plan.includeAudio());
-                            }
-                            return FileVisitResult.CONTINUE;
-                        }
-
-                        @Override
-                        public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
-                            if (inventoryPin.isCloseRequested()) {
-                                throw new IllegalStateException("Owning LocalHlsPackagingResult closed during inventory.");
-                            }
-                            if (attrs.isSymbolicLink() || Files.isSymbolicLink(file)) {
-                                throw new IllegalStateException("Symbolic link rejected inside HLS package inventory: " + file);
-                            }
-                            if (!attrs.isRegularFile()) {
-                                throw new IllegalStateException("Non-regular file rejected inside HLS package: " + file);
-                            }
-                            Path normalized = file.toAbsolutePath().normalize();
-                            if (!normalized.startsWith(realRoot)) {
-                                throw new IllegalStateException("Path escapes HLS package root: " + file);
-                            }
-                            Path realEntry = normalized.toRealPath();
-                            if (!realEntry.startsWith(realRoot)) {
-                                throw new IllegalStateException("Real path escapes HLS package root: " + file);
-                            }
-
-                            observedFiles[0]++;
-                            if (observedFiles[0] > maxObjectCount) {
-                                throw new IllegalStateException(
-                                        "HLS package artifact count exceeds bounded maximum (" + maxObjectCount + ")."
-                                );
-                            }
-
-                            String rel = realRoot.relativize(normalized).toString().replace('\\', '/');
-                            long fileSize = attrs.size();
-                            if (fileSize <= 0) {
-                                throw new IllegalStateException("Empty (0-byte) HLS artifact rejected: " + rel);
-                            }
-                            if (fileSize > maxSingleObjectBytes) {
-                                throw new IllegalStateException(
-                                        "HLS artifact '" + rel + "' size (" + fileSize
-                                                + " bytes) exceeds maxSingleObjectBytes (" + maxSingleObjectBytes + ")."
-                                );
-                            }
-
-                            HlsPackageKeyValidator.ValidatedArtifactClassification classified =
-                                    HlsPackageKeyValidator.validateAndClassifyRelativePath(rel);
-                            StorageKey objectKey =
-                                    HlsPackageKeyValidator.buildAndValidateObjectKey(identity.basePrefix(), classified.relativePath());
-                            if (rawEntriesByKey.containsKey(objectKey)) {
-                                throw new IllegalStateException(
-                                        "Duplicate objectKey in local HLS inventory: " + objectKey.value()
-                                );
-                            }
-
-                            ContentHash digest = streamSha256(realEntry, fileSize);
-                            descriptors.add(new HlsArtifactDescriptor(
-                                    classified.relativePath(),
-                                    objectKey,
-                                    fileSize,
-                                    digest,
-                                    classified.artifactType(),
-                                    classified.contentType(),
-                                    classified.uploadStage()
-                            ));
-                            rawEntriesByKey.put(objectKey, new LocalArtifactEntry(realEntry, fileSize));
-                            return FileVisitResult.CONTINUE;
-                        }
-
-                        @Override
-                        public FileVisitResult visitFileFailed(Path file, IOException exc) throws IOException {
-                            throw exc;
-                        }
-                    }
-            );
-
-            HlsExpectedArtifactManifest manifest =
-                    new HlsExpectedArtifactManifest(identity, descriptors, report.renditionsSummaryJson());
-
-            verifyMatchesLocalReportAndPlan(manifest, report, plan);
-
-            Map<StorageKey, LocalArtifactEntry> orderedEntries = new LinkedHashMap<>(manifest.objectCount());
-            for (HlsArtifactDescriptor descriptor : manifest.orderedArtifacts()) {
-                LocalArtifactEntry entry = rawEntriesByKey.get(descriptor.objectKey());
-                if (entry == null) {
-                    throw new IllegalStateException(
-                            "Missing resolved file for ordered artifact: " + descriptor.objectKey().value()
-                    );
-                }
-                orderedEntries.put(descriptor.objectKey(), entry);
-            }
-
-            return new LocalHlsPackageInventory(result, realRoot, manifest, orderedEntries);
-        }
+    private LocalHlsPackageInventory() {
     }
 
     public static LocalHlsTypedPackageInventory fromVerifiedVideoResult(
@@ -413,7 +210,7 @@ public final class LocalHlsPackageInventory {
                 destination,
                 maxObjectCount,
                 maxSingleObjectBytes,
-                HlsStorageKeyFormat.V1
+                HlsStorageKeyFormat.V2
         );
     }
 
@@ -430,7 +227,7 @@ public final class LocalHlsPackageInventory {
     ) throws IOException {
         Objects.requireNonNull(result, "LocalHlsPackagingResult cannot be null.");
         validateLimits(maxObjectCount, maxSingleObjectBytes);
-        HlsStorageKeyFormat effectiveFormat = keyFormat != null ? keyFormat : HlsStorageKeyFormat.V1;
+        HlsStorageKeyFormat effectiveFormat = keyFormat != null ? keyFormat : HlsStorageKeyFormat.V2;
         HlsLadderPlanner.HlsPackagingPlan plan = result.plan();
         if (plan.packageMode() != HlsPackageMode.VIDEO_ONLY || plan.includeAudio()) {
             throw new IllegalArgumentException(
@@ -524,7 +321,7 @@ public final class LocalHlsPackageInventory {
                 destination,
                 maxObjectCount,
                 maxSingleObjectBytes,
-                HlsStorageKeyFormat.V1
+                HlsStorageKeyFormat.V2
         );
     }
 
@@ -541,7 +338,7 @@ public final class LocalHlsPackageInventory {
     ) throws IOException {
         Objects.requireNonNull(result, "LocalHlsAudioPackagingResult cannot be null.");
         validateLimits(maxObjectCount, maxSingleObjectBytes, HlsTypedPackageManifest.MIN_AUDIO_ONLY_OBJECT_COUNT);
-        HlsStorageKeyFormat effectiveFormat = keyFormat != null ? keyFormat : HlsStorageKeyFormat.V1;
+        HlsStorageKeyFormat effectiveFormat = keyFormat != null ? keyFormat : HlsStorageKeyFormat.V2;
         ResultLifecycleAccess lifecycle = wrapAudioResult(result);
         HlsTypedPackageIdentity identity = HlsTypedPackageIdentity.ofAudioOnly(
                 audioAssetId, audioVersionNumber, audioPackageUuid, providerId, destination, effectiveFormat
@@ -753,63 +550,6 @@ public final class LocalHlsPackageInventory {
         }
     }
 
-    public HlsExpectedArtifactManifest expectedManifest() {
-        ensureAlive();
-        return expectedManifest;
-    }
-
-    /**
-     * Returns a lifecycle-bound {@link HlsArtifactStreamSource} tied directly to the owning
-     * {@link LocalFfmpegHlsPackagingEngine.LocalHlsPackagingResult} without leaking detached paths.
-     */
-    public HlsArtifactStreamSource openArtifactStreamSource() {
-        ensureAlive();
-        return new ScopedInventoryStreamSource();
-    }
-
-    public HlsPackageUploadCommand toUploadCommand(String trustedBucketName) {
-        ensureAlive();
-        return new HlsPackageUploadCommand(trustedBucketName, expectedManifest, new ScopedInventoryStreamSource());
-    }
-
-    public boolean isOwningResultAlive() {
-        return !owningResult.isClosed() && Files.isDirectory(realPackageRoot, LinkOption.NOFOLLOW_LINKS);
-    }
-
-    private void ensureAlive() {
-        if (owningResult.isClosed()) {
-            throw new IllegalStateException(
-                    "Owning LocalHlsPackagingResult has been closed or is closing; detached artifact access is forbidden."
-            );
-        }
-        if (!Files.isDirectory(realPackageRoot, LinkOption.NOFOLLOW_LINKS)) {
-            throw new IllegalStateException("Verified local HLS package directory no longer exists: " + realPackageRoot);
-        }
-    }
-
-    private final class ScopedInventoryStreamSource implements HlsArtifactStreamSource {
-
-        @Override
-        public ActiveUploadScope openUploadScope() {
-            return owningResult.acquireUsagePin();
-        }
-
-        @Override
-        public InputStream openArtifactStream(StorageKey objectKey) throws IOException {
-            return openPinnedArtifactStream(wrapVideoResult(owningResult), entriesByKey, objectKey);
-        }
-
-        @Override
-        public <T> T withArtifactStream(StorageKey objectKey, ArtifactStreamReader<T> reader) throws IOException {
-            return withPinnedArtifactStream(wrapVideoResult(owningResult), entriesByKey, objectKey, reader);
-        }
-
-        @Override
-        public void close() throws IOException {
-            owningResult.close();
-        }
-    }
-
     private static final class ScopedResultStreamSource implements HlsArtifactStreamSource {
         private final ResultLifecycleAccess lifecycle;
         private final Map<StorageKey, LocalArtifactEntry> entriesByKey;
@@ -943,71 +683,6 @@ public final class LocalHlsPackageInventory {
         throw new IllegalStateException("Unexpected or disallowed directory inside HLS package: " + relDir);
     }
 
-    private static void verifyMatchesLocalReportAndPlan(
-            HlsExpectedArtifactManifest manifest,
-            LocalHlsPackageVerifier.LocalHlsVerificationReport report,
-            HlsLadderPlanner.HlsPackagingPlan plan
-    ) {
-        if (manifest.objectCount() != report.objectCount()) {
-            throw new IllegalStateException(
-                    "Inventory object count (" + manifest.objectCount()
-                            + ") mismatches LocalHlsVerificationReport (" + report.objectCount() + ")."
-            );
-        }
-        if (manifest.totalSizeBytes() != report.totalSizeBytes()) {
-            throw new IllegalStateException(
-                    "Inventory total bytes (" + manifest.totalSizeBytes()
-                            + ") mismatches LocalHlsVerificationReport (" + report.totalSizeBytes() + ")."
-            );
-        }
-        ContentHash expectedMasterSha = ContentHash.of(report.masterManifestSha256());
-        if (!manifest.masterManifestSha256().equals(expectedMasterSha)) {
-            throw new IllegalStateException(
-                    "Inventory master.m3u8 SHA-256 (" + manifest.masterManifestSha256()
-                            + ") mismatches LocalHlsVerificationReport (" + expectedMasterSha + ")."
-            );
-        }
-
-        Map<String, Integer> observedSegmentsPerPrefix = new HashMap<>();
-        boolean hasAudioArtifact = false;
-        for (HlsArtifactDescriptor descriptor : manifest.orderedArtifacts()) {
-            String rel = descriptor.relativePath();
-            if (rel.startsWith("audio/")) {
-                hasAudioArtifact = true;
-            }
-            if (descriptor.artifactType() == HlsArtifactType.MEDIA_SEGMENT) {
-                int lastSlash = rel.lastIndexOf('/');
-                String parentDir = rel.substring(0, lastSlash);
-                observedSegmentsPerPrefix.merge(parentDir, 1, Integer::sum);
-            }
-        }
-        if (plan.includeAudio() != hasAudioArtifact) {
-            throw new IllegalStateException(
-                    "Audio artifact presence mismatch: plan.includeAudio=" + plan.includeAudio()
-                            + ", hasAudioArtifact=" + hasAudioArtifact
-            );
-        }
-        if (plan.includeAudio()) {
-            int audioSegs = observedSegmentsPerPrefix.getOrDefault("audio/main", 0);
-            if (audioSegs != report.audioSegmentCount()) {
-                throw new IllegalStateException(
-                        "Audio segment count mismatch: inventory=" + audioSegs + ", report=" + report.audioSegmentCount()
-                );
-            }
-        }
-        for (HlsLadderPlanner.VideoTierSpec tier : plan.videoTiers()) {
-            String tierDir = tier.relativeDir();
-            int actualSegs = observedSegmentsPerPrefix.getOrDefault(tierDir, 0);
-            int expectedSegs = report.videoSegmentCountsByTier().getOrDefault(tier.label(), -1);
-            if (actualSegs != expectedSegs) {
-                throw new IllegalStateException(
-                        "Video tier '" + tier.label() + "' segment count mismatch: inventory="
-                                + actualSegs + ", report=" + expectedSegs
-                );
-            }
-        }
-    }
-
     private static void verifyTypedVideoMatchesReport(
             HlsTypedPackageManifest manifest,
             LocalHlsPackageVerifier.LocalHlsVerificationReport report,
@@ -1093,7 +768,7 @@ public final class LocalHlsPackageInventory {
     }
 
     private static void validateLimits(int maxObjectCount, long maxSingleObjectBytes) {
-        validateLimits(maxObjectCount, maxSingleObjectBytes, HlsExpectedArtifactManifest.MIN_OBJECT_COUNT);
+        validateLimits(maxObjectCount, maxSingleObjectBytes, 4);
     }
 
     private static void validateLimits(int maxObjectCount, long maxSingleObjectBytes, int minObjectCount) {

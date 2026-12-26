@@ -1,9 +1,6 @@
 package com.universe.media.contracts.interfaces;
 
-import com.universe.media.contracts.dto.AllocateUploadSessionRequestDTO;
 import com.universe.media.contracts.dto.ChangeMediaVisibilityRequestDTO;
-import com.universe.media.contracts.dto.ClaimCompletionIntentRequestDTO;
-import com.universe.media.contracts.dto.CompleteMultipartUploadRequestDTO;
 import com.universe.media.contracts.dto.FindActiveMediaAssetsKeysetQuery;
 import com.universe.media.contracts.dto.GenerateImageVariantRequestDTO;
 import com.universe.media.contracts.dto.MediaAssetCandidateDTO;
@@ -15,8 +12,6 @@ import com.universe.media.contracts.dto.MediaAssetStreamDTO;
 import com.universe.media.contracts.dto.MediaAssetVersionContentDTO;
 import com.universe.media.contracts.dto.MediaAssetVersionReferenceDTO;
 import com.universe.media.contracts.dto.MediaAssetVersionSnapshotDTO;
-import com.universe.media.contracts.dto.MediaUploadSessionPageDTO;
-import com.universe.media.contracts.dto.MediaUploadSessionResponseDTO;
 import com.universe.media.contracts.dto.MediaTypeDTO;
 import com.universe.media.contracts.dto.MediaVisibilityDTO;
 import com.universe.media.contracts.dto.UploadMediaAssetRequestDTO;
@@ -227,156 +222,6 @@ public interface MediaContract extends MediaStreamingContract {
     List<MediaAssetCandidateDTO> findActiveAssetsByClientTagKeyset(
             FindActiveMediaAssetsKeysetQuery query
     );
-
-    /**
-     * Allocates a durable multipart upload session.
-     *
-     * @param request upload session allocation request
-     * @return session response DTO
-     */
-    default MediaUploadSessionResponseDTO allocateUploadSession(
-            AllocateUploadSessionRequestDTO request
-    ) {
-        throw new UnsupportedOperationException("allocateUploadSession is not supported by this MediaContract implementation.");
-    }
-
-    /**
-     * Initiates a multipart upload on the storage provider and transitions session to INITIATED.
-     *
-     * @param sessionId upload session ID
-     * @param requestingPrincipalId requesting actor principal ID
-     * @return session response DTO
-     */
-    default MediaUploadSessionResponseDTO initiateUploadSession(
-            UUID sessionId,
-            String requestingPrincipalId
-    ) {
-        throw new UnsupportedOperationException("initiateUploadSession is not supported by this MediaContract implementation.");
-    }
-
-    /**
-     * Generates a short-lived presigned PUT upload URL for an individual part.
-     *
-     * @param sessionId upload session ID
-     * @param partNumber 1-based part number
-     * @param requestingPrincipalId requesting actor principal ID
-     * @return presigned PUT upload URL
-     */
-    default String generatePresignedPartUploadUrl(
-            UUID sessionId,
-            int partNumber,
-            String requestingPrincipalId
-    ) {
-        throw new UnsupportedOperationException("generatePresignedPartUploadUrl is not supported by this MediaContract implementation.");
-    }
-
-    /**
-     * Atomically validates and claims completion intent for a multipart upload session.
-     *
-     * @param request claim completion intent request
-     * @return session response DTO
-     */
-    default MediaUploadSessionResponseDTO claimCompletionIntent(
-            ClaimCompletionIntentRequestDTO request
-    ) {
-        throw new UnsupportedOperationException("claimCompletionIntent is not supported by this MediaContract implementation.");
-    }
-
-    /**
-     * Completes multipart upload on storage provider, registers MediaAsset, and finalizes session.
-     *
-     * @param request complete multipart upload request
-     * @return session response DTO
-     */
-    default MediaUploadSessionResponseDTO completeMultipartUpload(
-            CompleteMultipartUploadRequestDTO request
-    ) {
-        throw new UnsupportedOperationException("completeMultipartUpload is not supported by this MediaContract implementation.");
-    }
-
-    /**
-     * Aborts an upload session and tombstones its storage reservation.
-     *
-     * @param sessionId upload session ID
-     * @param requestingPrincipalId requesting actor principal ID
-     * @return session response DTO
-     */
-    default MediaUploadSessionResponseDTO abortUploadSession(
-            UUID sessionId,
-            String requestingPrincipalId
-    ) {
-        throw new UnsupportedOperationException("abortUploadSession is not supported by this MediaContract implementation.");
-    }
-
-    /**
-     * Retrieves current state of an upload session.
-     *
-     * @param sessionId upload session ID
-     * @return Optional containing session response DTO if present
-     */
-    default Optional<MediaUploadSessionResponseDTO> getUploadSession(
-            UUID sessionId
-    ) {
-        throw new UnsupportedOperationException("getUploadSession is not supported by this MediaContract implementation.");
-    }
-
-    /**
-     * Finds completed multipart upload sessions for a specific initiator, consumer context, and optional mediaType.
-     *
-     * @param initiatorPrincipalId authoritative principal ID of the upload initiator
-     * @param consumerContext consumer context filter (e.g. "screen")
-     * @param targetEntityType target entity type filter (e.g. "SCREEN_ENTRY")
-     * @param mediaType optional media type filter (e.g. "VIDEO"), or null for any
-     * @param targetEntityId optional target entity UUID filter, or null for actor-wide discovery
-     * @param page zero-based page index
-     * @param size page size (1..50)
-     * @return paginated container of completed upload session DTOs
-     */
-    default MediaUploadSessionPageDTO findCompletedUploadSessions(
-            String initiatorPrincipalId,
-            String consumerContext,
-            String targetEntityType,
-            String mediaType,
-            UUID targetEntityId,
-            int page,
-            int size
-    ) {
-        throw new UnsupportedOperationException("findCompletedUploadSessions is not supported by this MediaContract implementation.");
-    }
-
-    /**
-     * Finds completed multipart upload sessions for a specific initiator and consumer context.
-     *
-     * @param initiatorPrincipalId authoritative principal ID of the upload initiator
-     * @param consumerContext consumer context filter (e.g. "screen")
-     * @param targetEntityType target entity type filter (e.g. "SCREEN_ENTRY")
-     * @param targetEntityId optional target entity UUID filter, or null for actor-wide discovery
-     * @param page zero-based page index
-     * @param size page size (1..50)
-     * @return paginated container of completed upload session DTOs
-     */
-    default MediaUploadSessionPageDTO findCompletedUploadSessions(
-            String initiatorPrincipalId,
-            String consumerContext,
-            String targetEntityType,
-            UUID targetEntityId,
-            int page,
-            int size
-    ) {
-        return findCompletedUploadSessions(initiatorPrincipalId, consumerContext, targetEntityType, null, targetEntityId, page, size);
-    }
-
-    /**
-     * Finds the completed upload session associated with a registered media asset ID to verify provenance.
-     *
-     * @param assetId registered media asset ID
-     * @return Optional containing the completed upload session DTO if present
-     */
-    default Optional<MediaUploadSessionResponseDTO> findCompletedSessionByAssetId(
-            UUID assetId
-    ) {
-        throw new UnsupportedOperationException("findCompletedSessionByAssetId is not supported by this MediaContract implementation.");
-    }
 
     /**
      * Atomically locks and validates an active media asset for update within an existing transaction.

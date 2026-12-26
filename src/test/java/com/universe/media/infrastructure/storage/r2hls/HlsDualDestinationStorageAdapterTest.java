@@ -78,27 +78,23 @@ class HlsDualDestinationStorageAdapterTest {
                     assertThat(ctx).doesNotHaveBean(R2HlsDualDestinationStorageAdapter.class);
                 });
 
-        R2HlsStorageProperties pubProps = baseProps(PUBLIC_BUCKET);
-        R2HlsStorageProperties sameBucketPriv = baseProps(PUBLIC_BUCKET);
-        assertThatThrownBy(() -> new HybridR2HlsStorageProperties(true, pubProps, sameBucketPriv, "https://cdn.kiemlai.example", false))
+        R2HlsBucketConfig pubProps = baseProps(PUBLIC_BUCKET);
+        R2HlsBucketConfig sameBucketPriv = baseProps(PUBLIC_BUCKET);
+        assertThatThrownBy(() -> new HybridR2HlsStorageProperties(true, pubProps, sameBucketPriv, "https://cdn.kiemlai.example"))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("distinct isolated R2 buckets");
 
-        R2HlsStorageProperties privProps = baseProps(PRIVATE_BUCKET);
-        assertThatThrownBy(() -> new HybridR2HlsStorageProperties(true, pubProps, privProps, "https://pub-123.r2.dev", false))
+        R2HlsBucketConfig privProps = baseProps(PRIVATE_BUCKET);
+        assertThatThrownBy(() -> new HybridR2HlsStorageProperties(true, pubProps, privProps, "https://pub-123.r2.dev"))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("r2.dev");
-
-        assertThatThrownBy(() -> new HybridR2HlsStorageProperties(true, pubProps, privProps, null, true))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("publicCdnBaseUrl");
     }
 
     @Test
     @DisplayName("Uploads PUBLIC VIDEO_ONLY and PRIVATE AUDIO_ONLY to isolated buckets with If-None-Match, zero DELETEs, and safe failure isolation")
     void shouldIsolatePublicVideoAndPrivateAudioAcrossTwoBuckets() {
         HybridR2HlsStorageProperties hybridProps = new HybridR2HlsStorageProperties(
-                true, baseProps(PUBLIC_BUCKET), baseProps(PRIVATE_BUCKET), "https://cdn-media.kiemlai.example/", false
+                true, baseProps(PUBLIC_BUCKET), baseProps(PRIVATE_BUCKET), "https://cdn-media.kiemlai.example/"
         );
         InMemoryS3Store publicS3 = new InMemoryS3Store(PUBLIC_BUCKET);
         InMemoryS3Store privateS3 = new InMemoryS3Store(PRIVATE_BUCKET);
@@ -211,7 +207,7 @@ class HlsDualDestinationStorageAdapterTest {
     @DisplayName("Section 5 Copy Integrity: rejects corrupted bytes, extra keys, truncated reads, retry exhaustion, and 412 mismatches with zero DELETEs")
     void shouldEnforceManifestIntegrityAndStreamingFailuresOnCrossBucketCopy() {
         HybridR2HlsStorageProperties hybridProps = new HybridR2HlsStorageProperties(
-                true, baseProps(PUBLIC_BUCKET), baseProps(PRIVATE_BUCKET), "https://cdn-media.kiemlai.example/", false
+                true, baseProps(PUBLIC_BUCKET), baseProps(PRIVATE_BUCKET), "https://cdn-media.kiemlai.example/"
         );
 
         UUID assetId = UUID.randomUUID();
@@ -264,8 +260,8 @@ class HlsDualDestinationStorageAdapterTest {
                     srcFixture.manifest.stage1BinaryArtifacts().get(1).uploadStage()
             );
             pubC.persistentTruncateKey.set(segSrcKey.value());
-            R2HlsPackageStorageAdapter pubDirect = new R2HlsPackageStorageAdapter(baseProps(PUBLIC_BUCKET), pubC.client);
-            R2HlsPackageStorageAdapter privDirect = new R2HlsPackageStorageAdapter(baseProps(PRIVATE_BUCKET), privC.client);
+            R2HlsBucketClient pubDirect = new R2HlsBucketClient(baseProps(PUBLIC_BUCKET), pubC.client);
+            R2HlsBucketClient privDirect = new R2HlsBucketClient(baseProps(PRIVATE_BUCKET), privC.client);
             assertThatThrownBy(() -> privDirect.copyArtifactFromAdapterStreaming(pubDirect, segSrcKey, targetSegDesc))
                     .isInstanceOf(StorageException.class);
         }
@@ -286,7 +282,7 @@ class HlsDualDestinationStorageAdapterTest {
     @DisplayName("HB-01 Remote Cancellation: aborts during source verification, streaming copy, and post-verification late completion with zero DELETEs")
     void shouldObserveCancellationAcrossSourceVerifyStreamingCopyAndPostVerify() {
         HybridR2HlsStorageProperties hybridProps = new HybridR2HlsStorageProperties(
-                true, baseProps(PUBLIC_BUCKET), baseProps(PRIVATE_BUCKET), "https://cdn-media.kiemlai.example/", false
+                true, baseProps(PUBLIC_BUCKET), baseProps(PRIVATE_BUCKET), "https://cdn-media.kiemlai.example/"
         );
         UUID assetId = UUID.randomUUID();
         TypedPackageFixture srcFixture = createAudioOnlyFixture(HlsStorageDestination.PRIVATE_HLS, assetId);
@@ -348,10 +344,10 @@ class HlsDualDestinationStorageAdapterTest {
         }
     }
 
-    private static R2HlsStorageProperties baseProps(String bucket) {
-        return new R2HlsStorageProperties(
+    private static R2HlsBucketConfig baseProps(String bucket) {
+        return new R2HlsBucketConfig(
                 bucket, ENDPOINT, "ak-test", "sk-test", "auto",
-                2, 5, 15, 30, 2, 64L * 1024L, 100, 30, 100, 100, false
+                2, 5, 15, 30, 2, 64L * 1024L, 100, false
         );
     }
 

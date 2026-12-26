@@ -127,26 +127,6 @@ public class RunOneHlsPackagingJobUseCase {
             HlsWorkerAdmissionPort admissionPort,
             ClaimMediaVideoPackagingJobUseCase claimJobUseCase,
             HeartbeatMediaVideoPackagingJobUseCase heartbeatUseCase,
-            ProcessClaimedHlsPackagingLeaseUseCase processLeaseUseCase,
-            HlsWorkerRuntimePolicy policy,
-            ClockPort clockPort
-    ) {
-        this(
-                admissionPort,
-                claimJobUseCase,
-                heartbeatUseCase,
-                (ClaimedHlsPackagingLeaseProcessor) processLeaseUseCase,
-                policy,
-                clockPort,
-                System::nanoTime,
-                null
-        );
-    }
-
-    public RunOneHlsPackagingJobUseCase(
-            HlsWorkerAdmissionPort admissionPort,
-            ClaimMediaVideoPackagingJobUseCase claimJobUseCase,
-            HeartbeatMediaVideoPackagingJobUseCase heartbeatUseCase,
             ClaimedHlsPackagingLeaseProcessor processLeaseUseCase,
             HlsWorkerRuntimePolicy policy,
             ClockPort clockPort

@@ -574,12 +574,8 @@
         return order.map(function (label) { return byLabel[label]; });
     }
 
-    function hasMp4Fallback(wrap) {
-        if (!wrap || typeof wrap.getAttribute !== 'function') {
-            return false;
-        }
-        var src = wrap.getAttribute('data-video-src');
-        return typeof src === 'string' && src.trim().length > 0;
+    function hasMp4Fallback() {
+        return false;
     }
 
     function showHlsUnavailableState(doc, wrap, hybridPanel, message, playerController) {
@@ -945,9 +941,6 @@
     }
 
     function restoreProgressiveMp4Fallback(doc, hls, video, wrap, hybridPanel, modeLabel, playerController, unavailableMessage) {
-        var resumeTime = (video && typeof video.currentTime === 'number' && isFinite(video.currentTime))
-            ? video.currentTime
-            : 0;
         if (hls && typeof hls.destroy === 'function') {
             try { hls.destroy(); } catch (_) {}
         }
@@ -958,30 +951,13 @@
             quality: { available: false, label: '' },
             audio: { available: false, label: '' }
         });
-        if (!hasMp4Fallback(wrap)) {
-            return showHlsUnavailableState(
-                doc,
-                wrap,
-                hybridPanel,
-                unavailableMessage || 'Không thể phát video lúc này. Vui lòng kiểm tra kết nối mạng hoặc bấm Thử lại.',
-                playerController
-            );
-        }
-        var targetMode = modeLabel || 'MP4_FALLBACK';
-        if (wrap && typeof wrap.setAttribute === 'function') {
-            wrap.setAttribute('data-playback-mode', targetMode);
-        }
-        if (playerController && typeof playerController.setPlaybackMode === 'function') {
-            playerController.setPlaybackMode(targetMode);
-        }
-        var mp4Src = wrap ? wrap.getAttribute('data-video-src') : null;
-        if (video && mp4Src) {
-            video.src = mp4Src;
-            if (resumeTime > 0) {
-                try { video.currentTime = resumeTime; } catch (_) {}
-            }
-        }
-        return targetMode;
+        return showHlsUnavailableState(
+            doc,
+            wrap,
+            hybridPanel,
+            unavailableMessage || 'Không thể phát video lúc này. Vui lòng kiểm tra kết nối mạng hoặc bấm Thử lại.',
+            playerController
+        );
     }
 
     function switchToSafePublicAudioOrMp4(doc, hls, video, cfg, state, wrap, hybridPanel, playerController) {
@@ -993,8 +969,8 @@
                 return 'SWITCHED_PUBLIC_AUDIO';
             }
         }
-        var outcome = restoreProgressiveMp4Fallback(doc, hls, video, wrap, hybridPanel, 'MP4_FALLBACK', playerController);
-        return outcome === 'HLS_UNAVAILABLE' ? 'HLS_UNAVAILABLE' : 'FELL_BACK_TO_MP4';
+        restoreProgressiveMp4Fallback(doc, hls, video, wrap, hybridPanel, 'HLS_UNAVAILABLE', playerController);
+        return 'HLS_UNAVAILABLE';
     }
 
     function isAuthDenialError(data) {
@@ -1143,18 +1119,7 @@
                 quality: { available: false, label: '' },
                 audio: { available: false, label: '' }
             });
-            if (!hasMp4Fallback(wrap)) {
-                currentMode = showHlsUnavailableState(doc, wrap, hybridPanel, reasonMessage, playerController);
-                return { mode: currentMode, destroy: destroy, retry: retryPlayback };
-            }
-            currentMode = 'MP4_FALLBACK';
-            setSectionHidden(hybridPanel, true);
-            wrap.setAttribute('data-playback-mode', currentMode);
-            if (playerController && typeof playerController.setPlaybackMode === 'function') {
-                playerController.setPlaybackMode(currentMode);
-            }
-            attachTextTrackListener();
-            renderSubtitleOptions(doc, subtitleSection, subtitleContainer, video);
+            currentMode = showHlsUnavailableState(doc, wrap, hybridPanel, reasonMessage, playerController);
             return { mode: currentMode, destroy: destroy, retry: retryPlayback };
         }
 

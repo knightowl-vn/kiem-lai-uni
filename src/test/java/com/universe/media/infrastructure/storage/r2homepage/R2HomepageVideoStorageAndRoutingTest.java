@@ -8,7 +8,6 @@ import com.universe.media.application.asset.UploadMediaAssetCommand;
 import com.universe.media.application.asset.UploadMediaAssetUseCase;
 import com.universe.media.application.asset.VideoUploadValidator;
 import com.universe.media.application.exceptions.StorageException;
-import com.universe.media.application.hls.OptInHlsPackagingEnqueueCoordinator;
 import com.universe.media.application.ports.MediaAssetRepositoryPort;
 import com.universe.media.application.ports.MediaAssetVersionRepositoryPort;
 import com.universe.media.application.ports.storage.BinaryStoragePort;
@@ -86,17 +85,17 @@ class R2HomepageVideoStorageAndRoutingTest {
     }
 
     @Test
-    @DisplayName("V1-2: Routing isolates Homepage decorative VIDEO, blocks generic tag bypass, preserves IMAGE/Screen/B2, and fails closed when disabled")
+    @DisplayName("V1-2: Routing isolates Homepage decorative VIDEO, blocks generic tag bypass, preserves IMAGE/AUDIO, and rejects retired cloud MP4 video")
     void routingEnforcesTrustedConsumerBoundaryAndPreservesExistingProviders() {
         MediaStorageRoutingService disabled = new MediaStorageRoutingService(
-                "b2-bucket", "r2-audio", "r2-movie-bucket", true, "kiemlai-screen", false
+                "r2-audio", "kiemlai-screen", false
         );
         assertThatThrownBy(() -> disabled.resolveWriteProvider(
                 MediaType.VIDEO, MediaStorageRoutingService.HOMEPAGE_DECORATIVE_CONSUMER, MediaStorageRoutingService.HOMEPAGE_VIDEO_TAG
         )).isInstanceOf(StorageException.class).hasMessageContaining("disabled");
 
         MediaStorageRoutingService enabled = new MediaStorageRoutingService(
-                "b2-bucket", "r2-audio", "r2-movie-bucket", true, "kiemlai-screen", true
+                "r2-audio", "kiemlai-screen", true
         );
         // Trusted Homepage decorative upload routes to r2-homepage under homepage/videos/
         assertThat(enabled.resolveWriteProvider(
@@ -105,18 +104,15 @@ class R2HomepageVideoStorageAndRoutingTest {
         StorageKey key = enabled.generateStorageKey(MediaType.VIDEO, MediaStorageRoutingService.HOMEPAGE_VIDEO_TAG, null, 1);
         assertThat(key.value()).startsWith("homepage/videos/");
 
-        // Generic upload caller passing arbitrary clientTag="homepage.video" CANNOT bypass ordinary VIDEO routing
-        assertThat(enabled.resolveWriteProvider(MediaType.VIDEO, null, MediaStorageRoutingService.HOMEPAGE_VIDEO_TAG))
-                .isEqualTo(MediaStorageRoutingService.B2_PROVIDER);
-        assertThat(enabled.resolveWriteProvider(MediaType.VIDEO, "untrusted-caller", MediaStorageRoutingService.HOMEPAGE_VIDEO_TAG))
-                .isEqualTo(MediaStorageRoutingService.B2_PROVIDER);
+        // Generic / Screen cloud MP4 video routing is retired and fails closed
+        assertThatThrownBy(() -> enabled.resolveWriteProvider(MediaType.VIDEO, null, MediaStorageRoutingService.HOMEPAGE_VIDEO_TAG))
+                .isInstanceOf(StorageException.class);
+        assertThatThrownBy(() -> enabled.resolveWriteProvider(MediaType.VIDEO, "screen", "screen-video"))
+                .isInstanceOf(StorageException.class);
 
-        // Existing IMAGE, Screen r2-movie, and ordinary VIDEO routing remain completely unchanged
+        // Existing IMAGE and AUDIO routing remain completely unchanged
         assertThat(enabled.resolveWriteProvider(MediaType.IMAGE, "homepage")).isEqualTo(MediaStorageRoutingService.CLOUDINARY_PROVIDER);
-        assertThat(enabled.resolveWriteProvider(MediaType.VIDEO, "screen", "screen-video"))
-                .isEqualTo(MediaStorageRoutingService.R2_MOVIE_PROVIDER);
-        assertThat(enabled.resolveWriteProvider(MediaType.VIDEO, null, "generic-video"))
-                .isEqualTo(MediaStorageRoutingService.B2_PROVIDER);
+        assertThat(enabled.resolveWriteProvider(MediaType.AUDIO, "novel")).isEqualTo(MediaStorageRoutingService.R2_PROVIDER);
     }
 
     @Test
@@ -154,42 +150,31 @@ class R2HomepageVideoStorageAndRoutingTest {
     }
 
     @Test
-    @DisplayName("V1-4: Homepage decorative VIDEO never enqueues MS08 HLS packaging, while eligible Screen VIDEO still enqueues")
-    void homepageVideoSkipsHlsAutoEnqueueWhileScreenVideoStillEnqueues() {
+    @DisplayName("V1-4: Homepage decorative VIDEO uploads cleanly via r2-homepage while retired Screen cloud MP4 upload fails closed")
+    void homepageVideoUploadsCleanlyWhileRetiredScreenCloudMp4FailsClosed() {
         MediaStorageRoutingService routing = new MediaStorageRoutingService(
-                "b2-bucket", "r2-audio", "r2-movie-bucket", true, "kiemlai-screen", true
+                "r2-audio", "kiemlai-screen", true
         );
         StorageProviderResolverPort resolver = mock(StorageProviderResolverPort.class);
         BinaryStoragePort r2HomepagePort = mock(BinaryStoragePort.class);
-        BinaryStoragePort r2MoviePort = mock(BinaryStoragePort.class);
         RegisterMediaAssetUseCase registerUseCase = mock(RegisterMediaAssetUseCase.class);
-        OptInHlsPackagingEnqueueCoordinator hlsCoordinator = mock(OptInHlsPackagingEnqueueCoordinator.class);
 
         when(resolver.resolve(MediaStorageRoutingService.R2_HOMEPAGE_PROVIDER)).thenReturn(r2HomepagePort);
-        when(resolver.resolve(MediaStorageRoutingService.R2_MOVIE_PROVIDER)).thenReturn(r2MoviePort);
 
         when(r2HomepagePort.store(any(), any(), any(Long.class), any())).thenAnswer(inv -> {
             StorageKey k = inv.getArgument(0);
             ((java.io.InputStream) inv.getArgument(1)).readAllBytes();
             return new StoredBinaryObject(StorageLocation.of(MediaStorageRoutingService.R2_HOMEPAGE_PROVIDER, k), APPROVED_BASE_URL + "/" + k.value());
         });
-        when(r2MoviePort.store(any(), any(), any(Long.class), any())).thenAnswer(inv -> {
-            StorageKey k = inv.getArgument(0);
-            ((java.io.InputStream) inv.getArgument(1)).readAllBytes();
-            return new StoredBinaryObject(StorageLocation.of(MediaStorageRoutingService.R2_MOVIE_PROVIDER, k), null);
-        });
 
         UUID homeAssetId = UUID.randomUUID();
         UUID homeVerId = UUID.randomUUID();
-        UUID screenAssetId = UUID.randomUUID();
-        UUID screenVerId = UUID.randomUUID();
 
         when(registerUseCase.execute(any(RegisterMediaAssetCommand.class))).thenAnswer(inv -> {
             RegisterMediaAssetCommand cmd = inv.getArgument(0);
-            boolean isHome = MediaStorageRoutingService.HOMEPAGE_VIDEO_TAG.equals(cmd.clientTag());
             return new RegisterMediaAssetResult(
-                    isHome ? homeAssetId : screenAssetId,
-                    isHome ? homeVerId : screenVerId,
+                    homeAssetId,
+                    homeVerId,
                     1,
                     MediaType.VIDEO,
                     cmd.visibility(),
@@ -200,24 +185,23 @@ class R2HomepageVideoStorageAndRoutingTest {
 
         UploadMediaAssetUseCase useCase = new UploadMediaAssetUseCase(
                 routing, resolver, registerUseCase, new RasterContentSignatureValidator(),
-                new VideoUploadValidator(), null, null, hlsCoordinator
+                new VideoUploadValidator(), null, null
         );
 
         byte[] data = new byte[]{0, 0, 0, 20, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 0, 0, 0, 0};
 
-        // 1. Homepage decorative video -> zero HLS enqueue
-        useCase.execute(new UploadMediaAssetCommand(
+        // 1. Homepage decorative video -> succeeds cleanly on r2-homepage
+        var result = useCase.execute(new UploadMediaAssetCommand(
                 new ByteArrayInputStream(data), data.length, "video/mp4", MediaType.VIDEO, MediaVisibility.PUBLIC,
                 "hero-loop.mp4", MediaStorageRoutingService.HOMEPAGE_VIDEO_TAG, MediaStorageRoutingService.HOMEPAGE_DECORATIVE_CONSUMER
         ));
-        verify(hlsCoordinator, never()).enqueueVideoVersionIfEnabledSafely(any(), anyInt(), any());
+        assertThat(result.assetId()).isEqualTo(homeAssetId);
 
-        // 2. Screen video -> HLS enqueue still invoked cleanly
-        useCase.execute(new UploadMediaAssetCommand(
+        // 2. Screen cloud MP4 upload -> fails closed (retired)
+        assertThatThrownBy(() -> useCase.execute(new UploadMediaAssetCommand(
                 new ByteArrayInputStream(data), data.length, "video/mp4", MediaType.VIDEO, MediaVisibility.PRIVATE,
                 "ep01.mp4", "screen-video", "screen"
-        ));
-        verify(hlsCoordinator).enqueueVideoVersionIfEnabledSafely(screenAssetId, 1, screenVerId);
+        ))).isInstanceOf(StorageException.class);
     }
 
     @Test

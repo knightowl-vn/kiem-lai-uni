@@ -63,28 +63,17 @@ public class HlsLocalDatabaseEarlyStartupGuard implements BeanFactoryPostProcess
             boolean packagingEnabled = Boolean.parseBoolean(
                     environment.getProperty("media.hls.packaging.enabled", "false")
             );
-            boolean hybridWorkerEnabled = Boolean.parseBoolean(
-                    environment.getProperty("media.hls.hybrid.worker.enabled", "false")
-            );
             boolean hybridStorageEnabled = Boolean.parseBoolean(
                     environment.getProperty("media.hls.hybrid.storage.enabled", "false")
-            );
-            boolean legacyR2StorageEnabled = Boolean.parseBoolean(
-                    environment.getProperty("media.hls.storage.r2.enabled", "false")
             );
             if (!packagingEnabled) {
                 throw new IllegalStateException(
                         "HLS worker preflight failed: media.hls.packaging.enabled must be true when media.hls.worker.enabled=true."
                 );
             }
-            if (hybridWorkerEnabled && !hybridStorageEnabled) {
+            if (!hybridStorageEnabled) {
                 throw new IllegalStateException(
-                        "HLS worker preflight failed: media.hls.hybrid.storage.enabled must be true when media.hls.hybrid.worker.enabled=true."
-                );
-            }
-            if (!hybridWorkerEnabled && !legacyR2StorageEnabled) {
-                throw new IllegalStateException(
-                        "HLS worker preflight failed: media.hls.storage.r2.enabled must be true for LEGACY worker mode."
+                        "HLS worker preflight failed: media.hls.hybrid.storage.enabled must be true when media.hls.worker.enabled=true."
                 );
             }
         }

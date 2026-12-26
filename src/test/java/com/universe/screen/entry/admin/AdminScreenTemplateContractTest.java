@@ -241,7 +241,7 @@ class AdminScreenTemplateContractTest {
     }
 
     @Test
-    @DisplayName("Entry detail contract: entry-detail.html retires browser direct MP4 upload script and keeps legacy recovery discard-only")
+    @DisplayName("Entry detail contract: entry-detail.html retires browser direct MP4 upload and legacy multipart recovery panels")
     void entryDetailPageDefinesHlsOnlyRetirementContract() throws Exception {
         String template = read("src/main/resources/templates/admin/screen/entry-detail.html");
 
@@ -249,8 +249,8 @@ class AdminScreenTemplateContractTest {
         assertThat(template).doesNotContain("id=\"videoFileInput\"");
         assertThat(template).doesNotContain("id=\"startUploadBtn\"");
         assertThat(template).doesNotContain("Tải lên MP4 trực tiếp");
-        assertThat(template).contains("/js/screen/screen-video-recovery.js");
-        assertThat(template).contains("allowLegacyAttach: false");
+        assertThat(template).doesNotContain("/js/screen/screen-video-recovery.js");
+        assertThat(template).doesNotContain("id=\"videoRecoveryPanel\"");
         assertThat(template).contains("id=\"simpleLocalFirstDisabledNotice\"");
         assertThat(template).contains("Hybrid HLS (Local-First)");
     }

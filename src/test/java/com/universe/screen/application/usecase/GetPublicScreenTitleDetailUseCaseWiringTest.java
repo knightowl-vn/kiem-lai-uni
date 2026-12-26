@@ -1,13 +1,11 @@
 package com.universe.screen.application.usecase;
 
 import com.universe.screen.application.dto.PublicScreenTitleDetailDTO;
-import com.universe.screen.application.dto.ScreenPlaybackDeliveryInfo;
 import com.universe.screen.application.ports.ScreenEntryRepositoryPort;
 import com.universe.screen.application.ports.ScreenFranchiseMembershipRepositoryPort;
 import com.universe.screen.application.ports.ScreenFranchiseRepositoryPort;
 import com.universe.screen.application.ports.ScreenStageImageDeliveryPort;
 import com.universe.screen.application.ports.ScreenTitleRepositoryPort;
-import com.universe.screen.application.ports.ScreenVideoDeliveryPort;
 import com.universe.screen.domain.ScreenEntry;
 import com.universe.screen.domain.ScreenEntryType;
 import com.universe.screen.domain.ScreenPresentation;
@@ -38,7 +36,7 @@ class GetPublicScreenTitleDetailUseCaseWiringTest {
     private final ScreenEntryRepositoryPort entryRepositoryPort = mock(ScreenEntryRepositoryPort.class);
     private final ScreenFranchiseMembershipRepositoryPort franchiseMembershipRepositoryPort = mock(ScreenFranchiseMembershipRepositoryPort.class);
     private final ScreenFranchiseRepositoryPort franchiseRepositoryPort = mock(ScreenFranchiseRepositoryPort.class);
-    private final ScreenVideoDeliveryPort videoDeliveryPort = mock(ScreenVideoDeliveryPort.class);
+    private final GetScreenHybridPlaybackUseCase hybridPlaybackUseCase = mock(GetScreenHybridPlaybackUseCase.class);
     private final ScreenStageImageDeliveryPort stageImageDeliveryPort = mock(ScreenStageImageDeliveryPort.class);
 
     private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()
@@ -47,12 +45,12 @@ class GetPublicScreenTitleDetailUseCaseWiringTest {
             .withBean(ScreenEntryRepositoryPort.class, () -> entryRepositoryPort)
             .withBean(ScreenFranchiseMembershipRepositoryPort.class, () -> franchiseMembershipRepositoryPort)
             .withBean(ScreenFranchiseRepositoryPort.class, () -> franchiseRepositoryPort)
-            .withBean(ScreenVideoDeliveryPort.class, () -> videoDeliveryPort)
+            .withBean(GetScreenHybridPlaybackUseCase.class, () -> hybridPlaybackUseCase)
             .withBean(ScreenStageImageDeliveryPort.class, () -> stageImageDeliveryPort);
 
     @Test
-    @DisplayName("Spring DI resolves @Autowired 5-argument constructor and injects real ScreenVideoDeliveryPort bean")
-    void shouldInstantiateBeanWithInjectedVideoDeliveryPort() {
+    @DisplayName("Spring DI resolves @Autowired constructor and injects canonical GetScreenHybridPlaybackUseCase bean")
+    void shouldInstantiateBeanWithInjectedHybridPlaybackUseCase() {
         contextRunner.run(context -> {
             assertThat(context).hasNotFailed();
             assertThat(context).hasSingleBean(GetPublicScreenTitleDetailUseCase.class);
@@ -80,12 +78,7 @@ class GetPublicScreenTitleDetailUseCaseWiringTest {
             when(titleRepositoryPort.findPublishedBySlug("linh-kiem-su-ton")).thenReturn(Optional.of(title));
             when(entryRepositoryPort.findPublishedByTitleId(titleId)).thenReturn(List.of(ep1));
             when(franchiseMembershipRepositoryPort.findByTitleId(titleId)).thenReturn(List.of());
-            when(videoDeliveryPort.resolvePlaybackDelivery(videoAssetId))
-                    .thenReturn(Optional.of(new ScreenPlaybackDeliveryInfo(
-                            videoAssetId,
-                            "/media/assets/" + videoAssetId + "/content",
-                            "video/mp4"
-                    )));
+            when(hybridPlaybackUseCase.isPublicPlaybackReadyForLoadedEntry(title, ep1)).thenReturn(true);
 
             PublicScreenTitleDetailDTO result = useCase.execute("linh-kiem-su-ton");
 
@@ -96,7 +89,7 @@ class GetPublicScreenTitleDetailUseCaseWiringTest {
             PublicScreenTitleDetailView view = PublicScreenTitleDetailView.fromDTO(result);
             assertThat(view.hasPlayableWatchEntry()).isTrue();
             assertThat(view.watchActionText()).isEqualTo("Xem ngay");
-            verify(videoDeliveryPort).resolvePlaybackDelivery(videoAssetId);
+            verify(hybridPlaybackUseCase).isPublicPlaybackReadyForLoadedEntry(title, ep1);
         });
     }
 
@@ -127,7 +120,7 @@ class GetPublicScreenTitleDetailUseCaseWiringTest {
             when(titleRepositoryPort.findPublishedBySlug("linh-kiem-su-ton-2")).thenReturn(Optional.of(title));
             when(entryRepositoryPort.findPublishedByTitleId(titleId)).thenReturn(List.of(ep1));
             when(franchiseMembershipRepositoryPort.findByTitleId(titleId)).thenReturn(List.of());
-            when(videoDeliveryPort.resolvePlaybackDelivery(videoAssetId)).thenReturn(Optional.empty());
+            when(hybridPlaybackUseCase.isPublicPlaybackReadyForLoadedEntry(title, ep1)).thenReturn(false);
 
             PublicScreenTitleDetailDTO result = useCase.execute("linh-kiem-su-ton-2");
 
@@ -138,27 +131,8 @@ class GetPublicScreenTitleDetailUseCaseWiringTest {
             PublicScreenTitleDetailView view = PublicScreenTitleDetailView.fromDTO(result);
             assertThat(view.hasPlayableWatchEntry()).isFalse();
             assertThat(view.watchActionText()).isEqualTo("Xem ngay");
-            verify(videoDeliveryPort).resolvePlaybackDelivery(videoAssetId);
+            verify(hybridPlaybackUseCase).isPublicPlaybackReadyForLoadedEntry(title, ep1);
         });
-    }
-
-    @Test
-    @DisplayName("Spring DI fails bean creation when ScreenVideoDeliveryPort is missing from context")
-    void shouldFailContextInitializationWhenScreenVideoDeliveryPortMissing() {
-        new ApplicationContextRunner()
-                .withUserConfiguration(GetPublicScreenTitleDetailUseCase.class)
-                .withBean(ScreenTitleRepositoryPort.class, () -> titleRepositoryPort)
-                .withBean(ScreenEntryRepositoryPort.class, () -> entryRepositoryPort)
-                .withBean(ScreenFranchiseMembershipRepositoryPort.class, () -> franchiseMembershipRepositoryPort)
-                .withBean(ScreenFranchiseRepositoryPort.class, () -> franchiseRepositoryPort)
-                .withBean(ScreenStageImageDeliveryPort.class, () -> stageImageDeliveryPort)
-                // Intentionally missing ScreenVideoDeliveryPort
-                .run(context -> {
-                    assertThat(context).hasFailed();
-                    assertThat(context.getStartupFailure())
-                            .isInstanceOf(UnsatisfiedDependencyException.class)
-                            .hasRootCauseInstanceOf(NoSuchBeanDefinitionException.class);
-                });
     }
 
     @Test
@@ -170,7 +144,7 @@ class GetPublicScreenTitleDetailUseCaseWiringTest {
                 .withBean(ScreenEntryRepositoryPort.class, () -> entryRepositoryPort)
                 .withBean(ScreenFranchiseMembershipRepositoryPort.class, () -> franchiseMembershipRepositoryPort)
                 .withBean(ScreenFranchiseRepositoryPort.class, () -> franchiseRepositoryPort)
-                .withBean(ScreenVideoDeliveryPort.class, () -> videoDeliveryPort)
+                .withBean(GetScreenHybridPlaybackUseCase.class, () -> hybridPlaybackUseCase)
                 // Intentionally missing ScreenStageImageDeliveryPort
                 .run(context -> {
                     assertThat(context).hasFailed();

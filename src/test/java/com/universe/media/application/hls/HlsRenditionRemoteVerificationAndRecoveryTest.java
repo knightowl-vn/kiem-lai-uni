@@ -47,8 +47,8 @@ import com.universe.media.domain.MimeType;
 import com.universe.media.domain.StorageKey;
 import com.universe.media.domain.StorageLocation;
 import com.universe.media.domain.StorageProviderId;
-import com.universe.media.infrastructure.storage.r2hls.R2HlsPackageStorageAdapter;
-import com.universe.media.infrastructure.storage.r2hls.R2HlsStorageProperties;
+import com.universe.media.infrastructure.storage.r2hls.R2HlsBucketClient;
+import com.universe.media.infrastructure.storage.r2hls.R2HlsBucketConfig;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -321,11 +321,11 @@ class HlsRenditionRemoteVerificationAndRecoveryTest {
             );
         });
 
-        R2HlsStorageProperties props = new R2HlsStorageProperties(
+        R2HlsBucketConfig props = new R2HlsBucketConfig(
                 "pub-bucket", "https://acct.r2.cloudflarestorage.com", "ak", "sk",
-                "auto", 2, 10, 30, 1, 10_000_000L, 1000, 60, 100, 1000, false
+                "auto", 2, 10, 30, 900, 1, 10_000_000L, 1000, false
         );
-        R2HlsPackageStorageAdapter adapter = new R2HlsPackageStorageAdapter(props, s3, "public, max-age=31536000, immutable");
+        R2HlsBucketClient adapter = new R2HlsBucketClient(props, s3, "public, max-age=31536000, immutable");
 
         HlsRenditionUploadCommand cmd = new HlsRenditionUploadCommand(
                 HlsStorageDestination.PUBLIC_HLS, "pub-bucket", assetId, 1, rndUuid,
@@ -354,7 +354,7 @@ class HlsRenditionRemoteVerificationAndRecoveryTest {
                 GetObjectResponse.builder().contentLength(9L).build(),
                 AbortableInputStream.create(new ByteArrayInputStream("DIFFERENT".getBytes(StandardCharsets.UTF_8)))
         ));
-        R2HlsPackageStorageAdapter conflictAdapter = new R2HlsPackageStorageAdapter(props, conflictS3, "public, max-age=31536000, immutable");
+        R2HlsBucketClient conflictAdapter = new R2HlsBucketClient(props, conflictS3, "public, max-age=31536000, immutable");
         assertThatThrownBy(() -> conflictAdapter.uploadImmutableRendition(cmd))
                 .isInstanceOf(StorageObjectAlreadyExistsException.class)
                 .hasMessageContaining("init.mp4");

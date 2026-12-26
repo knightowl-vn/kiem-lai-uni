@@ -15,7 +15,6 @@ import com.universe.screen.application.ports.ScreenEntryCharacterRepositoryPort;
 import com.universe.screen.application.ports.ScreenEntryRepositoryPort;
 import com.universe.screen.application.ports.ScreenStageImageDeliveryPort;
 import com.universe.screen.application.ports.ScreenTitleRepositoryPort;
-import com.universe.screen.application.ports.ScreenVideoDeliveryPort;
 import com.universe.screen.application.usecase.GetAdminScreenEntryCharactersUseCase;
 import com.universe.screen.application.usecase.GetPublicScreenEntryCharactersUseCase;
 import com.universe.screen.application.usecase.GetPublicScreenTitleCharactersUseCase;
@@ -264,11 +263,6 @@ class PublicScreenCharacterEndToEndMySQLAcceptanceTest {
                 ResolveMediaPublicImageDeliveryUrlUseCase realUseCase
         ) {
             return new RealMediaDelegatingCoverDeliveryPort(realUseCase);
-        }
-
-        @Bean
-        ScreenVideoDeliveryPort screenVideoDeliveryPort() {
-            return assetId -> Optional.empty();
         }
 
         @Bean

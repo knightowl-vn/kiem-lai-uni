@@ -448,8 +448,7 @@
         // Metadata & Identity
         var entryId = (playerWrap && typeof playerWrap.getAttribute === 'function' && playerWrap.getAttribute('data-entry-id')) || '';
         var entryLabel = (playerWrap && typeof playerWrap.getAttribute === 'function' && playerWrap.getAttribute('data-entry-label')) || '';
-        var rawVideoSrc = (playerWrap && typeof playerWrap.getAttribute === 'function' && playerWrap.getAttribute('data-video-src'))
-            || (sources.length > 0 && typeof sources[0].getAttribute === 'function' ? sources[0].getAttribute('src') : '')
+        var rawVideoSrc = (sources.length > 0 && typeof sources[0].getAttribute === 'function' ? sources[0].getAttribute('src') : '')
             || video.currentSrc
             || video.src
             || '';
@@ -458,14 +457,9 @@
             ? opts.progressSourceKey
             : (playerWrap && typeof playerWrap.getAttribute === 'function' ? playerWrap.getAttribute('data-progress-source-key') : '');
         var progressSourceKey = normalizeProgressSourceKey(rawProgressSourceKey);
-        var isHlsOnly = Boolean(
-            (opts.hlsOnly !== undefined
-                ? opts.hlsOnly
-                : (playerWrap && typeof playerWrap.getAttribute === 'function' && playerWrap.getAttribute('data-hls-only') === 'true'))
-            || !videoSrc
-        );
+        var isHlsOnly = true;
         var hlsBridge = null;
-        var playbackMode = isHlsOnly ? 'HLS_PENDING' : 'MP4';
+        var playbackMode = 'HLS_PENDING';
         var attrDuration = playerWrap && typeof playerWrap.getAttribute === 'function'
             ? parseFloat(playerWrap.getAttribute('data-duration-seconds'))
             : NaN;

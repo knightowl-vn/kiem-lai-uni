@@ -62,23 +62,7 @@ class HlsTrackContractAndPackagingTest {
                 props, new HlsFfmpegExecutionGate(props), probe, packager, verifier
         );
 
-        // 1. COMBINED_LEGACY still produces video + audio/main + master.m3u8 identically
-        try (LocalFfmpegHlsPackagingEngine.LocalHlsPackagingResult combined = engine.packageLocalSource(mp4Source)) {
-            assertThat(combined.plan().packageMode()).isEqualTo(HlsPackageMode.COMBINED_LEGACY);
-            assertThat(combined.plan().includeAudio()).isTrue();
-            assertThat(combined.plan().audioRelativeDir()).isEqualTo("audio/main");
-            assertThat(combined.ffmpegCommand()).contains("-map", "0:a:0");
-
-            LocalHlsPackageInventory legacyInv = LocalHlsPackageInventory.fromVerifiedResult(
-                    combined, VIDEO_ASSET_ID, 1, VIDEO_PKG_UUID, R2_HLS
-            );
-            assertThat(legacyInv.expectedManifest().identity().basePrefix().value())
-                    .isEqualTo("objects/hls/" + VIDEO_ASSET_ID + "/v1/" + VIDEO_PKG_UUID + "/");
-            assertThat(legacyInv.expectedManifest().orderedArtifacts())
-                    .anyMatch(d -> d.relativePath().equals("audio/main/seg_00000.m4s"));
-        }
-
-        // 2. VIDEO_ONLY produces shared video ladder with ZERO audio output even from audio-bearing MP4
+        // 1. VIDEO_ONLY produces shared video ladder with ZERO audio output even from audio-bearing MP4
         int priorVideoCalls = videoEncodeCalls.get();
         try (LocalFfmpegHlsPackagingEngine.LocalHlsPackagingResult videoOnly = engine.packageVideoOnlySource(mp4Source)) {
             assertThat(videoEncodeCalls.get()).isEqualTo(priorVideoCalls + 1);
@@ -94,8 +78,7 @@ class HlsTrackContractAndPackagingTest {
             HlsTypedPackageManifest manifest = videoInv.expectedManifest();
             assertThat(manifest.identity().packageMode()).isEqualTo(HlsPackageMode.VIDEO_ONLY);
             assertThat(manifest.identity().destination()).isEqualTo(HlsStorageDestination.PUBLIC_HLS);
-            assertThat(manifest.identity().basePrefix().value())
-                    .isEqualTo("objects/hls/video/" + VIDEO_ASSET_ID + "/v1/" + VIDEO_PKG_UUID + "/");
+            assertThat(manifest.identity().basePrefix().value()).startsWith("hls/v/");
             assertThat(manifest.stage3MasterManifest()).isPresent();
             assertThat(manifest.orderedArtifacts())
                     .noneMatch(a -> a.relativePath().startsWith("audio/"));
@@ -120,8 +103,7 @@ class HlsTrackContractAndPackagingTest {
             HlsTypedPackageManifest audioManifest = audioInv.expectedManifest();
             assertThat(audioManifest.identity().packageMode()).isEqualTo(HlsPackageMode.AUDIO_ONLY);
             assertThat(audioManifest.identity().destination()).isEqualTo(HlsStorageDestination.PRIVATE_HLS);
-            assertThat(audioManifest.identity().basePrefix().value())
-                    .isEqualTo("objects/hls/audio/" + DUB_AUDIO_ASSET_ID + "/v1/" + DUB_AUDIO_PKG_UUID + "/");
+            assertThat(audioManifest.identity().basePrefix().value()).startsWith("hls/a/");
             assertThat(audioManifest.stage3MasterManifest()).isEmpty();
             assertThat(audioManifest.orderedArtifacts())
                     .extracting(HlsTypedArtifactDescriptor::relativePath)
@@ -178,8 +160,8 @@ class HlsTrackContractAndPackagingTest {
         UUID sharedUuid = UUID.fromString("44444444-5555-6666-7777-888888888888");
 
         StorageKey combinedPrefix = HlsPackageKeyValidator.buildCanonicalPrefix(HlsPackageMode.COMBINED_LEGACY, sharedUuid, 1, VIDEO_PKG_UUID);
-        StorageKey videoPrefix = HlsPackageKeyValidator.buildCanonicalPrefix(HlsPackageMode.VIDEO_ONLY, sharedUuid, 1, VIDEO_PKG_UUID);
-        StorageKey audioPrefix = HlsPackageKeyValidator.buildCanonicalPrefix(HlsPackageMode.AUDIO_ONLY, sharedUuid, 1, VIDEO_PKG_UUID);
+        StorageKey videoPrefix = HlsPackageKeyValidator.buildCanonicalPrefix(HlsPackageMode.VIDEO_ONLY, sharedUuid, 1, VIDEO_PKG_UUID, com.universe.media.application.ports.storage.HlsStorageKeyFormat.V2);
+        StorageKey audioPrefix = HlsPackageKeyValidator.buildCanonicalPrefix(HlsPackageMode.AUDIO_ONLY, sharedUuid, 1, VIDEO_PKG_UUID, com.universe.media.application.ports.storage.HlsStorageKeyFormat.V2);
 
         assertThat(combinedPrefix).isNotEqualTo(videoPrefix).isNotEqualTo(audioPrefix);
         assertThat(videoPrefix).isNotEqualTo(audioPrefix);
@@ -365,7 +347,8 @@ class HlsTrackContractAndPackagingTest {
                                 """, 5);
                     }
                     if (target.endsWith("playlist.m3u8")) {
-                        if (workDir.toString().contains("video")) {
+                        String normalized = target.replace('\\', '/');
+                        if (normalized.contains("/video/") || normalized.contains("/720p/")) {
                             return new ProcessResult(0, """
                                     {"format":{"duration":"12.0"},
                                      "streams":[{"codec_type":"video","codec_name":"h264","width":1280,"height":720,"nb_read_packets":"288"}]}
@@ -502,7 +485,7 @@ class HlsTrackContractAndPackagingTest {
                 String target = command.get(command.size() - 1);
                 if (target.endsWith("playlist.m3u8")) {
                     String normalized = target.replace('\\', '/');
-                    if (normalized.contains("/video/")) {
+                    if (normalized.contains("/video/") || normalized.contains("/720p/")) {
                         return new ProcessResult(0, """
                                 {"format":{"duration":"%s"},
                                  "streams":[{"codec_type":"video","codec_name":"h264","width":1280,"height":720,"nb_read_packets":"288"}]}
@@ -552,7 +535,7 @@ class HlsTrackContractAndPackagingTest {
     }
 
     private static void writeVideoOnlyPackage(Path root) throws IOException {
-        Path vDir = root.resolve("video/720p");
+        Path vDir = root.resolve("720p");
         Files.createDirectories(vDir);
         writeInitSegment(vDir.resolve("init.mp4"));
         writeAudioSegment(vDir.resolve("seg_00000.m4s"), 0L);
@@ -574,7 +557,7 @@ class HlsTrackContractAndPackagingTest {
                 #EXTM3U
                 #EXT-X-VERSION:7
                 #EXT-X-STREAM-INF:BANDWIDTH=2800000,RESOLUTION=1280x720,CODECS="avc1.64001f"
-                video/720p/playlist.m3u8
+                720p/playlist.m3u8
                 """, StandardCharsets.UTF_8);
     }
 

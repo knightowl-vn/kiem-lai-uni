@@ -52,7 +52,7 @@ public record HlsTypedPackageIdentity(
             HlsStorageDestination destination
     ) {
         return ofVideoOnly(
-                videoAssetId, sourceVersionNumber, videoPackageUuid, providerId, destination, HlsStorageKeyFormat.V1
+                videoAssetId, sourceVersionNumber, videoPackageUuid, providerId, destination, HlsStorageKeyFormat.V2
         );
     }
 
@@ -83,7 +83,7 @@ public record HlsTypedPackageIdentity(
             HlsStorageDestination destination
     ) {
         return ofAudioOnly(
-                audioAssetId, audioVersionNumber, audioPackageUuid, providerId, destination, HlsStorageKeyFormat.V1
+                audioAssetId, audioVersionNumber, audioPackageUuid, providerId, destination, HlsStorageKeyFormat.V2
         );
     }
 

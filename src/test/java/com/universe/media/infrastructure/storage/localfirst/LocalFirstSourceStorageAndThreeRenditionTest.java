@@ -32,7 +32,7 @@ import com.universe.media.domain.StorageKey;
 import com.universe.media.domain.StorageLocation;
 import com.universe.media.infrastructure.hls.HlsLadderPlanner;
 import com.universe.media.infrastructure.hls.HlsSourceDownloadProperties;
-import com.universe.media.infrastructure.hls.MediaVideoSourceDownloader;
+import com.universe.media.infrastructure.hls.LocalFirstVideoSourceResolver;
 import com.universe.shared.time.ClockPort;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -195,7 +195,7 @@ class LocalFirstSourceStorageAndThreeRenditionTest {
                 Duration.ofMinutes(5),
                 1024L
         );
-        MediaVideoSourceDownloader downloader = new MediaVideoSourceDownloader(resolver, dlProps);
+        LocalFirstVideoSourceResolver downloader = new LocalFirstVideoSourceResolver(resolver, dlProps);
 
         UUID assetId = UUID.randomUUID();
         StorageKey storageKey = LocalFirstSourceStorageAdapter.buildRegistrationStorageKey(assetId, "kiem-lai-4k.mp4");
@@ -366,7 +366,7 @@ class LocalFirstSourceStorageAndThreeRenditionTest {
         LocalFirstSourceStorageAdapter localFirstAdapter = new LocalFirstSourceStorageAdapter(
                 LocalFirstSourceStorageProperties.forDirectory(allowedRoot)
         );
-        MediaVideoSourceDownloader downloader = new MediaVideoSourceDownloader(
+        LocalFirstVideoSourceResolver downloader = new LocalFirstVideoSourceResolver(
                 providerId -> localFirstAdapter,
                 new HlsSourceDownloadProperties(downloaderTemp, 8 * 1024 * 1024, 50L * 1024 * 1024 * 1024, 3, 100L, Duration.ofMinutes(5), 1024L)
         );

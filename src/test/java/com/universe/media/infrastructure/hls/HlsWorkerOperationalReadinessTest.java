@@ -30,7 +30,7 @@ class HlsWorkerOperationalReadinessTest {
     void preflightRejectsRemoteOrAivenDatabaseWhenLocalDatabaseGuardIsEnabledWithoutLeakingSecrets() {
         String remoteJdbc = "jdbc:mysql://user:SUPER_SECRET_PASS@mysql-prod.aivencloud.com:25060/kiemlai_prod?sslMode=REQUIRED&password=TOP_SECRET_QUERY";
         HlsWorkerStartupPreflightValidator validator = new HlsWorkerStartupPreflightValidator(
-                true, true, false, true, true, true, remoteJdbc, "none"
+                true, true, true, true, remoteJdbc, "none"
         );
 
         assertThatThrownBy(validator::validate)
@@ -45,7 +45,7 @@ class HlsWorkerOperationalReadinessTest {
     void preflightAcceptsIsolatedLoopbackDatabaseAndReturnsSanitizedReport() {
         String localJdbc = "jdbc:mysql://127.0.0.1:3306/kiemlai_local_acceptance?useSSL=false&allowPublicKeyRetrieval=true";
         HlsWorkerStartupPreflightValidator validator = new HlsWorkerStartupPreflightValidator(
-                true, true, false, true, true, true, localJdbc, "none"
+                true, true, true, true, localJdbc, "none"
         );
 
         validator.afterPropertiesSet();
@@ -61,14 +61,14 @@ class HlsWorkerOperationalReadinessTest {
     @Test
     void preflightFailsClosedWhenWorkerPrerequisitesAreIncomplete() {
         HlsWorkerStartupPreflightValidator missingStorage = new HlsWorkerStartupPreflightValidator(
-                true, false, false, true, false, false, "jdbc:mysql://127.0.0.1:3306/test", "none"
+                false, true, false, false, "jdbc:mysql://127.0.0.1:3306/test", "none"
         );
         assertThatThrownBy(missingStorage::validate)
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("media.hls.hybrid.storage.enabled");
 
         HlsWorkerStartupPreflightValidator missingPackaging = new HlsWorkerStartupPreflightValidator(
-                true, true, false, false, false, false, "jdbc:mysql://127.0.0.1:3306/test", "none"
+                true, false, false, false, "jdbc:mysql://127.0.0.1:3306/test", "none"
         );
         assertThatThrownBy(missingPackaging::validate)
                 .isInstanceOf(IllegalStateException.class)

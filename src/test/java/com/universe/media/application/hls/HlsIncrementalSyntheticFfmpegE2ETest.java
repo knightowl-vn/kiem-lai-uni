@@ -204,7 +204,7 @@ class HlsIncrementalSyntheticFfmpegE2ETest {
         fakeStorage.resetOpCounters();
         IncrementalPublicationOutcome stepA = state.coordinator.publishInitialImmutableVideoOnly(
                 leaseA, "worker-e2e", masterSha256, synthetic4kMaster,
-                token -> true, HybridHlsPackagingCoordinator.SourceStabilityCheck.NO_OP, null, List.of()
+                token -> true, HybridHlsAudioPackagingCoordinator.SourceStabilityCheck.NO_OP, null, List.of()
         );
         TrackPackageRecord p1 = stepA.activationResult().activeVideoPackage();
         assertThat(p1.status()).isEqualTo("READY");
@@ -255,7 +255,7 @@ class HlsIncrementalSyntheticFfmpegE2ETest {
         fakeStorage.resetOpCounters();
         IncrementalPublicationOutcome stepB = state.coordinator.publishIncrementalAddition(
                 leaseB, "worker-e2e", masterSha256, synthetic4kMaster,
-                token -> true, HybridHlsPackagingCoordinator.SourceStabilityCheck.NO_OP, null, true, List.of()
+                token -> true, HybridHlsAudioPackagingCoordinator.SourceStabilityCheck.NO_OP, null, true, List.of()
         );
         TrackPackageRecord p2 = stepB.activationResult().activeVideoPackage();
         assertThat(p2.status()).isEqualTo("READY");
@@ -318,7 +318,7 @@ class HlsIncrementalSyntheticFfmpegE2ETest {
         fakeStorage.resetOpCounters();
         IncrementalPublicationOutcome stepC = state.coordinator.publishIncrementalAddition(
                 leaseC, "worker-e2e", masterSha256, synthetic4kMaster,
-                token -> true, HybridHlsPackagingCoordinator.SourceStabilityCheck.NO_OP, null, true, List.of()
+                token -> true, HybridHlsAudioPackagingCoordinator.SourceStabilityCheck.NO_OP, null, true, List.of()
         );
         TrackPackageRecord p3 = stepC.activationResult().activeVideoPackage();
         assertThat(p3.status()).isEqualTo("READY");
@@ -369,7 +369,7 @@ class HlsIncrementalSyntheticFfmpegE2ETest {
         );
         assertThatThrownBy(() -> state.coordinator.publishIncrementalAddition(
                 leaseE, "worker-e2e", masterSha256, synthetic4kMaster,
-                token -> true, HybridHlsPackagingCoordinator.SourceStabilityCheck.NO_OP, null, true, List.of()
+                token -> true, HybridHlsAudioPackagingCoordinator.SourceStabilityCheck.NO_OP, null, true, List.of()
         )).isInstanceOf(IncrementalHlsRenditionCoordinator.IncrementalRenditionReuseBlockedException.class)
                 .hasMessageContaining("missing required objects");
         assertThat(state.packages.get(p1.id()).status()).isEqualTo("READY");
@@ -473,20 +473,20 @@ class HlsIncrementalSyntheticFfmpegE2ETest {
             }
         };
 
-        HybridHlsPackagingCoordinator hybridCoord = new HybridHlsPackagingCoordinator(
-                engine, fakeStorage, state.trackPort, HlsStorageKeyFormat.V2, null
+        HybridHlsAudioPackagingCoordinator hybridCoord = new HybridHlsAudioPackagingCoordinator(
+                engine, fakeStorage, state.trackPort
         );
-        CompleteVerifiedHybridHlsPackagingJobUseCase completeHybrid = new CompleteVerifiedHybridHlsPackagingJobUseCase(
-                state.assetRepo, null, state.jobRepo, state.legacyPkgRepo, state.trackPort, clock::get
+        HlsPackagingRetentionPolicy retentionPolicy = new HlsPackagingRetentionPolicy(
+                state.assetRepo, null, state.jobRepo, state.trackPort, clock::get
         );
         FailMediaVideoPackagingJobUseCase failJob = new FailMediaVideoPackagingJobUseCase(
                 state.assetRepo, state.jobRepo, state.legacyPkgRepo, clock::get
         );
         ProcessClaimedHybridHlsPackagingLeaseUseCase processor = new ProcessClaimedHybridHlsPackagingLeaseUseCase(
                 resolveVideo, resolveAudio, videoDl, audioDl, hybridCoord, state.trackPort,
-                List.of(audioProvider), completeHybrid, failJob,
+                List.of(audioProvider), retentionPolicy, failJob,
                 HlsPackageKeyValidator.REQUIRED_PROVIDER_ID, "pub-bucket",
-                HlsPackagingArtifactLimits.defaults(), state.coordinator, true
+                HlsPackagingArtifactLimits.defaults(), state.coordinator
         );
         HlsPackagingLeaseGuard liveGuard = new HlsPackagingLeaseGuard() {
             @Override public boolean isCancelled() { return false; }

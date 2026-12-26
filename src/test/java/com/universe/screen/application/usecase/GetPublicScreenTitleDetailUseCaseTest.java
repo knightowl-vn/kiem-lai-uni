@@ -3,14 +3,12 @@ package com.universe.screen.application.usecase;
 import com.universe.screen.application.dto.PublicScreenEntryDTO;
 import com.universe.screen.application.dto.PublicScreenFranchiseDTO;
 import com.universe.screen.application.dto.PublicScreenTitleDetailDTO;
-import com.universe.screen.application.dto.ScreenPlaybackDeliveryInfo;
 import com.universe.screen.application.exceptions.PublishedScreenTitleNotFoundException;
 import com.universe.screen.application.ports.ScreenEntryRepositoryPort;
 import com.universe.screen.application.ports.ScreenFranchiseMembershipRepositoryPort;
 import com.universe.screen.application.ports.ScreenFranchiseRepositoryPort;
 import com.universe.screen.application.ports.ScreenStageImageDeliveryPort;
 import com.universe.screen.application.ports.ScreenTitleRepositoryPort;
-import com.universe.screen.application.ports.ScreenVideoDeliveryPort;
 import com.universe.screen.domain.ScreenEntry;
 import com.universe.screen.domain.ScreenEntryType;
 import com.universe.screen.domain.ScreenFranchise;
@@ -55,7 +53,7 @@ class GetPublicScreenTitleDetailUseCaseTest {
     private ScreenFranchiseRepositoryPort franchiseRepositoryPort;
 
     @Mock
-    private ScreenVideoDeliveryPort videoDeliveryPort;
+    private GetScreenHybridPlaybackUseCase hybridPlaybackUseCase;
 
     @Mock
     private ScreenStageImageDeliveryPort stageImageDeliveryPort;
@@ -71,8 +69,8 @@ class GetPublicScreenTitleDetailUseCaseTest {
                 entryRepositoryPort,
                 franchiseMembershipRepositoryPort,
                 franchiseRepositoryPort,
-                videoDeliveryPort,
-                stageImageDeliveryPort
+                stageImageDeliveryPort,
+                hybridPlaybackUseCase
         );
     }
 
@@ -102,7 +100,7 @@ class GetPublicScreenTitleDetailUseCaseTest {
         ScreenEntry ep1 = new ScreenEntry(ep1Id, titleId, "tap-1", ScreenEntryType.EPISODE, 1, "Tập 1", null, ep1VideoId, null, 1440L, ScreenPublicationStatus.PUBLISHED, now, now, now);
 
         when(entryRepositoryPort.findPublishedByTitleId(titleId)).thenReturn(List.of(ep2, sp1, ep1));
-        when(videoDeliveryPort.resolvePlaybackDelivery(ep1VideoId)).thenReturn(Optional.of(new ScreenPlaybackDeliveryInfo(ep1VideoId, "/media/assets/" + ep1VideoId + "/content", "video/mp4")));
+        when(hybridPlaybackUseCase.isPublicPlaybackReadyForLoadedEntry(title, ep1)).thenReturn(true);
 
         // Franchise setup
         UUID franchiseId = UUID.randomUUID();
@@ -141,8 +139,8 @@ class GetPublicScreenTitleDetailUseCaseTest {
         assertThat(result.entries().get(0).id()).isEqualTo(ep1Id);
         assertThat(result.entries().get(0).number()).isEqualTo(1);
         assertThat(result.entries().get(0).hasPlayableVideo()).isTrue();
-        verify(videoDeliveryPort).resolvePlaybackDelivery(ep1VideoId);
-        verify(videoDeliveryPort, never()).resolvePlaybackDelivery(ep2VideoId);
+        verify(hybridPlaybackUseCase).isPublicPlaybackReadyForLoadedEntry(title, ep1);
+        verify(hybridPlaybackUseCase, never()).isPublicPlaybackReadyForLoadedEntry(title, ep2);
         assertThat(result.entries().get(1).id()).isEqualTo(ep2Id);
         assertThat(result.entries().get(1).number()).isEqualTo(2);
         assertThat(result.entries().get(2).id()).isEqualTo(sp1Id);
@@ -182,7 +180,7 @@ class GetPublicScreenTitleDetailUseCaseTest {
         ScreenEntry trailerEntry = new ScreenEntry(trailerEntryId, titleId, "trailer-1", ScreenEntryType.TRAILER, 1, "Trailer 1", null, trailerVideoId, null, 120L, ScreenPublicationStatus.PUBLISHED, now, now, now);
 
         when(entryRepositoryPort.findPublishedByTitleId(titleId)).thenReturn(List.of(trailerEntry, featEntry));
-        when(videoDeliveryPort.resolvePlaybackDelivery(featVideoId)).thenReturn(Optional.of(new ScreenPlaybackDeliveryInfo(featVideoId, "/media/assets/" + featVideoId + "/content", "video/mp4")));
+        when(hybridPlaybackUseCase.isPublicPlaybackReadyForLoadedEntry(movieTitle, featEntry)).thenReturn(true);
         when(franchiseMembershipRepositoryPort.findByTitleId(titleId)).thenReturn(List.of());
 
         PublicScreenTitleDetailDTO result = useCase.execute("kiem-lai-movie-1");
@@ -198,8 +196,8 @@ class GetPublicScreenTitleDetailUseCaseTest {
         assertThat(result.entries().get(0).type()).isEqualTo(ScreenEntryType.FEATURE);
         assertThat(result.entries().get(0).number()).isNull();
         assertThat(result.entries().get(0).hasPlayableVideo()).isTrue();
-        verify(videoDeliveryPort).resolvePlaybackDelivery(featVideoId);
-        verify(videoDeliveryPort, never()).resolvePlaybackDelivery(trailerVideoId);
+        verify(hybridPlaybackUseCase).isPublicPlaybackReadyForLoadedEntry(movieTitle, featEntry);
+        verify(hybridPlaybackUseCase, never()).isPublicPlaybackReadyForLoadedEntry(movieTitle, trailerEntry);
         assertThat(result.entries().get(1).id()).isEqualTo(trailerEntryId);
         assertThat(result.entries().get(1).type()).isEqualTo(ScreenEntryType.TRAILER);
 
@@ -465,13 +463,13 @@ class GetPublicScreenTitleDetailUseCaseTest {
         when(titleRepositoryPort.findPublishedBySlug("series-playable")).thenReturn(Optional.of(title));
         when(entryRepositoryPort.findPublishedByTitleId(titleId)).thenReturn(List.of(episode1));
         when(franchiseMembershipRepositoryPort.findByTitleId(titleId)).thenReturn(List.of());
-        when(videoDeliveryPort.resolvePlaybackDelivery(videoId)).thenReturn(Optional.of(new ScreenPlaybackDeliveryInfo(videoId, "/media/assets/" + videoId + "/content", "video/mp4")));
+        when(hybridPlaybackUseCase.isPublicPlaybackReadyForLoadedEntry(title, episode1)).thenReturn(true);
 
         PublicScreenTitleDetailDTO result = useCase.execute("series-playable");
 
         assertThat(result.entries()).hasSize(1);
         assertThat(result.entries().get(0).hasPlayableVideo()).isTrue();
-        verify(videoDeliveryPort).resolvePlaybackDelivery(videoId);
+        verify(hybridPlaybackUseCase).isPublicPlaybackReadyForLoadedEntry(title, episode1);
     }
 
     @Test
@@ -491,13 +489,13 @@ class GetPublicScreenTitleDetailUseCaseTest {
         when(titleRepositoryPort.findPublishedBySlug("series-unplayable")).thenReturn(Optional.of(title));
         when(entryRepositoryPort.findPublishedByTitleId(titleId)).thenReturn(List.of(episode1));
         when(franchiseMembershipRepositoryPort.findByTitleId(titleId)).thenReturn(List.of());
-        when(videoDeliveryPort.resolvePlaybackDelivery(videoId)).thenReturn(Optional.empty());
+        when(hybridPlaybackUseCase.isPublicPlaybackReadyForLoadedEntry(title, episode1)).thenReturn(false);
 
         PublicScreenTitleDetailDTO result = useCase.execute("series-unplayable");
 
         assertThat(result.entries()).hasSize(1);
         assertThat(result.entries().get(0).hasPlayableVideo()).isFalse();
-        verify(videoDeliveryPort).resolvePlaybackDelivery(videoId);
+        verify(hybridPlaybackUseCase).isPublicPlaybackReadyForLoadedEntry(title, episode1);
     }
 
     @Test
@@ -521,7 +519,7 @@ class GetPublicScreenTitleDetailUseCaseTest {
 
         assertThat(result.entries()).hasSize(1);
         assertThat(result.entries().get(0).hasPlayableVideo()).isFalse();
-        verify(videoDeliveryPort, never()).resolvePlaybackDelivery(any());
+        verify(hybridPlaybackUseCase, never()).isPublicPlaybackReadyForLoadedEntry(any(), any());
     }
 
     @Test
