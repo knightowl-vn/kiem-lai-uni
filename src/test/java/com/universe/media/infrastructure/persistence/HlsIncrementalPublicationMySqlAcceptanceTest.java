@@ -2023,7 +2023,23 @@ class HlsIncrementalPublicationMySqlAcceptanceTest {
                   )
                 """, Integer.class);
 
-        // 1. Seed exact Aiven-faithful 15-row legacy fixture + 1 preserved Gen 3 V2 episode
+        // Temporarily tag synthetic Case A-H media assets with 'screen.case-i-prev:' BEFORE seeding
+        // Case I's own historical assets so the stored procedure's strict non-Screen ownership
+        // precondition isolates Case I accurately (restored in finally!).
+        List<Map<String, Object>> untaggedPreExisting = jdbcTemplate.queryForList("""
+                SELECT DISTINCT a.id, a.client_tag
+                FROM media_assets a
+                JOIN media_asset_versions v ON v.asset_id = a.id
+                WHERE v.storage_provider_id IN ('r2-movie', 'b2', 'local-source')
+                  AND a.id NOT IN (SELECT video_media_asset_id FROM screen_entries WHERE video_media_asset_id IS NOT NULL)
+                  AND a.id NOT IN (SELECT audio_media_asset_id FROM screen_entry_audio_tracks WHERE audio_media_asset_id IS NOT NULL)
+                  AND a.id NOT IN (SELECT candidate_video_media_asset_id FROM screen_entry_video_replacements WHERE candidate_video_media_asset_id IS NOT NULL)
+                  AND a.id NOT IN (SELECT candidate_original_audio_media_asset_id FROM screen_entry_video_replacements WHERE candidate_original_audio_media_asset_id IS NOT NULL)
+                  AND a.id NOT IN (SELECT candidate_dubbed_audio_media_asset_id FROM screen_entry_video_replacements WHERE candidate_dubbed_audio_media_asset_id IS NOT NULL)
+                  AND (a.client_tag IS NULL OR a.client_tag NOT LIKE 'screen.%')
+                """);
+
+        // 1. Seed exact Aiven-faithful 15-row legacy fixture + 3 historical Screen upload-session assets + 1 preserved Gen 3 V2 episode
         UUID titleLegacyId = UUID.randomUUID();
         UUID entryLegacyId = UUID.randomUUID();
         UUID titleGen3Id = UUID.randomUUID();
@@ -2046,6 +2062,13 @@ class HlsIncrementalPublicationMySqlAcceptanceTest {
         UUID gen3VideoVerId = UUID.randomUUID();
         UUID gen3AudioAssetId = UUID.randomUUID();
         UUID gen3AudioVerId = UUID.randomUUID();
+        // Exact live Aiven P2 reproduction: 1 deleted b2 + 1 deleted r2-movie + 1 active unattached r2-movie
+        UUID histB2DeletedId = UUID.randomUUID();
+        UUID histB2DeletedVerId = UUID.randomUUID();
+        UUID histR2DeletedId = UUID.randomUUID();
+        UUID histR2DeletedVerId = UUID.randomUUID();
+        UUID histR2ActiveUnattachedId = UUID.randomUUID();
+        UUID histR2ActiveUnattachedVerId = UUID.randomUUID();
 
         seedAssetVersion(videoAssetId, videoVerId, "VIDEO", "PRIVATE", SOURCE_SHA, "screen.local-video:" + entryLegacyId);
         seedAssetVersion(videoV1AssetId, videoV1VerId, "VIDEO", "PRIVATE", SOURCE_SHA, "screen.local-video:v1");
@@ -2056,6 +2079,9 @@ class HlsIncrementalPublicationMySqlAcceptanceTest {
         seedAssetVersion(candAudioAssetId, candAudioVerId, "AUDIO", "PUBLIC", AUDIO_SHA, "screen.repl-aud:caseI");
         seedAssetVersion(gen3VideoAssetId, gen3VideoVerId, "VIDEO", "PRIVATE", SOURCE_SHA, "screen.local-video:" + entryGen3Id);
         seedAssetVersion(gen3AudioAssetId, gen3AudioVerId, "AUDIO", "PUBLIC", AUDIO_SHA, "screen.local-audio:" + entryGen3Id);
+        seedAssetVersionWithProviderAndStatus(histB2DeletedId, histB2DeletedVerId, "VIDEO", "PRIVATE", "DELETED", "b2", SOURCE_SHA, null);
+        seedAssetVersionWithProviderAndStatus(histR2DeletedId, histR2DeletedVerId, "VIDEO", "PRIVATE", "DELETED", "r2-movie", SOURCE_SHA, null);
+        seedAssetVersionWithProviderAndStatus(histR2ActiveUnattachedId, histR2ActiveUnattachedVerId, "VIDEO", "PRIVATE", "ACTIVE", "r2-movie", SOURCE_SHA, "screen-video");
 
         Timestamp ts = Timestamp.from(T0.minusSeconds(1800));
         List<UUID> createdAllocIds = new ArrayList<>();
@@ -2172,11 +2198,12 @@ class HlsIncrementalPublicationMySqlAcceptanceTest {
                         createdSessionIds, createdAllocIds, entryLegacyId, "b2", "screen", "ABORTED", "PENDING", "mpu-b2-" + i, "TOMBSTONE", null, ts
                 ));
             }
-            // Control: 3 COMPLETED sessions (2 r2-movie + 1 b2) that MUST NOT be touched!
+            // Control: 3 COMPLETED sessions (2 r2-movie + 1 b2) registering the exact 3 unattached
+            // historical Screen assets (1 deleted b2 + 1 deleted r2-movie + 1 active unattached r2-movie)
             List<UUID> sCompletedUntouched = List.of(
-                    seedSessionAndAlloc(createdSessionIds, createdAllocIds, entryLegacyId, "r2-movie", "screen", "COMPLETED", "NONE", "mpu-done-1", "COMMITTED", videoAssetId, ts),
-                    seedSessionAndAlloc(createdSessionIds, createdAllocIds, entryLegacyId, "r2-movie", "screen", "COMPLETED", "NONE", "mpu-done-2", "COMMITTED", videoV1AssetId, ts),
-                    seedSessionAndAlloc(createdSessionIds, createdAllocIds, entryLegacyId, "b2", "screen", "COMPLETED", "NONE", "mpu-done-3", "COMMITTED", candVideoAssetId, ts)
+                    seedSessionAndAllocWithTarget(createdSessionIds, createdAllocIds, entryLegacyId, "r2-movie", "screen", "SCREEN_ENTRY", "COMPLETED", "NONE", "mpu-done-1", "COMMITTED", histR2DeletedId, ts),
+                    seedSessionAndAllocWithTarget(createdSessionIds, createdAllocIds, entryLegacyId, "r2-movie", "SCREEN", "screen_entry", "COMPLETED", "NONE", "mpu-done-2", "COMMITTED", histR2ActiveUnattachedId, ts),
+                    seedSessionAndAllocWithTarget(createdSessionIds, createdAllocIds, entryLegacyId, "b2", "screen", "SCREEN_ENTRY", "COMPLETED", "NONE", "mpu-done-3", "COMMITTED", histB2DeletedId, ts)
             );
             int expectedVid = preLegacyVid + 2;
             int expectedAud = preLegacyAud + 2;
@@ -2184,21 +2211,6 @@ class HlsIncrementalPublicationMySqlAcceptanceTest {
             int expectedSess = 7;
             int expectedAlloc = 3;
 
-            // Temporarily tag synthetic Case A-H media assets with 'screen.case-i-prev:' so the
-            // stored procedure's strict non-Screen ownership precondition passes cleanly while running
-            // inside the shared kiemlai_test fixture (restored in finally!).
-            List<Map<String, Object>> untaggedPreExisting = jdbcTemplate.queryForList("""
-                    SELECT DISTINCT a.id, a.client_tag
-                    FROM media_assets a
-                    JOIN media_asset_versions v ON v.asset_id = a.id
-                    WHERE v.storage_provider_id IN ('r2-movie', 'b2', 'local-source')
-                      AND a.id NOT IN (SELECT video_media_asset_id FROM screen_entries WHERE video_media_asset_id IS NOT NULL)
-                      AND a.id NOT IN (SELECT audio_media_asset_id FROM screen_entry_audio_tracks WHERE audio_media_asset_id IS NOT NULL)
-                      AND a.id NOT IN (SELECT candidate_video_media_asset_id FROM screen_entry_video_replacements WHERE candidate_video_media_asset_id IS NOT NULL)
-                      AND a.id NOT IN (SELECT candidate_original_audio_media_asset_id FROM screen_entry_video_replacements WHERE candidate_original_audio_media_asset_id IS NOT NULL)
-                      AND a.id NOT IN (SELECT candidate_dubbed_audio_media_asset_id FROM screen_entry_video_replacements WHERE candidate_dubbed_audio_media_asset_id IS NOT NULL)
-                      AND (a.client_tag IS NULL OR a.client_tag NOT LIKE 'screen.%')
-                    """);
             for (Map<String, Object> row : untaggedPreExisting) {
                 String aid = (String) row.get("id");
                 String prevTag = (String) row.get("client_tag");
@@ -2216,7 +2228,8 @@ class HlsIncrementalPublicationMySqlAcceptanceTest {
                     st.execute(procSql);
                 }
 
-                // A. Dry-run (p_dry_run=1): returns exact targets and performs ZERO mutations
+                // A. Dry-run (p_dry_run=1): valid historical Screen assets (1 deleted b2, 1 deleted r2-movie,
+                //    1 active unattached r2-movie) MUST pass P2 and return exact targets with ZERO mutations
                 List<Map<String, Object>> dryRunRows = jdbcTemplate.queryForList(
                         "CALL sp_ms08_legacy_video_retirement_transition(?, ?, ?, ?, ?, ?, 0, 1)",
                         currentSchema, expectedVid, expectedAud, expectedRepl, expectedSess, expectedAlloc
@@ -2229,6 +2242,108 @@ class HlsIncrementalPublicationMySqlAcceptanceTest {
                                 sCompleting.toString(), sAllocR2.toString(), sAllocB2.toString());
                 assertThat(trackPackageAdapter.findById(legacyV2NullLayoutVidId).orElseThrow().status()).isEqualTo("READY");
                 assertThat(trackPackageAdapter.findById(legacyV1NullLayoutVidId).orElseThrow().status()).isEqualTo("READY");
+
+                // A2. Negative P2 regression cases (each MUST abort with SQLSTATE 45000 and count=1!)
+                // Neg 1: Genuine non-Screen asset on r2-movie while 7 T3 rows have NULL registered_asset_id
+                UUID neg1AssetId = UUID.randomUUID();
+                UUID neg1VerId = UUID.randomUUID();
+                seedAssetVersionWithProviderAndStatus(neg1AssetId, neg1VerId, "VIDEO", "PRIVATE", "ACTIVE", "r2-movie", SOURCE_SHA, null);
+                try {
+                    assertP2AbortCount(currentSchema, expectedVid, expectedAud, expectedRepl, expectedSess, expectedAlloc, 1,
+                            "Neg 1: genuine non-Screen r2-movie asset with NULL registered_asset_id rows present");
+                } finally {
+                    deleteTempAsset(neg1AssetId);
+                }
+
+                // Neg 2: Unrelated upload session (consumer_context='homepage', target_entity_type='HOMEPAGE_SCENE')
+                UUID neg2AssetId = UUID.randomUUID();
+                UUID neg2VerId = UUID.randomUUID();
+                List<UUID> neg2Sess = new ArrayList<>();
+                List<UUID> neg2Alloc = new ArrayList<>();
+                seedAssetVersionWithProviderAndStatus(neg2AssetId, neg2VerId, "VIDEO", "PRIVATE", "ACTIVE", "b2", SOURCE_SHA, null);
+                seedSessionAndAllocWithTarget(neg2Sess, neg2Alloc, entryLegacyId, "b2", "homepage", "HOMEPAGE_SCENE", "COMPLETED", "NONE", "mpu-neg2", "COMMITTED", neg2AssetId, ts);
+                try {
+                    assertP2AbortCount(currentSchema, expectedVid, expectedAud, expectedRepl, expectedSess, expectedAlloc, 1,
+                            "Neg 2: unrelated homepage upload session must not establish Screen ownership");
+                } finally {
+                    deleteTempSessionsAndAllocs(neg2Sess, neg2Alloc);
+                    deleteTempAsset(neg2AssetId);
+                }
+
+                // Neg 3: Unexpected target_entity_type under screen context ('SCREEN_TITLE')
+                UUID neg3AssetId = UUID.randomUUID();
+                UUID neg3VerId = UUID.randomUUID();
+                List<UUID> neg3Sess = new ArrayList<>();
+                List<UUID> neg3Alloc = new ArrayList<>();
+                seedAssetVersionWithProviderAndStatus(neg3AssetId, neg3VerId, "VIDEO", "PRIVATE", "ACTIVE", "r2-movie", SOURCE_SHA, null);
+                seedSessionAndAllocWithTarget(neg3Sess, neg3Alloc, entryLegacyId, "r2-movie", "screen", "SCREEN_TITLE", "COMPLETED", "NONE", "mpu-neg3", "COMMITTED", neg3AssetId, ts);
+                try {
+                    assertP2AbortCount(currentSchema, expectedVid, expectedAud, expectedRepl, expectedSess, expectedAlloc, 1,
+                            "Neg 3: unexpected target_entity_type=SCREEN_TITLE must fail closed");
+                } finally {
+                    deleteTempSessionsAndAllocs(neg3Sess, neg3Alloc);
+                    deleteTempAsset(neg3AssetId);
+                }
+
+                // Neg 4a: Cross-module reference in homepage_media_rights must NOT be hidden by Screen session ownership
+                jdbcTemplate.update("""
+                        INSERT INTO homepage_media_rights (media_asset_id, rights_status, updated_at)
+                        VALUES (?, 'PENDING_RIGHTS', ?)
+                        """, histR2ActiveUnattachedId.toString(), ts);
+                try {
+                    assertP2AbortCount(currentSchema, expectedVid, expectedAud, expectedRepl, expectedSess, expectedAlloc, 1,
+                            "Neg 4a: homepage_media_rights cross-module ref on historical Screen asset must abort");
+                } finally {
+                    jdbcTemplate.update("DELETE FROM homepage_media_rights WHERE media_asset_id = ?", histR2ActiveUnattachedId.toString());
+                }
+
+                // Neg 4b: Cross-module reference in wiki_cover_orphans must NOT be hidden by Screen session ownership
+                jdbcTemplate.update("""
+                        INSERT INTO wiki_cover_orphans (media_asset_id, status, first_seen_orphan_at, created_at, updated_at)
+                        VALUES (?, 'PENDING', ?, ?, ?)
+                        """, histR2ActiveUnattachedId.toString(), ts, ts, ts);
+                try {
+                    assertP2AbortCount(currentSchema, expectedVid, expectedAud, expectedRepl, expectedSess, expectedAlloc, 1,
+                            "Neg 4b: wiki_cover_orphans cross-module ref on historical Screen asset must abort");
+                } finally {
+                    jdbcTemplate.update("DELETE FROM wiki_cover_orphans WHERE media_asset_id = ?", histR2ActiveUnattachedId.toString());
+                }
+
+                // Neg 4c: Secondary non-Screen upload session referencing same historical Screen asset must abort
+                List<UUID> neg4cSess = new ArrayList<>();
+                List<UUID> neg4cAlloc = new ArrayList<>();
+                seedSessionAndAllocWithTarget(neg4cSess, neg4cAlloc, entryLegacyId, "r2-movie", "community", "COMMUNITY_POST", "COMPLETED", "NONE", "mpu-neg4c", "COMMITTED", histR2ActiveUnattachedId, ts);
+                try {
+                    assertP2AbortCount(currentSchema, expectedVid, expectedAud, expectedRepl, expectedSess, expectedAlloc, 1,
+                            "Neg 4c: non-Screen upload session sharing historical Screen asset must abort");
+                } finally {
+                    deleteTempSessionsAndAllocs(neg4cSess, neg4cAlloc);
+                }
+
+                // Neg 4d: Cross-module reference in wiki_images (pre-V31 table, utf8mb4_0900_ai_ci on Aiven) must abort
+                UUID neg4dWikiImageId = UUID.randomUUID();
+                jdbcTemplate.update("""
+                        INSERT INTO wiki_images (id, content_hash, public_id, url, source_content_type, size_bytes, media_asset_id, created_at)
+                        VALUES (?, ?, ?, 'https://example.invalid/wiki-neg4d.png', 'image/png', 1024, ?, ?)
+                        """, neg4dWikiImageId.toString(), "f".repeat(64), "wiki-neg4d-" + neg4dWikiImageId.toString().substring(0, 8),
+                        histR2ActiveUnattachedId.toString(), ts);
+                try {
+                    assertP2AbortCount(currentSchema, expectedVid, expectedAud, expectedRepl, expectedSess, expectedAlloc, 1,
+                            "Neg 4d: wiki_images cross-module ref on historical Screen asset must abort");
+                } finally {
+                    jdbcTemplate.update("DELETE FROM wiki_images WHERE id = ?", neg4dWikiImageId.toString());
+                }
+
+                // Neg 5: Unexpected local-source ownership with non-Screen client_tag fails closed
+                UUID neg5AssetId = UUID.randomUUID();
+                UUID neg5VerId = UUID.randomUUID();
+                seedAssetVersionWithProviderAndStatus(neg5AssetId, neg5VerId, "IMAGE", "PUBLIC", "ACTIVE", "local-source", SOURCE_SHA, "novel.cover");
+                try {
+                    assertP2AbortCount(currentSchema, expectedVid, expectedAud, expectedRepl, expectedSess, expectedAlloc, 1,
+                            "Neg 5: unexpected local-source ownership with novel.cover tag must fail closed");
+                } finally {
+                    deleteTempAsset(neg5AssetId);
+                }
 
                 // B. Rollback gate #1: wrong expected count -> SQLSTATE 45000, ZERO partial mutations!
                 Throwable countMismatchEx = catchThrowable(() -> jdbcTemplate.queryForList(
@@ -2481,9 +2596,73 @@ class HlsIncrementalPublicationMySqlAcceptanceTest {
         }
     }
 
+    private void assertP2AbortCount(
+            String schema, int expectedVid, int expectedAud, int expectedRepl, int expectedSess, int expectedAlloc,
+            int expectedViolationCount, String description
+    ) {
+        Throwable ex = catchThrowable(() -> jdbcTemplate.queryForList(
+                "CALL sp_ms08_legacy_video_retirement_transition(?, ?, ?, ?, ?, ?, 0, 1)",
+                schema, expectedVid, expectedAud, expectedRepl, expectedSess, expectedAlloc
+        ));
+        assertThat(ex).as(description).isNotNull();
+        SQLException sqlEx = findSqlException(ex);
+        assertThat((Object) sqlEx).as(description + " must throw SQLException").isNotNull();
+        assertThat(sqlEx.getSQLState()).as(description + " SQLSTATE").isEqualTo("45000");
+        assertThat(sqlEx.getMessage())
+                .as(description + " message")
+                .contains("MS08_RET02_ABORT: non-Screen assets on retired/local providers count=" + expectedViolationCount);
+    }
+
+    private void deleteTempSessionsAndAllocs(List<UUID> sessionIds, List<UUID> allocIds) {
+        for (UUID sid : sessionIds) {
+            jdbcTemplate.update("DELETE FROM media_upload_sessions WHERE id = ?", sid.toString());
+        }
+        for (UUID aid : allocIds) {
+            jdbcTemplate.update("DELETE FROM media_storage_key_allocations WHERE id = ?", aid.toString());
+        }
+    }
+
+    private void deleteTempAsset(UUID assetId) {
+        String s = assetId.toString();
+        jdbcTemplate.update("DELETE FROM media_asset_versions WHERE asset_id = ?", s);
+        jdbcTemplate.update("DELETE FROM media_assets WHERE id = ?", s);
+        createdAssetIds.remove(assetId);
+    }
+
+    private void seedAssetVersionWithProviderAndStatus(
+            UUID assetId, UUID verId, String mediaType, String visibility, String status,
+            String provider, ContentHash sha, String tag
+    ) {
+        createdAssetIds.add(assetId);
+        Timestamp ts = Timestamp.from(T0);
+        jdbcTemplate.update("""
+                INSERT INTO media_assets (id, media_type, visibility, status, current_version_number, client_tag, created_at, updated_at)
+                VALUES (?, ?, ?, ?, 1, ?, ?, ?)
+                """, assetId.toString(), mediaType, visibility, status, tag, ts, ts);
+        jdbcTemplate.update("""
+                INSERT INTO media_asset_versions (
+                    id, asset_id, version_number, content_hash, content_hash_status, size_bytes, mime_type,
+                    storage_provider_id, storage_key, original_filename, created_at
+                ) VALUES (?, ?, 1, ?, 'SERVER_COMPUTED', 1825810177, ?, ?, ?, 'ep.mp4', ?)
+                """, verId.toString(), assetId.toString(), sha.value(),
+                "AUDIO".equals(mediaType) ? "audio/mp4" : ("IMAGE".equals(mediaType) ? "image/png" : "video/mp4"),
+                provider, "opt04b/" + (tag != null ? tag : assetId) + ".mp4", ts);
+    }
+
     private UUID seedSessionAndAlloc(
             List<UUID> sessionIds, List<UUID> allocIds, UUID entryId,
             String provider, String consumerCtx, String sessionStatus, String cleanupStatus,
+            String providerUploadId, String allocStatus, UUID registeredAssetId, Timestamp ts
+    ) {
+        return seedSessionAndAllocWithTarget(
+                sessionIds, allocIds, entryId, provider, consumerCtx, "SCREEN_ENTRY",
+                sessionStatus, cleanupStatus, providerUploadId, allocStatus, registeredAssetId, ts
+        );
+    }
+
+    private UUID seedSessionAndAllocWithTarget(
+            List<UUID> sessionIds, List<UUID> allocIds, UUID entryId,
+            String provider, String consumerCtx, String targetEntityType, String sessionStatus, String cleanupStatus,
             String providerUploadId, String allocStatus, UUID registeredAssetId, Timestamp ts
     ) {
         UUID sid = UUID.randomUUID();
@@ -2507,10 +2686,10 @@ class HlsIncrementalPublicationMySqlAcceptanceTest {
                     provider_upload_id, part_size_bytes, expected_part_count, declared_content_hash,
                     original_filename, client_tag, status, expires_at, registered_asset_id,
                     cleanup_status, cleanup_retry_count, created_at, updated_at, completed_at, persistence_version
-                ) VALUES (?, 'admin', ?, 'SCREEN_ENTRY', ?, ?, 'VIDEO', 'video/mp4', 1048576,
+                ) VALUES (?, 'admin', ?, ?, ?, ?, 'VIDEO', 'video/mp4', 1048576,
                           ?, ?, ?, ?, ?, 26214400, 1, ?, 'legacy.mp4', 'screen-video', ?, ?, ?,
                           ?, 0, ?, ?, ?, 0)
-                """, sid.toString(), consumerCtx, entryId.toString(), "caseI-" + sid.toString().substring(0, 12),
+                """, sid.toString(), consumerCtx, targetEntityType, entryId.toString(), "caseI-" + sid.toString().substring(0, 12),
                 provider, bucket, key, aid.toString(), providerUploadId, SOURCE_SHA.value(),
                 sessionStatus, Timestamp.from(T0.plusSeconds(3600)),
                 registeredAssetId != null ? registeredAssetId.toString() : null,

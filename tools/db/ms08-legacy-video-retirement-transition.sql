@@ -164,17 +164,55 @@ BEGIN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = v_err_msg;
     END IF;
 
+    -- P2: Strict Screen-only ownership isolation on retired/local providers.
+    -- Recognizes Screen references, 'screen.%' tags, and historical Screen multipart
+    -- upload-session registrations (NULL-safe correlated NOT EXISTS), while rejecting
+    -- any cross-module reference so historical Screen ownership cannot conceal non-Screen usage.
     SELECT COUNT(DISTINCT a.id)
     INTO v_non_screen_assets
     FROM media_assets a
     JOIN media_asset_versions v ON v.asset_id = a.id
     WHERE v.storage_provider_id IN ('r2-movie', 'b2', 'local-source')
-      AND a.id NOT IN (SELECT video_media_asset_id FROM screen_entries WHERE video_media_asset_id IS NOT NULL)
-      AND a.id NOT IN (SELECT audio_media_asset_id FROM screen_entry_audio_tracks WHERE audio_media_asset_id IS NOT NULL)
-      AND a.id NOT IN (SELECT candidate_video_media_asset_id FROM screen_entry_video_replacements WHERE candidate_video_media_asset_id IS NOT NULL)
-      AND a.id NOT IN (SELECT candidate_original_audio_media_asset_id FROM screen_entry_video_replacements WHERE candidate_original_audio_media_asset_id IS NOT NULL)
-      AND a.id NOT IN (SELECT candidate_dubbed_audio_media_asset_id FROM screen_entry_video_replacements WHERE candidate_dubbed_audio_media_asset_id IS NOT NULL)
-      AND (a.client_tag IS NULL OR a.client_tag NOT LIKE 'screen.%');
+      AND (
+          (
+              NOT EXISTS (SELECT 1 FROM screen_entries se WHERE se.video_media_asset_id = a.id)
+              AND NOT EXISTS (SELECT 1 FROM screen_entry_audio_tracks seat WHERE seat.audio_media_asset_id = a.id)
+              AND NOT EXISTS (
+                  SELECT 1 FROM screen_entry_video_replacements sevr
+                  WHERE sevr.candidate_video_media_asset_id = a.id
+                     OR sevr.candidate_original_audio_media_asset_id = a.id
+                     OR sevr.candidate_dubbed_audio_media_asset_id = a.id
+              )
+              AND NOT EXISTS (
+                  SELECT 1 FROM media_upload_sessions s
+                  WHERE s.registered_asset_id = a.id
+                    AND LOWER(s.consumer_context) = 'screen'
+                    AND UPPER(s.target_entity_type) = 'SCREEN_ENTRY'
+              )
+              AND (a.client_tag IS NULL OR a.client_tag NOT LIKE 'screen.%')
+          )
+          OR EXISTS (
+              SELECT 1 FROM media_upload_sessions s_other
+              WHERE s_other.registered_asset_id = a.id
+                AND (
+                    LOWER(s_other.consumer_context) <> 'screen'
+                    OR UPPER(s_other.target_entity_type) <> 'SCREEN_ENTRY'
+                )
+          )
+          OR EXISTS (SELECT 1 FROM homepage_revision_asset_refs hrar WHERE hrar.media_asset_id = a.id)
+          OR EXISTS (SELECT 1 FROM homepage_media_rights hmr WHERE hmr.media_asset_id = a.id)
+          OR EXISTS (SELECT 1 FROM homepage_media_version_rights hmvr WHERE hmvr.media_asset_id = a.id)
+          OR EXISTS (SELECT 1 FROM novel_profile np WHERE np.cover_media_asset_id COLLATE utf8mb4_unicode_ci = a.id)
+          OR EXISTS (SELECT 1 FROM novel_chapter_narration_audio ncna WHERE ncna.media_asset_id = a.id)
+          OR EXISTS (SELECT 1 FROM novel_narration_media_cleanup_tasks nnmct WHERE nnmct.media_asset_id = a.id)
+          OR EXISTS (SELECT 1 FROM novel_chapter_narration_playback_artifacts ncnpa WHERE ncnpa.media_asset_id = a.id)
+          OR EXISTS (SELECT 1 FROM wiki_images wi WHERE wi.media_asset_id COLLATE utf8mb4_unicode_ci = a.id)
+          OR EXISTS (SELECT 1 FROM wiki_articles wa WHERE wa.cover_media_asset_id COLLATE utf8mb4_unicode_ci = a.id)
+          OR EXISTS (SELECT 1 FROM wiki_cover_orphans wco WHERE wco.media_asset_id = a.id)
+          OR EXISTS (SELECT 1 FROM identity_users iu WHERE iu.avatar_media_asset_id COLLATE utf8mb4_unicode_ci = a.id)
+          OR EXISTS (SELECT 1 FROM community_posts cp WHERE cp.image_media_asset_id = a.id)
+          OR EXISTS (SELECT 1 FROM interaction_reports ir WHERE ir.evidence_media_asset_id = a.id)
+      );
 
     IF v_non_screen_assets <> 0 THEN
         SET v_err_msg = CONCAT('MS08_RET02_ABORT: non-Screen assets on retired/local providers count=', v_non_screen_assets);
