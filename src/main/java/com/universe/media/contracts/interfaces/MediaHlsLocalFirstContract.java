@@ -27,6 +27,15 @@ public interface MediaHlsLocalFirstContract {
 
     boolean isLocalFirstEnabled();
 
+    /**
+     * Checks truthfully (without reading file contents) whether a registered local-first source
+     * relative path currently resolves to an accessible regular file under the approved local root
+     * (returns {@code false} when local-first is disabled or the external source drive is unplugged, F-13).
+     */
+    default boolean isLocalSourceFilePhysicallyAccessible(String relativePath) {
+        return isLocalFirstEnabled() && relativePath != null && !relativePath.isBlank();
+    }
+
     List<LocalSourceFileCandidateDTO> listLocalSources(LocalSourceMediaFilter filter);
 
     LocalVideoSourceProbeDTO probeLocalVideoSource(String relativePath);
@@ -398,8 +407,26 @@ public interface MediaHlsLocalFirstContract {
             String relativePath,
             long sizeBytes,
             String mimeType,
-            String contentHash
+            String contentHash,
+            boolean physicallyAccessible
     ) {
+        public LocalFirstAssetInfoDTO(
+                UUID assetId,
+                MediaTypeDTO mediaType,
+                MediaAssetStatusDTO status,
+                MediaVisibilityDTO visibility,
+                int currentVersionNumber,
+                String clientTag,
+                String originalFilename,
+                String relativePath,
+                long sizeBytes,
+                String mimeType,
+                String contentHash
+        ) {
+            this(assetId, mediaType, status, visibility, currentVersionNumber, clientTag,
+                    originalFilename, relativePath, sizeBytes, mimeType, contentHash, true);
+        }
+
         public LocalFirstAssetInfoDTO(
                 UUID assetId,
                 MediaTypeDTO mediaType,
@@ -413,7 +440,7 @@ public interface MediaHlsLocalFirstContract {
                 String mimeType
         ) {
             this(assetId, mediaType, status, visibility, currentVersionNumber, clientTag,
-                    originalFilename, relativePath, sizeBytes, mimeType, null);
+                    originalFilename, relativePath, sizeBytes, mimeType, null, true);
         }
     }
 }

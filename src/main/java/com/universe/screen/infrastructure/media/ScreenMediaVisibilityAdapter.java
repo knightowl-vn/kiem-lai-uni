@@ -8,6 +8,7 @@ import com.universe.media.contracts.dto.MediaTypeDTO;
 import com.universe.media.contracts.dto.MediaVersionDTO;
 import com.universe.media.contracts.dto.MediaVisibilityDTO;
 import com.universe.media.contracts.interfaces.MediaContract;
+import com.universe.media.contracts.interfaces.MediaHlsHybridPackagingContract;
 import com.universe.media.contracts.interfaces.MediaHlsLocalFirstContract;
 import com.universe.media.contracts.interfaces.MediaHlsLocalFirstContract.LocalFirstAssetInfoDTO;
 import com.universe.screen.application.dto.ScreenMediaAssetInspectionDTO;
@@ -49,9 +50,10 @@ public class ScreenMediaVisibilityAdapter implements ScreenMediaVisibilityPort {
     private final ScreenFranchiseMembershipRepositoryPort franchiseMembershipRepository;
     private final MediaHlsLocalFirstContract localFirstContract;
     private final ScreenEntryVideoReplacementRepositoryPort replacementRepository;
+    private final MediaHlsHybridPackagingContract hybridPackagingContract;
 
     public ScreenMediaVisibilityAdapter(MediaContract mediaContract) {
-        this(mediaContract, null, null, null, null, null);
+        this(mediaContract, null, null, null, null, null, null);
     }
 
     public ScreenMediaVisibilityAdapter(
@@ -59,7 +61,7 @@ public class ScreenMediaVisibilityAdapter implements ScreenMediaVisibilityPort {
             ScreenEntryRepositoryPort entryRepository,
             ScreenTitleRepositoryPort titleRepository
     ) {
-        this(mediaContract, entryRepository, titleRepository, null, null, null);
+        this(mediaContract, entryRepository, titleRepository, null, null, null, null);
     }
 
     public ScreenMediaVisibilityAdapter(
@@ -68,7 +70,7 @@ public class ScreenMediaVisibilityAdapter implements ScreenMediaVisibilityPort {
             ScreenTitleRepositoryPort titleRepository,
             ScreenFranchiseMembershipRepositoryPort franchiseMembershipRepository
     ) {
-        this(mediaContract, entryRepository, titleRepository, franchiseMembershipRepository, null, null);
+        this(mediaContract, entryRepository, titleRepository, franchiseMembershipRepository, null, null, null);
     }
 
     public ScreenMediaVisibilityAdapter(
@@ -78,7 +80,18 @@ public class ScreenMediaVisibilityAdapter implements ScreenMediaVisibilityPort {
             ScreenFranchiseMembershipRepositoryPort franchiseMembershipRepository,
             MediaHlsLocalFirstContract localFirstContract
     ) {
-        this(mediaContract, entryRepository, titleRepository, franchiseMembershipRepository, localFirstContract, null);
+        this(mediaContract, entryRepository, titleRepository, franchiseMembershipRepository, localFirstContract, null, null);
+    }
+
+    public ScreenMediaVisibilityAdapter(
+            MediaContract mediaContract,
+            ScreenEntryRepositoryPort entryRepository,
+            ScreenTitleRepositoryPort titleRepository,
+            ScreenFranchiseMembershipRepositoryPort franchiseMembershipRepository,
+            MediaHlsLocalFirstContract localFirstContract,
+            ScreenEntryVideoReplacementRepositoryPort replacementRepository
+    ) {
+        this(mediaContract, entryRepository, titleRepository, franchiseMembershipRepository, localFirstContract, replacementRepository, null);
     }
 
     @Autowired
@@ -88,7 +101,8 @@ public class ScreenMediaVisibilityAdapter implements ScreenMediaVisibilityPort {
             @Autowired(required = false) ScreenTitleRepositoryPort titleRepository,
             @Autowired(required = false) ScreenFranchiseMembershipRepositoryPort franchiseMembershipRepository,
             @Autowired(required = false) MediaHlsLocalFirstContract localFirstContract,
-            @Autowired(required = false) ScreenEntryVideoReplacementRepositoryPort replacementRepository
+            @Autowired(required = false) ScreenEntryVideoReplacementRepositoryPort replacementRepository,
+            @Autowired(required = false) MediaHlsHybridPackagingContract hybridPackagingContract
     ) {
         this.mediaContract = Objects.requireNonNull(mediaContract, "MediaContract cannot be null.");
         this.entryRepository = entryRepository;
@@ -96,6 +110,7 @@ public class ScreenMediaVisibilityAdapter implements ScreenMediaVisibilityPort {
         this.franchiseMembershipRepository = franchiseMembershipRepository;
         this.localFirstContract = localFirstContract;
         this.replacementRepository = replacementRepository;
+        this.hybridPackagingContract = hybridPackagingContract;
     }
 
     @Override
@@ -385,6 +400,20 @@ public class ScreenMediaVisibilityAdapter implements ScreenMediaVisibilityPort {
                                 + originalTargetEntryId + "] và [" + expectedEntryId + "]."
                 );
             }
+        }
+    }
+
+    @Override
+    public void preLockPackagingJobsForVideoAsset(UUID videoMediaAssetId) {
+        if (videoMediaAssetId != null && hybridPackagingContract != null) {
+            hybridPackagingContract.preLockPackagingJobsForAssetInCurrentTransaction(videoMediaAssetId);
+        }
+    }
+
+    @Override
+    public void cancelActivePackagingJobsForVideoAsset(UUID videoMediaAssetId, String reason) {
+        if (videoMediaAssetId != null && hybridPackagingContract != null) {
+            hybridPackagingContract.cancelActivePackagingJobsForAssetInCurrentTransaction(videoMediaAssetId, reason);
         }
     }
 

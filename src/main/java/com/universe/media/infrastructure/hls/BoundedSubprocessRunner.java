@@ -136,12 +136,29 @@ public class BoundedSubprocessRunner {
 
             long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
             return new ProcessResult(process.exitValue(), captured.toString(StandardCharsets.UTF_8), elapsedMillis);
-        } catch (TimeoutException | InterruptedException e) {
-            terminateProcessTree(process);
-            if (e instanceof InterruptedException) {
-                Thread.currentThread().interrupt();
+        } catch (Throwable failure) {
+            try {
+                terminateProcessTree(process);
+            } catch (Throwable cleanupEx) {
+                failure.addSuppressed(cleanupEx);
             }
-            throw e;
+            if (failure instanceof InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                throw ie;
+            }
+            if (failure instanceof TimeoutException te) {
+                throw te;
+            }
+            if (failure instanceof IOException ioe) {
+                throw ioe;
+            }
+            if (failure instanceof RuntimeException re) {
+                throw re;
+            }
+            if (failure instanceof Error err) {
+                throw err;
+            }
+            throw new IllegalStateException("Unexpected checked exception during subprocess execution.", failure);
         } finally {
             pump.shutdownNow();
         }
@@ -261,12 +278,29 @@ public class BoundedSubprocessRunner {
 
             long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
             return new ProcessResult(process.exitValue(), stderrTail.toUtf8String(), elapsedMillis);
-        } catch (CancellationException | TimeoutException | InterruptedException e) {
-            terminateProcessTree(process);
-            if (e instanceof InterruptedException) {
-                Thread.currentThread().interrupt();
+        } catch (Throwable failure) {
+            try {
+                terminateProcessTree(process);
+            } catch (Throwable cleanupEx) {
+                failure.addSuppressed(cleanupEx);
             }
-            throw e;
+            if (failure instanceof InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                throw ie;
+            }
+            if (failure instanceof TimeoutException te) {
+                throw te;
+            }
+            if (failure instanceof IOException ioe) {
+                throw ioe;
+            }
+            if (failure instanceof RuntimeException re) {
+                throw re;
+            }
+            if (failure instanceof Error err) {
+                throw err;
+            }
+            throw new IllegalStateException("Unexpected checked exception during streaming subprocess execution.", failure);
         } finally {
             pumps.shutdownNow();
         }

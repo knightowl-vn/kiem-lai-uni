@@ -77,6 +77,23 @@ public interface ScreenMediaVisibilityPort {
     void validateVideoProvenance(UUID videoMediaAssetId, UUID expectedEntryId);
 
     /**
+     * Pre-locks active packaging jobs (T2) for {@code videoMediaAssetId} strictly AFTER T1 MediaAsset
+     * lock and BEFORE T3/T4 Screen locks to preserve Global Lock Order.
+     */
+    default void preLockPackagingJobsForVideoAsset(UUID videoMediaAssetId) {
+        // default no-op for legacy stubs
+    }
+
+    /**
+     * Cancels active PENDING/LEASED packaging jobs and abandons in-flight PROCESSING packages for
+     * {@code videoMediaAssetId} inside the active transaction without disturbing healthy READY packages
+     * or unrelated episodes.
+     */
+    default void cancelActivePackagingJobsForVideoAsset(UUID videoMediaAssetId, String reason) {
+        // default no-op for legacy stubs
+    }
+
+    /**
      * Reconciles the access visibility level of an active video media asset to PUBLIC,
      * validating target-bound provenance and authorized reuse for the given ScreenEntry target.
      *

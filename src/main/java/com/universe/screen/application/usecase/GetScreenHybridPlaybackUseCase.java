@@ -493,6 +493,7 @@ public class GetScreenHybridPlaybackUseCase {
         }
         // Only expose entitled private track identifiers to viewers who actually hold entitlement (zero metadata leakage for DENIED)
         boolean hasEntitledPrivateAudio = entitledInputs.stream().anyMatch(EntitledAudioTrackInput::entitledPrivate);
+        boolean hasPublicAudio = entitledInputs.stream().anyMatch(i -> !i.entitledPrivate());
         boolean hasPublishedPrivateAudioTracks = ctx.audioTracks().stream()
                 .anyMatch(t -> t.getAccessMode() == ScreenTrackAccessMode.PRIVATE
                         && t.getPublicationStatus() == ScreenTrackPublicationStatus.PUBLISHED);
@@ -504,7 +505,8 @@ public class GetScreenHybridPlaybackUseCase {
                 hasEntitledPrivateAudio ? "/api/screen/entries/" + entryId + "/audio-token" : null,
                 subtitles,
                 sourceIdentity,
-                hasPublishedPrivateAudioTracks
+                hasPublishedPrivateAudioTracks,
+                hasPublicAudio
         ));
     }
 
@@ -682,8 +684,21 @@ public class GetScreenHybridPlaybackUseCase {
             String tokenRenewalUrl,
             List<SubtitleView> subtitles,
             String sourceIdentity,
-            boolean hasPublishedPrivateAudioTracks
+            boolean hasPublishedPrivateAudioTracks,
+            boolean hasPublicAudio
     ) {
+        public HybridPlaybackConfigView(
+                boolean enabled,
+                String manifestUrl,
+                String tokenRenewalUrl,
+                List<SubtitleView> subtitles,
+                String sourceIdentity,
+                boolean hasPublishedPrivateAudioTracks
+        ) {
+            this(enabled, manifestUrl, tokenRenewalUrl, subtitles, sourceIdentity, hasPublishedPrivateAudioTracks,
+                    tokenRenewalUrl == null);
+        }
+
         public HybridPlaybackConfigView(
                 boolean enabled,
                 String manifestUrl,
@@ -691,7 +706,7 @@ public class GetScreenHybridPlaybackUseCase {
                 List<SubtitleView> subtitles,
                 String sourceIdentity
         ) {
-            this(enabled, manifestUrl, tokenRenewalUrl, subtitles, sourceIdentity, false);
+            this(enabled, manifestUrl, tokenRenewalUrl, subtitles, sourceIdentity, false, tokenRenewalUrl == null);
         }
 
         public HybridPlaybackConfigView(
@@ -700,7 +715,7 @@ public class GetScreenHybridPlaybackUseCase {
                 String tokenRenewalUrl,
                 List<SubtitleView> subtitles
         ) {
-            this(enabled, manifestUrl, tokenRenewalUrl, subtitles, null, false);
+            this(enabled, manifestUrl, tokenRenewalUrl, subtitles, null, false, tokenRenewalUrl == null);
         }
     }
 }

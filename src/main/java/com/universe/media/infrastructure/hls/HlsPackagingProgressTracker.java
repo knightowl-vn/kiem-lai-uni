@@ -58,6 +58,9 @@ public final class HlsPackagingProgressTracker {
     private long spoolPendingBytes = 0L;
     private int inFlightUploads = 0;
     private boolean sourceFenced = false;
+    private String detailStage = null;
+    private boolean checkpointRetained = false;
+    private String failedPhase = null;
 
     public HlsPackagingProgressTracker(
             List<String> requestedRenditions,
@@ -77,8 +80,61 @@ public final class HlsPackagingProgressTracker {
         this.ffmpegParser = new FfmpegProgressParser(this::onFfmpegSample);
     }
 
+    public synchronized void markCheckingStorage() {
+        this.phase = HlsPackagingProgressPhase.PROBING_SOURCE;
+        this.detailStage = "CHECKING_STORAGE";
+        this.failedPhase = null;
+        emit();
+    }
+
     public synchronized void markProbingSource() {
         this.phase = HlsPackagingProgressPhase.PROBING_SOURCE;
+        this.detailStage = null;
+        this.failedPhase = null;
+        emit();
+    }
+
+    public synchronized void markEncodeCompleteAwaitingUpload(double totalDurationSeconds, List<String> tierIds) {
+        long nowMs = wallClockMillis.getAsLong();
+        this.phase = HlsPackagingProgressPhase.UPLOADING_VIDEO;
+        this.detailStage = "ENCODE_COMPLETE_AWAITING_UPLOAD";
+        this.totalDurationSeconds = (Double.isFinite(totalDurationSeconds) && totalDurationSeconds > 0.0)
+                ? totalDurationSeconds
+                : this.totalDurationSeconds;
+        this.encodedSeconds = this.totalDurationSeconds != null ? this.totalDurationSeconds : this.encodedSeconds;
+        this.encodePercent = 100;
+        this.videoEncodeEnded = true;
+        this.encodeProgressUpdatedAtEpochMs = nowMs;
+        if (tierIds != null && !tierIds.isEmpty()) {
+            this.activeTierIds = List.copyOf(tierIds);
+        }
+        this.checkpointRetained = true;
+        emit();
+    }
+
+    public synchronized void markRetryingUploadFromCheckpoint(double totalDurationSeconds, List<String> tierIds) {
+        long nowMs = wallClockMillis.getAsLong();
+        this.phase = HlsPackagingProgressPhase.UPLOADING_VIDEO;
+        this.detailStage = "RETRYING_UPLOAD_FROM_CHECKPOINT";
+        this.totalDurationSeconds = (Double.isFinite(totalDurationSeconds) && totalDurationSeconds > 0.0)
+                ? totalDurationSeconds
+                : this.totalDurationSeconds;
+        this.encodedSeconds = this.totalDurationSeconds != null ? this.totalDurationSeconds : this.encodedSeconds;
+        this.encodePercent = 100;
+        this.videoEncodeEnded = true;
+        this.encodeProgressUpdatedAtEpochMs = nowMs;
+        if (tierIds != null && !tierIds.isEmpty()) {
+            this.activeTierIds = List.copyOf(tierIds);
+        }
+        this.checkpointRetained = true;
+        this.failedPhase = null;
+        emit();
+    }
+
+    public synchronized void markUploadFailedCheckpointRetained(String failedPhaseName) {
+        this.detailStage = "UPLOAD_FAILED_CHECKPOINT_RETAINED";
+        this.checkpointRetained = true;
+        this.failedPhase = (failedPhaseName != null && !failedPhaseName.isBlank()) ? failedPhaseName.trim() : this.phase.name();
         emit();
     }
 
@@ -88,6 +144,9 @@ public final class HlsPackagingProgressTracker {
     ) {
         long nowMs = wallClockMillis.getAsLong();
         this.phase = HlsPackagingProgressPhase.ENCODING_VIDEO;
+        this.detailStage = null;
+        this.checkpointRetained = false;
+        this.failedPhase = null;
         this.totalDurationSeconds = (Double.isFinite(totalDurationSeconds) && totalDurationSeconds > 0.0)
                 ? totalDurationSeconds
                 : null;
@@ -131,6 +190,10 @@ public final class HlsPackagingProgressTracker {
 
     public synchronized void markUploadingVideo() {
         this.phase = HlsPackagingProgressPhase.UPLOADING_VIDEO;
+        if (!"RETRYING_UPLOAD_FROM_CHECKPOINT".equals(this.detailStage)
+                && !"ENCODE_COMPLETE_AWAITING_UPLOAD".equals(this.detailStage)) {
+            this.detailStage = null;
+        }
         emit();
     }
 
@@ -171,16 +234,19 @@ public final class HlsPackagingProgressTracker {
     public synchronized void markVerifyingVideo(boolean sourceFenced) {
         this.phase = HlsPackagingProgressPhase.VERIFYING_VIDEO;
         this.sourceFenced = sourceFenced;
+        this.detailStage = null;
         emit();
     }
 
     public synchronized void markProcessingAudio() {
         this.phase = HlsPackagingProgressPhase.PROCESSING_AUDIO;
+        this.detailStage = null;
         emit();
     }
 
     public synchronized void markFinalizing() {
         this.phase = HlsPackagingProgressPhase.FINALIZING;
+        this.detailStage = null;
         emit();
     }
 
@@ -210,7 +276,10 @@ public final class HlsPackagingProgressTracker {
                 inFlightUploads,
                 sourceFenced,
                 nowMs,
-                encodeProgressUpdatedAtEpochMs
+                encodeProgressUpdatedAtEpochMs,
+                detailStage,
+                checkpointRetained,
+                failedPhase
         );
     }
 

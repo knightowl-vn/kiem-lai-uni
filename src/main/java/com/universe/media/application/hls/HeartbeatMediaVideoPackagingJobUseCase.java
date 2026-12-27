@@ -2,6 +2,8 @@ package com.universe.media.application.hls;
 
 import com.universe.media.application.ports.MediaVideoPackagingJobRepositoryPort;
 import com.universe.media.domain.HlsPackagingProgressSnapshot;
+import com.universe.media.domain.MediaVideoPackagingJob;
+import com.universe.media.domain.MediaVideoPackagingJobStatus;
 import com.universe.media.domain.MediaVideoPackagingMode;
 import com.universe.shared.time.ClockPort;
 import org.springframework.stereotype.Service;
@@ -66,6 +68,48 @@ public class HeartbeatMediaVideoPackagingJobUseCase {
                 now
         );
         return updated == 1;
+    }
+
+    public enum LeaseReconciliationStatus {
+        STILL_LIVE,
+        STILL_OWNED_EXPIRED_UNRECLAIMED,
+        AUTHORITATIVELY_LOST_OR_CANCELLED
+    }
+
+    /**
+     * Authoritative read-only reconciliation used strictly after a transient DB connectivity
+     * outage when a heartbeat renewal returns {@code false}. Distinguishes an expired-but-unreclaimed
+     * lease still belonging to the exact same worker/generation from authoritative cancellation,
+     * supersession, completion, or reclaim by another worker.
+     */
+    @Transactional(readOnly = true, propagation = Propagation.REQUIRES_NEW)
+    public LeaseReconciliationStatus inspectLeaseReconciliationStatus(
+            UUID jobId,
+            MediaVideoPackagingMode expectedPackagingMode,
+            String workerId,
+            long leaseGeneration
+    ) {
+        Objects.requireNonNull(jobId, "Job ID cannot be null.");
+        Objects.requireNonNull(expectedPackagingMode, "expectedPackagingMode cannot be null.");
+        if (workerId == null || workerId.isBlank()) {
+            throw new IllegalArgumentException("workerId cannot be blank.");
+        }
+        String normalizedWorkerId = workerId.trim();
+        MediaVideoPackagingJob job = packagingJobRepositoryPort.findById(jobId).orElse(null);
+        if (job == null) {
+            return LeaseReconciliationStatus.AUTHORITATIVELY_LOST_OR_CANCELLED;
+        }
+        if (job.getStatus() != MediaVideoPackagingJobStatus.LEASED
+                || job.getPackagingMode() != expectedPackagingMode
+                || job.getLeaseGeneration() != leaseGeneration
+                || !normalizedWorkerId.equals(job.getLeaseOwner())) {
+            return LeaseReconciliationStatus.AUTHORITATIVELY_LOST_OR_CANCELLED;
+        }
+        Instant now = clockPort.now();
+        if (job.getLeaseExpiresAt() != null && job.getLeaseExpiresAt().isAfter(now)) {
+            return LeaseReconciliationStatus.STILL_LIVE;
+        }
+        return LeaseReconciliationStatus.STILL_OWNED_EXPIRED_UNRECLAIMED;
     }
 
     /**

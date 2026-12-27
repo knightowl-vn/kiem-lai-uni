@@ -48,16 +48,27 @@ public class ScreenHybridPlaybackController {
     }
 
     public ResponseEntity<String> getPlaybackManifest(UUID entryId, HttpServletRequest request) {
-        return getPlaybackManifest(entryId, null, request);
+        return getPlaybackManifest(entryId, null, false, request);
+    }
+
+    public ResponseEntity<String> getPlaybackManifest(
+            UUID entryId,
+            String expectedSource,
+            HttpServletRequest request
+    ) {
+        return getPlaybackManifest(entryId, expectedSource, false, request);
     }
 
     @GetMapping(value = "/playback-manifest.m3u8", produces = "application/vnd.apple.mpegurl")
     public ResponseEntity<String> getPlaybackManifest(
             @PathVariable UUID entryId,
             @RequestParam(name = "expectedSource", required = false) String expectedSource,
+            @RequestParam(name = "publicOnly", required = false, defaultValue = "false") boolean publicOnly,
             HttpServletRequest request
     ) {
-        UUID viewerUserId = resolveViewerUserId(request);
+        // F-15: When publicOnly=true (e.g., iOS Safari native HLS fallback for mixed public+private entries),
+        // strictly compose a PUBLIC-audio-only manifest (viewerUserId=null), NEVER exposing or failing open on private audio.
+        UUID viewerUserId = publicOnly ? null : resolveViewerUserId(request);
         Optional<AuthorizedMasterPlaylistView> resolvedOpt =
                 hybridPlaybackUseCase.getAuthorizedMasterPlaylistWithSourceIdentity(entryId, viewerUserId);
         if (resolvedOpt == null) {

@@ -5,6 +5,7 @@ import com.universe.media.application.exceptions.StalePackagingLeaseException;
 import com.universe.media.application.ports.MediaAssetRepositoryPort;
 import com.universe.media.application.ports.MediaVideoHlsPackageRepositoryPort;
 import com.universe.media.application.ports.MediaVideoPackagingJobRepositoryPort;
+import com.universe.media.domain.HlsPackagingProgressSnapshot;
 import com.universe.media.domain.MediaAsset;
 import com.universe.media.domain.MediaAssetStatus;
 import com.universe.media.domain.MediaVideoHlsPackage;
@@ -71,7 +72,8 @@ public class FailMediaVideoPackagingJobUseCase {
                 MediaVideoPackagingMode.LEGACY,
                 PackagingFailureDisposition.TRANSIENT_RETRYABLE,
                 errorReason,
-                retryBackoff
+                retryBackoff,
+                null
         );
     }
 
@@ -121,7 +123,38 @@ public class FailMediaVideoPackagingJobUseCase {
                 expectedPackagingMode,
                 disposition,
                 errorReason,
-                retryBackoff
+                retryBackoff,
+                null
+        );
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public MediaVideoPackagingJob execute(
+            UUID assetId,
+            UUID jobId,
+            String workerId,
+            long expectedLeaseGeneration,
+            MediaVideoPackagingMode expectedPackagingMode,
+            PackagingFailureDisposition disposition,
+            String errorReason,
+            Duration retryBackoff,
+            HlsPackagingProgressSnapshot finalProgressSnapshotOrNull
+    ) {
+        Objects.requireNonNull(expectedPackagingMode, "MediaVideoPackagingMode cannot be null.");
+        Objects.requireNonNull(disposition, "PackagingFailureDisposition cannot be null.");
+        if (disposition == PackagingFailureDisposition.TRANSIENT_RETRYABLE) {
+            Objects.requireNonNull(retryBackoff, "retryBackoff cannot be null for transient failures.");
+        }
+        return executeInTransaction(
+                assetId,
+                jobId,
+                workerId,
+                expectedLeaseGeneration,
+                expectedPackagingMode,
+                disposition,
+                errorReason,
+                retryBackoff,
+                finalProgressSnapshotOrNull
         );
     }
 
@@ -141,6 +174,7 @@ public class FailMediaVideoPackagingJobUseCase {
                 MediaVideoPackagingMode.LEGACY,
                 PackagingFailureDisposition.PERMANENT_NON_RETRYABLE,
                 errorReason,
+                null,
                 null
         );
     }
@@ -153,7 +187,8 @@ public class FailMediaVideoPackagingJobUseCase {
             MediaVideoPackagingMode expectedPackagingMode,
             PackagingFailureDisposition disposition,
             String errorReason,
-            Duration retryBackoff
+            Duration retryBackoff,
+            HlsPackagingProgressSnapshot finalProgressSnapshotOrNull
     ) {
         Objects.requireNonNull(assetId, "Asset ID cannot be null.");
         Objects.requireNonNull(jobId, "Job ID cannot be null.");
@@ -212,9 +247,9 @@ public class FailMediaVideoPackagingJobUseCase {
         }
 
         if (disposition == PackagingFailureDisposition.PERMANENT_NON_RETRYABLE) {
-            job.recordPermanentFailure(trimmedWorker, expectedLeaseGeneration, errorReason, now);
+            job.recordPermanentFailure(trimmedWorker, expectedLeaseGeneration, errorReason, finalProgressSnapshotOrNull, now);
         } else {
-            job.recordAttemptFailure(trimmedWorker, expectedLeaseGeneration, errorReason, retryBackoff, now);
+            job.recordAttemptFailure(trimmedWorker, expectedLeaseGeneration, errorReason, retryBackoff, finalProgressSnapshotOrNull, now);
         }
         return packagingJobRepositoryPort.save(job);
     }

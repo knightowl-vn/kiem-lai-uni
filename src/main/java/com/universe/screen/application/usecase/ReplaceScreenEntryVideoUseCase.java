@@ -137,6 +137,7 @@ public class ReplaceScreenEntryVideoUseCase {
         for (UUID assetId : orderedAssetIds) {
             mediaVisibilityPort.lockAndInspectVideoMediaAsset(assetId);
         }
+        mediaVisibilityPort.preLockPackagingJobsForVideoAsset(expectedCurrentVideoMediaAssetId);
 
         mediaValidationPort.lockAndValidateVideoMediaAsset(newVideoMediaAssetId);
         mediaVisibilityPort.validateVideoProvenance(newVideoMediaAssetId, entryId);
@@ -208,10 +209,21 @@ public class ReplaceScreenEntryVideoUseCase {
             }
         }
 
-        // Demote superseded video to PRIVATE only if no other published reference remains
+        // Demote superseded video to PRIVATE only if no other published reference remains,
+        // and cancel active packaging jobs on the superseded video ONLY if no other entry references it (F-05).
         boolean hasOtherSuperseded = entryRepository.hasOtherPublishedReference(expectedCurrentVideoMediaAssetId, entryId);
         if (!hasOtherSuperseded) {
             mediaVisibilityPort.makeVideoPrivate(expectedCurrentVideoMediaAssetId, entryId);
+        }
+        List<UUID> remainingSupersededRefs =
+                entryRepository.findEntryIdsByVideoMediaAssetIdForUpdate(expectedCurrentVideoMediaAssetId);
+        boolean hasOtherSupersededEntryRef = remainingSupersededRefs != null
+                && remainingSupersededRefs.stream().anyMatch(id -> !entryId.equals(id));
+        if (!hasOtherSupersededEntryRef) {
+            mediaVisibilityPort.cancelActivePackagingJobsForVideoAsset(
+                    expectedCurrentVideoMediaAssetId,
+                    "Video replaced on Screen entry [" + entryId + "]."
+            );
         }
 
         return toDTO(saved);

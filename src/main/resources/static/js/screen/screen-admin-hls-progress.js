@@ -41,6 +41,13 @@
         CANCELLED: 'Đã hủy'
     };
 
+    var DETAIL_STAGE_LABELS = {
+        CHECKING_STORAGE: 'Đang kiểm tra kết nối lưu trữ R2',
+        ENCODE_COMPLETE_AWAITING_UPLOAD: 'Đã mã hóa xong video, đang chờ tải lên R2',
+        RETRYING_UPLOAD_FROM_CHECKPOINT: 'Đang thử tải lại lên R2 (không cần mã hóa lại)',
+        UPLOAD_FAILED_CHECKPOINT_RETAINED: 'Tải lên thất bại — bản mã hóa đã xác minh được giữ tạm để thử lại'
+    };
+
     var UNKNOWN_SIZE_MESSAGE = 'Dung lượng thực tế sẽ được cập nhật sau khi xử lý.';
     var FOUR_K_ONLY_COMPAT_WARNING = 'Lưu ý tương thích: Gói chỉ có 4K (2160p) có thể không phát được trên một số điện thoại hoặc trình duyệt không hỗ trợ giải mã H.264 4K. Nên chọn thêm 1080p nếu muốn tăng khả năng tương thích di động.';
 
@@ -191,6 +198,12 @@
         return PHASE_LABELS[key] || String(phase);
     }
 
+    function formatDetailStageLabel(detailStage) {
+        if (!detailStage) return '';
+        var key = String(detailStage).toUpperCase();
+        return DETAIL_STAGE_LABELS[key] || '';
+    }
+
     var TIER_STATE_LABELS = {
         PENDING: 'Chờ xử lý',
         ENCODING: 'Đang mã hóa',
@@ -316,10 +329,15 @@
                 : (hasEncodePct ? Math.round(progress.encodePercent) : (hasUploadPct ? uploadPct : null));
 
         if (refs.messageEl) {
+            var detailStageLabel = (progress && progress.detailStage) ? formatDetailStageLabel(progress.detailStage) : '';
             if (progress && progress.phase) {
                 var phaseTitle = formatPhaseLabel(progress.phase);
                 if (isStopped) {
-                    refs.messageEl.textContent = phaseTitle;
+                    refs.messageEl.textContent = detailStageLabel ? (phaseTitle + ' — ' + detailStageLabel) : phaseTitle;
+                } else if (detailStageLabel && (progress.detailStage === 'CHECKING_STORAGE'
+                        || progress.detailStage === 'ENCODE_COMPLETE_AWAITING_UPLOAD'
+                        || progress.detailStage === 'RETRYING_UPLOAD_FROM_CHECKPOINT')) {
+                    refs.messageEl.textContent = hasUploadPct ? (detailStageLabel + ' — ' + uploadPct + '%') : detailStageLabel;
                 } else if (hasOverallPct) {
                     refs.messageEl.textContent = phaseTitle + ' — ' + Math.round(progress.overallPercent) + '%';
                 } else if (hasEncodePct) {
@@ -385,11 +403,35 @@
             }
         }
 
+        var heartbeatStale = isActive && isHeartbeatStale(heartbeatRef, nowMs, opts.staleThresholdMs || 60000);
+        var encodeStale = isActive && !heartbeatStale
+                && progress && progress.phase === 'ENCODING_VIDEO'
+                && encodeProgressRef !== null
+                && isHeartbeatStale(encodeProgressRef, nowMs, opts.encodeStaleThresholdMs || 30000);
+
         var docRef = opts.doc || (typeof document !== 'undefined' ? document : null);
         if (refs.metricsEl && docRef) {
             refs.metricsEl.replaceChildren();
-            if (progress && !isStopped) {
+            if (progress && isStopped) {
+                var stoppedItems = [];
+                if (progress.failedPhase) {
+                    stoppedItems.push('Giai đoạn dừng: ' + formatPhaseLabel(progress.failedPhase));
+                }
+                if (progress.checkpointRetained) {
+                    stoppedItems.push('Đã giữ tạm bản mã hóa cục bộ (sẵn sàng tải lại không mã hóa lại)');
+                }
+                stoppedItems.forEach(function (txt) {
+                    var chip = docRef.createElement('span');
+                    chip.className = 'hls-progress-metric-chip';
+                    chip.textContent = txt;
+                    refs.metricsEl.appendChild(chip);
+                });
+                refs.metricsEl.style.display = stoppedItems.length > 0 ? 'flex' : 'none';
+            } else if (progress && !isStopped) {
                 var items = [];
+                if (progress.checkpointRetained && !isCompleted) {
+                    items.push('Đã giữ tạm bản mã hóa cục bộ (sẵn sàng tải lại không mã hóa lại)');
+                }
                 if (typeof progress.encodedSeconds === 'number' && typeof progress.totalDurationSeconds === 'number' && progress.totalDurationSeconds > 0) {
                     var videoTimeText = 'Mã hóa video: ' + formatMediaClock(progress.encodedSeconds) + ' / ' + formatMediaClock(progress.totalDurationSeconds);
                     if (typeof progress.encodePercent === 'number' && isFinite(progress.encodePercent)) {
@@ -404,7 +446,7 @@
                     }
                     items.push(speedPart);
                 }
-                if (phaseKey === 'ENCODING_VIDEO') {
+                if (phaseKey === 'ENCODING_VIDEO' && !encodeStale) {
                     items.push(formatEtaVietnamese(progress.etaSeconds));
                 }
                 if (hasUploadPct) {
@@ -469,11 +511,6 @@
         }
 
         if (refs.staleEl) {
-            var heartbeatStale = isActive && isHeartbeatStale(heartbeatRef, nowMs, opts.staleThresholdMs || 60000);
-            var encodeStale = isActive && !heartbeatStale
-                    && progress && progress.phase === 'ENCODING_VIDEO'
-                    && encodeProgressRef !== null
-                    && isHeartbeatStale(encodeProgressRef, nowMs, opts.encodeStaleThresholdMs || 30000);
             if (heartbeatStale) {
                 refs.staleEl.style.display = 'block';
                 refs.staleEl.textContent = 'Chưa nhận tín hiệu heartbeat mới từ worker trong hơn 1 phút (chưa phải lỗi). Nhấn "Kiểm tra lại trạng thái" để đồng bộ.';
@@ -673,6 +710,7 @@
         CANONICAL_TIERS: CANONICAL_TIERS,
         ENCODING_PROFILE_LABELS: ENCODING_PROFILE_LABELS,
         PHASE_LABELS: PHASE_LABELS,
+        DETAIL_STAGE_LABELS: DETAIL_STAGE_LABELS,
         UNKNOWN_SIZE_MESSAGE: UNKNOWN_SIZE_MESSAGE,
         FOUR_K_ONLY_COMPAT_WARNING: FOUR_K_ONLY_COMPAT_WARNING,
         computeSupportedTiersFromProbe: computeSupportedTiersFromProbe,
@@ -684,6 +722,7 @@
         formatBytesCompact: formatBytesCompact,
         formatMediaClock: formatMediaClock,
         formatPhaseLabel: formatPhaseLabel,
+        formatDetailStageLabel: formatDetailStageLabel,
         formatEtaVietnamese: formatEtaVietnamese,
         formatRenditionBadgeList: formatRenditionBadgeList,
         isHeartbeatStale: isHeartbeatStale,

@@ -48,6 +48,7 @@ import java.util.function.BooleanSupplier;
 public class HlsRenditionRemoteVerificationService {
 
     public static final Duration DEFAULT_RECEIPT_TTL = Duration.ofMinutes(15);
+    public static final Duration RECEIPT_REFRESH_SAFETY_MARGIN = Duration.ofMinutes(2);
     public static final Duration DEFAULT_INSPECTION_TIMEOUT = Duration.ofSeconds(30);
     public static final int DEFAULT_MAX_LIST_PAGES = 50;
     public static final int DEFAULT_MAX_KEYS = 5_000;
@@ -258,7 +259,53 @@ public class HlsRenditionRemoteVerificationService {
             RemoteVerificationReceipt receipt,
             Instant lockedNow
     ) {
-        if (lockedRendition == null || receipt == null || lockedNow == null) {
+        if (!matchesLockedRenditionIgnoringExpiry(lockedRendition, receipt)) {
+            return false;
+        }
+        return !receipt.verifiedAt().isAfter(lockedNow) && lockedNow.isBefore(receipt.validUntil());
+    }
+
+    /**
+     * Returns {@code true} strictly when a receipt matches the locked rendition's exact identity,
+     * persistence version, inventory digest, init digest, object count, total bytes, and integrity
+     * flags, and failed ONLY because its validity TTL expired prior to activation.
+     */
+    public boolean isReceiptExpiredOnlyForLockedRendition(
+            MediaHlsVideoRendition lockedRendition,
+            RemoteVerificationReceipt receipt,
+            Instant lockedNow
+    ) {
+        if (lockedNow == null || !matchesLockedRenditionIgnoringExpiry(lockedRendition, receipt)) {
+            return false;
+        }
+        return !receipt.verifiedAt().isAfter(lockedNow) && !lockedNow.isBefore(receipt.validUntil());
+    }
+
+    /**
+     * Returns {@code true} when a receipt should be refreshed strictly outside DB transactions
+     * before entering evaluation or atomic publication.
+     */
+    public boolean needsRefreshBeforeUse(
+            MediaHlsVideoRendition rendition,
+            RemoteVerificationReceipt receipt,
+            Instant now,
+            Duration safetyMargin
+    ) {
+        if (now == null || !matchesLockedRenditionIgnoringExpiry(rendition, receipt)) {
+            return true;
+        }
+        if (receipt.verifiedAt().isAfter(now)) {
+            return true;
+        }
+        Duration margin = (safetyMargin != null && !safetyMargin.isNegative()) ? safetyMargin : Duration.ZERO;
+        return !now.plus(margin).isBefore(receipt.validUntil());
+    }
+
+    private static boolean matchesLockedRenditionIgnoringExpiry(
+            MediaHlsVideoRendition lockedRendition,
+            RemoteVerificationReceipt receipt
+    ) {
+        if (lockedRendition == null || receipt == null) {
             return false;
         }
         long currentVersion = lockedRendition.getPersistenceVersion() != null
@@ -274,9 +321,6 @@ public class HlsRenditionRemoteVerificationService {
         if (!receipt.playlistVerifiedPresent()
                 || !receipt.allSegmentsVerifiedPresent()
                 || !receipt.immutableIntegrityVerified()) {
-            return false;
-        }
-        if (receipt.verifiedAt().isAfter(lockedNow) || !lockedNow.isBefore(receipt.validUntil())) {
             return false;
         }
         return lockedRendition.getInventoryDigestSha256() != null

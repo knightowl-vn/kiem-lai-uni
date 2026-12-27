@@ -53,6 +53,25 @@ public interface MediaHlsVideoRenditionPort {
     List<MediaHlsPackageRenditionRef> findRefsByPackageIdOrderBySortOrderAsc(UUID packageId);
 
     /**
+     * Batch read of rendition references for multiple package IDs (eliminates per-superseded-package
+     * N+1 queries during Admin status polling, F-14).
+     */
+    default java.util.Map<UUID, List<MediaHlsPackageRenditionRef>> findRefsByPackageIdsOrderBySortOrderAsc(
+            java.util.Collection<UUID> packageIds
+    ) {
+        if (packageIds == null || packageIds.isEmpty()) {
+            return java.util.Map.of();
+        }
+        java.util.Map<UUID, List<MediaHlsPackageRenditionRef>> out = new java.util.LinkedHashMap<>();
+        for (UUID pid : packageIds) {
+            if (pid != null) {
+                out.put(pid, findRefsByPackageIdOrderBySortOrderAsc(pid));
+            }
+        }
+        return out;
+    }
+
+    /**
      * Authoritative InnoDB current-read locking query ({@code FOR UPDATE}) for all references owned
      * by {@code packageId}, ordered deterministically by {@code sortOrder ASC, id ASC}.
      */

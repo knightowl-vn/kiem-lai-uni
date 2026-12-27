@@ -568,7 +568,7 @@ class HlsBoundedConcurrentSpoolUploaderTest {
 
         // PRIVATE_HLS audio packaging NEVER uses public streaming spool
         LocalFfmpegHlsPackagingEngine engineAudio = mock(LocalFfmpegHlsPackagingEngine.class);
-        when(engineAudio.packageAudioOnlySource(any(), org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt(), any(), org.mockito.ArgumentMatchers.anyDouble()))
+        when(engineAudio.packageAudioOnlySource(any(), org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt(), any(), org.mockito.ArgumentMatchers.anyDouble(), any()))
                 .thenThrow(new IOException("private-audio-batch-invoked"));
         HybridHlsAudioPackagingCoordinator coordAudio = new HybridHlsAudioPackagingCoordinator(
                 engineAudio, storage, trackPort

@@ -748,3 +748,264 @@ test('OPT05-FIX01: Rollback modal traps Tab/Shift+Tab focus, closes on backdrop 
     assert.equal(doc.activeElement, trigger);
     ctrl.destroy();
 });
+
+test('AUDIT-FIX01 (Defects A/B/D/G + AUD-FIN-07): truthful active delivery, active vs historical storage, local path preservation, and out-of-order poll guard', async () => {
+    const { doc, byId } = buildIncrementalDom({ featureEnabled: true });
+    byId.activeVideoEyebrow = createEl('span', 'activeVideoEyebrow');
+    byId.videoCardFormatText = createEl('strong', 'videoCardFormatText');
+    byId.simpleLocalSourcePathText = createEl('strong', 'simpleLocalSourcePathText');
+    byId.incHlsSourceFilename.setAttribute('data-local-relative-path', 'ss1/tap-01.mp4');
+    byId.incHlsSourceFilename.textContent = 'ss1/tap-01.mp4';
+
+    // Defect D: when physical availability is MISSING_IN_REMOTE_STORAGE, active storage MUST be 0 B
+    // and historical 2.55 GB MUST NOT appear as primary usable storage
+    const missingStatus = {
+        hasVideo: true,
+        incrementalFeatureEnabled: true,
+        localFirstEnabled: true,
+        localSourceAvailable: true,
+        localSourceFilename: 'tap-01.mp4',
+        localSourceSizeBytes: 5_000_000_000,
+        activeVideoPackageId: 'pkg-missing',
+        currentAvailableTiers: ['2160p', '1080p', '720p'],
+        missingStandardTiers: [],
+        tierEligibilities: [
+            { qualityTier: '2160p', dbStatus: 'MISSING_UNVERIFIED', reusableCandidate: false, recordedBytes: 1_500_000_000 },
+            { qualityTier: '1080p', dbStatus: 'MISSING_UNVERIFIED', reusableCandidate: false, recordedBytes: 700_000_000 },
+            { qualityTier: '720p', dbStatus: 'MISSING_UNVERIFIED', reusableCandidate: false, recordedBytes: 350_000_000 }
+        ],
+        activeJob: null,
+        recordedStorageReport: {
+            totalUniqueRecordedNonPurgedBytes: 2_550_000_000,
+            verifiedUniqueRenditionBytes: 0,
+            logicalPackageReferencedBytes: 2_550_000_000,
+            deduplicatedSavedBytes: 0,
+            rollbackOnlyUniqueRenditionBytes: 0,
+            missingUnverifiedRenditionBytes: 2_550_000_000,
+            containsUnknownStagingBytes: false
+        },
+        recoveryAssessment: {
+            historicalMetadataState: 'READY_SHARED_IMMUTABLE',
+            physicalAvailabilityState: 'MISSING_IN_REMOTE_STORAGE',
+            decision: 'RECOVERY_REQUIRED_MISSING_OBJECTS',
+            safeForZeroCopyReuse: false,
+            eligibleForExplicitDeliveryRebuild: true,
+            renditionDetails: [
+                { qualityTier: '2160p', physicalState: 'MISSING_IN_REMOTE_STORAGE', missingObjectCount: 10 },
+                { qualityTier: '1080p', physicalState: 'MISSING_IN_REMOTE_STORAGE', missingObjectCount: 10 },
+                { qualityTier: '720p', physicalState: 'MISSING_IN_REMOTE_STORAGE', missingObjectCount: 10 }
+            ]
+        }
+    };
+
+    const storageMetrics = incrementalUi.buildStorageMetrics(missingStatus);
+    assert.equal(storageMetrics.primaryBytes, 0);
+    assert.doesNotMatch(storageMetrics.primaryText, /GB/);
+
+    // Out-of-order stale response must NOT overwrite newer applied status
+    let resolveFirst = null;
+    let resolveSecond = null;
+    let callIdx = 0;
+    const ctrl = incrementalUi.initIncrementalHlsAdmin(doc, {
+        fetch: () => {
+            callIdx += 1;
+            if (callIdx === 1) {
+                return new Promise((r) => { resolveFirst = r; });
+            }
+            return new Promise((r) => { resolveSecond = r; });
+        },
+        HlsProgressUi: progressUi
+    });
+    const secondPromise = ctrl.loadStatus({ verifyRemote: false, isPoll: false });
+    // Newer response arrives FIRST (with active missingStatus)
+    resolveSecond({ ok: true, status: 200, text: async () => JSON.stringify(missingStatus) });
+    await secondPromise;
+    // Older response arrives LATE (pretending older active package exists)
+    resolveFirst({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ ...missingStatus, activeVideoPackageId: 'pkg-stale-old' })
+    });
+    await new Promise((r) => setTimeout(r, 0));
+
+    assert.equal(
+        ctrl.state.status.activeVideoPackageId,
+        'pkg-missing',
+        'AUD-FIN-07: stale out-of-order response MUST NOT overwrite newer status'
+    );
+    // Defect A & B: all renditions missing -> eyebrow hidden & format must NOT say HLS (4K/1080p/720p)
+    assert.equal(byId.activeVideoEyebrow.style.display, 'none');
+    assert.doesNotMatch(byId.videoCardFormatText.textContent, /4K/);
+    // Defect G: relative path preserved
+    assert.equal(byId.incHlsSourceFilename.textContent, 'ss1/tap-01.mp4');
+    ctrl.destroy();
+});
+
+test('LIVE-4K-RETRY-FIX01: hidden tab shows clear Vietnamese background-processing copy and resumes polling on visibilitychange', async () => {
+    const { doc, byId } = buildIncrementalDom({ featureEnabled: true });
+    let fetchCount = 0;
+    const activePayload = {
+        hasVideo: true,
+        incrementalFeatureEnabled: true,
+        localFirstEnabled: true,
+        localSourceAvailable: true,
+        currentAvailableTiers: [],
+        missingStandardTiers: ['2160p', '1080p', '720p'],
+        tierEligibilities: [],
+        activeJob: {
+            jobId: 'job-bg-1',
+            jobIntent: 'INITIAL_OR_FULL',
+            status: 'LEASED',
+            requestedRenditions: ['2160p'],
+            encodingProfile: 'efficient-h264-v1',
+            attemptCount: 1,
+            maxAttempts: 3,
+            cancellable: true,
+            progress: { phase: 'ENCODING_VIDEO', overallPercent: null, encodePercent: 25, updatedAtEpochMs: Date.now() }
+        },
+        recoveryAssessment: {
+            historicalMetadataState: 'NONE',
+            physicalAvailabilityState: 'NONE',
+            decision: 'NO_PACKAGE',
+            safeForZeroCopyReuse: false,
+            renditionDetails: []
+        },
+        rollbackCandidates: []
+    };
+    const ctrl = incrementalUi.initIncrementalHlsAdmin(doc, {
+        fetch: async () => {
+            fetchCount += 1;
+            return { ok: true, status: 200, text: async () => JSON.stringify(activePayload) };
+        },
+        HlsProgressUi: progressUi
+    });
+    await ctrl.loadStatus({ verifyRemote: false });
+    const countBeforeHide = fetchCount;
+
+    doc.hidden = true;
+    doc.dispatchEvent({ type: 'visibilitychange' });
+    assert.match(byId.incHlsPollingNote.textContent, /Tab đang ẩn/);
+    assert.match(byId.incHlsPollingNote.textContent, /vẫn tiếp tục xử lý nền/);
+
+    doc.hidden = false;
+    doc.dispatchEvent({ type: 'visibilitychange' });
+    await new Promise((r) => setTimeout(r, 0));
+    assert.ok(fetchCount > countBeforeHide, 'Polling MUST resume immediately when tab becomes visible again');
+    ctrl.destroy();
+});
+
+test('FIX02 (F-03 & F-13): FAILED preserves checkpointRetained message, CANCELLED clears it, transient poll error reschedules polling, cancel warns about checkpoint deletion', async () => {
+    const { doc, byId } = buildIncrementalDom({ featureEnabled: true });
+    let statusMode = 'FAILED_RETAINED';
+    let pollErrOnce = true;
+    let cancelConfirmMsg = null;
+    let cancelPostCalls = 0;
+
+    const baseStatus = {
+        hasVideo: true,
+        incrementalFeatureEnabled: true,
+        localFirstEnabled: true,
+        localSourceAvailable: true,
+        currentAvailableTiers: [],
+        missingStandardTiers: ['2160p', '1080p', '720p'],
+        tierEligibilities: [],
+        rollbackCandidates: [],
+        recoveryAssessment: {
+            historicalMetadataState: 'NONE',
+            physicalAvailabilityState: 'NOT_CHECKED',
+            decision: 'NO_DELIVERY_MEDIA_YET',
+            safeForZeroCopyReuse: false
+        }
+    };
+
+    const fetchMock = async (url) => {
+        if (url.includes('/cancel')) {
+            cancelPostCalls += 1;
+            return { ok: true, status: 200, text: async () => JSON.stringify({ cancelled: true }) };
+        }
+        if (url.includes('/status')) {
+            if (statusMode === 'TRANSIENT_POLL_ERR' && pollErrOnce) {
+                pollErrOnce = false;
+                throw new Error('brief wifi drop');
+            }
+            const activeJob = statusMode === 'FAILED_RETAINED'
+                ? {
+                    jobId: 'job-f03-1', jobIntent: 'INITIAL_OR_FULL', status: 'FAILED',
+                    requestedRenditions: ['2160p'], encodingProfile: 'efficient-h264-v1',
+                    attemptCount: 1, maxAttempts: 3, cancellable: false, lastError: 'R2 403 AccessDenied',
+                    progress: {
+                        phase: 'FAILED', overallPercent: null, encodePercent: 100,
+                        detailStage: 'UPLOAD_FAILED_CHECKPOINT_RETAINED', checkpointRetained: true,
+                        failedPhase: 'UPLOADING_VIDEO', updatedAtEpochMs: Date.now()
+                    }
+                }
+                : statusMode === 'CANCELLED_STALE_CP'
+                    ? {
+                        jobId: 'job-f03-2', jobIntent: 'INITIAL_OR_FULL', status: 'CANCELLED',
+                        requestedRenditions: ['2160p'], encodingProfile: 'efficient-h264-v1',
+                        attemptCount: 1, maxAttempts: 3, cancellable: false,
+                        progress: {
+                            phase: 'CANCELLED', overallPercent: null, encodePercent: null,
+                            detailStage: 'UPLOAD_FAILED_CHECKPOINT_RETAINED', checkpointRetained: true,
+                            updatedAtEpochMs: Date.now()
+                        }
+                    }
+                    : {
+                        jobId: 'job-active-1', jobIntent: 'INITIAL_OR_FULL', status: 'LEASED',
+                        requestedRenditions: ['2160p'], encodingProfile: 'efficient-h264-v1',
+                        attemptCount: 1, maxAttempts: 3, cancellable: true,
+                        progress: {
+                            phase: 'UPLOADING_VIDEO', overallPercent: null, encodePercent: 100,
+                            checkpointRetained: true, updatedAtEpochMs: Date.now()
+                        }
+                    };
+            return { ok: true, status: 200, text: async () => JSON.stringify({ ...baseStatus, activeJob }) };
+        }
+        return { ok: false, status: 404, text: async () => '{}' };
+    };
+
+    const origConfirm = globalThis.confirm;
+    let allowConfirm = false;
+    globalThis.confirm = (msg) => {
+        cancelConfirmMsg = msg;
+        return allowConfirm;
+    };
+    let ctrl = null;
+    try {
+        ctrl = incrementalUi.initIncrementalHlsAdmin(doc, { fetch: fetchMock, HlsProgressUi: progressUi });
+        await new Promise((r) => setTimeout(r, 0));
+
+        // F-03: FAILED with checkpointRetained=true MUST display retained checkpoint message (not stripped!)
+        assert.match(byId.incHlsProgressMessage.textContent, /giữ tạm|bản mã hóa/i);
+
+        // F-03: CANCELLED MUST NOT display retained checkpoint message
+        statusMode = 'CANCELLED_STALE_CP';
+        await ctrl.loadStatus({ verifyRemote: false });
+        assert.doesNotMatch(byId.incHlsProgressMessage.textContent, /giữ tạm để thử lại/i);
+
+        // F-13: Single transient poll error MUST keep polling scheduled (pollTimer != null)
+        statusMode = 'TRANSIENT_POLL_ERR';
+        await ctrl.loadStatus({ verifyRemote: false, isPoll: true });
+        assert.equal(ctrl.state.consecutivePollErrors, 1);
+        assert.ok(ctrl.state.pollTimer !== null, 'F-13: Single transient poll error must reschedule polling instead of stopping it');
+
+        // F-13: Cancel warns explicitly about checkpoint deletion and respects cancel confirmation
+        statusMode = 'ACTIVE';
+        await ctrl.loadStatus({ verifyRemote: false });
+        allowConfirm = false;
+        await ctrl.cancelActiveJob();
+        assert.equal(cancelPostCalls, 0, 'Declining confirmation must NOT cancel job');
+        assert.match(cancelConfirmMsg || '', /checkpoint|bản mã hóa/i);
+
+        allowConfirm = true;
+        await ctrl.cancelActiveJob();
+        assert.equal(cancelPostCalls, 1, 'Confirming warning must send cancel request');
+    } finally {
+        if (ctrl) ctrl.destroy();
+        if (origConfirm === undefined) {
+            delete globalThis.confirm;
+        } else {
+            globalThis.confirm = origConfirm;
+        }
+    }
+});

@@ -275,6 +275,22 @@ public class MediaHlsLocalFirstContractService implements MediaHlsLocalFirstCont
     }
 
     @Override
+    public boolean isLocalSourceFilePhysicallyAccessible(String relativePath) {
+        if (!isLocalFirstEnabled() || relativePath == null || relativePath.isBlank()) {
+            return false;
+        }
+        try {
+            String normalized = LocalFirstSourceStorageAdapter.normalizeAndValidateRelativePath(relativePath);
+            Path resolved = localStorageAdapter.resolveConfinedRelativeFile(normalized);
+            return Files.isRegularFile(resolved, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                    && !Files.isSymbolicLink(resolved)
+                    && Files.isReadable(resolved);
+        } catch (RuntimeException ex) {
+            return false;
+        }
+    }
+
+    @Override
     public List<LocalSourceFileCandidateDTO> listLocalSources(LocalSourceMediaFilter filter) {
         LocalFirstSourceStorageAdapter adapter = requireEnabledAdapter();
         return adapter.listCandidates(filter);
@@ -1011,6 +1027,8 @@ public class MediaHlsLocalFirstContractService implements MediaHlsLocalFirstCont
         } catch (IllegalArgumentException ignored) {
             // Preserve non-throwing inspection even if key format is unexpected
         }
+        boolean physicallyAccessible = relativePath != null && !relativePath.isBlank()
+                && isLocalSourceFilePhysicallyAccessible(relativePath);
         return Optional.of(new LocalFirstAssetInfoDTO(
                 asset.getId(),
                 toMediaTypeDto(asset.getMediaType()),
@@ -1022,7 +1040,8 @@ public class MediaHlsLocalFirstContractService implements MediaHlsLocalFirstCont
                 relativePath,
                 version.getSizeBytes(),
                 version.getMimeType().value(),
-                version.getContentHash() != null ? version.getContentHash().value() : null
+                version.getContentHash() != null ? version.getContentHash().value() : null,
+                physicallyAccessible
         ));
     }
 

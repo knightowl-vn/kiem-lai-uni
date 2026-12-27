@@ -520,6 +520,18 @@ public class JpaMediaHlsTrackPackageAdapter implements MediaHlsTrackPackagePort,
     }
 
     @Override
+    public List<TrackPackageRecord> findProcessingAudioPackagesTargetingVideoPackage(UUID targetVideoPackageId) {
+        if (targetVideoPackageId == null) {
+            return List.of();
+        }
+        return packageRepository
+                .findProcessingAudioPackagesTargetingVideoPackageOrderByIdAsc(targetVideoPackageId.toString())
+                .stream()
+                .map(JpaMediaHlsTrackPackageAdapter::toRecord)
+                .toList();
+    }
+
+    @Override
     public List<TrackPackageRecord> findSupersededVideoPackagesByAssetAndSourceVersion(
             UUID assetId,
             UUID sourceVersionId

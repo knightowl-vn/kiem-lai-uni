@@ -36,6 +36,7 @@ import com.universe.media.domain.MediaType;
 import com.universe.media.domain.MediaVideoPackagingJob;
 import com.universe.media.domain.MediaVideoPackagingJobStatus;
 import com.universe.media.domain.MediaVideoPackagingMode;
+import com.universe.media.infrastructure.hls.HlsLocalEncodeCheckpointStore;
 import com.universe.shared.time.ClockPort;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -99,6 +100,7 @@ public class MediaHlsIncrementalRenditionContractService implements MediaHlsIncr
     private final HlsEncodingProfile defaultEncodingProfile;
     private final int defaultSegmentDurationSeconds;
     private final String defaultX264Preset;
+    private final HlsLocalEncodeCheckpointStore checkpointStoreOrNull;
 
     @Autowired
     public MediaHlsIncrementalRenditionContractService(
@@ -112,6 +114,8 @@ public class MediaHlsIncrementalRenditionContractService implements MediaHlsIncr
             RollbackHlsVideoPackageUseCase rollbackUseCase,
             ClockPort clockPort,
             ObjectProvider<PlatformTransactionManager> transactionManagerProvider,
+            ObjectProvider<HlsLocalEncodeCheckpointStore> checkpointStoreProvider,
+            @Value("${media.hls.incremental-renditions.enabled:true}") boolean incrementalFeatureEnabled,
             @Value("${media.hls.packaging.profile:compat-h264-v1}") String defaultEncodingProfile,
             @Value("${media.hls.packaging.segment-duration-seconds:6}") int defaultSegmentDurationSeconds,
             @Value("${media.hls.packaging.x264-preset:veryfast}") String defaultX264Preset
@@ -127,10 +131,11 @@ public class MediaHlsIncrementalRenditionContractService implements MediaHlsIncr
                 rollbackUseCase,
                 clockPort,
                 transactionManagerProvider != null ? transactionManagerProvider.getIfAvailable() : null,
-                true,
+                incrementalFeatureEnabled,
                 HlsEncodingProfile.parseRequired(defaultEncodingProfile),
                 defaultSegmentDurationSeconds,
-                HlsEncodingProfile.validateX264PresetRequired(defaultX264Preset)
+                HlsEncodingProfile.validateX264PresetRequired(defaultX264Preset),
+                checkpointStoreProvider != null ? checkpointStoreProvider.getIfAvailable() : null
         );
     }
 
@@ -150,6 +155,42 @@ public class MediaHlsIncrementalRenditionContractService implements MediaHlsIncr
             int defaultSegmentDurationSeconds,
             String defaultX264Preset
     ) {
+        this(
+                mediaAssetRepositoryPort,
+                mediaAssetVersionRepositoryPort,
+                packagingJobRepositoryPort,
+                trackPackagePort,
+                renditionPort,
+                storageAccountingService,
+                recoveryService,
+                rollbackUseCase,
+                clockPort,
+                transactionManager,
+                incrementalFeatureEnabled,
+                defaultEncodingProfile,
+                defaultSegmentDurationSeconds,
+                defaultX264Preset,
+                null
+        );
+    }
+
+    public MediaHlsIncrementalRenditionContractService(
+            MediaAssetRepositoryPort mediaAssetRepositoryPort,
+            MediaAssetVersionRepositoryPort mediaAssetVersionRepositoryPort,
+            MediaVideoPackagingJobRepositoryPort packagingJobRepositoryPort,
+            MediaHlsTrackPackagePort trackPackagePort,
+            MediaHlsVideoRenditionPort renditionPort,
+            HlsRenditionStorageAccountingService storageAccountingService,
+            HlsDeliveryAvailabilityAndRecoveryService recoveryService,
+            RollbackHlsVideoPackageUseCase rollbackUseCase,
+            ClockPort clockPort,
+            PlatformTransactionManager transactionManager,
+            boolean incrementalFeatureEnabled,
+            HlsEncodingProfile defaultEncodingProfile,
+            int defaultSegmentDurationSeconds,
+            String defaultX264Preset,
+            HlsLocalEncodeCheckpointStore checkpointStoreOrNull
+    ) {
         this.mediaAssetRepositoryPort = Objects.requireNonNull(mediaAssetRepositoryPort);
         this.mediaAssetVersionRepositoryPort = Objects.requireNonNull(mediaAssetVersionRepositoryPort);
         this.packagingJobRepositoryPort = Objects.requireNonNull(packagingJobRepositoryPort);
@@ -164,6 +205,7 @@ public class MediaHlsIncrementalRenditionContractService implements MediaHlsIncr
         ClaimMediaVideoPackagingJobUseCase.validateSegmentDurationSeconds(defaultSegmentDurationSeconds);
         this.defaultSegmentDurationSeconds = defaultSegmentDurationSeconds;
         this.defaultX264Preset = HlsEncodingProfile.validateX264PresetRequired(defaultX264Preset);
+        this.checkpointStoreOrNull = checkpointStoreOrNull;
         if (transactionManager != null) {
             TransactionTemplate tt = new TransactionTemplate(transactionManager);
             tt.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
@@ -246,26 +288,31 @@ public class MediaHlsIncrementalRenditionContractService implements MediaHlsIncr
 
         List<RollbackCandidateDTO> rollbackCandidates = new ArrayList<>();
         if (assessment.sourceVersionId() != null) {
-            for (TrackPackageRecord sup : trackPackagePort.findSupersededVideoPackagesByAssetAndSourceVersion(
-                    videoAssetId, assessment.sourceVersionId())) {
-                if (sup.effectiveStorageLayout() != HlsTrackPackageStorageLayout.SHARED_IMMUTABLE_RENDITIONS) {
-                    continue;
-                }
-                List<MediaHlsPackageRenditionRef> refs =
-                        renditionPort.findRefsByPackageIdOrderBySortOrderAsc(sup.id());
-                long retainedCount = refs.stream()
-                        .filter(r -> r.refRole() == HlsPackageRenditionRefRole.ROLLBACK_RETAINED)
-                        .count();
-                if (retainedCount > 0) {
-                    rollbackCandidates.add(new RollbackCandidateDTO(
-                            sup.id(),
-                            MediaHlsHybridPackagingContractService.extractReadyVideoRenditionIds(sup.renditionsJson()),
-                            sup.encodingProfile(),
-                            sup.segmentDurationSeconds(),
-                            sup.readyAt(),
-                            sup.createdAt(),
-                            (int) retainedCount
-                    ));
+            List<TrackPackageRecord> sharedSuperseded = trackPackagePort
+                    .findSupersededVideoPackagesByAssetAndSourceVersion(videoAssetId, assessment.sourceVersionId())
+                    .stream()
+                    .filter(sup -> sup.effectiveStorageLayout() == HlsTrackPackageStorageLayout.SHARED_IMMUTABLE_RENDITIONS)
+                    .toList();
+            if (!sharedSuperseded.isEmpty()) {
+                List<UUID> supIds = sharedSuperseded.stream().map(TrackPackageRecord::id).toList();
+                Map<UUID, List<MediaHlsPackageRenditionRef>> refsByPkgId =
+                        renditionPort.findRefsByPackageIdsOrderBySortOrderAsc(supIds);
+                for (TrackPackageRecord sup : sharedSuperseded) {
+                    List<MediaHlsPackageRenditionRef> refs = refsByPkgId.getOrDefault(sup.id(), List.of());
+                    long retainedCount = refs.stream()
+                            .filter(r -> r.refRole() == HlsPackageRenditionRefRole.ROLLBACK_RETAINED)
+                            .count();
+                    if (retainedCount > 0) {
+                        rollbackCandidates.add(new RollbackCandidateDTO(
+                                sup.id(),
+                                MediaHlsHybridPackagingContractService.extractReadyVideoRenditionIds(sup.renditionsJson()),
+                                sup.encodingProfile(),
+                                sup.segmentDurationSeconds(),
+                                sup.readyAt(),
+                                sup.createdAt(),
+                                (int) retainedCount
+                        ));
+                    }
                 }
             }
         }
@@ -442,7 +489,7 @@ public class MediaHlsIncrementalRenditionContractService implements MediaHlsIncr
         String effectiveReason = (reason != null && !reason.isBlank())
                 ? reason.trim()
                 : "Cancelled by operator request.";
-        return Boolean.TRUE.equals(executeInWriteTx(() -> {
+        boolean cancelled = Boolean.TRUE.equals(executeInWriteTx(() -> {
             mediaAssetRepositoryPort.findByIdForUpdate(videoAssetId)
                     .orElseThrow(() -> new MediaAssetNotFoundException(videoAssetId));
             MediaVideoPackagingJob job = packagingJobRepositoryPort.findByIdForUpdate(jobId)
@@ -460,6 +507,10 @@ public class MediaHlsIncrementalRenditionContractService implements MediaHlsIncr
             abandonStagedCandidatesForCancelledJob(videoAssetId, job, effectiveReason, now);
             return true;
         }));
+        if (cancelled && checkpointStoreOrNull != null) {
+            checkpointStoreOrNull.deleteCheckpointsForJob(videoAssetId, jobId);
+        }
+        return cancelled;
     }
 
     private void abandonStagedCandidatesForCancelledJob(
@@ -501,6 +552,25 @@ public class MediaHlsIncrementalRenditionContractService implements MediaHlsIncr
             if (!ownedByJob) {
                 continue;
             }
+            // Global Lock Order T7 (video + staged audio packages in id ASC) -> T8 (renditions) -> T9 (refs).
+            // Never acquire T7-2 locks AFTER T8/T9 locks!
+            Instant purgeAfter = lockedNow.plus(HlsPackagingRetentionPolicy.SUPERSEDED_RETENTION_GRACE);
+            List<TrackPackageRecord> toAbandonTrackPkgs = new ArrayList<>();
+            toAbandonTrackPkgs.add(pkg);
+            for (TrackPackageRecord audioPkg : trackPackagePort.findProcessingAudioPackagesTargetingVideoPackage(pkg.id())) {
+                if ("PROCESSING".equals(audioPkg.status()) && audioPkg.packageMode() == HlsPackageMode.AUDIO_ONLY) {
+                    toAbandonTrackPkgs.add(audioPkg);
+                }
+            }
+            toAbandonTrackPkgs.sort(Comparator.comparing(p -> p.id().toString()));
+            for (TrackPackageRecord tp : toAbandonTrackPkgs) {
+                trackPackagePort.markAbandonedWithoutRemoteDelete(
+                        tp.id(),
+                        "Job cancelled before activation: " + reason,
+                        lockedNow,
+                        purgeAfter
+                );
+            }
             // Global Lock Order T8 -> T9 before releasing IN_PROGRESS_PUBLICATION refs
             if (!preRefs.isEmpty()) {
                 List<UUID> sortedRndIds = preRefs.stream()
@@ -517,12 +587,6 @@ public class MediaHlsIncrementalRenditionContractService implements MediaHlsIncr
                     renditionPort.deleteRefsByPackageId(pkg.id());
                 }
             }
-            trackPackagePort.markAbandonedWithoutRemoteDelete(
-                    pkg.id(),
-                    "Job cancelled before activation: " + reason,
-                    lockedNow,
-                    lockedNow.plus(HlsPackagingRetentionPolicy.SUPERSEDED_RETENTION_GRACE)
-            );
         }
     }
 
@@ -966,9 +1030,74 @@ public class MediaHlsIncrementalRenditionContractService implements MediaHlsIncr
         return Map.copyOf(result);
     }
 
-    private static PackagingProgressDTO toProgressDto(MediaVideoPackagingJob job) {
+    private PackagingProgressDTO toProgressDto(MediaVideoPackagingJob job) {
         HlsPackagingProgressSnapshot snap = HlsPackagingProgressSnapshot.fromJsonOrNull(job.getProgressJson());
         List<String> req = HlsRequestedRenditions.toCanonicalIdsOrNull(job.getRequestedRenditions());
+        MediaVideoPackagingJobStatus status = job.getStatus();
+        if (status == MediaVideoPackagingJobStatus.SUCCEEDED
+                || status == MediaVideoPackagingJobStatus.FAILED
+                || status == MediaVideoPackagingJobStatus.CANCELLED) {
+            String terminalPhase = switch (status) {
+                case SUCCEEDED -> "COMPLETED";
+                case FAILED -> "FAILED";
+                case CANCELLED -> "CANCELLED";
+                default -> status.name();
+            };
+            Integer terminalOverallPct = status == MediaVideoPackagingJobStatus.SUCCEEDED ? 100 : null;
+            Integer terminalEncodePct = status == MediaVideoPackagingJobStatus.SUCCEEDED
+                    ? Integer.valueOf(100)
+                    : (snap != null ? snap.encodePercent() : null);
+            Long terminalUpdatedMs = job.getCompletedAt() != null
+                    ? job.getCompletedAt().toEpochMilli()
+                    : (job.getUpdatedAt() != null ? job.getUpdatedAt().toEpochMilli() : null);
+            List<PackagingTierProgressDTO> terminalTiers = snap != null
+                    ? snap.tiers().stream()
+                            .map(t -> new PackagingTierProgressDTO(
+                                    t.id(), t.completedSegments(), t.uploadedSegments(),
+                                    status == MediaVideoPackagingJobStatus.SUCCEEDED ? "DONE" : terminalPhase))
+                            .toList()
+                    : List.of();
+            boolean effectiveCheckpointRetained = status == MediaVideoPackagingJobStatus.FAILED
+                    && snap != null
+                    && snap.checkpointRetained()
+                    && (checkpointStoreOrNull == null
+                            || checkpointStoreOrNull.hasRetainedCheckpointForAssetVersion(
+                                    job.getAssetId(), job.getSourceVersionId()));
+            String effectiveDetailStage = (status == MediaVideoPackagingJobStatus.SUCCEEDED
+                    || status == MediaVideoPackagingJobStatus.CANCELLED)
+                    ? null
+                    : (snap != null
+                            ? (!effectiveCheckpointRetained
+                                    && "UPLOAD_FAILED_CHECKPOINT_RETAINED".equals(snap.detailStage())
+                                    ? null
+                                    : snap.detailStage())
+                            : null);
+            return new PackagingProgressDTO(
+                    terminalPhase,
+                    terminalOverallPct,
+                    terminalEncodePct,
+                    snap != null ? snap.encodedSeconds() : null,
+                    snap != null ? snap.totalDurationSeconds() : null,
+                    null,
+                    null,
+                    null,
+                    req != null ? req : (snap != null ? snap.requestedRenditions() : List.of()),
+                    terminalTiers,
+                    snap != null ? snap.uploadedFiles() : 0,
+                    snap != null ? snap.uploadedBytes() : 0L,
+                    0,
+                    0L,
+                    0,
+                    snap != null && snap.sourceFenced(),
+                    terminalUpdatedMs,
+                    snap != null ? snap.encodeProgressUpdatedAtEpochMs() : null,
+                    effectiveDetailStage,
+                    effectiveCheckpointRetained,
+                    (status == MediaVideoPackagingJobStatus.SUCCEEDED || status == MediaVideoPackagingJobStatus.CANCELLED)
+                            ? null
+                            : (snap != null ? snap.failedPhase() : null)
+            );
+        }
         if (snap != null) {
             List<PackagingTierProgressDTO> tiers = snap.tiers().stream()
                     .map(t -> new PackagingTierProgressDTO(t.id(), t.completedSegments(), t.uploadedSegments(), t.state()))
@@ -991,7 +1120,10 @@ public class MediaHlsIncrementalRenditionContractService implements MediaHlsIncr
                     snap.inFlightUploads(),
                     snap.sourceFenced(),
                     snap.updatedAtEpochMs(),
-                    snap.encodeProgressUpdatedAtEpochMs()
+                    snap.encodeProgressUpdatedAtEpochMs(),
+                    snap.detailStage(),
+                    snap.checkpointRetained(),
+                    snap.failedPhase()
             );
         }
         if (job.getProgressPhase() == null && job.getProgressPercent() == null) {

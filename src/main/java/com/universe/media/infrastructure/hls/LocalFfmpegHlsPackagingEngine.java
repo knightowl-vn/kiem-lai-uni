@@ -72,6 +72,7 @@ public class LocalFfmpegHlsPackagingEngine {
         private boolean closed = false;
         private int activeUsagePins = 0;
         private int activeCloseWaiters = 0;
+        private boolean retainDirectoryOnClose = false;
         private IOException lastCleanupFailure = null;
 
         final class ActiveUsagePin implements HlsArtifactStreamSource.ActiveUploadScope {
@@ -201,14 +202,26 @@ public class LocalFfmpegHlsPackagingEngine {
             }
         }
 
+        void retainDirectoryOnClose() {
+            synchronized (lifecycleLock) {
+                this.retainDirectoryOnClose = true;
+            }
+        }
+
         private void performCleanup(boolean rethrowFailure) throws IOException {
             IOException failure = null;
-            try {
-                cleanupAction.cleanup(packageRoot, scratchRoot);
-            } catch (IOException e) {
-                failure = e;
-            } catch (RuntimeException e) {
-                failure = new IOException("Unsafe or unexpected HLS cleanup failure: " + e.getMessage(), e);
+            boolean shouldRetain;
+            synchronized (lifecycleLock) {
+                shouldRetain = this.retainDirectoryOnClose;
+            }
+            if (!shouldRetain) {
+                try {
+                    cleanupAction.cleanup(packageRoot, scratchRoot);
+                } catch (IOException e) {
+                    failure = e;
+                } catch (RuntimeException e) {
+                    failure = new IOException("Unsafe or unexpected HLS cleanup failure: " + e.getMessage(), e);
+                }
             }
             if (ownershipLease != null) {
                 try {
@@ -369,6 +382,10 @@ public class LocalFfmpegHlsPackagingEngine {
             return lifecycle.acquireUsagePin();
         }
 
+        public void retainDirectoryOnClose() {
+            lifecycle.retainDirectoryOnClose();
+        }
+
         @Override
         public void close() throws IOException {
             lifecycle.close();
@@ -454,6 +471,10 @@ public class LocalFfmpegHlsPackagingEngine {
             return lifecycle.acquireUsagePin();
         }
 
+        public void retainDirectoryOnClose() {
+            lifecycle.retainDirectoryOnClose();
+        }
+
         @Override
         public void close() throws IOException {
             lifecycle.close();
@@ -507,6 +528,14 @@ public class LocalFfmpegHlsPackagingEngine {
 
     public FfprobeMediaSourceProbe sourceProbe() {
         return sourceProbe;
+    }
+
+    public Path scratchRootDir() {
+        return properties.scratchRootDir();
+    }
+
+    public HlsScratchOwnership scratchOwnership() {
+        return scratchOwnership;
     }
 
     public LocalHlsPackagingResult packageLocalSource(Path sourceFile)
@@ -962,8 +991,29 @@ public class LocalFfmpegHlsPackagingEngine {
             Double targetVideoDurationSeconds,
             double maxDurationDriftSeconds
     ) throws IOException, InterruptedException, TimeoutException {
+        return packageAudioOnlySource(
+                sourceFile,
+                segmentDurationSeconds,
+                selectedAudioStreamIndex,
+                targetVideoDurationSeconds,
+                maxDurationDriftSeconds,
+                null
+        );
+    }
+
+    public LocalHlsAudioPackagingResult packageAudioOnlySource(
+            Path sourceFile,
+            int segmentDurationSeconds,
+            int selectedAudioStreamIndex,
+            Double targetVideoDurationSeconds,
+            double maxDurationDriftSeconds,
+            BooleanSupplier cancelRequested
+    ) throws IOException, InterruptedException, TimeoutException {
         Objects.requireNonNull(sourceFile, "sourceFile cannot be null.");
 
+        if (cancelRequested != null && cancelRequested.getAsBoolean()) {
+            throw new java.util.concurrent.CancellationException("Audio HLS packaging cancelled before probe.");
+        }
         Path realSource = validateReadableSourceFile(sourceFile);
         Path scratchRoot = prepareScratchRootOutsideSource(realSource);
 
@@ -974,10 +1024,15 @@ public class LocalFfmpegHlsPackagingEngine {
                 targetVideoDurationSeconds,
                 maxDurationDriftSeconds
         );
+        if (cancelRequested != null && cancelRequested.getAsBoolean()) {
+            throw new java.util.concurrent.CancellationException("Audio HLS packaging cancelled before FFmpeg encode.");
+        }
 
         try {
             return executionGate.execute(() -> executeGuardedAttempt(realSource, scratchRoot, (attemptDir, lease) -> {
-                FfmpegHlsPackager.AudioPackagingExecution exec = packager.packageAudioToDirectory(realSource, attemptDir, plan);
+                FfmpegHlsPackager.AudioPackagingExecution exec = packager.packageAudioToDirectory(
+                        realSource, attemptDir, plan, null, cancelRequested
+                );
                 LocalHlsPackageVerifier.LocalAudioVerificationReport report = verifier.verifyAudioOnly(attemptDir, plan);
                 return new LocalHlsAudioPackagingResult(
                         attemptDir,
@@ -1050,7 +1105,8 @@ public class LocalFfmpegHlsPackagingEngine {
                 if (progressTracker != null) {
                     progressTracker.markVerifyingVideo(false);
                 }
-                LocalHlsPackageVerifier.LocalHlsVerificationReport report = verifier.verify(attemptDir, plan);
+                LocalHlsPackageVerifier.LocalHlsVerificationReport report =
+                        verifier.verify(attemptDir, plan);
                 return new LocalHlsPackagingResult(
                         attemptDir,
                         scratchRoot,

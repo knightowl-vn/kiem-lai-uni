@@ -1335,8 +1335,7 @@
                         var action = switchToSafePublicAudioOrMp4(doc, hlsRef, video, cfg, state, wrap, hybridPanel, playerController);
                         if (action === 'HLS_UNAVAILABLE') {
                             currentMode = 'HLS_UNAVAILABLE';
-                        } else if (action === 'FELL_BACK_TO_MP4') {
-                            currentMode = 'MP4_FALLBACK';
+                            return action;
                         }
                         renderAudioOptions(doc, audioContainer, hlsRef, state, audioSection);
                         syncHybridPanelVisibility(hybridPanel, qualitySection, audioSection, qualityContainer, audioContainer);
@@ -1545,9 +1544,17 @@
 
             if (typeof video.canPlayType === 'function' && video.canPlayType('application/vnd.apple.mpegurl')) {
                 // Safari/iOS native HLS: custom MSE loader interception is unavailable, so
-                // private token renewal cannot be performed natively. Fail closed conservatively.
+                // private token renewal cannot be performed natively.
+                // F-15: If a PUBLIC audio track is also available, safely request the public-only manifest
+                // (never exposing or failing open on private audio). If private-only, fail closed cleanly.
+                var nativeManifestUrl = cfg.manifestUrl;
                 if (cfg.tokenRenewalUrl) {
-                    return handleUnavailableOrFallback('Trình duyệt hiện tại không hỗ trợ luồng âm thanh riêng tư cho tập phim này.');
+                    if (cfg.hasPublicAudio === true) {
+                        var sep = nativeManifestUrl.indexOf('?') >= 0 ? '&' : '?';
+                        nativeManifestUrl = nativeManifestUrl + sep + 'publicOnly=true';
+                    } else {
+                        return handleUnavailableOrFallback('Trình duyệt hiện tại không hỗ trợ luồng âm thanh riêng tư cho tập phim này.');
+                    }
                 }
 
                 // Keep inline playback attributes intact for iOS Safari
@@ -1629,7 +1636,7 @@
                     }
                 }
 
-                video.src = appendExpectedSourceParam(cfg.manifestUrl, nextSourceIdentity);
+                video.src = appendExpectedSourceParam(nativeManifestUrl, nextSourceIdentity);
                 currentMode = 'NATIVE_HLS_SAFARI';
                 wrap.setAttribute('data-playback-mode', currentMode);
                 if (playerController && typeof playerController.setPlaybackMode === 'function') {

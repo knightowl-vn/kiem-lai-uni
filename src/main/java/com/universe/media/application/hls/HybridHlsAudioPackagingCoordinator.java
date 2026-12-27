@@ -14,6 +14,7 @@ import com.universe.media.infrastructure.hls.HlsLadderPlanner;
 import com.universe.media.infrastructure.hls.LocalFfmpegHlsPackagingEngine;
 import com.universe.media.infrastructure.hls.LocalFfmpegHlsPackagingEngine.LocalHlsAudioPackagingResult;
 import com.universe.media.infrastructure.hls.LocalHlsPackageInventory;
+import com.universe.shared.time.ClockPort;
 import org.springframework.dao.DataIntegrityViolationException;
 
 import java.io.IOException;
@@ -23,7 +24,9 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.TimeoutException;
+import java.util.function.BooleanSupplier;
 
 /**
  * Canonical audio-only HLS packaging coordinator (extracted in MS08-VIDEO-LEGACY-RETIREMENT02 EX-02).
@@ -39,15 +42,26 @@ public class HybridHlsAudioPackagingCoordinator {
     private final LocalFfmpegHlsPackagingEngine packagingEngine;
     private final HlsDualDestinationStoragePort storagePort;
     private final MediaHlsTrackPackagePort trackPackagePort;
+    private final ClockPort clockPort;
 
     public HybridHlsAudioPackagingCoordinator(
             LocalFfmpegHlsPackagingEngine packagingEngine,
             HlsDualDestinationStoragePort storagePort,
             MediaHlsTrackPackagePort trackPackagePort
     ) {
+        this(packagingEngine, storagePort, trackPackagePort, Instant::now);
+    }
+
+    public HybridHlsAudioPackagingCoordinator(
+            LocalFfmpegHlsPackagingEngine packagingEngine,
+            HlsDualDestinationStoragePort storagePort,
+            MediaHlsTrackPackagePort trackPackagePort,
+            ClockPort clockPort
+    ) {
         this.packagingEngine = Objects.requireNonNull(packagingEngine, "packagingEngine cannot be null.");
         this.storagePort = Objects.requireNonNull(storagePort, "storagePort cannot be null.");
         this.trackPackagePort = Objects.requireNonNull(trackPackagePort, "trackPackagePort cannot be null.");
+        this.clockPort = Objects.requireNonNull(clockPort, "clockPort cannot be null.");
     }
 
     public HlsStorageKeyFormat storageKeyFormat() {
@@ -134,12 +148,15 @@ public class HybridHlsAudioPackagingCoordinator {
         int segDur;
         String renditionsJson;
         String artifactsManifestJson;
+        BooleanSupplier localEncodeCancelCheck =
+                () -> leaseCheck != null && leaseCheck.isLocalComputationCancelled(leaseToken);
         try (LocalHlsAudioPackagingResult local = packagingEngine.packageAudioOnlySource(
                 localAudioSourcePath,
                 segmentDurationSeconds,
                 audioStreamIndex,
                 referenceDurationSeconds,
-                maxDurationDriftSeconds
+                maxDurationDriftSeconds,
+                localEncodeCancelCheck
         )) {
             requireLeaseStillHeld(leaseToken, leaseCheck);
             if (sourceStabilityCheck != null) {
@@ -155,6 +172,7 @@ public class HybridHlsAudioPackagingCoordinator {
             var manifest = inv.expectedManifest();
             renditionsJson = manifest.renditionsSummaryJson();
             artifactsManifestJson = HlsTypedPackageManifestJsonCodec.serialize(manifest);
+            requireLeaseStillHeld(leaseToken, leaseCheck);
             verification = storagePort.uploadAndVerifyTypedPackage(
                     new HlsTypedPackageUploadCommand(
                             destination,
@@ -164,6 +182,8 @@ public class HybridHlsAudioPackagingCoordinator {
                             uploadLifecycleObserver
                     )
             );
+        } catch (CancellationException ex) {
+            throw new StalePackagingLeaseException("Audio packaging cancelled due to lease loss or cancellation: " + leaseToken);
         } catch (HlsLadderPlanner.UnsupportedHlsSourceException ex) {
             throw new UnsupportedHlsSourceMediaException("Unsupported AUDIO_ONLY HLS source: " + ex.getMessage(), ex);
         } catch (IOException ex) {
@@ -177,7 +197,7 @@ public class HybridHlsAudioPackagingCoordinator {
 
         requireLeaseStillHeld(leaseToken, leaseCheck);
 
-        Instant now = Instant.now();
+        Instant now = clockPort.now();
         TrackPackageRecord record = new TrackPackageRecord(
                 UUID.randomUUID(),
                 audioAssetId,
@@ -255,7 +275,31 @@ public class HybridHlsAudioPackagingCoordinator {
 
     @FunctionalInterface
     public interface LeaseFencingCheck {
+        /**
+         * Authoritative ownership check invoked strictly at stage boundaries (pre-encode,
+         * post-encode before remote mutation, and pre-publication), NEVER inside high-frequency
+         * subprocess polling hot loops.
+         */
         boolean isLeaseStillHeld(String leaseToken);
+
+        /**
+         * Non-blocking local-computation cancellation predicate polled during FFmpeg execution.
+         * Implementations backed by {@link HlsPackagingLeaseGuard} perform zero DB calls here
+         * and may allow bounded offline local computation during temporary DB connectivity loss
+         * while stopping immediately on authoritative cancellation, reclaim, or deadline expiry.
+         */
+        default boolean isLocalComputationCancelled(String leaseToken) {
+            return !isLeaseStillHeld(leaseToken);
+        }
+
+        /**
+         * Non-blocking remote-upload cancellation predicate polled between remote object uploads.
+         * Implementations perform zero DB calls and strictly forbid remote mutations once the last
+         * confirmed DB lease safety deadline expires (zero offline grace for remote storage writes).
+         */
+        default boolean isRemoteUploadCancelled(String leaseToken) {
+            return !isLeaseStillHeld(leaseToken);
+        }
     }
 
     @FunctionalInterface

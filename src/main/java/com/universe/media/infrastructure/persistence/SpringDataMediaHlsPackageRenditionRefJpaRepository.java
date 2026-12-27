@@ -22,6 +22,8 @@ public interface SpringDataMediaHlsPackageRenditionRefJpaRepository
 
     List<MediaHlsPackageRenditionRefJpaEntity> findByPackageIdOrderBySortOrderAsc(String packageId);
 
+    List<MediaHlsPackageRenditionRefJpaEntity> findByPackageIdInOrderByPackageIdAscSortOrderAsc(java.util.Collection<String> packageIds);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT r FROM MediaHlsPackageRenditionRefJpaEntity r WHERE r.packageId = :packageId ORDER BY r.sortOrder ASC, r.id ASC")
     List<MediaHlsPackageRenditionRefJpaEntity> findByPackageIdForUpdateOrderBySortOrderAsc(@Param("packageId") String packageId);

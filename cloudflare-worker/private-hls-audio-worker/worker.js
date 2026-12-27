@@ -353,6 +353,17 @@ export async function handlePrivateHlsRequest(request, env) {
         if (rangeSpec && r2Obj.range) {
             const rStart = r2Obj.range.offset;
             const rLen = r2Obj.range.length;
+            if (typeof rStart !== 'number' || typeof rLen !== 'number' || rLen <= 0 || rStart < 0 || rStart >= r2Obj.size) {
+                if (r2Obj.body && typeof r2Obj.body.cancel === 'function') {
+                    try { await r2Obj.body.cancel(); } catch (_) {}
+                }
+                const rangeErrHeaders = buildSecurityAndCorsHeaders(requestOrigin, allowedOrigins);
+                rangeErrHeaders.set('Content-Range', `bytes */${r2Obj.size}`);
+                return new Response(JSON.stringify({ error: 'INVALID_RANGE' }), {
+                    status: 416,
+                    headers: rangeErrHeaders
+                });
+            }
             const rEnd = rStart + rLen - 1;
             headers.set('Content-Range', `bytes ${rStart}-${rEnd}/${r2Obj.size}`);
             headers.set('Content-Length', String(rLen));

@@ -83,6 +83,44 @@ public interface HlsDualDestinationStoragePort {
     }
 
     /**
+     * Result of an isolated, bounded write/read/delete capability preflight against a configured
+     * R2 bucket using a unique non-delivery diagnostic key.
+     */
+    record HlsStorageCapabilityProbeResult(
+            HlsStorageDestination destination,
+            String bucketName,
+            boolean writeVerified,
+            boolean readVerified,
+            boolean deleteVerified,
+            boolean cleanupSucceeded,
+            String diagnosticKey,
+            String failureCategory,
+            String detail
+    ) {
+        public boolean isReady() {
+            return writeVerified && readVerified;
+        }
+
+        public static HlsStorageCapabilityProbeResult assumedReady(HlsStorageDestination dest, String bucket) {
+            return new HlsStorageCapabilityProbeResult(
+                    dest, bucket, true, true, true, true, null, null, "Assumed ready (stub)."
+            );
+        }
+    }
+
+    /**
+     * Verifies conditional {@code PutObject (If-None-Match: *)}, {@code GetObject} SHA-256 parity,
+     * and best-effort cleanup {@code DeleteObject} against an isolated non-delivery diagnostic key
+     * under {@code diagnostics/hls-preflight/}. Never touches existing delivery objects.
+     */
+    default HlsStorageCapabilityProbeResult verifyBucketWriteReadDeleteCapability(
+            HlsStorageDestination destination,
+            BooleanSupplier abortCheck
+    ) {
+        return HlsStorageCapabilityProbeResult.assumedReady(destination, configuredBucketFor(destination));
+    }
+
+    /**
      * Non-destructively copies a manifest-validated typed package across R2 buckets using bounded
      * streaming, verifies source & destination object sets, lengths, MIME types, and SHA-256 digests
      * via independent remote verification before returning. Never executes DELETE.

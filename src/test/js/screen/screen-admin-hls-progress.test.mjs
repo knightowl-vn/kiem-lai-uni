@@ -191,17 +191,22 @@ test('CP06-E2 / Corrective01 R2: renderProgressTelemetry separates encodePercent
         assert.equal(refs.trackEl.getAttribute('aria-valuenow'), null);
         assert.equal(refs.messageEl.textContent, 'Đang xử lý âm thanh...');
 
-        // 4. Fresh heartbeat but stale encode progress (>30s) shows distinct encode stagnation notice
+        // 4. Fresh heartbeat but stale encode progress (>30s) shows distinct encode stagnation notice and HIDES ETA chip (Defect E)
         progressUi.renderProgressTelemetry(refs, {
             phase: 'ENCODING_VIDEO',
             overallPercent: null,
             encodePercent: 60,
-            etaSeconds: null,
+            etaSeconds: 420,
             updatedAtEpochMs: 1_700_000_050_000,
             encodeProgressUpdatedAtEpochMs: 1_700_000_000_000
         }, { active: true, nowEpochMs: 1_700_000_055_000 });
         assert.equal(refs.staleEl.style.display, 'block');
         assert.match(refs.staleEl.textContent, /Worker vẫn gửi heartbeat bình thường/);
+        assert.equal(
+            refs.metricsEl.children.some((c) => c.textContent.includes('Ước tính')),
+            false,
+            'Defect E: ETA chip MUST be hidden whenever encodeStale warning says ETA is hidden'
+        );
 
         // 5. Stale worker heartbeat (> 60s old) shows worker heartbeat notice + video-encode ETA label when present
         progressUi.renderProgressTelemetry(refs, {
@@ -326,6 +331,62 @@ test('OPT05B: CANCELLED and FAILED hide progress bar without indeterminate anima
         }, { active: true, nowEpochMs: 1_700_000_036_000 });
         assert.equal(refs.messageEl.textContent, 'Đang kích hoạt...');
         assert.ok(!refs.messageEl.textContent.includes('Sẵn sàng'));
+    } finally {
+        globalThis.document = prevDoc;
+    }
+});
+
+test('LIVE-4K-RETRY-FIX01: renders detailStage labels, checkpointRetained chip, and failedPhase on stopped jobs without leaking live ETA', () => {
+    const prevDoc = globalThis.document;
+    globalThis.document = { createElement: (tag) => createFakeEl(tag) };
+    try {
+        const refs = {
+            messageEl: createFakeEl('div'),
+            trackEl: createFakeEl('div'),
+            barEl: createFakeEl('div'),
+            metricsEl: createFakeEl('div'),
+            tiersEl: createFakeEl('div'),
+            staleEl: createFakeEl('div')
+        };
+
+        // Checking storage preflight
+        progressUi.renderProgressTelemetry(refs, {
+            phase: 'PROBING_SOURCE',
+            detailStage: 'CHECKING_STORAGE',
+            checkpointRetained: false,
+            updatedAtEpochMs: 1_700_000_000_000
+        }, { active: true, nowEpochMs: 1_700_000_001_000 });
+        assert.equal(refs.messageEl.textContent, 'Đang kiểm tra kết nối lưu trữ R2');
+
+        // Retrying upload from checkpoint without re-encoding
+        progressUi.renderProgressTelemetry(refs, {
+            phase: 'UPLOADING_VIDEO',
+            detailStage: 'RETRYING_UPLOAD_FROM_CHECKPOINT',
+            checkpointRetained: true,
+            uploadedFiles: 5,
+            uploadedBytes: 50_000_000,
+            spoolPendingFiles: 5,
+            spoolPendingBytes: 50_000_000,
+            updatedAtEpochMs: 1_700_000_010_000
+        }, { active: true, nowEpochMs: 1_700_000_011_000 });
+        assert.match(refs.messageEl.textContent, /Đang thử tải lại lên R2 \(không cần mã hóa lại\) — 50%/);
+        assert.ok(refs.metricsEl.children.some((c) => c.textContent.includes('Đã giữ tạm bản mã hóa cục bộ')));
+
+        // Stopped FAILED job retains checkpoint & failedPhase diagnostic chip without live ETA
+        progressUi.renderProgressTelemetry(refs, {
+            phase: 'FAILED',
+            detailStage: 'UPLOAD_FAILED_CHECKPOINT_RETAINED',
+            checkpointRetained: true,
+            failedPhase: 'UPLOADING_VIDEO',
+            etaSeconds: 999,
+            updatedAtEpochMs: 1_700_000_020_000
+        }, { active: false, nowEpochMs: 1_700_000_025_000 });
+        assert.equal(refs.trackEl.style.display, 'none');
+        assert.match(refs.messageEl.textContent, /bản mã hóa đã xác minh được giữ tạm để thử lại/);
+        const stoppedChips = refs.metricsEl.children.map((c) => c.textContent);
+        assert.ok(stoppedChips.some((t) => t.includes('Giai đoạn dừng: Đang tải dữ liệu lên')));
+        assert.ok(stoppedChips.some((t) => t.includes('Đã giữ tạm bản mã hóa cục bộ')));
+        assert.ok(!stoppedChips.some((t) => t.includes('ETA')));
     } finally {
         globalThis.document = prevDoc;
     }

@@ -1008,6 +1008,7 @@ class HlsStagedAtomicPublicationAndRetryTest {
 
             when(storagePort.configuredBucketFor(HlsStorageDestination.PUBLIC_HLS)).thenReturn("pub-bucket");
             when(storagePort.configuredBucketFor(HlsStorageDestination.PRIVATE_HLS)).thenReturn("priv-bucket");
+            when(storagePort.verifyBucketWriteReadDeleteCapability(any(), any())).thenCallRealMethod();
             when(storagePort.resolvePublicCdnBaseUrl()).thenReturn(Optional.of("https://cdn.example.com"));
             when(storagePort.uploadImmutableRendition(any())).thenAnswer(inv -> {
                 HlsRenditionUploadCommand cmd = inv.getArgument(0);
@@ -1224,7 +1225,7 @@ class HlsStagedAtomicPublicationAndRetryTest {
                         );
                     });
 
-            when(engine.packageAudioOnlySource(any(), anyInt(), anyInt(), anyDouble(), anyDouble()))
+            when(engine.packageAudioOnlySource(any(), anyInt(), anyInt(), anyDouble(), anyDouble(), any()))
                     .thenAnswer(inv -> {
                         int call = audioEncodeInvocations.incrementAndGet();
                         int segDur = inv.getArgument(1);

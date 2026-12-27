@@ -109,8 +109,39 @@ public interface ScreenHybridPackagingPort {
             int inFlightUploads,
             boolean sourceFenced,
             Long updatedAtEpochMs,
-            Long encodeProgressUpdatedAtEpochMs
+            Long encodeProgressUpdatedAtEpochMs,
+            String detailStage,
+            boolean checkpointRetained,
+            String failedPhase
     ) {
+        public PackagingProgressView(
+                String phase,
+                Integer overallPercent,
+                Integer encodePercent,
+                Double encodedSeconds,
+                Double totalDurationSeconds,
+                Double encodeSpeed,
+                Double encodeFps,
+                Long etaSeconds,
+                List<String> requestedRenditions,
+                List<PackagingTierProgressView> tiers,
+                int uploadedFiles,
+                long uploadedBytes,
+                int spoolPendingFiles,
+                long spoolPendingBytes,
+                int inFlightUploads,
+                boolean sourceFenced,
+                Long updatedAtEpochMs,
+                Long encodeProgressUpdatedAtEpochMs
+        ) {
+            this(
+                    phase, overallPercent, encodePercent, encodedSeconds, totalDurationSeconds,
+                    encodeSpeed, encodeFps, etaSeconds, requestedRenditions, tiers,
+                    uploadedFiles, uploadedBytes, spoolPendingFiles, spoolPendingBytes,
+                    inFlightUploads, sourceFenced, updatedAtEpochMs, encodeProgressUpdatedAtEpochMs,
+                    null, false, null
+            );
+        }
     }
 
     record PackagingJobView(

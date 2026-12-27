@@ -1444,3 +1444,38 @@ test('OPT05B: buildStagePayload forwards explicit encodingProfile and requestedV
     });
     assert.equal('encodingProfile' in withoutProfile, false);
 });
+
+test('AUDIT-FIX01 (Defect C): cancelled historical replacement collapses into compact summary by default', async () => {
+    const harness = createFakeDomHarness();
+    const historySummary = harness.doc.createElement('details');
+    historySummary.id = 'stagedReplHistorySummary';
+    historySummary.style = {};
+    const origGet = harness.doc.getElementById.bind(harness.doc);
+    harness.doc.getElementById = (id) => (id === 'stagedReplHistorySummary' ? historySummary : origGet(id));
+
+    const cancelledRepl = sampleReplacement({
+        status: 'CANCELLED',
+        cancelledAt: '2026-12-20T12:00:00Z',
+        candidateVideoRelativePath: 'ep01-old-cancelled.mp4'
+    });
+    const fetchImpl = (url) => {
+        if (url.endsWith('/video-replacements')) {
+            return Promise.resolve(makeJsonResponse(200, sampleSummary({
+                currentReplacement: null,
+                recentReplacements: [cancelledRepl]
+            })));
+        }
+        return Promise.resolve(makeJsonResponse(404, {}));
+    };
+
+    await withDomEnvironment(harness, fetchImpl, async () => {
+        stagedRepl.initStagedReplacementAdmin();
+        await harness.flushMicrotasks();
+
+        assert.equal(historySummary.style.display, 'block',
+            'Defect C: cancelled historical replacement must show compact collapsed summary');
+        assert.equal(harness.statusCard.style.display, 'none',
+            'Defect C: expanded status card must stay hidden by default for cancelled history');
+        harness.win.dispatch('pagehide');
+    });
+});

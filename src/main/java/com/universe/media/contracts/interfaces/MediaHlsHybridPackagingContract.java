@@ -101,6 +101,24 @@ public interface MediaHlsHybridPackagingContract {
         // default no-op for legacy stubs
     }
 
+    /**
+     * Pre-locks T2 {@code media_video_packaging_jobs} for {@code videoMediaAssetId} in {@code id ASC}
+     * order inside an already-active transaction holding T1 {@code MediaAsset FOR UPDATE}, preserving
+     * Global Lock Order ({@code T1 -> T2 -> T3/T4 -> ... -> T7}) before consumer archive/detach/replace.
+     */
+    default void preLockPackagingJobsForAssetInCurrentTransaction(UUID videoMediaAssetId) {
+        // default no-op for legacy stubs
+    }
+
+    /**
+     * Cancels active {@code PENDING}/{@code LEASED} packaging jobs and abandons in-flight
+     * {@code PROCESSING} packages for {@code videoMediaAssetId} inside the current transaction
+     * without superseding healthy {@code READY} packages.
+     */
+    default void cancelActivePackagingJobsForAssetInCurrentTransaction(UUID videoMediaAssetId, String reason) {
+        // default no-op for legacy stubs
+    }
+
     HybridPackagingStatusDTO getHybridPackagingStatus(
             UUID videoMediaAssetId,
             List<ExpectedAudioTrackDTO> expectedAudioTracks
@@ -143,8 +161,39 @@ public interface MediaHlsHybridPackagingContract {
             int inFlightUploads,
             boolean sourceFenced,
             Long updatedAtEpochMs,
-            Long encodeProgressUpdatedAtEpochMs
+            Long encodeProgressUpdatedAtEpochMs,
+            String detailStage,
+            boolean checkpointRetained,
+            String failedPhase
     ) {
+        public PackagingProgressDTO(
+                String phase,
+                Integer overallPercent,
+                Integer encodePercent,
+                Double encodedSeconds,
+                Double totalDurationSeconds,
+                Double encodeSpeed,
+                Double encodeFps,
+                Long etaSeconds,
+                List<String> requestedRenditions,
+                List<PackagingTierProgressDTO> tiers,
+                int uploadedFiles,
+                long uploadedBytes,
+                int spoolPendingFiles,
+                long spoolPendingBytes,
+                int inFlightUploads,
+                boolean sourceFenced,
+                Long updatedAtEpochMs,
+                Long encodeProgressUpdatedAtEpochMs
+        ) {
+            this(
+                    phase, overallPercent, encodePercent, encodedSeconds, totalDurationSeconds,
+                    encodeSpeed, encodeFps, etaSeconds, requestedRenditions, tiers,
+                    uploadedFiles, uploadedBytes, spoolPendingFiles, spoolPendingBytes,
+                    inFlightUploads, sourceFenced, updatedAtEpochMs, encodeProgressUpdatedAtEpochMs,
+                    null, false, null
+            );
+        }
     }
 
     record PackagingJobSnapshotDTO(

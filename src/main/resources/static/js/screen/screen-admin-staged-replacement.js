@@ -517,6 +517,15 @@
         var cancelBtn = document.getElementById('stagedReplCancelBtn');
         var techDetails = document.getElementById('stagedReplTechnicalDetails');
         var techGrid = document.getElementById('stagedReplTechGrid');
+        var historySummary = document.getElementById('stagedReplHistorySummary');
+        var historySummaryText = document.getElementById('stagedReplHistorySummaryText');
+        var historyExpanded = false;
+        if (historySummary && typeof historySummary.addEventListener === 'function') {
+            historySummary.addEventListener('toggle', function () {
+                historyExpanded = !!historySummary.open;
+                renderState();
+            });
+        }
 
         var cutoverDialog = document.getElementById('stagedReplCutoverDialog');
         var cutoverSummary = document.getElementById('stagedReplCutoverSummary');
@@ -995,6 +1004,7 @@
             }
 
             if (!detail || state.featureDisabled) {
+                if (historySummary) historySummary.style.display = 'none';
                 if (statusCard) statusCard.style.display = 'none';
                 if (progressWrap) progressWrap.style.display = 'none';
                 if (dubNotice) dubNotice.style.display = 'none';
@@ -1007,7 +1017,31 @@
                 return;
             }
 
-            if (statusCard) statusCard.style.display = 'block';
+            var isCompactHistorical = !state.currentReplacement
+                && (detail.status === 'CANCELLED' || detail.status === 'CUTOVER_COMMITTED');
+            if (section && section.classList) {
+                if (isCompactHistorical) {
+                    section.classList.add('staged-repl-panel--compact');
+                } else {
+                    section.classList.remove('staged-repl-panel--compact');
+                }
+            }
+            if (historySummary) {
+                if (isCompactHistorical) {
+                    historySummary.style.display = 'block';
+                    var summaryTarget = historySummaryText || historySummary;
+                    summaryTarget.textContent = 'Lịch sử thay thế gần nhất: ' + meta.label
+                        + (detail.candidateVideoRelativePath ? (' • ' + detail.candidateVideoRelativePath) : '')
+                        + (historyExpanded ? ' (ẩn chi tiết)' : ' (xem chi tiết)');
+                } else {
+                    historySummary.style.display = 'none';
+                    historySummary.open = false;
+                    historyExpanded = false;
+                }
+            }
+            if (statusCard) {
+                statusCard.style.display = (isCompactHistorical && !historyExpanded) ? 'none' : 'block';
+            }
             syncSectionVisibility();
 
             if (candidateFileEl) {
@@ -1038,15 +1072,31 @@
                 candidateMetaEl.textContent = parts.join(' • ');
             }
 
-            // Live or indeterminate progress indicator (STAGED / PACKAGING / pending dub)
+            // Live or indeterminate progress indicator (STAGED / PACKAGING / pending dub / FAILED with retained checkpoint)
             var isPollingState = shouldPollReplacement(detail);
+            var failedRetainedCp = !isPollingState
+                && detail.status === 'FAILED'
+                && detail.packagingProgress
+                && detail.packagingProgress.checkpointRetained === true;
             if (progressWrap) {
-                progressWrap.style.display = isPollingState ? 'block' : 'none';
+                progressWrap.style.display = (isPollingState || failedRetainedCp) ? 'block' : 'none';
             }
-            if (isPollingState) {
-                var fallbackMsg = detail.status === 'STAGED'
-                    ? 'Đang chuẩn bị và đăng ký tệp video thay thế...'
-                    : 'Đang đóng gói Hybrid HLS cho bản thay thế...';
+            if (isPollingState || failedRetainedCp) {
+                var fallbackMsg = failedRetainedCp
+                    ? 'Tải lên thất bại — bản mã hóa đã xác minh được giữ tạm để thử lại (không cần mã hóa lại).'
+                    : (detail.status === 'STAGED'
+                        ? 'Đang chuẩn bị và đăng ký tệp video thay thế...'
+                        : 'Đang đóng gói Hybrid HLS cho bản thay thế...');
+                var progPayload = failedRetainedCp
+                    ? {
+                        phase: 'FAILED',
+                        overallPercent: null,
+                        encodePercent: null,
+                        detailStage: detail.packagingProgress.detailStage || 'UPLOAD_FAILED_CHECKPOINT_RETAINED',
+                        checkpointRetained: true,
+                        failedPhase: detail.packagingProgress.failedPhase || null
+                    }
+                    : (detail.packagingProgress || null);
                 if (HlsProgressUi && typeof HlsProgressUi.renderProgressTelemetry === 'function') {
                     HlsProgressUi.renderProgressTelemetry({
                         messageEl: progressMessage,
@@ -1055,8 +1105,8 @@
                         metricsEl: progressMetrics,
                         tiersEl: progressTiers,
                         staleEl: progressStaleNote
-                    }, detail.packagingProgress || null, {
-                        active: true,
+                    }, progPayload, {
+                        active: isPollingState,
                         fallbackMessage: fallbackMsg,
                         heartbeatAt: detail.packagingJobHeartbeatAt || null
                     });

@@ -118,6 +118,8 @@ public class RunOneHlsPackagingJobUseCase {
     private final LongSupplier nanoTimeSupplier;
     private final HlsPackagingHeartbeatSupervisor.SchedulerFactory schedulerFactory;
     private final ThreadPoolExecutor workerExecutor;
+    private volatile HlsStorageHealthGate storageHealthGateOrNull;
+    private volatile HlsStorageHealthGate.StorageReadinessProbe storageRecoveryProbeOrNull;
 
     private final AtomicBoolean shutdownRequested = new AtomicBoolean(false);
     private final Set<ActiveAttempt> activeAttempts = ConcurrentHashMap.newKeySet();
@@ -185,10 +187,40 @@ public class RunOneHlsPackagingJobUseCase {
         this.workerExecutor = createBoundedWorkerPool(policy.maxConcurrentJobs());
     }
 
+    /**
+     * Attaches an optional bounded R2 storage-health gate (F-06). When OPEN, {@link #runOnce()}
+     * returns {@link HlsWorkerRuntimeStatus#OPERATIONAL_BLOCKED} before claiming new jobs so
+     * queued episodes are preserved in {@code PENDING} across shared R2 outages or 401/403 errors.
+     */
+    public void setStorageHealthGate(HlsStorageHealthGate storageHealthGate) {
+        this.storageHealthGateOrNull = storageHealthGate;
+    }
+
+    /**
+     * Attaches an optional bounded storage readiness probe invoked strictly when recovering from
+     * an expired OPEN storage-health cooldown BEFORE claiming another queued episode.
+     */
+    public void setStorageRecoveryProbe(HlsStorageHealthGate.StorageReadinessProbe storageRecoveryProbe) {
+        this.storageRecoveryProbeOrNull = storageRecoveryProbe;
+    }
+
     public HlsWorkerRunOutcome runOnce() {
         long runStartNanos = nanoTimeSupplier.getAsLong();
         if (shutdownRequested.get()) {
             return HlsWorkerRunOutcome.preClaimShutdown(policy.workerId(), elapsedSince(runStartNanos));
+        }
+
+        HlsStorageHealthGate healthGate = this.storageHealthGateOrNull;
+        if (healthGate != null) {
+            Optional<String> blocked = healthGate.checkGateOrProbeRecovery(this.storageRecoveryProbeOrNull);
+            if (blocked.isPresent()) {
+                return HlsWorkerRunOutcome.operationalBlocked(
+                        policy.workerId(),
+                        "STORAGE_HEALTH_GATE",
+                        blocked.get(),
+                        elapsedSince(runStartNanos)
+                );
+            }
         }
 
         HlsWorkerAdmissionPort.AdmissionDecision admission = admissionPort.tryAcquire();
@@ -301,7 +333,8 @@ public class RunOneHlsPackagingJobUseCase {
                             throw new IllegalStateException("ActiveAttempt not initialized for physical work [" + label + "].");
                         }
                         return a.registerChildPhysicalWork(label);
-                    }
+                    },
+                    policy.offlineComputationGrace()
             );
             HlsPackagingHeartbeatSupervisor supervisor = schedulerFactory != null
                     ? new HlsPackagingHeartbeatSupervisor(
@@ -494,11 +527,11 @@ public class RunOneHlsPackagingJobUseCase {
                     return true;
                 }
                 boolean guardCancelled = attempt.leaseGuard.isCancelled();
-                boolean guardNonLive = !attempt.leaseGuard.isLeaseConsideredLive();
+                boolean guardNonLive = !attempt.leaseGuard.isLocalComputationAllowed();
                 if (guardNonLive && !guardCancelled) {
                     attempt.leaseGuard.cancelAndInterrupt(
                             SupervisedHlsPackagingLeaseGuard.CancellationCause.LEASE_DEADLINE_EXCEEDED,
-                            "Confirmed lease safety deadline exceeded while awaiting attempt."
+                            "Confirmed lease safety deadline (and any bounded offline computation grace) exceeded while awaiting attempt."
                     );
                     guardCancelled = true;
                 }
@@ -522,7 +555,7 @@ public class RunOneHlsPackagingJobUseCase {
                     if (attempt.allPhysicalDrainedLatch.getCount() == 0L
                             || shutdownRequested.get()
                             || attempt.leaseGuard.isCancelled()
-                            || !attempt.leaseGuard.isLeaseConsideredLive()
+                            || !attempt.leaseGuard.isLocalComputationAllowed()
                             || attempt.b1Finished.get()) {
                         continue;
                     }

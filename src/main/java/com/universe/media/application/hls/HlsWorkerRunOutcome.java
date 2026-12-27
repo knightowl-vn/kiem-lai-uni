@@ -107,6 +107,26 @@ public record HlsWorkerRunOutcome(
         );
     }
 
+    public static HlsWorkerRunOutcome operationalBlocked(String workerId, String stage, String reason, Duration elapsed) {
+        return new HlsWorkerRunOutcome(
+                HlsWorkerRuntimeStatus.OPERATIONAL_BLOCKED,
+                workerId,
+                null,
+                null,
+                null,
+                0L,
+                0,
+                stage,
+                0,
+                0,
+                reason,
+                elapsed,
+                true,
+                null,
+                null
+        );
+    }
+
     public static HlsWorkerRunOutcome claimOrRuntimeError(
             String workerId,
             String stage,

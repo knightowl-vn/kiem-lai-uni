@@ -106,13 +106,14 @@ public final class HlsPackagingHeartbeatSupervisor {
         Objects.requireNonNull(policy, "policy cannot be null.");
         this.leaseDuration = policy.leaseDuration();
         this.heartbeatInterval = policy.heartbeatInterval();
-        this.maxAttemptDuration = policy.maxAttemptDuration();
+        this.maxAttemptDuration = policy.resolveMaxAttemptDuration(lease.encodingProfile());
         this.shutdownGrace = policy.shutdownGrace();
         this.clockPort = Objects.requireNonNull(clockPort, "clockPort cannot be null.");
         this.nanoTimeSupplier = Objects.requireNonNull(nanoTimeSupplier, "nanoTimeSupplier cannot be null.");
         this.schedulerFactory = Objects.requireNonNull(schedulerFactory, "schedulerFactory cannot be null.");
-        long beatsPerLease = Math.max(1L, leaseDuration.toMillis() / Math.max(1L, heartbeatInterval.toMillis()));
-        this.maxConsecutiveFailures = (int) Math.min(Integer.MAX_VALUE, Math.max(4L, beatsPerLease * 2L));
+        long totalAllowedWindowMillis = leaseDuration.toMillis() + policy.offlineComputationGrace().toMillis();
+        long beatsInAllowedWindow = Math.max(1L, totalAllowedWindowMillis / Math.max(1L, heartbeatInterval.toMillis()));
+        this.maxConsecutiveFailures = (int) Math.min(Integer.MAX_VALUE, Math.max(4L, beatsInAllowedWindow * 2L));
         this.minProgressPersistIntervalNanos = DEFAULT_MIN_PROGRESS_PERSIST_INTERVAL.toNanos();
     }
 
@@ -178,10 +179,11 @@ public final class HlsPackagingHeartbeatSupervisor {
             onAttemptDeadlineReached();
             return;
         }
-        if (!leaseGuard.isLeaseConsideredLive()) {
+        if (!leaseGuard.isLocalComputationAllowed()) {
             leaseGuard.cancelAndInterrupt(
                     SupervisedHlsPackagingLeaseGuard.CancellationCause.LEASE_DEADLINE_EXCEEDED,
-                    "Confirmed lease safety deadline reached for job [" + lease.jobId() + "]."
+                    "Confirmed lease safety deadline (and any bounded offline computation grace) reached for job ["
+                            + lease.jobId() + "]."
             );
             cancelScheduledTasks();
             return;
@@ -247,6 +249,26 @@ public final class HlsPackagingHeartbeatSupervisor {
                 }
             } else {
                 heartbeatFailureCount.incrementAndGet();
+                boolean canReconcileExpiredUnreclaimed = leaseGuard.isTransientDbUnavailable()
+                        && !leaseGuard.offlineComputationGrace().isZero()
+                        && leaseGuard.isLocalComputationAllowed();
+                if (canReconcileExpiredUnreclaimed) {
+                    HeartbeatMediaVideoPackagingJobUseCase.LeaseReconciliationStatus recon =
+                            heartbeatUseCase.inspectLeaseReconciliationStatus(
+                                    lease.jobId(),
+                                    lease.packagingMode(),
+                                    workerId,
+                                    lease.leaseGeneration()
+                            );
+                    if (recon == HeartbeatMediaVideoPackagingJobUseCase.LeaseReconciliationStatus.STILL_OWNED_EXPIRED_UNRECLAIMED
+                            || recon == HeartbeatMediaVideoPackagingJobUseCase.LeaseReconciliationStatus.STILL_LIVE) {
+                        log.warn("Heartbeat renewal returned 0 for job [{}], gen={} after transient DB outage, "
+                                        + "but authoritative status is {} (unreclaimed, uncancelled). Preserving confirmed expiry ({}) "
+                                        + "without extending lease so local FFmpeg may finish and seal checkpoint within offline grace.",
+                                lease.jobId(), lease.leaseGeneration(), recon, leaseGuard.confirmedLeaseExpiresAt());
+                        return;
+                    }
+                }
                 leaseGuard.cancelAndInterrupt(
                         SupervisedHlsPackagingLeaseGuard.CancellationCause.HEARTBEAT_REJECTED,
                         "Heartbeat rejected for job [" + lease.jobId() + "], generation=" + lease.leaseGeneration()
@@ -254,9 +276,13 @@ public final class HlsPackagingHeartbeatSupervisor {
                 cancelScheduledTasks();
             }
         } catch (Throwable ex) {
+            if (ex instanceof VirtualMachineError vmError) {
+                throw vmError;
+            }
             heartbeatFailureCount.incrementAndGet();
             int consecutive = consecutiveFailureCount.incrementAndGet();
-            if (!leaseGuard.isLeaseConsideredLive() || consecutive >= maxConsecutiveFailures) {
+            leaseGuard.recordTransientHeartbeatFailure(sanitizeError(ex));
+            if (!leaseGuard.isLocalComputationAllowed() || consecutive >= maxConsecutiveFailures) {
                 leaseGuard.cancelAndInterrupt(
                         SupervisedHlsPackagingLeaseGuard.CancellationCause.LEASE_DEADLINE_EXCEEDED,
                         "Heartbeat unable to confirm renewal after " + consecutive
@@ -264,8 +290,15 @@ public final class HlsPackagingHeartbeatSupervisor {
                 );
                 cancelScheduledTasks();
             } else {
-                log.warn("Transient heartbeat failure #{} for job [{}], gen={} (local confirmed expiry preserved): {}",
-                        consecutive, lease.jobId(), lease.leaseGeneration(), sanitizeError(ex));
+                log.warn("Transient heartbeat failure #{} for job [{}], gen={} (confirmedLeaseExpiresAt={} preserved; "
+                                + "leaseLive={}, offlineLocalGraceActive={}): {}",
+                        consecutive,
+                        lease.jobId(),
+                        lease.leaseGeneration(),
+                        leaseGuard.confirmedLeaseExpiresAt(),
+                        leaseGuard.isLeaseConsideredLive(),
+                        !leaseGuard.isLeaseConsideredLive() && leaseGuard.isLocalComputationAllowed(),
+                        sanitizeError(ex));
             }
         } finally {
             inFlightBeatCount.set(0);
@@ -357,6 +390,10 @@ public final class HlsPackagingHeartbeatSupervisor {
         executor.setContinueExistingPeriodicTasksAfterShutdownPolicy(false);
         executor.setRemoveOnCancelPolicy(true);
         return executor;
+    }
+
+    Duration effectiveMaxAttemptDuration() {
+        return maxAttemptDuration;
     }
 
     public int heartbeatSuccessCount() {

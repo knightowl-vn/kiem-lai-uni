@@ -26,11 +26,14 @@ public record HlsWorkerRuntimePolicy(
         int segmentDurationSeconds,
         MediaVideoPackagingMode packagingMode,
         HlsWorkerSourceLocalityFilter sourceLocalityFilter,
-        Duration efficientMaxAttemptDuration
+        Duration efficientMaxAttemptDuration,
+        Duration offlineComputationGrace
 ) {
 
     public static final int MAX_CONCURRENT_JOBS = 4;
     public static final Duration DEFAULT_EFFICIENT_MAX_ATTEMPT_DURATION = Duration.ofMinutes(480);
+    public static final Duration DEFAULT_OFFLINE_COMPUTATION_GRACE = Duration.ofMinutes(15);
+    public static final Duration MAX_OFFLINE_COMPUTATION_GRACE = Duration.ofMinutes(60);
 
     public HlsWorkerRuntimePolicy {
         workerId = HlsWorkerIdentity.validate(workerId);
@@ -70,6 +73,14 @@ public record HlsWorkerRuntimePolicy(
         efficientMaxAttemptDuration = efficientMaxAttemptDuration != null
                 ? requirePositive("efficientMaxAttemptDuration", efficientMaxAttemptDuration)
                 : maxAttemptDuration;
+        offlineComputationGrace = offlineComputationGrace != null ? offlineComputationGrace : Duration.ZERO;
+        if (offlineComputationGrace.isNegative()
+                || offlineComputationGrace.compareTo(MAX_OFFLINE_COMPUTATION_GRACE) > 0) {
+            throw new IllegalArgumentException(
+                    "offlineComputationGrace must be between 0s and " + MAX_OFFLINE_COMPUTATION_GRACE
+                            + ", got: " + offlineComputationGrace
+            );
+        }
     }
 
     /**
@@ -85,6 +96,42 @@ public record HlsWorkerRuntimePolicy(
                     : efficientMaxAttemptDuration;
         }
         return maxAttemptDuration;
+    }
+
+    /**
+     * Backward-compatible constructor defaulting {@code offlineComputationGrace} to {@link Duration#ZERO}.
+     */
+    public HlsWorkerRuntimePolicy(
+            String workerId,
+            int maxConcurrentJobs,
+            Duration leaseDuration,
+            Duration heartbeatInterval,
+            Duration leaseSafetyMargin,
+            Duration maxAttemptDuration,
+            Duration shutdownGrace,
+            StorageProviderId outputProviderId,
+            String outputBucketName,
+            int segmentDurationSeconds,
+            MediaVideoPackagingMode packagingMode,
+            HlsWorkerSourceLocalityFilter sourceLocalityFilter,
+            Duration efficientMaxAttemptDuration
+    ) {
+        this(
+                workerId,
+                maxConcurrentJobs,
+                leaseDuration,
+                heartbeatInterval,
+                leaseSafetyMargin,
+                maxAttemptDuration,
+                shutdownGrace,
+                outputProviderId,
+                outputBucketName,
+                segmentDurationSeconds,
+                packagingMode,
+                sourceLocalityFilter,
+                efficientMaxAttemptDuration,
+                Duration.ZERO
+        );
     }
 
     /**

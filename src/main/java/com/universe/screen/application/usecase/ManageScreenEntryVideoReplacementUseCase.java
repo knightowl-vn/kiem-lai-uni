@@ -1520,9 +1520,21 @@ public class ManageScreenEntryVideoReplacementUseCase {
         locked.markCutoverCommitted(command.confirmedByPrincipalId(), now);
         ScreenEntryVideoReplacement committed = replacementRepository.save(locked);
 
-        // 7F: Reference-aware old cloud-MP4 visibility demotion (asset already locked in T1; ref already proven in T4!)
+        // 7F: Reference-aware old cloud-MP4 visibility demotion + cancel active packaging jobs on replaced base video (F-05)
         if (!discovery.baseIsLocalFirst() && !baseHasOtherPublishedRef) {
             mediaVisibilityPort.makeVideoPrivate(discovery.baseLiveVideoAssetId(), entryId);
+        }
+        if (discovery.baseLiveVideoAssetId() != null && !baseHasOtherPublishedRef) {
+            List<UUID> remainingBaseRefs =
+                    entryRepository.findEntryIdsByVideoMediaAssetIdForUpdate(discovery.baseLiveVideoAssetId());
+            boolean hasOtherBaseEntryRef = remainingBaseRefs != null
+                    && remainingBaseRefs.stream().anyMatch(id -> !entryId.equals(id));
+            if (!hasOtherBaseEntryRef) {
+                mediaVisibilityPort.cancelActivePackagingJobsForVideoAsset(
+                        discovery.baseLiveVideoAssetId(),
+                        "Base video superseded by staged replacement cutover on Screen entry [" + entryId + "]."
+                );
+            }
         }
 
         return committed;

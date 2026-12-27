@@ -17,6 +17,14 @@ public interface ScreenLocalFirstSourcePort {
 
     boolean isLocalFirstEnabled();
 
+    /**
+     * Checks truthfully whether a registered local-first source file is currently accessible on disk
+     * (returns {@code false} when drive E: is disconnected, F-13).
+     */
+    default boolean isLocalSourceFilePhysicallyAccessible(String relativePath) {
+        return isLocalFirstEnabled() && relativePath != null && !relativePath.isBlank();
+    }
+
     List<LocalSourceCandidateView> listLocalSources(String mediaKindFilter);
 
     LocalVideoProbeView probeLocalVideo(String relativePath);
@@ -304,8 +312,26 @@ public interface ScreenLocalFirstSourcePort {
             String relativePath,
             long sizeBytes,
             String mimeType,
-            String contentHash
+            String contentHash,
+            boolean physicallyAccessible
     ) {
+        public LocalFirstAssetSnapshot(
+                UUID assetId,
+                String mediaType,
+                String status,
+                String visibility,
+                int currentVersionNumber,
+                String clientTag,
+                String originalFilename,
+                String relativePath,
+                long sizeBytes,
+                String mimeType,
+                String contentHash
+        ) {
+            this(assetId, mediaType, status, visibility, currentVersionNumber, clientTag,
+                    originalFilename, relativePath, sizeBytes, mimeType, contentHash, true);
+        }
+
         public LocalFirstAssetSnapshot(
                 UUID assetId,
                 String mediaType,
@@ -319,7 +345,7 @@ public interface ScreenLocalFirstSourcePort {
                 String mimeType
         ) {
             this(assetId, mediaType, status, visibility, currentVersionNumber, clientTag,
-                    originalFilename, relativePath, sizeBytes, mimeType, null);
+                    originalFilename, relativePath, sizeBytes, mimeType, null, true);
         }
     }
 }

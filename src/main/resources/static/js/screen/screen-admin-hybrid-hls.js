@@ -1094,6 +1094,8 @@
         var simpleSaveDubBtn = document.getElementById('simpleSaveDubBtn');
         var cancelSimpleDubBtn = document.getElementById('cancelSimpleDubBtn');
 
+        var hasIncrementalCoordinator = !!document.getElementById('incrementalHlsSection');
+        var activeVideoEyebrow = document.getElementById('activeVideoEyebrow');
         var isPrimaryVisible = !!simpleProcessingBadge;
 
         // Advanced / Technical Elements
@@ -1226,7 +1228,7 @@
         function scheduleNextPoll() {
             if (state.pollTimerId !== null) return;
             if (document.hidden) {
-                stopPolling('Tạm dừng cập nhật khi tab đang ẩn.', false);
+                stopPolling('Tab đang ẩn — hệ thống vẫn tiếp tục xử lý nền; giao diện sẽ tự cập nhật lại khi bạn quay lại tab này.', false);
                 return;
             }
             if (state.pollAttempts >= MAX_POLL_ATTEMPTS) {
@@ -1310,15 +1312,20 @@
             }
 
             if (requestBtn) {
-                var active = !!(status && isActiveJobStatus(status.latestJobStatus));
-                var missingVideo = !hasVideo && (!status || !status.videoMediaAssetId);
-                requestBtn.disabled = state.mutating || state.featureDisabled || active || missingVideo || isArchivedReadOnly;
-                if (display.key === 'NEEDS_REPACKAGE' || display.key === 'FAILED' || display.key === 'CANCELLED') {
-                    requestBtn.textContent = 'Đóng gói lại Hybrid HLS';
-                } else if (active) {
-                    requestBtn.textContent = status.latestJobStatus === 'PENDING' ? 'Đang chờ đóng gói...' : 'Đang đóng gói...';
+                if (hasIncrementalCoordinator) {
+                    requestBtn.style.display = 'none';
+                    requestBtn.disabled = true;
                 } else {
-                    requestBtn.textContent = 'Đóng gói Hybrid HLS';
+                    var active = !!(status && isActiveJobStatus(status.latestJobStatus));
+                    var missingVideo = !hasVideo && (!status || !status.videoMediaAssetId);
+                    requestBtn.disabled = state.mutating || state.featureDisabled || active || missingVideo || isArchivedReadOnly;
+                    if (display.key === 'NEEDS_REPACKAGE' || display.key === 'FAILED' || display.key === 'CANCELLED') {
+                        requestBtn.textContent = 'Đóng gói lại Hybrid HLS';
+                    } else if (active) {
+                        requestBtn.textContent = status.latestJobStatus === 'PENDING' ? 'Đang chờ đóng gói...' : 'Đang đóng gói...';
+                    } else {
+                        requestBtn.textContent = 'Đóng gói Hybrid HLS';
+                    }
                 }
             }
 
@@ -1335,13 +1342,30 @@
             if (simpleProcessingSubtext) {
                 simpleProcessingSubtext.textContent = simpleState.subtext;
             }
+            var failedWithRetainedCheckpoint = !simpleState.active
+                && status
+                && status.latestJobStatus === 'FAILED'
+                && status.latestJobProgress
+                && status.latestJobProgress.checkpointRetained === true;
             if (simpleProcessingProgressWrap) {
-                simpleProcessingProgressWrap.style.display = simpleState.active ? 'block' : 'none';
+                simpleProcessingProgressWrap.style.display = (simpleState.active || failedWithRetainedCheckpoint) ? 'block' : 'none';
             }
-            if (simpleState.active) {
-                var fallbackMsg = simpleState.dubNotice
-                    ? simpleState.dubNotice
-                    : (simpleState.label + '...');
+            if (simpleState.active || failedWithRetainedCheckpoint) {
+                var fallbackMsg = failedWithRetainedCheckpoint
+                    ? 'Tải lên thất bại — bản mã hóa đã xác minh được giữ tạm để thử lại (không cần mã hóa lại).'
+                    : (simpleState.dubNotice
+                        ? simpleState.dubNotice
+                        : (simpleState.label + '...'));
+                var progressPayload = failedWithRetainedCheckpoint
+                    ? {
+                        phase: 'FAILED',
+                        overallPercent: null,
+                        encodePercent: null,
+                        detailStage: status.latestJobProgress.detailStage || 'UPLOAD_FAILED_CHECKPOINT_RETAINED',
+                        checkpointRetained: true,
+                        failedPhase: status.latestJobProgress.failedPhase || null
+                    }
+                    : (status ? status.latestJobProgress : null);
                 if (HlsProgressUi && typeof HlsProgressUi.renderProgressTelemetry === 'function') {
                     HlsProgressUi.renderProgressTelemetry({
                         messageEl: simpleProgressMessage,
@@ -1350,8 +1374,8 @@
                         metricsEl: simpleProgressMetrics,
                         tiersEl: simpleProgressTiers,
                         staleEl: simpleProgressStaleNote
-                    }, status ? status.latestJobProgress : null, {
-                        active: true,
+                    }, progressPayload, {
+                        active: simpleState.active,
                         fallbackMessage: fallbackMsg,
                         heartbeatAt: status ? status.latestJobHeartbeatAt : null
                     });
@@ -1359,12 +1383,19 @@
                     simpleProgressMessage.textContent = fallbackMsg;
                 }
             }
+            var hasPlayableHls = !!(status && status.videoOnlyReady === true
+                && Array.isArray(status.readyVideoRenditions)
+                && status.readyVideoRenditions.length > 0);
+            if (activeVideoEyebrow && status) {
+                activeVideoEyebrow.style.display = hasPlayableHls ? '' : 'none';
+            }
             if (videoCardFormatText && videoIsLocalFirst && status) {
-                var readyTiers = Array.isArray(status.readyVideoRenditions) && status.readyVideoRenditions.length > 0
-                    ? status.readyVideoRenditions
-                    : (Array.isArray(status.latestJobRequestedRenditions) ? status.latestJobRequestedRenditions : []);
-                if (readyTiers.length > 0 && HlsProgressUi && typeof HlsProgressUi.formatRenditionBadgeList === 'function') {
-                    videoCardFormatText.textContent = 'HLS (' + HlsProgressUi.formatRenditionBadgeList(readyTiers) + ')';
+                if (hasPlayableHls && HlsProgressUi && typeof HlsProgressUi.formatRenditionBadgeList === 'function') {
+                    videoCardFormatText.textContent = 'HLS (' + HlsProgressUi.formatRenditionBadgeList(status.readyVideoRenditions) + ')';
+                } else if (status.latestJobStatus && isActiveJobStatus(status.latestJobStatus)) {
+                    videoCardFormatText.textContent = 'Chưa sẵn sàng (đang đóng gói)';
+                } else {
+                    videoCardFormatText.textContent = 'Chưa có bản phát sóng';
                 }
             }
             if (simpleDubStatusBanner) {
@@ -2015,14 +2046,14 @@
                 renderSimpleAudioSummary();
                 renderAudioTracks();
                 renderSubtitles();
-                if (!isPoll && typeof document !== 'undefined' && typeof document.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+                if (typeof document !== 'undefined' && typeof document.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
                     document.dispatchEvent(new CustomEvent('screen:hybrid-status-updated', {
                         detail: { hasVideo: hasVideo, videoMediaAssetId: currentVideoAssetId }
                     }));
                 }
 
                 if (!tracksOnly) {
-                    if (state.lastStatus && isActiveJobStatus(state.lastStatus.latestJobStatus) && !state.featureDisabled) {
+                    if (!hasIncrementalCoordinator && state.lastStatus && isActiveJobStatus(state.lastStatus.latestJobStatus) && !state.featureDisabled) {
                         if (state.consecutivePollErrors >= MAX_CONSECUTIVE_POLL_ERRORS) {
                             stopPolling('Tạm dừng tự động cập nhật do lỗi kết nối liên tiếp. Nhấn "Kiểm tra lại trạng thái" để thử lại.', true);
                         } else {
@@ -2038,9 +2069,13 @@
                     return;
                 }
                 state.consecutivePollErrors += 1;
-                if (isPoll && state.consecutivePollErrors >= MAX_CONSECUTIVE_POLL_ERRORS) {
-                    stopPolling('Đã dừng tự động cập nhật do mất kết nối mạng. Nhấn "Kiểm tra lại trạng thái" để thử lại.', true);
-                } else if (!isPoll) {
+                if (isPoll) {
+                    if (state.consecutivePollErrors >= MAX_CONSECUTIVE_POLL_ERRORS) {
+                        stopPolling('Đã dừng tự động cập nhật do mất kết nối mạng. Nhấn "Kiểm tra lại trạng thái" để thử lại.', true);
+                    } else {
+                        scheduleNextPoll();
+                    }
+                } else {
                     showAlert('error', 'Không thể kết nối máy chủ để tải trạng thái Hybrid HLS.');
                     setManualRefreshVisibility(true);
                 }
@@ -2103,7 +2138,7 @@
                 renderSimpleAudioSummary();
                 renderAudioTracks();
                 renderSubtitles();
-                if (!isPoll && typeof document !== 'undefined' && typeof document.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+                if (typeof document !== 'undefined' && typeof document.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
                     document.dispatchEvent(new CustomEvent('screen:hybrid-status-updated', {
                         detail: { hasVideo: hasVideo, videoMediaAssetId: currentVideoAssetId }
                     }));
@@ -3345,7 +3380,7 @@
 
         document.addEventListener('visibilitychange', function () {
             if (document.hidden) {
-                stopPolling('Tạm dừng cập nhật khi tab đang ẩn.', false);
+                stopPolling('Tab đang ẩn — hệ thống vẫn tiếp tục xử lý nền; giao diện sẽ tự cập nhật lại khi bạn quay lại tab này.', false);
             } else if ((isPrimaryVisible || section.open) && state.lastStatus && isActiveJobStatus(state.lastStatus.latestJobStatus) && !state.featureDisabled) {
                 state.consecutivePollErrors = 0;
                 refreshAll({ isPoll: true, statusOnly: true });
@@ -3364,6 +3399,16 @@
             state.consecutivePollErrors = 0;
             stopPolling('', false);
             refreshAll();
+        });
+
+        var lastIncrementalJobActive = false;
+        document.addEventListener('screen:incremental-hls-status-updated', function (ev) {
+            var incStatus = ev && ev.detail ? ev.detail.status : null;
+            var nowActive = !!(incStatus && incStatus.activeJob && isActiveJobStatus(incStatus.activeJob.status));
+            if (lastIncrementalJobActive && !nowActive && !state.loading && !state.mutating) {
+                refreshAll({ isPoll: true, statusOnly: false });
+            }
+            lastIncrementalJobActive = nowActive;
         });
 
         window.addEventListener('pagehide', function () {

@@ -163,6 +163,10 @@ public class GetPublicScreenWatchUseCase {
     }
 
     public PublicScreenWatchDTO execute(String titleSlug, String entrySlug) {
+        return execute(titleSlug, entrySlug, null);
+    }
+
+    public PublicScreenWatchDTO execute(String titleSlug, String entrySlug, UUID viewerUserId) {
         if (titleSlug == null || titleSlug.isBlank()) {
             throw new PublishedScreenTitleNotFoundException(titleSlug);
         }
@@ -188,10 +192,10 @@ public class GetPublicScreenWatchUseCase {
         List<PublicScreenSubtitleDTO> preResolvedSubtitles = null;
         if (entry.getVideoMediaAssetId() != null && hybridPlaybackUseCase != null) {
             Optional<GetScreenHybridPlaybackUseCase.HybridPlaybackConfigView> hybridCfgOpt =
-                    hybridPlaybackUseCase.getPlaybackConfigForLoadedEntry(title, entry, null);
+                    hybridPlaybackUseCase.getPlaybackConfigForLoadedEntry(title, entry, viewerUserId);
             if (hybridCfgOpt == null) {
-                // Fallback strictly for unit-test Mockito mocks that only stub getPlaybackConfig(entryId, null)
-                hybridCfgOpt = hybridPlaybackUseCase.getPlaybackConfig(entry.getId(), null);
+                // Fallback strictly for unit-test Mockito mocks that only stub getPlaybackConfig(entryId, viewerUserId)
+                hybridCfgOpt = hybridPlaybackUseCase.getPlaybackConfig(entry.getId(), viewerUserId);
             }
             if (hybridCfgOpt != null && hybridCfgOpt.isPresent()) {
                 // Canonical HLS-only playback: ZERO cloud MP4 fallback URL.

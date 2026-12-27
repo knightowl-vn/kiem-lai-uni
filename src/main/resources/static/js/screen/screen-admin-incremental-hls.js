@@ -436,6 +436,8 @@
         ));
         var isUnverifiedLegacy = !!(assessment && assessment.historicalMetadataState === 'READY_LEGACY_EXCLUSIVE'
             && assessment.physicalAvailabilityState !== 'VERIFIED_PRESENT');
+        var hasPlayableActive = !!(status && status.activeVideoPackageId && !missingRemote && verifiedUnique > 0);
+        var hasNoActivePackage = !(status && status.activeVideoPackageId);
 
         if (uniqueStored <= 0 && logicalTotal <= 0 && missingBytes <= 0) {
             return {
@@ -447,16 +449,28 @@
             };
         }
 
-        var displayPrimary = missingRemote ? 0 : (verifiedUnique > 0 ? verifiedUnique : uniqueStored);
+        var displayPrimary = (missingRemote || hasNoActivePackage)
+            ? 0
+            : (verifiedUnique > 0 ? verifiedUnique : uniqueStored);
         var primaryText = missingRemote
             ? '0 B đã xác minh trên R2'
-            : (isUnverifiedLegacy ? (formatBytes(uniqueStored) + ' (chưa xác minh R2)') : formatBytes(displayPrimary));
+            : (hasNoActivePackage
+                ? '0 B (chưa có gói phát sóng đang hoạt động)'
+                : (isUnverifiedLegacy ? (formatBytes(uniqueStored) + ' (chưa xác minh R2)') : formatBytes(displayPrimary)));
 
-        var items = [
+        var items = [];
+        if (missingRemote || hasNoActivePackage) {
+            items.push({
+                label: 'Dung lượng đang phát',
+                value: '0 B',
+                hint: 'Không có gói phát sóng khả dụng hiện tại.'
+            });
+        }
+        items.push(
             {
-                label: 'Dung lượng duy nhất đã ghi nhận',
+                label: 'Dung lượng lịch sử đã ghi nhận (CSDL)',
                 value: formatBytes(uniqueStored),
-                hint: 'Không tính trùng chất lượng dùng chung.'
+                hint: 'Bản ghi siêu dữ liệu không trùng lặp; không phải dung lượng đang phát.'
             },
             {
                 label: 'Tổng dung lượng logic',
@@ -468,7 +482,7 @@
                 value: savedBytes > 0 ? formatBytes(savedBytes) : '0 B',
                 hint: 'Không sao chép hoặc tải lên lại.'
             }
-        ];
+        );
         if (rollbackOnly > 0) {
             items.push({
                 label: 'Giữ cho khôi phục gói trước',
@@ -490,11 +504,15 @@
                 hint: 'Cập nhật sau khi hoàn tất.'
             });
         }
+        var basisNoteText = (missingRemote || hasNoActivePackage)
+            ? 'Chỉ phản ánh bản ghi siêu dữ liệu lịch sử trong CSDL, không phải dung lượng phát sóng hiện tại hoặc thống kê trực tiếp từ R2.'
+            : 'Số liệu theo bản ghi hệ thống (không phải hóa đơn trực tiếp từ R2).';
         return {
             available: true,
             primaryBytes: displayPrimary,
             primaryText: primaryText,
-            basisNote: 'Số liệu theo bản ghi hệ thống (không phải hóa đơn trực tiếp từ R2).',
+            hasPlayableActive: hasPlayableActive,
+            basisNote: basisNoteText,
             items: items
         };
     }
@@ -660,6 +678,7 @@
         var state = {
             status: null,
             loading: false,
+            backgroundRefreshing: false,
             verifyingRemote: false,
             mutating: false,
             featureEnabled: ssrFeatureEnabled,
@@ -676,6 +695,8 @@
             pollTimerId: null,
             pollAttempts: 0,
             consecutivePollErrors: 0,
+            requestSeq: 0,
+            latestAppliedSeq: 0,
             destroyed: false
         };
 
@@ -727,7 +748,7 @@
         function scheduleNextPoll() {
             if (state.destroyed || state.pollTimerId !== null) return;
             if (doc.hidden) {
-                stopPolling('Tạm dừng cập nhật khi tab đang ẩn.');
+                stopPolling('Tab đang ẩn — hệ thống vẫn tiếp tục xử lý nền; giao diện sẽ tự cập nhật lại khi bạn quay lại tab này.');
                 return;
             }
             if (state.pollAttempts >= MAX_POLL_ATTEMPTS) {
@@ -768,8 +789,16 @@
         function renderSourceStrip() {
             var st = state.status;
             if (!st) return;
-            if (sourceFilenameEl && st.localSourceFilename) {
-                sourceFilenameEl.textContent = st.localSourceFilename;
+            var existingRelPath = sourceFilenameEl && typeof sourceFilenameEl.getAttribute === 'function'
+                ? sourceFilenameEl.getAttribute('data-local-relative-path')
+                : null;
+            var displaySourcePath = st.localSourceRelativePath || existingRelPath || st.localSourceFilename || null;
+            if (sourceFilenameEl && displaySourcePath) {
+                sourceFilenameEl.textContent = displaySourcePath;
+            }
+            var localSourcePathEl = doc.getElementById('simpleLocalSourcePathText');
+            if (localSourcePathEl && displaySourcePath) {
+                localSourcePathEl.textContent = displaySourcePath;
             }
             if (sourceMetaEl) {
                 var parts = [];
@@ -780,6 +809,38 @@
                     parts.push(st.localSourceAvailable ? 'Sẵn sàng' : 'Thiếu tệp gốc');
                 }
                 sourceMetaEl.textContent = parts.join(' • ');
+            }
+            // Truthfully sync top Video card eyebrow & format badge (Defects A & B)
+            var activeEyebrowEl = doc.getElementById('activeVideoEyebrow');
+            var formatEl = doc.getElementById('videoCardFormatText');
+            var assessment = st.recoveryAssessment || null;
+            var allMissing = !!(assessment && assessment.physicalAvailabilityState === 'MISSING_IN_REMOTE_STORAGE');
+            var playableTiers = (!allMissing && st.activeVideoPackageId && Array.isArray(st.tierEligibilities) && st.tierEligibilities.length > 0)
+                ? st.tierEligibilities
+                    .filter(function (t) {
+                        if (!t || !t.qualityTier) return false;
+                        if (t.dbStatus === 'MISSING_UNVERIFIED' || t.dbStatus === 'FAILED_ABANDONED') return false;
+                        if (assessment && Array.isArray(assessment.renditionDetails)) {
+                            var match = assessment.renditionDetails.find(function (rd) { return rd && rd.qualityTier === t.qualityTier; });
+                            if (match && match.physicalState === 'MISSING_IN_REMOTE_STORAGE') return false;
+                        }
+                        return true;
+                    })
+                    .map(function (t) { return t.qualityTier; })
+                : ((!allMissing && st.activeVideoPackageId && Array.isArray(st.currentAvailableTiers)) ? st.currentAvailableTiers : []);
+            var hasPlayableActive = playableTiers.length > 0;
+            if (activeEyebrowEl) {
+                activeEyebrowEl.style.display = hasPlayableActive ? '' : 'none';
+            }
+            if (formatEl) {
+                var activeJob = st.activeJob && isActiveJobStatus(st.activeJob.status);
+                if (hasPlayableActive) {
+                    formatEl.textContent = 'HLS (' + formatTierList(playableTiers) + ')';
+                } else if (activeJob) {
+                    formatEl.textContent = 'Chưa sẵn sàng (đang đóng gói)';
+                } else {
+                    formatEl.textContent = 'Chưa có bản phát sóng';
+                }
             }
             // Keep top Video card free of competing duplicate retry button / stale subtext when incremental panel is authoritative
             if (state.featureEnabled && st && st.hasVideo) {
@@ -1014,10 +1075,23 @@
                 jobMetaEl.textContent = parts.join(' • ');
             }
 
-            // Build truthful progress payload: terminal FAILED/CANCELLED NEVER pass stale encoding percent
+            // Build truthful progress payload:
+            // - FAILED preserves detailStage, checkpointRetained, failedPhase, uploadedFiles/Bytes (never fabricates percent)
+            // - CANCELLED never claims checkpointRetained=true after cleanup (F-03)
             var effectiveProgress;
             if (isTerminalStopped) {
-                effectiveProgress = { phase: job.status, overallPercent: null, encodePercent: null };
+                var rawProg = job.progress || {};
+                var isFailed = job.status === 'FAILED';
+                effectiveProgress = {
+                    phase: job.status,
+                    overallPercent: null,
+                    encodePercent: null,
+                    detailStage: isFailed ? (rawProg.detailStage || null) : null,
+                    checkpointRetained: isFailed && rawProg.checkpointRetained === true,
+                    failedPhase: isFailed ? (rawProg.failedPhase || null) : null,
+                    uploadedFiles: isFailed ? (rawProg.uploadedFiles || 0) : 0,
+                    uploadedBytes: isFailed ? (rawProg.uploadedBytes || 0) : 0
+                };
             } else if (isSucceeded) {
                 effectiveProgress = { phase: 'COMPLETED', overallPercent: 100, encodePercent: 100 };
             } else {
@@ -1385,11 +1459,18 @@
             opts = opts || {};
             var verifyRemote = !!opts.verifyRemote;
             var isPoll = !!opts.isPoll;
-            if (state.loading && !verifyRemote) return Promise.resolve(state.status);
+            if (isPoll && (state.backgroundRefreshing || state.loading || state.mutating)) {
+                return Promise.resolve(state.status);
+            }
 
-            state.loading = true;
-            if (verifyRemote) state.verifyingRemote = true;
-            renderAll();
+            var mySeq = ++state.requestSeq;
+            if (isPoll) {
+                state.backgroundRefreshing = true;
+            } else {
+                state.loading = true;
+                if (verifyRemote) state.verifyingRemote = true;
+                renderAll();
+            }
 
             var url = apiBase + '/status?verifyRemote=' + (verifyRemote ? 'true' : 'false');
             return fetchFn(url, {
@@ -1398,17 +1479,25 @@
                 headers: { 'Accept': 'application/json' }
             }).then(function (resp) {
                 return parseJsonSafely(resp).then(function (data) {
+                    if (state.destroyed || mySeq < state.latestAppliedSeq) {
+                        return state.status;
+                    }
                     if (!resp.ok) {
                         state.consecutivePollErrors += 1;
                         if (!isPoll) {
                             var err = formatApiError(resp.status, data);
                             showAlert(err.level, err.message);
                         }
-                        if (isPoll && state.consecutivePollErrors >= MAX_CONSECUTIVE_POLL_ERRORS) {
-                            stopPolling('Tạm dừng cập nhật do lỗi kết nối. Nhấn "Làm mới" để thử lại.');
+                        if (isPoll) {
+                            if (state.consecutivePollErrors >= MAX_CONSECUTIVE_POLL_ERRORS) {
+                                stopPolling('Tạm dừng cập nhật do lỗi kết nối. Nhấn "Làm mới" để thử lại.');
+                            } else {
+                                scheduleNextPoll();
+                            }
                         }
                         return null;
                     }
+                    state.latestAppliedSeq = mySeq;
                     state.status = data;
                     state.consecutivePollErrors = 0;
                     if (verifyRemote) {
@@ -1422,20 +1511,38 @@
                         stopPolling('');
                         state.pollAttempts = 0;
                     }
+                    if (typeof doc.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+                        doc.dispatchEvent(new CustomEvent('screen:incremental-hls-status-updated', {
+                            detail: { status: data }
+                        }));
+                    }
                     return data;
                 });
             }).catch(function () {
+                if (state.destroyed || mySeq < state.latestAppliedSeq) {
+                    return null;
+                }
                 state.consecutivePollErrors += 1;
-                if (isPoll && state.consecutivePollErrors >= MAX_CONSECUTIVE_POLL_ERRORS) {
-                    stopPolling('Đã dừng tự động cập nhật do lỗi mạng. Nhấn "Làm mới" để thử lại.');
-                } else if (!isPoll) {
+                if (isPoll) {
+                    if (state.consecutivePollErrors >= MAX_CONSECUTIVE_POLL_ERRORS) {
+                        stopPolling('Đã dừng tự động cập nhật do lỗi mạng. Nhấn "Làm mới" để thử lại.');
+                    } else {
+                        scheduleNextPoll();
+                    }
+                } else {
                     showAlert('error', 'Lỗi kết nối khi tải trạng thái video HLS.');
                 }
                 return null;
             }).finally(function () {
-                state.loading = false;
-                state.verifyingRemote = false;
-                renderAll();
+                if (isPoll) {
+                    state.backgroundRefreshing = false;
+                } else if (mySeq >= state.latestAppliedSeq) {
+                    state.loading = false;
+                    state.verifyingRemote = false;
+                }
+                if (!state.destroyed) {
+                    renderAll();
+                }
             });
         }
 
@@ -1703,6 +1810,19 @@
             var job = state.status && state.status.activeJob;
             if (state.mutating || !job || !job.jobId || !job.cancellable) return;
 
+            var hasRetainedCp = !!(job.progress && job.progress.checkpointRetained === true);
+            var confirmFn = deps.confirm
+                    || (typeof globalThis !== 'undefined' && typeof globalThis.confirm === 'function' ? globalThis.confirm : null)
+                    || (typeof window !== 'undefined' && typeof window.confirm === 'function' ? window.confirm.bind(window) : null);
+            if (typeof confirmFn === 'function') {
+                var confirmMsg = hasRetainedCp
+                        ? 'Hủy tác vụ này sẽ DỪNG xử lý và XÓA bản mã hóa cục bộ (checkpoint) đang được lưu tạm trên máy xử lý. Gói đang phát hiện tại (nếu có) không bị ảnh hưởng. Bạn có chắc chắn muốn hủy?'
+                        : 'Bạn có chắc chắn muốn hủy tác vụ xử lý HLS hiện tại? Nếu đã có bản mã hóa tạm cục bộ, dữ liệu tạm đó sẽ bị xóa. Gói đang phát hiện tại không bị ảnh hưởng.';
+                if (!confirmFn(confirmMsg)) {
+                    return;
+                }
+            }
+
             state.mutating = true;
             hideAlert();
             renderAll();
@@ -1852,7 +1972,7 @@
         };
         var onVisibility = function () {
             if (doc.hidden) {
-                stopPolling('Tạm dừng cập nhật khi tab đang ẩn.');
+                stopPolling('Tab đang ẩn — hệ thống vẫn tiếp tục xử lý nền; giao diện sẽ tự cập nhật lại khi bạn quay lại tab này.');
             } else if (state.status && state.status.activeJob && isActiveJobStatus(state.status.activeJob.status) && state.featureEnabled) {
                 state.consecutivePollErrors = 0;
                 loadStatus({ verifyRemote: false, isPoll: true });

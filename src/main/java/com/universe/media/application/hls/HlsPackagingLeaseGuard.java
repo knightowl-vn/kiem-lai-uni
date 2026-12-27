@@ -24,6 +24,17 @@ public interface HlsPackagingLeaseGuard {
 
     boolean isLeaseConsideredLive();
 
+    /**
+     * Indicates whether purely local computation (e.g. FFmpeg encoding into local scratch)
+     * may continue. Defaults to {@link #isLeaseConsideredLive()}, while supervised guards
+     * configured with a bounded offline computation grace may return {@code true} strictly
+     * for local compute during temporary DB connectivity interruptions without extending
+     * authoritative lease expiry or permitting remote uploads/publication.
+     */
+    default boolean isLocalComputationAllowed() {
+        return isLeaseConsideredLive();
+    }
+
     Optional<String> cancellationReason();
 
     default void ensureActive() {

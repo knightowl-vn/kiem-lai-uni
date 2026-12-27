@@ -132,6 +132,12 @@ public interface MediaHlsTrackPackagePort {
     List<TrackPackageRecord> findReadyAudioPackagesTargetingVideoPackage(UUID targetVideoPackageId);
 
     /**
+     * Discovery of staged {@code PROCESSING AUDIO_ONLY} packages targeting {@code targetVideoPackageId},
+     * used strictly during terminal job/candidate abandonment cleanup (indexed by V116).
+     */
+    List<TrackPackageRecord> findProcessingAudioPackagesTargetingVideoPackage(UUID targetVideoPackageId);
+
+    /**
      * Read-only lookup of {@code SUPERSEDED VIDEO_ONLY} packages for {@code (assetId, sourceVersionId)},
      * ordered most-recently superseded first, for rollback availability inspection.
      */

@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.util.UriComponentsBuilder;
 
 import java.util.Objects;
+import java.util.UUID;
 
 /**
  * Public Screen controller rendering the published audiovisual catalog at {@code /screen}
@@ -143,7 +144,14 @@ public class PublicScreenController {
             HttpServletRequest request,
             Model model
     ) {
-        PublicScreenWatchDTO watchDTO = getPublicScreenWatchUseCase.execute(titleSlug, entrySlug);
+        UUID viewerUserId = request != null
+                ? com.universe.identity.infrastructure.security.AuthenticatedRequestIdentityAccessor.find(request)
+                        .map(com.universe.identity.application.security.AuthenticatedRequestIdentity::userId)
+                        .orElse(null)
+                : null;
+        PublicScreenWatchDTO watchDTO = viewerUserId != null
+                ? getPublicScreenWatchUseCase.execute(titleSlug, entrySlug, viewerUserId)
+                : getPublicScreenWatchUseCase.execute(titleSlug, entrySlug);
         PublicScreenWatchView watchView = PublicScreenWatchView.fromDTO(watchDTO);
         PublicScreenCharacterListDTO watchCharactersDTO = getPublicScreenEntryCharactersUseCase
                 .loadForWatchSafely(watchDTO.titleId(), watchDTO.entryId());

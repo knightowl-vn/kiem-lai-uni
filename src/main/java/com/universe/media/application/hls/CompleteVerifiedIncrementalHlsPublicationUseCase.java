@@ -162,6 +162,26 @@ public class CompleteVerifiedIncrementalHlsPublicationUseCase {
     }
 
     /**
+     * Retryable exception thrown strictly when a {@link RemoteVerificationReceipt} matched the
+     * locked rendition's exact identity, version, inventory digest, init digest, count, and size,
+     * and failed validation ONLY because its validity TTL expired prior to activation.
+     * Callers may refresh the receipt strictly outside DB transactions (after re-checking lease
+     * ownership) and perform a bounded activation retry without re-encoding verified renditions.
+     */
+    public static final class RemoteReceiptExpiredBeforeActivationException extends RuntimeException {
+        private final UUID renditionId;
+
+        public RemoteReceiptExpiredBeforeActivationException(UUID renditionId, String message) {
+            super(message);
+            this.renditionId = Objects.requireNonNull(renditionId, "renditionId cannot be null.");
+        }
+
+        public UUID renditionId() {
+            return renditionId;
+        }
+    }
+
+    /**
      * Transient retryable conflict thrown strictly inside the atomic activation transaction if a
      * concurrently committed {@code AUDIO_ONLY} package targeting {@code P1} belongs to an audio
      * asset that was not yet included in the deterministic {@code T1} lock set.
@@ -227,6 +247,73 @@ public class CompleteVerifiedIncrementalHlsPublicationUseCase {
      * Marks a failed {@code STAGING} rendition {@code FAILED_ABANDONED} without touching any verified
      * or shared rendition.
      */
+    /**
+     * Adopts an existing compatible {@code STAGING} rendition row (rotating its attempt fence token
+     * to the active lease generation so stale earlier attempts cannot seal or publish it), or saves
+     * a fresh {@code STAGING} row if absent. Used when resuming remote upload from a verified local
+     * encode checkpoint without duplicating rendition prefixes or re-encoding video.
+     */
+    @Transactional
+    public MediaHlsVideoRendition adoptOrSaveStagingRenditionForActiveLease(
+            UUID videoAssetId,
+            UUID jobId,
+            String workerId,
+            long expectedLeaseGeneration,
+            MediaHlsVideoRendition desiredStaging,
+            String newAttemptFenceToken
+    ) {
+        Objects.requireNonNull(videoAssetId, "videoAssetId cannot be null.");
+        Objects.requireNonNull(jobId, "jobId cannot be null.");
+        Objects.requireNonNull(desiredStaging, "desiredStaging cannot be null.");
+        // T1 -> T4
+        mediaAssetRepositoryPort.findByIdForUpdate(videoAssetId)
+                .orElseThrow(() -> new MediaAssetNotFoundException(videoAssetId));
+        MediaVideoPackagingJob job = packagingJobRepositoryPort.findByIdForUpdate(jobId)
+                .orElseThrow(() -> new IllegalStateException("Packaging job not found: " + jobId));
+        Instant lockedNow = clockPort.now();
+        if (job.getStatus() != MediaVideoPackagingJobStatus.LEASED
+                || job.getLeaseGeneration() != expectedLeaseGeneration
+                || workerId == null || !workerId.trim().equals(job.getLeaseOwner())
+                || !job.isLeaseActiveAt(lockedNow)) {
+            throw new StalePackagingLeaseException(
+                    "Stale lease cannot adopt staging rendition [" + desiredStaging.getId()
+                            + "] for job [" + jobId + "] (expected g" + expectedLeaseGeneration
+                            + ", actual status=" + job.getStatus() + " g" + job.getLeaseGeneration() + ")."
+            );
+        }
+
+        Optional<MediaHlsVideoRendition> existingOpt = renditionPort.findByIdForUpdate(desiredStaging.getId());
+        if (existingOpt.isEmpty()) {
+            return renditionPort.save(desiredStaging);
+        }
+        MediaHlsVideoRendition existing = existingOpt.get();
+        boolean contractMatches = videoAssetId.equals(existing.getAssetId())
+                && desiredStaging.getSourceVersionId().equals(existing.getSourceVersionId())
+                && desiredStaging.getSourceVersionNumber() == existing.getSourceVersionNumber()
+                && desiredStaging.getSourceContentSha256().equals(existing.getSourceContentSha256())
+                && desiredStaging.getQualityTier().equals(existing.getQualityTier())
+                && desiredStaging.getEncodingProfile() == existing.getEncodingProfile()
+                && Objects.equals(desiredStaging.getEffectiveX264Preset(), existing.getEffectiveX264Preset())
+                && desiredStaging.getEffectiveSegmentDurationSeconds() == existing.getEffectiveSegmentDurationSeconds()
+                && desiredStaging.getStorageBucketName().equals(existing.getStorageBucketName())
+                && desiredStaging.getRenditionPrefix().equals(existing.getRenditionPrefix());
+        if (!contractMatches) {
+            throw new IllegalStateException(
+                    "Existing rendition [" + existing.getId() + "] contract diverges from adopted local checkpoint."
+            );
+        }
+        if (existing.getStatus() == HlsVideoRenditionStatus.STAGING) {
+            existing.rotateStagingAttemptFenceToken(newAttemptFenceToken, lockedNow);
+            return renditionPort.save(existing);
+        }
+        if (existing.getStatus() == HlsVideoRenditionStatus.VERIFIED_AVAILABLE) {
+            return existing;
+        }
+        throw new IllegalStateException(
+                "Existing rendition [" + existing.getId() + "] is not reusable in status=" + existing.getStatus()
+        );
+    }
+
     @Transactional
     public void markStagingRenditionFailedAbandoned(UUID assetId, UUID renditionId, String reason) {
         if (assetId == null || renditionId == null) {
@@ -307,7 +394,13 @@ public class CompleteVerifiedIncrementalHlsPublicationUseCase {
         );
         enforceCandidatePackagingFence(videoAsset, job, audioTrackTargetProviders);
 
-        // T7-2: persist PROCESSING candidate package
+        // T7-2: persist PROCESSING candidate package and abandon any prior unsealed/superseded PROCESSING
+        // candidates belonging to this exact jobId (while never touching READY/SUPERSEDED or this candidate).
+        List<TrackPackageRecord> existingForAsset = trackPackagePort.findByAssetIdForUpdateOrderByIdAsc(videoAssetId);
+        abandonJobOwnedProcessingCandidatesInLockedTx(
+                videoAssetId, existingForAsset, jobId, processingCandidate.id(),
+                "Superseded by fresh candidate attempt on same job.", lockedNow
+        );
         TrackPackageRecord savedProcessing = trackPackagePort.saveNewProcessingPackage(processingCandidate);
 
         // T8 -> T9: acquire IN_PROGRESS_PUBLICATION protection on all reusable renditions immediately
@@ -554,11 +647,23 @@ public class CompleteVerifiedIncrementalHlsPublicationUseCase {
                 );
             }
             RemoteVerificationReceipt receipt = verifiedReceipts.get(rendition.getId());
-            if (receipt == null
-                    || !remoteVerificationService.isReceiptStillValidForLockedRendition(rendition, receipt, lockedNow)) {
+            if (receipt == null) {
                 throw new StalePackagingLeaseException(
                         "Remote verification receipt for candidate rendition [" + rendition.getId()
-                                + "] is missing, expired, or diverged before adoption."
+                                + "] is missing before adoption."
+                );
+            }
+            if (!remoteVerificationService.isReceiptStillValidForLockedRendition(rendition, receipt, lockedNow)) {
+                if (remoteVerificationService.isReceiptExpiredOnlyForLockedRendition(rendition, receipt, lockedNow)) {
+                    throw new RemoteReceiptExpiredBeforeActivationException(
+                            rendition.getId(),
+                            "Remote verification receipt for candidate rendition [" + rendition.getId()
+                                    + "] expired before adoption."
+                    );
+                }
+                throw new StalePackagingLeaseException(
+                        "Remote verification receipt for candidate rendition [" + rendition.getId()
+                                + "] diverged before adoption."
                 );
             }
         }
@@ -1132,9 +1237,16 @@ public class CompleteVerifiedIncrementalHlsPublicationUseCase {
             RemoteVerificationReceipt receipt = safeReceipts.get(rendition.getId());
             if (receipt != null
                     && !remoteVerificationService.isReceiptStillValidForLockedRendition(rendition, receipt, lockedNow)) {
+                if (remoteVerificationService.isReceiptExpiredOnlyForLockedRendition(rendition, receipt, lockedNow)) {
+                    throw new RemoteReceiptExpiredBeforeActivationException(
+                            rendition.getId(),
+                            "Remote verification receipt for candidate rendition [" + rendition.getId()
+                                    + "] expired before atomic activation."
+                    );
+                }
                 throw new StalePackagingLeaseException(
                         "Remote verification receipt for candidate rendition [" + rendition.getId()
-                                + "] expired or diverged before atomic activation."
+                                + "] diverged before atomic activation."
                 );
             }
         }
@@ -1429,9 +1541,16 @@ public class CompleteVerifiedIncrementalHlsPublicationUseCase {
             RemoteVerificationReceipt receipt = safeReceipts.get(rendition.getId());
             if (receipt != null
                     && !remoteVerificationService.isReceiptStillValidForLockedRendition(rendition, receipt, lockedNow)) {
+                if (remoteVerificationService.isReceiptExpiredOnlyForLockedRendition(rendition, receipt, lockedNow)) {
+                    throw new RemoteReceiptExpiredBeforeActivationException(
+                            rendition.getId(),
+                            "Remote verification receipt for reused rendition [" + rendition.getId()
+                                    + "] expired before activation."
+                    );
+                }
                 throw new StalePackagingLeaseException(
                         "Remote verification receipt for reused rendition [" + rendition.getId()
-                                + "] expired or diverged from current rendition generation before activation."
+                                + "] diverged from current rendition generation before activation."
                 );
             }
         }
@@ -1582,6 +1701,109 @@ public class CompleteVerifiedIncrementalHlsPublicationUseCase {
         }
         job.markSucceeded(workerId.trim(), expectedLeaseGeneration, attemptPackageIdOrNull, lockedNow);
         return packagingJobRepositoryPort.save(job);
+    }
+
+    /**
+     * Abandons all {@code PROCESSING} {@code VIDEO_ONLY} candidates owned by {@code jobId}
+     * (excluding {@code preservePackageIdOrNull}), releases ONLY their {@code IN_PROGRESS_PUBLICATION}
+     * rendition references, and abandons any {@code PROCESSING} {@code AUDIO_ONLY} candidates
+     * targeting those abandoned video candidates. Never touches {@code READY} or {@code SUPERSEDED}
+     * packages or shared objects still referenced elsewhere.
+     */
+    @Transactional
+    public void abandonJobOwnedProcessingCandidates(
+            UUID videoAssetId,
+            UUID jobId,
+            UUID preservePackageIdOrNull,
+            String reason
+    ) {
+        if (videoAssetId == null || jobId == null) {
+            return;
+        }
+        mediaAssetRepositoryPort.findByIdForUpdate(videoAssetId);
+        List<TrackPackageRecord> lockedPackages = trackPackagePort.findByAssetIdForUpdateOrderByIdAsc(videoAssetId);
+        abandonJobOwnedProcessingCandidatesInLockedTx(
+                videoAssetId, lockedPackages, jobId, preservePackageIdOrNull, reason, clockPort.now()
+        );
+    }
+
+    /**
+     * Same cleanup helper for callers that already hold T1 ({@code MediaAsset}) and T7-2
+     * ({@code media_hls_track_packages}) row locks in Global Lock Order.
+     */
+    public void abandonJobOwnedProcessingCandidatesInLockedTx(
+            UUID videoAssetId,
+            List<TrackPackageRecord> lockedVideoPackages,
+            UUID jobId,
+            UUID preservePackageIdOrNull,
+            String reason,
+            Instant lockedNow
+    ) {
+        if (videoAssetId == null || jobId == null || lockedVideoPackages == null || lockedVideoPackages.isEmpty()) {
+            return;
+        }
+        String jobReservationPrefix = IncrementalHlsRenditionCoordinator.buildJobReservationPrefix(jobId);
+        String jobIdJsonNeedle = "\"jobId\":\"" + jobId + "\"";
+        String effectiveReason = (reason != null && !reason.isBlank())
+                ? reason.trim()
+                : "Job candidate abandoned before activation.";
+        Instant purgeAfter = lockedNow.plus(HlsPackagingRetentionPolicy.SUPERSEDED_RETENTION_GRACE);
+
+        for (TrackPackageRecord pkg : lockedVideoPackages) {
+            if (!"PROCESSING".equals(pkg.status())
+                    || pkg.packageMode() != HlsPackageMode.VIDEO_ONLY
+                    || (preservePackageIdOrNull != null && preservePackageIdOrNull.equals(pkg.id()))) {
+                continue;
+            }
+            List<MediaHlsPackageRenditionRef> preRefs =
+                    renditionPort.findRefsByPackageIdOrderBySortOrderAsc(pkg.id());
+            boolean ownedByJob = pkg.artifactsManifestJson() != null
+                    && pkg.artifactsManifestJson().contains(jobIdJsonNeedle);
+            if (!ownedByJob && !preRefs.isEmpty()) {
+                for (MediaHlsPackageRenditionRef ref : preRefs) {
+                    if (ref.refRole() == HlsPackageRenditionRefRole.IN_PROGRESS_PUBLICATION
+                            && ref.reservationToken() != null
+                            && ref.reservationToken().startsWith(jobReservationPrefix)) {
+                        ownedByJob = true;
+                        break;
+                    }
+                }
+            }
+            if (!ownedByJob) {
+                continue;
+            }
+            // Global Lock Order T7 (video + staged audio packages in id ASC) -> T8 (renditions) -> T9 (refs).
+            // Never acquire T7-2 locks AFTER T8/T9 locks!
+            List<TrackPackageRecord> toAbandonTrackPkgs = new ArrayList<>();
+            toAbandonTrackPkgs.add(pkg);
+            for (TrackPackageRecord audioPkg : trackPackagePort.findProcessingAudioPackagesTargetingVideoPackage(pkg.id())) {
+                if ("PROCESSING".equals(audioPkg.status()) && audioPkg.packageMode() == HlsPackageMode.AUDIO_ONLY) {
+                    toAbandonTrackPkgs.add(audioPkg);
+                }
+            }
+            toAbandonTrackPkgs.sort(Comparator.comparing(p -> p.id().toString()));
+            for (TrackPackageRecord tp : toAbandonTrackPkgs) {
+                trackPackagePort.markAbandonedWithoutRemoteDelete(
+                        tp.id(), effectiveReason, lockedNow, purgeAfter
+                );
+            }
+            // Global Lock Order T8 -> T9 before releasing IN_PROGRESS_PUBLICATION refs
+            if (!preRefs.isEmpty()) {
+                List<UUID> sortedRndIds = preRefs.stream()
+                        .map(MediaHlsPackageRenditionRef::renditionId)
+                        .distinct()
+                        .sorted(Comparator.comparing(UUID::toString))
+                        .toList();
+                renditionPort.findByIdsForUpdateOrderByIdAsc(sortedRndIds);
+                List<MediaHlsPackageRenditionRef> lockedRefs =
+                        renditionPort.findRefsByPackageIdForUpdateOrderBySortOrderAsc(pkg.id());
+                boolean allInProgress = !lockedRefs.isEmpty() && lockedRefs.stream()
+                        .allMatch(r -> r.refRole() == HlsPackageRenditionRefRole.IN_PROGRESS_PUBLICATION);
+                if (allInProgress) {
+                    renditionPort.deleteRefsByPackageId(pkg.id());
+                }
+            }
+        }
     }
 
     /**

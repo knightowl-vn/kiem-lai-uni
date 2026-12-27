@@ -175,6 +175,10 @@ public final class HlsScratchOwnership {
         default byte[] readHeaderBytes(int maxBytes) throws IOException {
             throw new UnsupportedOperationException("Header read on held lock handle is not implemented.");
         }
+
+        default void overwriteMarkerUnderLock(byte[] markerBytes) throws IOException {
+            throw new UnsupportedOperationException("Marker overwrite on held lock handle is not implemented.");
+        }
     }
 
     interface ActiveLeaseRecord {
@@ -259,6 +263,122 @@ public final class HlsScratchOwnership {
             );
         }
         return acquireNew(ScratchResourceKind.PACKAGING_ATTEMPT, scratchRootDir, dirName, assetId);
+    }
+
+    /**
+     * Acquires exclusive OS-kernel ownership for an existing local checkpoint attempt directory,
+     * safely reclaiming an abandoned {@code .owner.lock} marker left behind by an abruptly terminated
+     * JVM (kill -9 / OOM / power failure) ONLY when a non-blocking OS kernel {@link FileLock} proves
+     * zero live process holds the lock. Never steals ownership from a live same-JVM or external process.
+     */
+    public OwnershipLease acquireOrReclaimForPackagingCheckpoint(Path scratchRootDir, Path attemptDir, UUID assetId)
+            throws ScratchOwnershipException {
+        Objects.requireNonNull(scratchRootDir, "scratchRootDir cannot be null.");
+        Objects.requireNonNull(attemptDir, "attemptDir cannot be null.");
+        String dirName = attemptDir.getFileName() != null ? attemptDir.getFileName().toString() : "";
+        if (!dirName.startsWith(PACKAGING_STEM_PREFIX)) {
+            throw new ScratchOwnershipException(
+                    FailureReason.UNSAFE_PATH_OR_LINK,
+                    "Packaging checkpoint directory must match hls-pkg-*: " + attemptDir
+            );
+        }
+        String validatedStem = validateStem(ScratchResourceKind.PACKAGING_ATTEMPT, dirName);
+        Path realRoot = validateDirectoryOutsideWorktree(scratchRootDir, "HLS scratch root (" + ScratchResourceKind.PACKAGING_ATTEMPT + ")");
+        Path lockFile = resolveLockFile(realRoot, validatedStem);
+        rejectExistingLockPathLinkOrJunction(lockFile);
+
+        if (!Files.exists(lockFile, LinkOption.NOFOLLOW_LINKS)) {
+            try {
+                return acquireNew(ScratchResourceKind.PACKAGING_ATTEMPT, scratchRootDir, validatedStem, assetId);
+            } catch (ScratchOwnershipException ex) {
+                if (ex.reason() != FailureReason.MARKER_ALREADY_EXISTS) {
+                    throw ex;
+                }
+                // Raced with marker creation; fall through to OS-locked reclaim check below.
+            }
+        }
+
+        rejectExistingLockPathLinkOrJunction(lockFile);
+        BasicFileAttributes attrs;
+        try {
+            attrs = Files.readAttributes(lockFile, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        } catch (IOException e) {
+            throw translateAcquireException(lockFile, e);
+        }
+        if (attrs.isSymbolicLink() || attrs.isOther() || !attrs.isRegularFile()) {
+            throw new ScratchOwnershipException(
+                    FailureReason.UNSAFE_PATH_OR_LINK,
+                    "Scratch checkpoint lock marker is not a safe regular file: " + lockFile
+            );
+        }
+        if (ACTIVE_LEASES_BY_PATH.containsKey(lockFile)
+                || (attrs.fileKey() != null && ACTIVE_PATHS_BY_FILE_KEY.containsKey(attrs.fileKey()))) {
+            throw new ScratchOwnershipException(
+                    FailureReason.SAME_JVM_LOCK_OVERLAP,
+                    "Scratch checkpoint ownership already active in current JVM for marker: " + lockFile
+            );
+        }
+
+        OwnershipMarker marker = new OwnershipMarker(
+                MARKER_SCHEMA_VERSION,
+                ScratchResourceKind.PACKAGING_ATTEMPT,
+                validatedStem,
+                jvmInstanceId,
+                currentPid(),
+                Instant.now(clock),
+                hostLabel,
+                assetId,
+                ScratchResourceKind.PACKAGING_ATTEMPT.subprocessPossible()
+        );
+        byte[] markerBytes = serializeMarker(marker);
+
+        OwnershipLease lease = new OwnershipLease(lockFile, marker, this::releaseInternal);
+        if (ACTIVE_LEASES_BY_PATH.putIfAbsent(lockFile, lease) != null) {
+            throw new ScratchOwnershipException(
+                    FailureReason.SAME_JVM_LOCK_OVERLAP,
+                    "Scratch checkpoint ownership already active in current JVM for marker: " + lockFile
+            );
+        }
+
+        HeldLockHandle handle = null;
+        try {
+            // Proves via OS kernel tryLock() that no live external process holds the marker.
+            handle = lockBackend.openExistingAndLockExclusive(lockFile);
+            Object fileKey = handle.fileKey();
+            if (fileKey != null && ACTIVE_PATHS_BY_FILE_KEY.putIfAbsent(fileKey, lockFile) != null) {
+                throw new ScratchOwnershipException(
+                        FailureReason.SAME_JVM_LOCK_OVERLAP,
+                        "Scratch checkpoint fileKey already active in current JVM for marker: " + lockFile
+                );
+            }
+            handle.overwriteMarkerUnderLock(markerBytes);
+            lease.attachHandle(handle, fileKey);
+            log.info("Reclaimed abandoned HLS checkpoint ownership marker [{}] via OS kernel lock.", lockFile.getFileName());
+            return lease;
+        } catch (Throwable failure) {
+            ACTIVE_LEASES_BY_PATH.remove(lockFile, lease);
+            if (handle != null) {
+                if (handle.fileKey() != null) {
+                    ACTIVE_PATHS_BY_FILE_KEY.remove(handle.fileKey(), lockFile);
+                }
+                try {
+                    if (handle.lock() != null && handle.lock().isValid()) {
+                        handle.lock().release();
+                    }
+                } catch (IOException releaseEx) {
+                    failure.addSuppressed(releaseEx);
+                }
+                try {
+                    handle.closeChannel();
+                } catch (IOException closeEx) {
+                    failure.addSuppressed(closeEx);
+                }
+            }
+            if (failure instanceof Error err) {
+                throw err;
+            }
+            throw translateAcquireException(lockFile, failure);
+        }
     }
 
     OwnershipLease acquireNew(
@@ -1503,6 +1623,25 @@ public final class HlsScratchOwnership {
         @Override
         public byte[] readHeaderBytes(int maxBytes) throws IOException {
             return readChannelHeaderBytes(channel, maxBytes);
+        }
+
+        @Override
+        public void overwriteMarkerUnderLock(byte[] markerBytes) throws IOException {
+            if (markerBytes == null || markerBytes.length > MAX_MARKER_BYTES) {
+                throw new IOException("Invalid marker payload size.");
+            }
+            // Safely rewrite header bytes [0, markerBytes.length) and truncate any trailing bytes
+            // strictly below LOCK_REGION_OFFSET while holding the exclusive kernel lock.
+            channel.position(0L);
+            ByteBuffer buf = ByteBuffer.wrap(markerBytes);
+            while (buf.hasRemaining()) {
+                channel.write(buf);
+            }
+            long currentSize = channel.size();
+            if (currentSize > markerBytes.length && currentSize < LOCK_REGION_OFFSET) {
+                channel.truncate(markerBytes.length);
+            }
+            channel.force(false);
         }
     }
 

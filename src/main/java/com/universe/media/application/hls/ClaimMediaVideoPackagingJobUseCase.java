@@ -40,7 +40,7 @@ import java.util.UUID;
 @Service
 public class ClaimMediaVideoPackagingJobUseCase {
 
-    public static final int DEFAULT_CANDIDATE_BATCH_SIZE = 10;
+    public static final int DEFAULT_CANDIDATE_BATCH_SIZE = 50;
     public static final int DEFAULT_SEGMENT_DURATION_SECONDS = 6;
 
     private final MediaAssetRepositoryPort mediaAssetRepositoryPort;
@@ -50,6 +50,7 @@ public class ClaimMediaVideoPackagingJobUseCase {
     private final ClockPort clockPort;
     private final TransactionTemplate requiresNewTransactionTemplate;
     private final List<MediaHlsAudioTrackTargetProvider> audioTrackTargetProviders;
+    private final CompleteVerifiedIncrementalHlsPublicationUseCase incrementalPublicationUseCase;
 
     @Autowired
     public ClaimMediaVideoPackagingJobUseCase(
@@ -59,7 +60,8 @@ public class ClaimMediaVideoPackagingJobUseCase {
             MediaVideoHlsPackageRepositoryPort hlsPackageRepositoryPort,
             ClockPort clockPort,
             PlatformTransactionManager transactionManager,
-            ObjectProvider<MediaHlsAudioTrackTargetProvider> audioTrackTargetProviders
+            ObjectProvider<MediaHlsAudioTrackTargetProvider> audioTrackTargetProviders,
+            ObjectProvider<CompleteVerifiedIncrementalHlsPublicationUseCase> incrementalPublicationUseCaseProvider
     ) {
         this(
                 mediaAssetRepositoryPort,
@@ -68,7 +70,8 @@ public class ClaimMediaVideoPackagingJobUseCase {
                 hlsPackageRepositoryPort,
                 clockPort,
                 transactionManager,
-                audioTrackTargetProviders != null ? audioTrackTargetProviders.orderedStream().toList() : List.of()
+                audioTrackTargetProviders != null ? audioTrackTargetProviders.orderedStream().toList() : List.of(),
+                incrementalPublicationUseCaseProvider != null ? incrementalPublicationUseCaseProvider.getIfAvailable() : null
         );
     }
 
@@ -118,6 +121,28 @@ public class ClaimMediaVideoPackagingJobUseCase {
             PlatformTransactionManager transactionManager,
             List<MediaHlsAudioTrackTargetProvider> audioTrackTargetProviders
     ) {
+        this(
+                mediaAssetRepositoryPort,
+                mediaAssetVersionRepositoryPort,
+                packagingJobRepositoryPort,
+                hlsPackageRepositoryPort,
+                clockPort,
+                transactionManager,
+                audioTrackTargetProviders,
+                null
+        );
+    }
+
+    public ClaimMediaVideoPackagingJobUseCase(
+            MediaAssetRepositoryPort mediaAssetRepositoryPort,
+            MediaAssetVersionRepositoryPort mediaAssetVersionRepositoryPort,
+            MediaVideoPackagingJobRepositoryPort packagingJobRepositoryPort,
+            MediaVideoHlsPackageRepositoryPort hlsPackageRepositoryPort,
+            ClockPort clockPort,
+            PlatformTransactionManager transactionManager,
+            List<MediaHlsAudioTrackTargetProvider> audioTrackTargetProviders,
+            CompleteVerifiedIncrementalHlsPublicationUseCase incrementalPublicationUseCase
+    ) {
         this.mediaAssetRepositoryPort = Objects.requireNonNull(mediaAssetRepositoryPort, "MediaAssetRepositoryPort cannot be null.");
         this.mediaAssetVersionRepositoryPort = mediaAssetVersionRepositoryPort;
         this.packagingJobRepositoryPort = Objects.requireNonNull(packagingJobRepositoryPort, "MediaVideoPackagingJobRepositoryPort cannot be null.");
@@ -127,6 +152,7 @@ public class ClaimMediaVideoPackagingJobUseCase {
         this.requiresNewTransactionTemplate = new TransactionTemplate(transactionManager);
         this.requiresNewTransactionTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.audioTrackTargetProviders = audioTrackTargetProviders != null ? List.copyOf(audioTrackTargetProviders) : List.of();
+        this.incrementalPublicationUseCase = incrementalPublicationUseCase;
     }
 
     public Optional<ClaimedVideoPackagingLease> claimNext(
@@ -289,6 +315,7 @@ public class ClaimMediaVideoPackagingJobUseCase {
         if (asset.getStatus() != MediaAssetStatus.ACTIVE
                 || asset.getCurrentVersionNumber() != job.getSourceVersionNumber()) {
             abandonPreviousAttemptPackageIfProcessing(job, "Asset inactive or source version superseded.", lockedNow);
+            abandonJobOwnedHybridCandidatesIfPresent(asset.getId(), job, "Asset inactive or source version superseded.");
             job.cancel("Asset inactive or source version superseded.", lockedNow);
             packagingJobRepositoryPort.save(job);
             return Optional.empty();
@@ -297,6 +324,7 @@ public class ClaimMediaVideoPackagingJobUseCase {
         // Attempt exhaustion gate (expired lease on last allowed attempt)
         if (job.hasExhaustedAttempts()) {
             abandonPreviousAttemptPackageIfProcessing(job, "Expired lease on final allowed attempt.", lockedNow);
+            abandonJobOwnedHybridCandidatesIfPresent(asset.getId(), job, "Expired lease on final allowed attempt.");
             job.markExhaustedFailure("Lease expired after maximum attempts (" + job.getMaxAttempts() + ").", lockedNow);
             packagingJobRepositoryPort.save(job);
             return Optional.empty();
@@ -326,6 +354,7 @@ public class ClaimMediaVideoPackagingJobUseCase {
                             ? fence.reason()
                             : "Candidate replacement is no longer active.";
                     abandonPreviousAttemptPackageIfProcessing(job, reason, lockedNow);
+                    abandonJobOwnedHybridCandidatesIfPresent(asset.getId(), job, reason);
                     job.cancel(reason, lockedNow);
                     packagingJobRepositoryPort.save(job);
                     return Optional.empty();
@@ -389,6 +418,13 @@ public class ClaimMediaVideoPackagingJobUseCase {
         return versionOpt
                 .map(v -> sourceLocalityFilter.matches(v.getStorageLocation().providerId()))
                 .orElse(false);
+    }
+
+    private void abandonJobOwnedHybridCandidatesIfPresent(UUID videoAssetId, MediaVideoPackagingJob job, String reason) {
+        if (incrementalPublicationUseCase == null || job.getPackagingMode() != MediaVideoPackagingMode.HYBRID) {
+            return;
+        }
+        incrementalPublicationUseCase.abandonJobOwnedProcessingCandidates(videoAssetId, job.getId(), null, reason);
     }
 
     private void abandonPreviousAttemptPackageIfProcessing(MediaVideoPackagingJob job, String reason, Instant now) {

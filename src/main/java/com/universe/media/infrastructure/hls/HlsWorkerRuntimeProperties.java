@@ -29,6 +29,8 @@ public class HlsWorkerRuntimeProperties {
     public static final Duration DEFAULT_MAX_ATTEMPT_DURATION = Duration.ofMinutes(120);
     public static final Duration DEFAULT_EFFICIENT_MAX_ATTEMPT_DURATION = Duration.ofMinutes(480);
     public static final Duration MAX_ATTEMPT_DURATION_CEILING = Duration.ofHours(24);
+    public static final Duration DEFAULT_OFFLINE_COMPUTATION_GRACE = HlsWorkerRuntimePolicy.DEFAULT_OFFLINE_COMPUTATION_GRACE;
+    public static final Duration MAX_OFFLINE_COMPUTATION_GRACE = HlsWorkerRuntimePolicy.MAX_OFFLINE_COMPUTATION_GRACE;
     public static final Duration DEFAULT_SHUTDOWN_GRACE = Duration.ofSeconds(30);
     public static final Duration MIN_SHUTDOWN_GRACE = Duration.ofSeconds(1);
     public static final Duration MAX_SHUTDOWN_GRACE = Duration.ofMinutes(10);
@@ -41,6 +43,7 @@ public class HlsWorkerRuntimeProperties {
     private final Duration heartbeatInterval;
     private final Duration maxAttemptDuration;
     private final Duration efficientMaxAttemptDuration;
+    private final Duration offlineComputationGrace;
     private final Duration shutdownGrace;
     private final long minAdmissionHeadroomBytes;
     private final HlsWorkerSourceLocalityMode sourceLocalityMode;
@@ -55,7 +58,8 @@ public class HlsWorkerRuntimeProperties {
             @Value("${media.hls.worker.shutdown-grace:30s}") String shutdownGrace,
             @Value("${media.hls.worker.min-admission-headroom-bytes:536870912}") long minAdmissionHeadroomBytes,
             @Value("${media.hls.worker.source-locality-mode:AUTO}") String sourceLocalityMode,
-            @Value("${media.hls.worker.efficient-max-attempt-duration:480m}") String efficientMaxAttemptDuration
+            @Value("${media.hls.worker.efficient-max-attempt-duration:480m}") String efficientMaxAttemptDuration,
+            @Value("${media.hls.worker.offline-computation-grace:15m}") String offlineComputationGrace
     ) {
         this(
                 enabled,
@@ -66,7 +70,8 @@ public class HlsWorkerRuntimeProperties {
                 parseDuration("media.hls.worker.shutdown-grace", shutdownGrace),
                 minAdmissionHeadroomBytes,
                 HlsWorkerSourceLocalityMode.parse(sourceLocalityMode),
-                parseDuration("media.hls.worker.efficient-max-attempt-duration", efficientMaxAttemptDuration)
+                parseDuration("media.hls.worker.efficient-max-attempt-duration", efficientMaxAttemptDuration),
+                parseDuration("media.hls.worker.offline-computation-grace", offlineComputationGrace)
         );
     }
 
@@ -126,6 +131,32 @@ public class HlsWorkerRuntimeProperties {
             HlsWorkerSourceLocalityMode sourceLocalityMode,
             Duration efficientMaxAttemptDuration
     ) {
+        this(
+                enabled,
+                maxConcurrentJobs,
+                leaseDuration,
+                heartbeatInterval,
+                maxAttemptDuration,
+                shutdownGrace,
+                minAdmissionHeadroomBytes,
+                sourceLocalityMode,
+                efficientMaxAttemptDuration,
+                DEFAULT_OFFLINE_COMPUTATION_GRACE
+        );
+    }
+
+    public HlsWorkerRuntimeProperties(
+            boolean enabled,
+            int maxConcurrentJobs,
+            Duration leaseDuration,
+            Duration heartbeatInterval,
+            Duration maxAttemptDuration,
+            Duration shutdownGrace,
+            long minAdmissionHeadroomBytes,
+            HlsWorkerSourceLocalityMode sourceLocalityMode,
+            Duration efficientMaxAttemptDuration,
+            Duration offlineComputationGrace
+    ) {
         if (!enabled) {
             throw new IllegalStateException(
                     "HlsWorkerRuntimeProperties must not be instantiated when media.hls.worker.enabled=false."
@@ -174,6 +205,14 @@ public class HlsWorkerRuntimeProperties {
                             + ") and " + MAX_ATTEMPT_DURATION_CEILING + ", got: " + efficientMaxAttemptDuration
             );
         }
+        Objects.requireNonNull(offlineComputationGrace, "media.hls.worker.offline-computation-grace cannot be null.");
+        if (offlineComputationGrace.isNegative()
+                || offlineComputationGrace.compareTo(MAX_OFFLINE_COMPUTATION_GRACE) > 0) {
+            throw new IllegalArgumentException(
+                    "media.hls.worker.offline-computation-grace must be between 0s and "
+                            + MAX_OFFLINE_COMPUTATION_GRACE + ", got: " + offlineComputationGrace
+            );
+        }
         Objects.requireNonNull(shutdownGrace, "media.hls.worker.shutdown-grace cannot be null.");
         if (shutdownGrace.compareTo(MIN_SHUTDOWN_GRACE) < 0 || shutdownGrace.compareTo(MAX_SHUTDOWN_GRACE) > 0) {
             throw new IllegalArgumentException(
@@ -193,6 +232,7 @@ public class HlsWorkerRuntimeProperties {
         this.heartbeatInterval = heartbeatInterval;
         this.maxAttemptDuration = maxAttemptDuration;
         this.efficientMaxAttemptDuration = efficientMaxAttemptDuration;
+        this.offlineComputationGrace = offlineComputationGrace;
         this.shutdownGrace = shutdownGrace;
         this.minAdmissionHeadroomBytes = minAdmissionHeadroomBytes;
         this.sourceLocalityMode = Objects.requireNonNull(
@@ -229,6 +269,10 @@ public class HlsWorkerRuntimeProperties {
 
     public Duration efficientMaxAttemptDuration() {
         return efficientMaxAttemptDuration;
+    }
+
+    public Duration offlineComputationGrace() {
+        return offlineComputationGrace;
     }
 
     public Duration shutdownGrace() {

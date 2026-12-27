@@ -244,6 +244,8 @@ public class FfmpegHlsPackager {
         cmd.add("aac");
         cmd.add("-profile:a:0");
         cmd.add("aac_low");
+        cmd.add("-threads:a:0");
+        cmd.add(Integer.toString(ffmpegThreads));
         cmd.add("-b:a:0");
         cmd.add(plan.bitrateKbps() + "k");
         cmd.add("-ac");
@@ -315,6 +317,10 @@ public class FfmpegHlsPackager {
                     .append(":flags=bicubic,setsar=1[vout").append(i).append("]");
         }
 
+        cmd.add("-filter_threads");
+        cmd.add(Integer.toString(ffmpegThreads));
+        cmd.add("-filter_complex_threads");
+        cmd.add(Integer.toString(ffmpegThreads));
         cmd.add("-filter_complex");
         cmd.add(filterGraph.toString());
 
@@ -330,6 +336,8 @@ public class FfmpegHlsPackager {
             cmd.add("-sn");
             cmd.add("-dn");
         }
+        cmd.add("-avoid_negative_ts");
+        cmd.add("make_zero");
 
         String effectivePreset = plan.resolveEffectiveX264Preset(x264Preset);
         cmd.add("-c:v");
@@ -345,8 +353,13 @@ public class FfmpegHlsPackager {
         cmd.add("-force_key_frames:v");
         cmd.add("expr:gte(t,n_forced*" + plan.segmentDurationSeconds() + ")");
 
+        int perStreamThreads = Math.max(1, Math.min(ffmpegThreads,
+                (int) Math.ceil((double) ffmpegThreads / Math.max(1, tiers.size()))));
+        int lookaheadThreads = (perStreamThreads <= 4) ? 1 : Math.min(2, perStreamThreads / 2);
         for (int i = 0; i < tiers.size(); i++) {
             HlsLadderPlanner.VideoTierSpec tier = tiers.get(i);
+            cmd.add("-threads:v:" + i);
+            cmd.add(Integer.toString(perStreamThreads));
             cmd.add("-crf:v:" + i);
             cmd.add(Integer.toString(tier.crf()));
             cmd.add("-maxrate:v:" + i);
@@ -357,10 +370,14 @@ public class FfmpegHlsPackager {
                 cmd.add("-level:v:" + i);
                 cmd.add(tier.h264Level());
             }
+            StringBuilder x264Params = new StringBuilder();
             if (tier.maxRefFrames() != null && tier.maxRefFrames() > 0) {
-                cmd.add("-x264-params:v:" + i);
-                cmd.add("ref=" + tier.maxRefFrames());
+                x264Params.append("ref=").append(tier.maxRefFrames()).append(':');
             }
+            x264Params.append("threads=").append(perStreamThreads)
+                    .append(":lookahead_threads=").append(lookaheadThreads);
+            cmd.add("-x264-params:v:" + i);
+            cmd.add(x264Params.toString());
             cmd.add("-g:v:" + i);
             cmd.add(Integer.toString(plan.gopSizeFrames()));
             cmd.add("-keyint_min:v:" + i);

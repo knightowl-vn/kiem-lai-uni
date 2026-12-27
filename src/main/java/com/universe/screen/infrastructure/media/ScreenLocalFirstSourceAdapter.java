@@ -51,6 +51,11 @@ public class ScreenLocalFirstSourceAdapter implements ScreenLocalFirstSourcePort
     }
 
     @Override
+    public boolean isLocalSourceFilePhysicallyAccessible(String relativePath) {
+        return localFirstContract.isLocalSourceFilePhysicallyAccessible(relativePath);
+    }
+
+    @Override
     public List<LocalSourceCandidateView> listLocalSources(String mediaKindFilter) {
         LocalSourceMediaFilter filter = parseFilter(mediaKindFilter);
         try {
@@ -417,7 +422,8 @@ public class ScreenLocalFirstSourceAdapter implements ScreenLocalFirstSourcePort
                 dto.relativePath(),
                 dto.sizeBytes(),
                 dto.mimeType(),
-                dto.contentHash()
+                dto.contentHash(),
+                dto.physicallyAccessible()
         );
     }
 

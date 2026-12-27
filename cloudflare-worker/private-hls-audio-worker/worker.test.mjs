@@ -405,3 +405,35 @@ test('CP06-C: supports V2 compact private audio prefix (hls/a/<22-char>/) with f
     assert.equal((await resRev.json()).error, 'TOKEN_REVOKED');
     assert.equal(env.PRIVATE_HLS_BUCKET.getBucketGetCalls(), beforeInvalid);
 });
+
+test('AUD-FIN-10: zero-length object or empty range returns HTTP 416 with Content-Range bytes */size', async () => {
+    const emptyObjects = new Map([
+        [VALID_PREFIX + 'seg_00001.m4s', new Uint8Array(0)]
+    ]);
+    const env = createBaseEnv({
+        PRIVATE_HLS_BUCKET: {
+            async get(key, options) {
+                const buf = emptyObjects.get(key);
+                if (!buf) return null;
+                if (options && options.range && typeof options.range.offset === 'number') {
+                    return {
+                        size: 0,
+                        range: { offset: 0, length: 0 },
+                        body: new Uint8Array(0)
+                    };
+                }
+                return { size: 0, body: buf };
+            }
+        }
+    });
+    const tok = await signPayload(validPayload(), SECRET_K1);
+    const res = await handlePrivateHlsRequest(
+        new Request(`https://audio.kiemlai.vn/t/${tok}/seg_00001.m4s`, {
+            headers: { Origin: 'https://kiemlai.vn', Range: 'bytes=0-0' }
+        }),
+        env
+    );
+    assert.equal(res.status, 416);
+    assert.equal(res.headers.get('Content-Range'), 'bytes */0');
+    assert.equal(res.headers.get('Cache-Control'), 'private, no-store');
+});

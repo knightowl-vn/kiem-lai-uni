@@ -101,6 +101,7 @@ public class MediaHlsHybridPackagingContractService implements MediaHlsHybridPac
             ObjectProvider<CancelOrSupersedeMediaVideoPackagingUseCase> cancelOrSupersedeUseCaseProvider,
             ObjectProvider<MediaHlsAudioTrackTargetProvider> audioTrackTargetProviders,
             ObjectProvider<PlatformTransactionManager> transactionManagerProvider,
+            @Value("${media.hls.hybrid.packaging.enabled:true}") boolean hybridRequestEnabled,
             @Value("${media.hls.packaging.profile:compat-h264-v1}") String defaultEncodingProfile,
             @Value("${media.hls.packaging.segment-duration-seconds:6}") int defaultSegmentDurationSeconds,
             @Value("${media.hls.packaging.x264-preset:veryfast}") String defaultX264Preset
@@ -113,7 +114,7 @@ public class MediaHlsHybridPackagingContractService implements MediaHlsHybridPac
                 createJobUseCase,
                 cancelOrSupersedeUseCaseProvider != null ? cancelOrSupersedeUseCaseProvider.getIfAvailable() : null,
                 audioTrackTargetProviders != null ? audioTrackTargetProviders.orderedStream().toList() : List.of(),
-                true,
+                hybridRequestEnabled,
                 transactionManagerProvider != null ? transactionManagerProvider.getIfAvailable() : null,
                 HlsEncodingProfile.parseRequired(defaultEncodingProfile),
                 defaultSegmentDurationSeconds,
@@ -640,6 +641,7 @@ public class MediaHlsHybridPackagingContractService implements MediaHlsHybridPac
                         videoMediaAssetId,
                         MediaVideoPackagingMode.HYBRID,
                         canonicalRequestedRenditions,
+                        effectiveProfile,
                         MediaVideoPackagingJob.DEFAULT_MAX_ATTEMPTS
                 )
                 : createJobUseCase.execute(
@@ -698,6 +700,22 @@ public class MediaHlsHybridPackagingContractService implements MediaHlsHybridPac
             return;
         }
         cancelOrSupersedeUseCase.cancelAllForAssetDeletion(videoMediaAssetId, reason);
+    }
+
+    @Override
+    public void preLockPackagingJobsForAssetInCurrentTransaction(UUID videoMediaAssetId) {
+        if (videoMediaAssetId == null || cancelOrSupersedeUseCase == null) {
+            return;
+        }
+        cancelOrSupersedeUseCase.preLockPackagingJobsForAssetInCurrentTransaction(videoMediaAssetId);
+    }
+
+    @Override
+    public void cancelActivePackagingJobsForAssetInCurrentTransaction(UUID videoMediaAssetId, String reason) {
+        if (videoMediaAssetId == null || cancelOrSupersedeUseCase == null) {
+            return;
+        }
+        cancelOrSupersedeUseCase.cancelActivePackagingForArchiveInCurrentTransaction(videoMediaAssetId, reason);
     }
 
     @Override
@@ -951,6 +969,13 @@ public class MediaHlsHybridPackagingContractService implements MediaHlsHybridPac
                             ))
                             .toList()
                     : List.of();
+            boolean effectiveCheckpointRetained = status == MediaVideoPackagingJobStatus.FAILED
+                    && snap != null
+                    && snap.checkpointRetained();
+            String effectiveDetailStage = (status == MediaVideoPackagingJobStatus.SUCCEEDED
+                    || status == MediaVideoPackagingJobStatus.CANCELLED)
+                    ? null
+                    : (snap != null ? snap.detailStage() : null);
             return new PackagingProgressDTO(
                     terminalPhase,
                     terminalOverallPct,
@@ -969,7 +994,12 @@ public class MediaHlsHybridPackagingContractService implements MediaHlsHybridPac
                     0,
                     snap != null && snap.sourceFenced(),
                     terminalUpdatedMs,
-                    snap != null ? snap.encodeProgressUpdatedAtEpochMs() : null
+                    snap != null ? snap.encodeProgressUpdatedAtEpochMs() : null,
+                    effectiveDetailStage,
+                    effectiveCheckpointRetained,
+                    (status == MediaVideoPackagingJobStatus.SUCCEEDED || status == MediaVideoPackagingJobStatus.CANCELLED)
+                            ? null
+                            : (snap != null ? snap.failedPhase() : null)
             );
         }
 
@@ -1000,7 +1030,10 @@ public class MediaHlsHybridPackagingContractService implements MediaHlsHybridPac
                     snap.inFlightUploads(),
                     snap.sourceFenced(),
                     snap.updatedAtEpochMs(),
-                    snap.encodeProgressUpdatedAtEpochMs()
+                    snap.encodeProgressUpdatedAtEpochMs(),
+                    snap.detailStage(),
+                    snap.checkpointRetained(),
+                    snap.failedPhase()
             );
         }
         if (job.getProgressPhase() == null && job.getProgressPercent() == null) {

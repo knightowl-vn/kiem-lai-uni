@@ -136,7 +136,8 @@ public final class HlsLadderPlanner {
             HlsPackageMode packageMode,
             HlsEncodingProfile encodingProfile,
             double effectiveFps,
-            String effectiveX264Preset
+            String effectiveX264Preset,
+            double sourceDurationSeconds
     ) {
         public HlsPackagingPlan {
             Objects.requireNonNull(packageMode, "packageMode cannot be null.");
@@ -149,6 +150,44 @@ public final class HlsLadderPlanner {
                     && (includeAudio || audioRelativeDir != null || audioGroupId != null)) {
                 throw new IllegalArgumentException("VIDEO_ONLY plan must not include any audio rendition.");
             }
+            if (!Double.isFinite(sourceDurationSeconds) || sourceDurationSeconds < 0.0) {
+                sourceDurationSeconds = 0.0;
+            }
+        }
+
+        public HlsPackagingPlan(
+                List<VideoTierSpec> videoTiers,
+                boolean includeAudio,
+                String audioRelativeDir,
+                String audioGroupId,
+                int audioBitrateKbps,
+                int audioChannels,
+                int audioSampleRateHz,
+                int segmentDurationSeconds,
+                int gopSizeFrames,
+                boolean below720FallbackApplied,
+                HlsPackageMode packageMode,
+                HlsEncodingProfile encodingProfile,
+                double effectiveFps,
+                String effectiveX264Preset
+        ) {
+            this(
+                    videoTiers,
+                    includeAudio,
+                    audioRelativeDir,
+                    audioGroupId,
+                    audioBitrateKbps,
+                    audioChannels,
+                    audioSampleRateHz,
+                    segmentDurationSeconds,
+                    gopSizeFrames,
+                    below720FallbackApplied,
+                    packageMode,
+                    encodingProfile,
+                    effectiveFps,
+                    effectiveX264Preset,
+                    0.0
+            );
         }
 
         public String resolveEffectiveX264Preset(String configuredWorkerDefaultPreset) {
@@ -591,7 +630,8 @@ public final class HlsLadderPlanner {
                 mode,
                 effectiveProfile,
                 effectiveFps,
-                validatedPreset
+                validatedPreset,
+                Double.isFinite(source.durationSeconds()) && source.durationSeconds() > 0.0 ? source.durationSeconds() : 0.0
         );
     }
 

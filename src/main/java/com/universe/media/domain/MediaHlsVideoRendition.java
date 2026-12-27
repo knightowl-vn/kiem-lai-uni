@@ -51,7 +51,7 @@ public class MediaHlsVideoRendition {
     private final StorageKey renditionPrefix;
     private final StorageKey playlistKey;
     private final StorageKey initSegmentKey;
-    private final String attemptFenceToken;
+    private String attemptFenceToken;
     private final Instant createdAt;
 
     // Populated atomically on STAGING -> VERIFIED_AVAILABLE and immutable thereafter
@@ -398,6 +398,24 @@ public class MediaHlsVideoRendition {
         }
         this.status = HlsVideoRenditionStatus.FAILED_ABANDONED;
         this.lastFailureReason = truncateReason(reason);
+        this.updatedAt = maxInstant(this.updatedAt, now);
+    }
+
+    /**
+     * Rotates the staging attempt fence token when a newer lease generation safely adopts a
+     * verified local encode checkpoint to resume remote upload (fencing out earlier attempts).
+     */
+    public void rotateStagingAttemptFenceToken(String newAttemptFenceToken, Instant now) {
+        Objects.requireNonNull(now, "now cannot be null.");
+        if (this.status != HlsVideoRenditionStatus.STAGING) {
+            throw new IllegalStateException(
+                    "Only STAGING rendition may rotate attemptFenceToken; current status=" + this.status
+            );
+        }
+        if (newAttemptFenceToken == null || newAttemptFenceToken.isBlank() || newAttemptFenceToken.trim().length() > 64) {
+            throw new IllegalArgumentException("newAttemptFenceToken must be 1..64 characters.");
+        }
+        this.attemptFenceToken = newAttemptFenceToken.trim();
         this.updatedAt = maxInstant(this.updatedAt, now);
     }
 

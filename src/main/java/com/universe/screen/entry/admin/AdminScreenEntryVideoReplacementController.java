@@ -206,7 +206,9 @@ public class AdminScreenEntryVideoReplacementController {
         if (authentication != null && authentication.getName() != null && !authentication.getName().isBlank()) {
             return authentication.getName().trim();
         }
-        return "admin";
+        throw new org.springframework.security.access.AccessDeniedException(
+                "Authenticated Admin principal identity is required for staged video replacement operations."
+        );
     }
 
     @ExceptionHandler(ScreenVideoReplacementLoopbackForbiddenException.class)

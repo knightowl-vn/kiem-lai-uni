@@ -9,6 +9,7 @@ import com.universe.screen.application.ports.ScreenEntryAudioTrackRepositoryPort
 import com.universe.screen.application.ports.ScreenEntryRepositoryPort;
 import com.universe.screen.application.ports.ScreenLocalFirstSourcePort;
 import com.universe.screen.application.ports.ScreenLocalFirstSourcePort.LocalFirstAssetSnapshot;
+import com.universe.screen.application.ports.ScreenMediaVisibilityPort;
 import com.universe.screen.application.ports.ScreenTitleRepositoryPort;
 import com.universe.screen.domain.ScreenEntry;
 import com.universe.screen.domain.ScreenEntryAudioTrack;
@@ -49,6 +50,7 @@ public class DetachScreenEntryVideoUseCase {
     private final ClockPort clockPort;
     private final ScreenEntryAudioTrackRepositoryPort audioTrackRepository;
     private final ScreenLocalFirstSourcePort localFirstSourcePort;
+    private final ScreenMediaVisibilityPort mediaVisibilityPort;
 
     public DetachScreenEntryVideoUseCase(
             ScreenTitleRepositoryPort titleRepository,
@@ -56,7 +58,7 @@ public class DetachScreenEntryVideoUseCase {
             ClockPort clockPort
     ) {
         this(titleRepository, entryRepository, clockPort,
-                (ScreenEntryAudioTrackRepositoryPort) null, (ScreenLocalFirstSourcePort) null);
+                (ScreenEntryAudioTrackRepositoryPort) null, (ScreenLocalFirstSourcePort) null, null);
     }
 
     @Autowired
@@ -65,14 +67,16 @@ public class DetachScreenEntryVideoUseCase {
             ScreenEntryRepositoryPort entryRepository,
             ClockPort clockPort,
             ObjectProvider<ScreenEntryAudioTrackRepositoryPort> audioTrackRepositoryProvider,
-            ObjectProvider<ScreenLocalFirstSourcePort> localFirstSourcePortProvider
+            ObjectProvider<ScreenLocalFirstSourcePort> localFirstSourcePortProvider,
+            ObjectProvider<ScreenMediaVisibilityPort> mediaVisibilityPortProvider
     ) {
         this(
                 titleRepository,
                 entryRepository,
                 clockPort,
                 audioTrackRepositoryProvider != null ? audioTrackRepositoryProvider.getIfAvailable() : null,
-                localFirstSourcePortProvider != null ? localFirstSourcePortProvider.getIfAvailable() : null
+                localFirstSourcePortProvider != null ? localFirstSourcePortProvider.getIfAvailable() : null,
+                mediaVisibilityPortProvider != null ? mediaVisibilityPortProvider.getIfAvailable() : null
         );
     }
 
@@ -83,11 +87,23 @@ public class DetachScreenEntryVideoUseCase {
             ScreenEntryAudioTrackRepositoryPort audioTrackRepository,
             ScreenLocalFirstSourcePort localFirstSourcePort
     ) {
+        this(titleRepository, entryRepository, clockPort, audioTrackRepository, localFirstSourcePort, null);
+    }
+
+    public DetachScreenEntryVideoUseCase(
+            ScreenTitleRepositoryPort titleRepository,
+            ScreenEntryRepositoryPort entryRepository,
+            ClockPort clockPort,
+            ScreenEntryAudioTrackRepositoryPort audioTrackRepository,
+            ScreenLocalFirstSourcePort localFirstSourcePort,
+            ScreenMediaVisibilityPort mediaVisibilityPort
+    ) {
         this.titleRepository = Objects.requireNonNull(titleRepository, "ScreenTitleRepositoryPort cannot be null.");
         this.entryRepository = Objects.requireNonNull(entryRepository, "ScreenEntryRepositoryPort cannot be null.");
         this.clockPort = Objects.requireNonNull(clockPort, "ClockPort cannot be null.");
         this.audioTrackRepository = audioTrackRepository;
         this.localFirstSourcePort = localFirstSourcePort;
+        this.mediaVisibilityPort = mediaVisibilityPort;
     }
 
     public ScreenEntryDTO execute(UUID titleId, UUID entryId, UUID expectedVideoMediaAssetId) {
@@ -97,6 +113,12 @@ public class DetachScreenEntryVideoUseCase {
 
         if (!titleRepository.existsById(titleId)) {
             throw new ScreenTitleNotFoundException(titleId);
+        }
+
+        // Global Lock Order (T1 -> T2 -> T4): lock expected MediaAsset & pre-lock active packaging jobs BEFORE ScreenEntry.
+        if (mediaVisibilityPort != null) {
+            mediaVisibilityPort.lockAndInspectVideoMediaAsset(expectedVideoMediaAssetId);
+            mediaVisibilityPort.preLockPackagingJobsForVideoAsset(expectedVideoMediaAssetId);
         }
 
         ScreenEntry entry = entryRepository.findByIdForUpdate(entryId)
@@ -123,6 +145,17 @@ public class DetachScreenEntryVideoUseCase {
 
         ScreenEntry saved = entryRepository.save(entry);
         archiveDetachedLocalVideoEmbeddedOriginalAudio(entryId, expectedVideoMediaAssetId, now);
+        // F-05: Cancel active packaging jobs for detached video asset ONLY if no other entry still references it.
+        if (mediaVisibilityPort != null) {
+            List<UUID> remainingRefs = entryRepository.findEntryIdsByVideoMediaAssetIdForUpdate(expectedVideoMediaAssetId);
+            boolean hasOtherRef = remainingRefs != null && remainingRefs.stream().anyMatch(id -> !entryId.equals(id));
+            if (!hasOtherRef) {
+                mediaVisibilityPort.cancelActivePackagingJobsForVideoAsset(
+                        expectedVideoMediaAssetId,
+                        "Video detached from Screen entry [" + entryId + "]."
+                );
+            }
+        }
         return toDTO(saved);
     }
 

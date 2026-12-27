@@ -181,7 +181,8 @@ public class ManageScreenEntryIncrementalHlsUseCase {
                 localSourceSizeBytes = localSnap.get().sizeBytes() > 0 ? localSnap.get().sizeBytes() : null;
                 localSourceAvailable = localFirstEnabled
                         && localSnap.get().relativePath() != null
-                        && !localSnap.get().relativePath().isBlank();
+                        && !localSnap.get().relativePath().isBlank()
+                        && localSnap.get().physicallyAccessible();
             }
         }
 

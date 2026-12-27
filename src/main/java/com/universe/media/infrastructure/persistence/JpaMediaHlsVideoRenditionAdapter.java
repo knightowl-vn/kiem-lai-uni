@@ -245,6 +245,30 @@ public class JpaMediaHlsVideoRenditionAdapter implements MediaHlsVideoRenditionP
     }
 
     @Override
+    public java.util.Map<UUID, List<MediaHlsPackageRenditionRef>> findRefsByPackageIdsOrderBySortOrderAsc(
+            java.util.Collection<UUID> packageIds
+    ) {
+        if (packageIds == null || packageIds.isEmpty()) {
+            return java.util.Map.of();
+        }
+        List<String> idStrings = packageIds.stream()
+                .filter(Objects::nonNull)
+                .map(UUID::toString)
+                .distinct()
+                .toList();
+        if (idStrings.isEmpty()) {
+            return java.util.Map.of();
+        }
+        java.util.Map<UUID, List<MediaHlsPackageRenditionRef>> grouped = new java.util.LinkedHashMap<>();
+        for (MediaHlsPackageRenditionRefJpaEntity entity :
+                refRepository.findByPackageIdInOrderByPackageIdAscSortOrderAsc(idStrings)) {
+            MediaHlsPackageRenditionRef domain = toDomainRef(entity);
+            grouped.computeIfAbsent(domain.packageId(), k -> new java.util.ArrayList<>()).add(domain);
+        }
+        return grouped;
+    }
+
+    @Override
     @Transactional
     public List<MediaHlsPackageRenditionRef> findRefsByPackageIdForUpdateOrderBySortOrderAsc(UUID packageId) {
         if (packageId == null) {
@@ -554,8 +578,7 @@ public class JpaMediaHlsVideoRenditionAdapter implements MediaHlsVideoRenditionP
                 || !Objects.equals(existing.getStorageBucketName(), incoming.getStorageBucketName())
                 || !Objects.equals(existing.getRenditionPrefix(), incoming.getRenditionPrefix().value())
                 || !Objects.equals(existing.getPlaylistKey(), incoming.getPlaylistKey().value())
-                || !Objects.equals(existing.getInitSegmentKey(), incoming.getInitSegmentKey().value())
-                || !Objects.equals(existing.getAttemptFenceToken(), incoming.getAttemptFenceToken())) {
+                || !Objects.equals(existing.getInitSegmentKey(), incoming.getInitSegmentKey().value())) {
             throw new IllegalStateException(
                     "Immutable identity fields cannot be modified on existing MediaHlsVideoRendition ["
                             + existing.getId() + "]."
@@ -578,6 +601,16 @@ public class JpaMediaHlsVideoRenditionAdapter implements MediaHlsVideoRenditionP
                     "Illegal persistence lifecycle transition for MediaHlsVideoRendition [" + existing.getId()
                             + "]: " + from + " -> " + to + "."
             );
+        }
+
+        // 3b. Permit fenced attemptFenceToken rotation ONLY for legitimate STAGING-to-STAGING ownership transfer
+        if (!Objects.equals(existing.getAttemptFenceToken(), incoming.getAttemptFenceToken())) {
+            if (from != HlsVideoRenditionStatus.STAGING || to != HlsVideoRenditionStatus.STAGING) {
+                throw new IllegalStateException(
+                        "Immutable attemptFenceToken cannot be modified outside STAGING-to-STAGING ownership transfer on MediaHlsVideoRendition ["
+                                + existing.getId() + "] (" + from + " -> " + to + ")."
+                );
+            }
         }
 
         // 4. Once verified (or past STAGING), verified evidence columns are strictly immutable
@@ -678,6 +711,7 @@ public class JpaMediaHlsVideoRenditionAdapter implements MediaHlsVideoRenditionP
         entity.setObjectCount(domain.getObjectCount());
         entity.setObjectsManifestJson(domain.getObjectsManifestJson());
         entity.setStatus(domain.getStatus().name());
+        entity.setAttemptFenceToken(domain.getAttemptFenceToken());
         entity.setDeletionFenceToken(domain.getDeletionFenceToken());
         entity.setDeletionReservedAt(JpaMediaHlsTrackPackageAdapter.toDbMicros(domain.getDeletionReservedAt()));
         entity.setDeletionClaimExpiresAt(JpaMediaHlsTrackPackageAdapter.toDbMicros(domain.getDeletionClaimExpiresAt()));

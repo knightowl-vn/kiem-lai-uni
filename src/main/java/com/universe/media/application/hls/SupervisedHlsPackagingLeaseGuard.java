@@ -40,8 +40,10 @@ public final class SupervisedHlsPackagingLeaseGuard implements HlsPackagingLease
     private final String workerId;
     private final long leaseGeneration;
     private final Duration leaseSafetyMargin;
+    private final Duration offlineComputationGrace;
     private final ClockPort clockPort;
     private final AtomicReference<Instant> confirmedLeaseExpiresAt;
+    private final AtomicBoolean transientDbUnavailable = new AtomicBoolean(false);
     private final AtomicBoolean cancelled = new AtomicBoolean(false);
     private final AtomicBoolean terminalOutcomeReached = new AtomicBoolean(false);
     private final AtomicReference<CancellationCause> cancellationCause = new AtomicReference<>();
@@ -60,7 +62,7 @@ public final class SupervisedHlsPackagingLeaseGuard implements HlsPackagingLease
             Duration leaseSafetyMargin,
             ClockPort clockPort
     ) {
-        this(jobId, workerId, leaseGeneration, initialLeaseExpiresAt, leaseSafetyMargin, clockPort, null, null);
+        this(jobId, workerId, leaseGeneration, initialLeaseExpiresAt, leaseSafetyMargin, clockPort, null, null, Duration.ZERO);
     }
 
     public SupervisedHlsPackagingLeaseGuard(
@@ -73,6 +75,21 @@ public final class SupervisedHlsPackagingLeaseGuard implements HlsPackagingLease
             Runnable cancellationListener,
             Function<String, PhysicalWorkToken> physicalWorkRegistrar
     ) {
+        this(jobId, workerId, leaseGeneration, initialLeaseExpiresAt, leaseSafetyMargin, clockPort,
+                cancellationListener, physicalWorkRegistrar, Duration.ZERO);
+    }
+
+    public SupervisedHlsPackagingLeaseGuard(
+            UUID jobId,
+            String workerId,
+            long leaseGeneration,
+            Instant initialLeaseExpiresAt,
+            Duration leaseSafetyMargin,
+            ClockPort clockPort,
+            Runnable cancellationListener,
+            Function<String, PhysicalWorkToken> physicalWorkRegistrar,
+            Duration offlineComputationGrace
+    ) {
         this.jobId = Objects.requireNonNull(jobId, "jobId cannot be null.");
         this.workerId = HlsWorkerIdentity.validate(workerId);
         if (leaseGeneration < 1L) {
@@ -84,7 +101,12 @@ public final class SupervisedHlsPackagingLeaseGuard implements HlsPackagingLease
         if (leaseSafetyMargin.isNegative()) {
             throw new IllegalArgumentException("leaseSafetyMargin cannot be negative.");
         }
+        Duration effectiveOfflineGrace = offlineComputationGrace != null ? offlineComputationGrace : Duration.ZERO;
+        if (effectiveOfflineGrace.isNegative()) {
+            throw new IllegalArgumentException("offlineComputationGrace cannot be negative.");
+        }
         this.leaseSafetyMargin = leaseSafetyMargin;
+        this.offlineComputationGrace = effectiveOfflineGrace;
         this.clockPort = Objects.requireNonNull(clockPort, "clockPort cannot be null.");
         this.confirmedLeaseExpiresAt = new AtomicReference<>(initialLeaseExpiresAt);
         this.cancellationListener = cancellationListener;
@@ -114,12 +136,35 @@ public final class SupervisedHlsPackagingLeaseGuard implements HlsPackagingLease
             if (generation != this.leaseGeneration || cancelled.get() || terminalOutcomeReached.get()) {
                 return false;
             }
+            transientDbUnavailable.set(false);
             confirmedLeaseExpiresAt.accumulateAndGet(
                     candidateLeaseExpiresAt,
                     (current, incoming) -> incoming.isAfter(current) ? incoming : current
             );
             return true;
         }
+    }
+
+    /**
+     * Records a transient database/heartbeat connectivity failure WITHOUT advancing
+     * {@code confirmedLeaseExpiresAt}. Enables strictly bounded local-only computation grace
+     * (when configured) while keeping {@link #isLeaseConsideredLive()} anchored strictly to the
+     * last authoritatively confirmed DB lease expiration.
+     */
+    public void recordTransientHeartbeatFailure(String reason) {
+        synchronized (threadLifecycleLock) {
+            if (!cancelled.get() && !terminalOutcomeReached.get()) {
+                transientDbUnavailable.set(true);
+            }
+        }
+    }
+
+    public boolean isTransientDbUnavailable() {
+        return transientDbUnavailable.get();
+    }
+
+    public Duration offlineComputationGrace() {
+        return offlineComputationGrace;
     }
 
     public boolean cancelAndInterrupt(CancellationCause cause, String reason) {
@@ -202,6 +247,28 @@ public final class SupervisedHlsPackagingLeaseGuard implements HlsPackagingLease
             safeDeadline = expiresAt;
         }
         return now.isBefore(safeDeadline);
+    }
+
+    @Override
+    public boolean isLocalComputationAllowed() {
+        if (isCancelled()) {
+            return false;
+        }
+        if (isLeaseConsideredLive()) {
+            return true;
+        }
+        if (offlineComputationGrace.isZero() || !transientDbUnavailable.get()) {
+            return false;
+        }
+        Instant now = clockPort.now();
+        Instant expiresAt = confirmedLeaseExpiresAt.get();
+        Instant offlineDeadline;
+        try {
+            offlineDeadline = expiresAt.plus(offlineComputationGrace);
+        } catch (ArithmeticException | DateTimeException overflow) {
+            return false;
+        }
+        return now.isBefore(offlineDeadline);
     }
 
     @Override

@@ -343,7 +343,8 @@
                                 <h3>Video phát sóng</h3>
                                 <span id="activeVideoEyebrow"
                                       th:if="${entry.videoMediaAssetId != null}"
-                                      class="screen-video-subtle-tag">Video đang phát</span>
+                                      class="screen-video-subtle-tag"
+                                      style="display: none;">Video đang phát</span>
                             </div>
                             <span id="simpleProcessingBadge"
                                   th:class="${entry.videoMediaAssetId != null} ? 'hls-badge hls-badge-neutral' : 'hls-badge hls-badge-muted'"
@@ -379,7 +380,11 @@
                                 <div class="screen-video-summary">
                                     <div class="screen-video-name-row">
                                         <span id="simpleVideoDisplayName" class="screen-video-filename" th:text="${videoDisplayName}">Tập 01 - Video</span>
-                                        <span id="incHlsSourceFilename" class="screen-source-filename-pill" th:if="${videoLocalRelativePath != null}" th:text="${videoLocalRelativePath}"></span>
+                                        <span id="incHlsSourceFilename"
+                                              class="screen-source-filename-pill"
+                                              th:if="${videoLocalRelativePath != null}"
+                                              th:attr="data-local-relative-path=${videoLocalRelativePath}"
+                                              th:text="${videoLocalRelativePath}"></span>
                                     </div>
 
                                     <div class="screen-video-facts">
@@ -404,8 +409,9 @@
                                         </span>
                                         <span class="screen-video-fact" id="simpleLocalFirstSummaryBox"
                                               th:style="${videoIsLocalFirst == true} ? 'display: inline-flex;' : 'display: none;'">
-                                            <span>Nguồn:</span>
-                                            <strong>Tệp gốc tại máy</strong>
+                                            <span>Tệp nguồn cục bộ:</span>
+                                            <strong id="simpleLocalSourcePathText"
+                                                    th:text="${videoLocalRelativePath != null ? videoLocalRelativePath : 'Đã đăng ký (cục bộ)'}">Đã đăng ký (cục bộ)</strong>
                                         </span>
                                         <span id="incHlsSourceMeta" class="screen-video-fact"></span>
                                     </div>
@@ -722,6 +728,11 @@
                                     </div>
                                 </form>
                             </div>
+
+                            <!-- Compact Collapsed History Summary (Defect C: cancelled/committed historical replacements) -->
+                            <details id="stagedReplHistorySummary" class="staged-repl-history-summary" style="display: none;">
+                                <summary id="stagedReplHistorySummaryText">Lịch sử thay thế gần nhất</summary>
+                            </details>
 
                             <!-- Compact Candidate Status Card -->
                             <div id="stagedReplStatusCard" class="staged-repl-card" style="display: none;">
@@ -1264,12 +1275,7 @@
 
                         <!-- Truthful Empty Audio State (no unsupported embedded-audio claim) -->
                         <div id="simpleAudioEmptyState" class="hls-subtext" style="font-style: italic;">
-                            <span th:if="${entry.videoMediaAssetId != null and videoIsLocalFirst != true}">
-                                Chưa có luồng âm thanh độc lập. Nếu video MP4 có âm thanh tích hợp, âm thanh đó được phát cùng video.
-                            </span>
-                            <span th:unless="${entry.videoMediaAssetId != null and videoIsLocalFirst != true}">
-                                Chưa có âm thanh độc lập nào cho tập phim này.
-                            </span>
+                            Chưa có âm thanh độc lập nào cho tập phim này.
                         </div>
                         <div id="simpleAudioTracksBox" style="display: none;">
                             <div id="simpleAudioSummaryList" class="screen-track-list"></div>

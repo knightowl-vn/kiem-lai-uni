@@ -66,11 +66,21 @@ public class LocalHlsPackageVerifier {
             String playlistUri,
             int segmentCount,
             List<Double> extinfDurations,
+            double probedDurationSeconds,
             String initUri,
             long peakSegmentBitrateBps,
             long avgSegmentBitrateBps,
             VerifiedBitstreamEvidence bitstreamEvidence
     ) {
+        double extinfTotalDurationSeconds() {
+            double sum = 0.0;
+            for (Double d : extinfDurations) {
+                if (d != null && Double.isFinite(d) && d > 0.0) {
+                    sum += d;
+                }
+            }
+            return sum;
+        }
     }
 
     private record VerifiedTierRenditionMetadata(
@@ -134,6 +144,22 @@ public class LocalHlsPackageVerifier {
 
     public LocalHlsVerificationReport verify(Path packageRoot, HlsLadderPlanner.HlsPackagingPlan plan)
             throws IOException, InterruptedException, TimeoutException {
+        Double expectedSourceDur = (plan != null && Double.isFinite(plan.sourceDurationSeconds()) && plan.sourceDurationSeconds() > 0.0)
+                ? plan.sourceDurationSeconds()
+                : null;
+        return verify(packageRoot, plan, expectedSourceDur);
+    }
+
+    /**
+     * Verifies a generated local HLS VOD package, optionally checking each video tier's total
+     * duration (both EXTINF sum and ffprobe duration) against {@code expectedSourceDurationSeconds}
+     * to reject truncated or incomplete single-tier (e.g. 4K-only) or multi-tier output (F-12).
+     */
+    public LocalHlsVerificationReport verify(
+            Path packageRoot,
+            HlsLadderPlanner.HlsPackagingPlan plan,
+            Double expectedSourceDurationSeconds
+    ) throws IOException, InterruptedException, TimeoutException {
         Objects.requireNonNull(packageRoot, "packageRoot cannot be null.");
         Objects.requireNonNull(plan, "plan cannot be null.");
 
@@ -291,6 +317,18 @@ public class LocalHlsPackageVerifier {
                         "variant " + tier.label(),
                         codecs,
                         summary.bitstreamEvidence()
+                );
+            }
+
+            if (expectedSourceDurationSeconds != null
+                    && Double.isFinite(expectedSourceDurationSeconds)
+                    && expectedSourceDurationSeconds > 0.0) {
+                verifyOutputDurationMatchesSource(
+                        tier.label(),
+                        summary.extinfTotalDurationSeconds(),
+                        summary.probedDurationSeconds(),
+                        expectedSourceDurationSeconds,
+                        plan.segmentDurationSeconds()
                 );
             }
 
@@ -844,11 +882,55 @@ public class LocalHlsPackageVerifier {
                 playlistUri,
                 segmentPaths.size(),
                 List.copyOf(extinfDurations),
+                probed.durationSeconds(),
                 initUri,
                 peakSegmentBitrateBps,
                 avgSegmentBitrateBps,
                 bitstreamEvidence
         );
+    }
+
+    static double computeMaxSourceDurationDriftToleranceSeconds(
+            double expectedSourceDurationSeconds,
+            int segmentDurationSeconds
+    ) {
+        // Allow up to max(2.0s, min(1.5 * segmentDuration, 2% of source duration)) for GOP/container rounding,
+        // while strictly rejecting truncated outputs (e.g. 18m out of 25m or 2s out of 6s).
+        double cappedByPct = expectedSourceDurationSeconds * 0.02;
+        double cappedBySeg = Math.max(2.0, segmentDurationSeconds * 1.5);
+        return Math.max(2.0, Math.min(cappedBySeg, cappedByPct));
+    }
+
+    private static void verifyOutputDurationMatchesSource(
+            String tierLabel,
+            double extinfTotalSeconds,
+            double probedDurationSeconds,
+            double expectedSourceDurationSeconds,
+            int segmentDurationSeconds
+    ) {
+        double maxDrift = computeMaxSourceDurationDriftToleranceSeconds(
+                expectedSourceDurationSeconds, segmentDurationSeconds
+        );
+        double extinfDrift = Math.abs(extinfTotalSeconds - expectedSourceDurationSeconds);
+        if (extinfDrift > maxDrift) {
+            throw new HlsPackageVerificationException(
+                    "Truncated or mismatched video output duration for " + tierLabel
+                            + ": extinfTotal=" + String.format(Locale.ROOT, "%.3f", extinfTotalSeconds)
+                            + "s vs source=" + String.format(Locale.ROOT, "%.3f", expectedSourceDurationSeconds)
+                            + "s (drift=" + String.format(Locale.ROOT, "%.3f", extinfDrift)
+                            + "s > tolerance=" + String.format(Locale.ROOT, "%.3f", maxDrift) + "s)."
+            );
+        }
+        double probedDrift = Math.abs(probedDurationSeconds - expectedSourceDurationSeconds);
+        if (probedDrift > maxDrift) {
+            throw new HlsPackageVerificationException(
+                    "Truncated or mismatched ffprobe video duration for " + tierLabel
+                            + ": probed=" + String.format(Locale.ROOT, "%.3f", probedDurationSeconds)
+                            + "s vs source=" + String.format(Locale.ROOT, "%.3f", expectedSourceDurationSeconds)
+                            + "s (drift=" + String.format(Locale.ROOT, "%.3f", probedDrift)
+                            + "s > tolerance=" + String.format(Locale.ROOT, "%.3f", maxDrift) + "s)."
+            );
+        }
     }
 
     private static VerifiedBitstreamEvidence verifyProbedH264BitstreamConformance(

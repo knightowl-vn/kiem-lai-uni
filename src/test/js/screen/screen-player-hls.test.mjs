@@ -1321,3 +1321,48 @@ test('IMP-07: canonical HLS-only disables MP4 fallback even when stale data-vide
     assert.equal(ScreenPlayerHls.hasMp4Fallback(elements.screenPlayerWrap), false);
     initRes.destroy();
 });
+
+test('FIX02 (F-15): Safari native HLS plays publicOnly=true manifest when mixed public+private audio exists, and fails closed when private-only', async () => {
+    // 1. Mixed public + entitled private audio on iOS Safari -> uses publicOnly=true (never locked out, never exposes private audio)
+    const mixed = makeDoc();
+    mixed.elements.screenWatchVideo.canPlayType = (mime) => mime === 'application/vnd.apple.mpegurl' ? 'maybe' : '';
+    const mixedRes = await ScreenPlayerHls.init(mixed.doc, {
+        fetch: async () => ({
+            ok: true,
+            status: 200,
+            json: async () => ({
+                enabled: true,
+                manifestUrl: `/api/screen/entries/${ENTRY_ID}/playback-manifest.m3u8`,
+                tokenRenewalUrl: `/api/screen/entries/${ENTRY_ID}/audio-token`,
+                hasPublicAudio: true,
+                sourceIdentity: 'hls:asset-mixed:v1',
+                subtitles: []
+            })
+        }),
+        Hls: null
+    });
+    assert.equal(mixedRes.mode, 'NATIVE_HLS_SAFARI');
+    assert.match(mixed.elements.screenWatchVideo.src, /publicOnly=true/);
+    mixedRes.destroy();
+
+    // 2. Private-audio-only on iOS Safari -> still fails closed to HLS_UNAVAILABLE
+    const privOnly = makeDoc();
+    privOnly.elements.screenWatchVideo.canPlayType = (mime) => mime === 'application/vnd.apple.mpegurl' ? 'maybe' : '';
+    const privRes = await ScreenPlayerHls.init(privOnly.doc, {
+        fetch: async () => ({
+            ok: true,
+            status: 200,
+            json: async () => ({
+                enabled: true,
+                manifestUrl: `/api/screen/entries/${ENTRY_ID}/playback-manifest.m3u8`,
+                tokenRenewalUrl: `/api/screen/entries/${ENTRY_ID}/audio-token`,
+                hasPublicAudio: false,
+                sourceIdentity: 'hls:asset-priv:v1',
+                subtitles: []
+            })
+        }),
+        Hls: null
+    });
+    assert.equal(privRes.mode, 'HLS_UNAVAILABLE');
+    privRes.destroy();
+});

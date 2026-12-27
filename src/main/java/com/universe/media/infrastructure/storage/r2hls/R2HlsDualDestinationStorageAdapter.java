@@ -179,6 +179,16 @@ public class R2HlsDualDestinationStorageAdapter implements HlsDualDestinationSto
     }
 
     @Override
+    public HlsStorageCapabilityProbeResult verifyBucketWriteReadDeleteCapability(
+            HlsStorageDestination destination,
+            BooleanSupplier abortCheck
+    ) {
+        Objects.requireNonNull(destination, "destination cannot be null.");
+        R2HlsBucketClient target = adapterFor(destination);
+        return target.verifyWriteReadDeleteCapability(destination, abortCheck);
+    }
+
+    @Override
     public HlsTypedPackageVerification copyTypedPackageNonDestructively(
             HlsTypedPackageManifest expectedSourceManifest,
             HlsStorageDestination targetDestination,

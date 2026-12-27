@@ -139,9 +139,10 @@ public class ArchiveScreenTitleUseCase {
                 .sorted(java.util.Comparator.comparing(UUID::toString))
                 .toList();
 
-        // STEP 1: Global Lock Protocol - MediaAssets locked FIRST in canonical CHAR(36) UUID string ascending order
+        // STEP 1 (T1 -> T2): Global Lock Protocol - MediaAssets locked FIRST in canonical CHAR(36) UUID string ascending order
         for (UUID videoAssetId : preliminaryVideoAssetIds) {
             mediaVisibilityPort.lockAndInspectVideoMediaAsset(videoAssetId);
+            mediaVisibilityPort.preLockPackagingJobsForVideoAsset(videoAssetId);
         }
 
         // STEP 2: Load ScreenTitle with lock
@@ -180,13 +181,28 @@ public class ArchiveScreenTitleUseCase {
             }
         }
 
-        // STEP 5: P0-A Reconcile videos of affected child entries: demote ONLY IF unreferenced
+        // STEP 5: P0-A Reconcile videos of affected child entries: demote ONLY IF unreferenced,
+        // and cancel active packaging jobs ONLY IF no entry outside this archived title references the asset (F-05).
+        java.util.Set<UUID> childEntryIdSet = new java.util.HashSet<>(childEntryIds);
+        java.util.Set<UUID> cancelledAssets = new java.util.HashSet<>();
         for (ScreenEntryRepositoryPort.EntryVideoBinding binding : authoritativeBindings) {
             UUID videoAssetId = binding.videoMediaAssetId();
             if (videoAssetId != null) {
                 boolean hasOther = entryRepository.hasOtherPublishedReference(videoAssetId, null);
                 if (!hasOther) {
                     mediaVisibilityPort.makeVideoPrivate(videoAssetId, binding.entryId());
+                }
+                if (cancelledAssets.add(videoAssetId)) {
+                    List<UUID> referencingEntryIds =
+                            entryRepository.findEntryIdsByVideoMediaAssetIdForUpdate(videoAssetId);
+                    boolean hasExternalRef = referencingEntryIds != null
+                            && referencingEntryIds.stream().anyMatch(id -> !childEntryIdSet.contains(id));
+                    if (!hasExternalRef) {
+                        mediaVisibilityPort.cancelActivePackagingJobsForVideoAsset(
+                                videoAssetId,
+                                "Screen title [" + titleId + "] archived."
+                        );
+                    }
                 }
             }
         }

@@ -43,19 +43,17 @@ public class ScreenIncrementalHlsAdapter implements ScreenIncrementalHlsPort {
 
     @org.springframework.beans.factory.annotation.Autowired
     public ScreenIncrementalHlsAdapter(
-            MediaHlsIncrementalRenditionContract incrementalContract
-    ) {
-        this(incrementalContract, true);
-    }
-
-    public ScreenIncrementalHlsAdapter(
             MediaHlsIncrementalRenditionContract incrementalContract,
-            boolean incrementalRenditionsEnabled
+            @Value("${media.hls.incremental-renditions.enabled:true}") boolean incrementalRenditionsEnabled
     ) {
         this.incrementalContract = Objects.requireNonNull(
                 incrementalContract, "MediaHlsIncrementalRenditionContract cannot be null."
         );
         this.incrementalRenditionsEnabled = incrementalRenditionsEnabled;
+    }
+
+    public ScreenIncrementalHlsAdapter(MediaHlsIncrementalRenditionContract incrementalContract) {
+        this(incrementalContract, true);
     }
 
     @Override
@@ -338,7 +336,10 @@ public class ScreenIncrementalHlsAdapter implements ScreenIncrementalHlsPort {
                 dto.inFlightUploads(),
                 dto.sourceFenced(),
                 dto.updatedAtEpochMs(),
-                dto.encodeProgressUpdatedAtEpochMs()
+                dto.encodeProgressUpdatedAtEpochMs(),
+                dto.detailStage(),
+                dto.checkpointRetained(),
+                dto.failedPhase()
         );
     }
 

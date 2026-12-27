@@ -303,7 +303,10 @@ public class ScreenHybridPackagingAdapter implements ScreenHybridPackagingPort {
                 dto.inFlightUploads(),
                 dto.sourceFenced(),
                 dto.updatedAtEpochMs(),
-                dto.encodeProgressUpdatedAtEpochMs()
+                dto.encodeProgressUpdatedAtEpochMs(),
+                dto.detailStage(),
+                dto.checkpointRetained(),
+                dto.failedPhase()
         );
     }
 }

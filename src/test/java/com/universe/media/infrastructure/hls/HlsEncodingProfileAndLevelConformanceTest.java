@@ -286,14 +286,14 @@ class HlsEncodingProfileAndLevelConformanceTest {
         assertThat(effCmd).containsSequence("-hls_time", "8");
         assertThat(effCmd).containsSequence("-force_key_frames:v", "expr:gte(t,n_forced*8)");
         // Tier 0 = 1080p, Tier 1 = 2160p (planner preserves APPROVED_TIERS ascending order)
-        assertThat(effCmd).containsSequence("-crf:v:0", "24", "-maxrate:v:0", "3500k", "-bufsize:v:0", "7000k");
+        assertThat(effCmd).containsSequence("-threads:v:0", "2", "-crf:v:0", "24", "-maxrate:v:0", "3500k", "-bufsize:v:0", "7000k");
         assertThat(effCmd).containsSequence("-level:v:0", "4.0");
-        assertThat(effCmd).containsSequence("-x264-params:v:0", "ref=4");
+        assertThat(effCmd).containsSequence("-x264-params:v:0", "ref=4:threads=2:lookahead_threads=1");
         assertThat(effCmd).containsSequence("-g:v:0", "192", "-keyint_min:v:0", "192");
 
-        assertThat(effCmd).containsSequence("-crf:v:1", "25", "-maxrate:v:1", "8500k", "-bufsize:v:1", "17000k");
+        assertThat(effCmd).containsSequence("-threads:v:1", "2", "-crf:v:1", "25", "-maxrate:v:1", "8500k", "-bufsize:v:1", "17000k");
         assertThat(effCmd).containsSequence("-level:v:1", "5.1");
-        assertThat(effCmd).containsSequence("-x264-params:v:1", "ref=4");
+        assertThat(effCmd).containsSequence("-x264-params:v:1", "ref=4:threads=2:lookahead_threads=1");
         assertThat(effCmd).containsSequence("-g:v:1", "192", "-keyint_min:v:1", "192");
 
         // compat-h264-v1 preserves legacy veryfast preset, 6s segments, GOP=144, and original CRF/maxrate

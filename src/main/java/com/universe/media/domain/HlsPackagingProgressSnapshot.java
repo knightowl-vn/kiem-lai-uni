@@ -37,7 +37,10 @@ public record HlsPackagingProgressSnapshot(
         int inFlightUploads,
         boolean sourceFenced,
         Long updatedAtEpochMs,
-        Long encodeProgressUpdatedAtEpochMs
+        Long encodeProgressUpdatedAtEpochMs,
+        String detailStage,
+        boolean checkpointRetained,
+        String failedPhase
 ) {
     public static final int CURRENT_SCHEMA_VERSION = 1;
     public static final int MAX_JSON_LENGTH = 1500;
@@ -82,6 +85,56 @@ public record HlsPackagingProgressSnapshot(
                 inFlightUploads,
                 sourceFenced,
                 updatedAtEpochMs,
+                null,
+                null,
+                false,
+                null
+        );
+    }
+
+    public HlsPackagingProgressSnapshot(
+            int schemaVersion,
+            HlsPackagingProgressPhase phase,
+            Integer overallPercent,
+            Integer encodePercent,
+            Double encodedSeconds,
+            Double totalDurationSeconds,
+            Double encodeSpeed,
+            Double encodeFps,
+            Long etaSeconds,
+            List<String> requestedRenditions,
+            List<TierProgress> tiers,
+            int uploadedFiles,
+            long uploadedBytes,
+            int spoolPendingFiles,
+            long spoolPendingBytes,
+            int inFlightUploads,
+            boolean sourceFenced,
+            Long updatedAtEpochMs,
+            Long encodeProgressUpdatedAtEpochMs
+    ) {
+        this(
+                schemaVersion,
+                phase,
+                overallPercent,
+                encodePercent,
+                encodedSeconds,
+                totalDurationSeconds,
+                encodeSpeed,
+                encodeFps,
+                etaSeconds,
+                requestedRenditions,
+                tiers,
+                uploadedFiles,
+                uploadedBytes,
+                spoolPendingFiles,
+                spoolPendingBytes,
+                inFlightUploads,
+                sourceFenced,
+                updatedAtEpochMs,
+                encodeProgressUpdatedAtEpochMs,
+                null,
+                false,
                 null
         );
     }
@@ -123,6 +176,16 @@ public record HlsPackagingProgressSnapshot(
         if (uploadedFiles < 0 || uploadedBytes < 0L || spoolPendingFiles < 0 || spoolPendingBytes < 0L || inFlightUploads < 0) {
             throw new IllegalArgumentException("Upload and spool counters must be >= 0.");
         }
+        detailStage = normalizeOptionalField(detailStage, 48);
+        failedPhase = normalizeOptionalField(failedPhase, 32);
+    }
+
+    private static String normalizeOptionalField(String raw, int maxLen) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String trimmed = raw.trim();
+        return trimmed.length() > maxLen ? trimmed.substring(0, maxLen) : trimmed;
     }
 
     public record TierProgress(
@@ -240,6 +303,17 @@ public record HlsPackagingProgressSnapshot(
         if (encodeProgressUpdatedAtEpochMs != null) {
             sb.append(",\"encTs\":").append(encodeProgressUpdatedAtEpochMs);
         }
+        if (detailStage != null) {
+            sb.append(",\"stage\":");
+            appendJsonString(sb, detailStage);
+        }
+        if (checkpointRetained) {
+            sb.append(",\"chkRet\":true");
+        }
+        if (failedPhase != null) {
+            sb.append(",\"failPhase\":");
+            appendJsonString(sb, failedPhase);
+        }
         sb.append('}');
 
         String json = sb.toString();
@@ -329,6 +403,9 @@ public record HlsPackagingProgressSnapshot(
             boolean sourceFenced = false;
             Long updatedAtEpochMs = null;
             Long encodeProgressUpdatedAtEpochMs = null;
+            String detailStage = null;
+            boolean checkpointRetained = false;
+            String failedPhase = null;
 
             skipWs();
             while (peek() != '}') {
@@ -356,6 +433,9 @@ public record HlsPackagingProgressSnapshot(
                     case "srcFenced" -> sourceFenced = readBoolean();
                     case "ts" -> updatedAtEpochMs = readLong();
                     case "encTs" -> encodeProgressUpdatedAtEpochMs = readLong();
+                    case "stage" -> detailStage = readString();
+                    case "chkRet" -> checkpointRetained = readBoolean();
+                    case "failPhase" -> failedPhase = readString();
                     default -> skipValue();
                 }
                 skipWs();
@@ -393,7 +473,10 @@ public record HlsPackagingProgressSnapshot(
                     inFlightUploads,
                     sourceFenced,
                     updatedAtEpochMs,
-                    encodeProgressUpdatedAtEpochMs
+                    encodeProgressUpdatedAtEpochMs,
+                    detailStage,
+                    checkpointRetained,
+                    failedPhase
             );
         }
 

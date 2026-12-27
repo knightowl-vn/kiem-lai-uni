@@ -1,4 +1,10 @@
 -- ============================================================================
+-- STATUS: COMPLETED ONE-TIME V115 CUTOVER (DO NOT RE-EXECUTE)
+--   The 15-row legacy retirement transition completed successfully in
+--   MS08-VIDEO-LEGACY-RETIREMENT03-FINAL-CUTOVER on live Aiven.
+--   Retained strictly as historical audit evidence with all fail-closed
+--   safety guards intact. Do NOT re-run this procedure.
+-- ============================================================================
 -- MS08-VIDEO-LEGACY-RETIREMENT02-FINAL01
 -- CHECKED ONE-TIME LEGACY VIDEO RETIREMENT TRANSITION (T1-T5)
 -- ============================================================================

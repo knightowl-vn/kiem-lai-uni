@@ -95,6 +95,7 @@ public final class HlsPackagingWorkerScheduler {
     private final AtomicBoolean haltedUnhealthy = new AtomicBoolean(false);
     private final AtomicBoolean inTick = new AtomicBoolean(false);
     private final AtomicInteger consecutiveIdleCount = new AtomicInteger(0);
+    private final AtomicInteger consecutiveClaimOrRuntimeErrorCount = new AtomicInteger(0);
     private final AtomicLong completedTickCount = new AtomicLong(0L);
     private final AtomicReference<Thread> schedulerThread = new AtomicReference<>();
     private final AtomicReference<HlsWorkerRunOutcome> lastOutcome = new AtomicReference<>();
@@ -270,6 +271,7 @@ public final class HlsPackagingWorkerScheduler {
     public TickDecision evaluateOutcome(HlsWorkerRunOutcome outcome) {
         if (outcome == null || outcome.status() == null) {
             consecutiveIdleCount.set(0);
+            consecutiveClaimOrRuntimeErrorCount.set(0);
             return new TickDecision(
                     false,
                     ScheduleDirectiveKind.HALT_UNKNOWN_OUTCOME,
@@ -280,6 +282,7 @@ public final class HlsPackagingWorkerScheduler {
 
         if (!outcome.safelyDrained() || outcome.status() == HlsWorkerRuntimeStatus.NOT_SAFELY_DRAINED) {
             consecutiveIdleCount.set(0);
+            consecutiveClaimOrRuntimeErrorCount.set(0);
             return new TickDecision(
                     false,
                     ScheduleDirectiveKind.HALT_UNSAFE_DRAIN,
@@ -292,6 +295,7 @@ public final class HlsPackagingWorkerScheduler {
 
         if (outcome.status() == HlsWorkerRuntimeStatus.SHUTDOWN_REQUESTED) {
             consecutiveIdleCount.set(0);
+            consecutiveClaimOrRuntimeErrorCount.set(0);
             return new TickDecision(
                     false,
                     ScheduleDirectiveKind.HALT_SHUTDOWN,
@@ -303,6 +307,7 @@ public final class HlsPackagingWorkerScheduler {
         return switch (outcome.status()) {
             case SUCCESS -> {
                 consecutiveIdleCount.set(0);
+                consecutiveClaimOrRuntimeErrorCount.set(0);
                 yield new TickDecision(
                         true,
                         ScheduleDirectiveKind.WORK_FOLLOW_UP,
@@ -311,6 +316,7 @@ public final class HlsPackagingWorkerScheduler {
                 );
             }
             case IDLE -> {
+                consecutiveClaimOrRuntimeErrorCount.set(0);
                 int count = consecutiveIdleCount.updateAndGet(c -> c >= 30 ? 30 : c + 1);
                 Duration delay = policy.computeIdleDelay(count, jitterRandomSupplier.getAsDouble());
                 yield new TickDecision(
@@ -322,6 +328,7 @@ public final class HlsPackagingWorkerScheduler {
             }
             case ADMISSION_REJECTED -> {
                 consecutiveIdleCount.set(0);
+                consecutiveClaimOrRuntimeErrorCount.set(0);
                 yield new TickDecision(
                         true,
                         ScheduleDirectiveKind.ADMISSION_BACKOFF,
@@ -331,6 +338,7 @@ public final class HlsPackagingWorkerScheduler {
             }
             case STALE_OR_CANCELLED -> {
                 consecutiveIdleCount.set(0);
+                consecutiveClaimOrRuntimeErrorCount.set(0);
                 yield new TickDecision(
                         true,
                         ScheduleDirectiveKind.STALE_RETRY,
@@ -338,12 +346,24 @@ public final class HlsPackagingWorkerScheduler {
                         "Attempt ended safely drained as STALE_OR_CANCELLED: " + outcome.diagnosticReason()
                 );
             }
+            case CLAIM_OR_RUNTIME_ERROR -> {
+                consecutiveIdleCount.set(0);
+                int errorStreak = consecutiveClaimOrRuntimeErrorCount.updateAndGet(c -> c >= 10 ? 10 : c + 1);
+                Duration delay = computeBoundedClaimErrorBackoff(errorStreak);
+                yield new TickDecision(
+                        true,
+                        ScheduleDirectiveKind.ERROR_BACKOFF,
+                        delay,
+                        "Attempt ended with status=" + outcome.status()
+                                + " (consecutive=" + errorStreak + "); applying bounded error backoff."
+                );
+            }
             case ATTEMPT_TIMED_OUT,
                     TRANSIENT_FAILURE,
                     PERMANENT_FAILURE,
-                    OPERATIONAL_BLOCKED,
-                    CLAIM_OR_RUNTIME_ERROR -> {
+                    OPERATIONAL_BLOCKED -> {
                 consecutiveIdleCount.set(0);
+                consecutiveClaimOrRuntimeErrorCount.set(0);
                 yield new TickDecision(
                         true,
                         ScheduleDirectiveKind.ERROR_BACKOFF,
@@ -353,6 +373,7 @@ public final class HlsPackagingWorkerScheduler {
             }
             case NOT_SAFELY_DRAINED, SHUTDOWN_REQUESTED -> {
                 consecutiveIdleCount.set(0);
+                consecutiveClaimOrRuntimeErrorCount.set(0);
                 yield new TickDecision(
                         false,
                         ScheduleDirectiveKind.HALT_UNSAFE_DRAIN,
@@ -431,14 +452,17 @@ public final class HlsPackagingWorkerScheduler {
 
             if (unexpectedRuntimeEx != null) {
                 consecutiveIdleCount.set(0);
+                int errorStreak = consecutiveClaimOrRuntimeErrorCount.updateAndGet(c -> c >= 10 ? 10 : c + 1);
+                Duration backoffDelay = computeBoundedClaimErrorBackoff(errorStreak);
                 decision = new TickDecision(
                         true,
                         ScheduleDirectiveKind.ERROR_BACKOFF,
-                        policy.errorBackoffInterval(),
-                        "Unexpected runtime exception from runOnce(): " + unexpectedRuntimeEx.getMessage()
+                        backoffDelay,
+                        "Unexpected runtime exception from runOnce() (consecutive=" + errorStreak + "): "
+                                + unexpectedRuntimeEx.getMessage()
                 );
-                log.warn("HLS worker scheduler caught unexpected exception on tick; applying error backoff ({}): {}",
-                        policy.errorBackoffInterval(), unexpectedRuntimeEx.getMessage());
+                log.warn("HLS worker scheduler caught unexpected exception on tick (consecutive={}); applying error backoff ({}): {}",
+                        errorStreak, backoffDelay, unexpectedRuntimeEx.getMessage());
             } else {
                 lastOutcome.set(outcome);
                 decision = evaluateOutcome(outcome);
@@ -496,6 +520,27 @@ public final class HlsPackagingWorkerScheduler {
                 schedulerExecutor.shutdown();
             }
         }
+    }
+
+    private Duration computeBoundedClaimErrorBackoff(int consecutiveErrors) {
+        Duration base = policy.errorBackoffInterval();
+        if (consecutiveErrors <= 1) {
+            return base;
+        }
+        Duration cap = base.compareTo(Duration.ofMinutes(5)) > 0 ? base : Duration.ofMinutes(5);
+        if (cap.compareTo(HlsWorkerSchedulingPolicy.MAX_ERROR_BACKOFF_INTERVAL) > 0) {
+            cap = HlsWorkerSchedulingPolicy.MAX_ERROR_BACKOFF_INTERVAL;
+        }
+        int shift = Math.min(consecutiveErrors - 1, 6);
+        long baseMillis = Math.max(1L, base.toMillis());
+        long capMillis = Math.max(baseMillis, cap.toMillis());
+        long scaled;
+        try {
+            scaled = Math.multiplyExact(baseMillis, 1L << shift);
+        } catch (ArithmeticException overflow) {
+            scaled = capMillis;
+        }
+        return Duration.ofMillis(Math.min(scaled, capMillis));
     }
 
     private static ScheduledThreadPoolExecutor createDefaultSchedulerExecutor(ThreadFactory threadFactory) {

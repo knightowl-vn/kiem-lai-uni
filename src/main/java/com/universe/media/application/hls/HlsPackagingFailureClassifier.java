@@ -1,9 +1,11 @@
 package com.universe.media.application.hls;
 
+import com.universe.media.application.exceptions.HlsStorageAuthorizationException;
 import com.universe.media.application.exceptions.MediaAssetNotFoundException;
 import com.universe.media.application.exceptions.MediaAssetVersionContentHashMismatchException;
 import com.universe.media.application.exceptions.MediaAssetVersionNotFoundException;
 import com.universe.media.application.exceptions.StalePackagingLeaseException;
+import com.universe.media.application.exceptions.StorageException;
 import com.universe.media.application.exceptions.StorageObjectNotFoundException;
 import com.universe.media.application.exceptions.UploadContentMimeMismatchException;
 import com.universe.media.contracts.exceptions.MediaPackagingModeConflictException;
@@ -27,6 +29,8 @@ import java.util.Set;
  * mapped to {@link PackagingFailureDisposition#PERMANENT_NON_RETRYABLE}.
  */
 public final class HlsPackagingFailureClassifier {
+
+    public static final String CATEGORY_STORAGE_AUTH_OR_CONFIG = "STORAGE_AUTHORIZATION_OR_CONFIG_ERROR";
 
     public static final int MAX_DIAGNOSTIC_LENGTH = 1000;
 
@@ -96,13 +100,41 @@ public final class HlsPackagingFailureClassifier {
         if ((matched = findInChain(failure, IncrementalHlsRenditionCoordinator.IncrementalRenditionReuseBlockedException.class)) != null) {
             var blocked = (IncrementalHlsRenditionCoordinator.IncrementalRenditionReuseBlockedException) matched;
             if (!"REMOTE_VERIFICATION_FAILED_INSPECTION_FAILED".equals(blocked.reasonCode())
-                    && !"REMOTE_VERIFICATION_FAILED_STORAGE_UNAVAILABLE".equals(blocked.reasonCode())) {
+                    && !"REMOTE_VERIFICATION_FAILED_STORAGE_UNAVAILABLE".equals(blocked.reasonCode())
+                    && !"REMOTE_RECEIPT_EXPIRED".equals(blocked.reasonCode())
+                    && !"REMOTE_RECEIPT_STALE".equals(blocked.reasonCode())) {
                 String category = blocked.explicitDeliveryRecoveryRequired()
                         ? "EXPLICIT_DELIVERY_RECOVERY_REQUIRED"
                         : "INCREMENTAL_RENDITION_REUSE_BLOCKED";
                 return permanent(category, matched, failure);
             }
         }
+        if ((matched = findInChain(failure, HlsStorageAuthorizationException.class)) != null) {
+            var authEx = (HlsStorageAuthorizationException) matched;
+            String msg = authEx.actionableVietnameseMessage();
+            return new Classification(
+                    HlsPackagingOutcomeStatus.PERMANENT_FAILURE,
+                    PackagingFailureDisposition.PERMANENT_NON_RETRYABLE,
+                    null,
+                    CATEGORY_STORAGE_AUTH_OR_CONFIG,
+                    msg.length() > MAX_DIAGNOSTIC_LENGTH ? msg.substring(0, MAX_DIAGNOSTIC_LENGTH) : msg
+            );
+        }
+        if ((matched = findInChain(failure, StorageException.class)) != null
+                && HlsStorageAuthorizationException.isAuthorizationOrConfigError(-1, null, matched.getMessage())) {
+            String detail = formatReason(matched, failure);
+            String msg = "Lỗi xác thực hoặc cấu hình kho lưu trữ R2. Vui lòng kiểm tra R2 API Token "
+                    + "(quyền Object Read & Write), Access Key/Secret Key và cấu hình bucket/account trong .env rồi bấm Thử lại. "
+                    + "Chi tiết: " + detail;
+            return new Classification(
+                    HlsPackagingOutcomeStatus.PERMANENT_FAILURE,
+                    PackagingFailureDisposition.PERMANENT_NON_RETRYABLE,
+                    null,
+                    CATEGORY_STORAGE_AUTH_OR_CONFIG,
+                    msg.length() > MAX_DIAGNOSTIC_LENGTH ? msg.substring(0, MAX_DIAGNOSTIC_LENGTH) : msg
+            );
+        }
+
         if ((matched = findInChain(failure, MediaAssetVersionContentHashMismatchException.class)) != null) {
             return permanent("SOURCE_CONTENT_HASH_MISMATCH", matched, failure);
         }

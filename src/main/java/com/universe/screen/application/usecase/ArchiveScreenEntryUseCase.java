@@ -91,9 +91,10 @@ public class ArchiveScreenEntryUseCase {
         Optional<UUID> attachedVideoOpt = entryRepository.findVideoMediaAssetIdById(entryId);
         UUID preliminaryVideoAssetId = attachedVideoOpt.orElse(null);
 
-        // STEP 1 (T1): Global Lock Protocol - MediaAsset lock FIRST (if video attached)
+        // STEP 1 (T1 -> T2): Global Lock Protocol - MediaAsset lock FIRST, then pre-lock packaging jobs (T2)
         if (preliminaryVideoAssetId != null) {
             mediaVisibilityPort.lockAndInspectVideoMediaAsset(preliminaryVideoAssetId);
+            mediaVisibilityPort.preLockPackagingJobsForVideoAsset(preliminaryVideoAssetId);
         }
 
         // STEP 2 (T4): Global Lock Protocol - ScreenEntry lock SECOND
@@ -131,10 +132,21 @@ public class ArchiveScreenEntryUseCase {
         }
 
         // STEP 5: P0-A Demote attached video to PRIVATE ONLY IF no other legitimate published reference exists
+        // and cancel active packaging jobs ONLY IF no other entry references this video asset (F-05).
         if (authoritativeVideoAssetId != null) {
             boolean hasOther = entryRepository.hasOtherPublishedReference(authoritativeVideoAssetId, entryId);
             if (!hasOther) {
                 mediaVisibilityPort.makeVideoPrivate(authoritativeVideoAssetId, entryId);
+            }
+            java.util.List<UUID> referencingEntryIds =
+                    entryRepository.findEntryIdsByVideoMediaAssetIdForUpdate(authoritativeVideoAssetId);
+            boolean hasOtherEntryRef = referencingEntryIds != null
+                    && referencingEntryIds.stream().anyMatch(id -> !entryId.equals(id));
+            if (!hasOtherEntryRef) {
+                mediaVisibilityPort.cancelActivePackagingJobsForVideoAsset(
+                        authoritativeVideoAssetId,
+                        "Screen entry [" + entryId + "] archived."
+                );
             }
         }
 

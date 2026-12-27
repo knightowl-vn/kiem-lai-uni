@@ -1,9 +1,11 @@
 package com.universe.media.infrastructure.storage.r2hls;
 
+import com.universe.media.application.exceptions.HlsStorageAuthorizationException;
 import com.universe.media.application.exceptions.StorageException;
 import com.universe.media.application.exceptions.StorageObjectAlreadyExistsException;
 import com.universe.media.application.ports.storage.HlsArtifactStreamSource;
 import com.universe.media.application.ports.storage.HlsArtifactType;
+import com.universe.media.application.ports.storage.HlsDualDestinationStoragePort.HlsStorageCapabilityProbeResult;
 import com.universe.media.application.ports.storage.HlsPackageKeyValidator;
 import com.universe.media.application.ports.storage.HlsPackageMode;
 import com.universe.media.application.ports.storage.HlsPhysicalUploadLifecycleObserver;
@@ -15,6 +17,7 @@ import com.universe.media.application.ports.storage.HlsRenditionStorageContracts
 import com.universe.media.application.ports.storage.HlsRenditionStorageContracts.RemoteInspectionStatus;
 import com.universe.media.application.ports.storage.HlsRenditionStorageContracts.RemoteObjectDigestResult;
 import com.universe.media.application.ports.storage.HlsRenditionStorageContracts.RenditionObjectToUpload;
+import com.universe.media.application.ports.storage.HlsStorageDestination;
 import com.universe.media.application.ports.storage.HlsTypedArtifactDescriptor;
 import com.universe.media.domain.HlsRenditionObjectInventory;
 import com.universe.media.application.ports.storage.HlsTypedPackageIdentity;
@@ -39,6 +42,7 @@ import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.retries.StandardRetryStrategy;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.S3Configuration;
+import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectResponse;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
@@ -53,12 +57,17 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.util.UUID;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -73,9 +82,11 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -546,14 +557,97 @@ public class R2HlsBucketClient implements AutoCloseable {
                 throw new IllegalArgumentException("Rendition upload command missing playlist.m3u8.");
             }
 
-            int putCount = 0;
-            for (RenditionObjectToUpload bin : binaries) {
-                uploadSingleRenditionFileCreateOnly(trustedBucket, bin, effectiveAbort);
-                putCount++;
-                command.onObjectUploaded().accept(bin.relativePath(), bin.sizeBytes());
+            // F-09: Pre-list existing remote objects under this immutable rendition prefix so partial-upload
+            // retries skip objects already present with verified size + single-part MD5 ETag (never trusting
+            // size alone), and upload remaining binary objects concurrently up to maxConcurrentUploads.
+            Map<String, PreexistingRemoteObject> preexistingByRel = preListExistingRenditionObjects(
+                    trustedBucket, prefix, effectiveAbort
+            );
+            AtomicInteger putCount = new AtomicInteger(0);
+            int concurrency = Math.max(1, properties.maxConcurrentUploads());
+
+            if (concurrency <= 1 || binaries.size() <= 1) {
+                for (RenditionObjectToUpload bin : binaries) {
+                    if (effectiveAbort.getAsBoolean()) {
+                        throw new IllegalStateException("Rendition upload aborted by cancellation or lease loss.");
+                    }
+                    if (!canSafelyReusePreexistingRemoteObject(bin, preexistingByRel.get(bin.relativePath()))) {
+                        uploadSingleRenditionFileCreateOnly(trustedBucket, bin, effectiveAbort);
+                        putCount.incrementAndGet();
+                    }
+                    command.onObjectUploaded().accept(bin.relativePath(), bin.sizeBytes());
+                }
+            } else {
+                Semaphore inFlightLimit = new Semaphore(concurrency);
+                AtomicBoolean batchFailed = new AtomicBoolean(false);
+                BooleanSupplier batchAbort = () -> batchFailed.get() || effectiveAbort.getAsBoolean();
+                List<Future<?>> futures = new ArrayList<>(binaries.size());
+                for (RenditionObjectToUpload bin : binaries) {
+                    try {
+                        inFlightLimit.acquire();
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        batchFailed.set(true);
+                        throw new StorageException("Interrupted waiting for upload concurrency slot.", ie);
+                    }
+                    if (batchAbort.getAsBoolean()) {
+                        inFlightLimit.release();
+                        break;
+                    }
+                    futures.add(uploadExecutor.submit(() -> {
+                        try {
+                            if (batchAbort.getAsBoolean()) {
+                                return;
+                            }
+                            if (!canSafelyReusePreexistingRemoteObject(bin, preexistingByRel.get(bin.relativePath()))) {
+                                uploadSingleRenditionFileCreateOnly(trustedBucket, bin, batchAbort);
+                                putCount.incrementAndGet();
+                            }
+                            synchronized (command.onObjectUploaded()) {
+                                command.onObjectUploaded().accept(bin.relativePath(), bin.sizeBytes());
+                            }
+                        } catch (Throwable ex) {
+                            batchFailed.set(true);
+                            throw ex;
+                        } finally {
+                            inFlightLimit.release();
+                        }
+                    }));
+                }
+                Throwable firstFailure = null;
+                for (Future<?> f : futures) {
+                    try {
+                        f.get();
+                    } catch (ExecutionException ee) {
+                        if (firstFailure == null) {
+                            firstFailure = ee.getCause() != null ? ee.getCause() : ee;
+                        }
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        if (firstFailure == null) {
+                            firstFailure = new StorageException("Interrupted waiting for concurrent rendition upload.", ie);
+                        }
+                    }
+                }
+                if (firstFailure != null) {
+                    if (firstFailure instanceof RuntimeException re) {
+                        throw re;
+                    }
+                    if (firstFailure instanceof Error err) {
+                        throw err;
+                    }
+                    throw new StorageException("Concurrent rendition upload failed: " + firstFailure.getMessage(), firstFailure);
+                }
+                if (effectiveAbort.getAsBoolean()) {
+                    throw new IllegalStateException("Rendition upload aborted by cancellation or lease loss.");
+                }
             }
-            uploadSingleRenditionFileCreateOnly(trustedBucket, playlistObj, effectiveAbort);
-            putCount++;
+
+            // Stage 2: Always upload playlist.m3u8 STRICTLY LAST after all binary init/media segments succeed.
+            if (!canSafelyReusePreexistingRemoteObject(playlistObj, preexistingByRel.get(playlistObj.relativePath()))) {
+                uploadSingleRenditionFileCreateOnly(trustedBucket, playlistObj, effectiveAbort);
+                putCount.incrementAndGet();
+            }
             command.onObjectUploaded().accept(playlistObj.relativePath(), playlistObj.sizeBytes());
 
             HlsRemoteRenditionInspection inspection = inspectRemoteRenditionInternal(
@@ -588,13 +682,133 @@ public class R2HlsBucketClient implements AutoCloseable {
                     command.expectedInventory().canonicalInventoryDigest(),
                     inspection.observedObjectCount(),
                     inspection.observedTotalBytes(),
-                    putCount,
-                    inspection.listRequestCount(),
+                    putCount.get(),
+                    inspection.listRequestCount() + (preexistingByRel.isEmpty() ? 1 : 1),
                     inspection.getRequestCount(),
                     inspection.verifiedAt()
             );
         } finally {
             releasePackageOperation(prefix, PackageOperationType.UPLOAD_AND_VERIFY);
+        }
+    }
+
+    private record PreexistingRemoteObject(long sizeBytes, String unquotedETag) {
+    }
+
+    private Map<String, PreexistingRemoteObject> preListExistingRenditionObjects(
+            String trustedBucket,
+            StorageKey prefix,
+            BooleanSupplier abortCheck
+    ) {
+        Map<String, PreexistingRemoteObject> existing = new HashMap<>();
+        String continuationToken = null;
+        Set<String> seenTokens = new HashSet<>();
+        int maxPages = Math.max(20, (properties.maxVerificationCount() / 100) + 20);
+        int pages = 0;
+        String prefixStr = prefix.value();
+        do {
+            if (abortCheck.getAsBoolean()) {
+                throw new IllegalStateException("Rendition pre-list aborted by cancellation or lease loss.");
+            }
+            pages++;
+            if (pages > maxPages) {
+                return Map.of();
+            }
+            ListObjectsV2Response resp;
+            try {
+                resp = s3Client.listObjectsV2(ListObjectsV2Request.builder()
+                        .bucket(trustedBucket)
+                        .prefix(prefixStr)
+                        .continuationToken(continuationToken)
+                        .build());
+            } catch (S3Exception s3Ex) {
+                if (HlsStorageAuthorizationException.isAuthorizationOrConfigError(
+                        s3Ex.statusCode(),
+                        s3Ex.awsErrorDetails() != null ? s3Ex.awsErrorDetails().errorCode() : null,
+                        s3Ex.getMessage())) {
+                    throw translateS3ExceptionForKey(
+                            "Remote ListObjectsV2 authorization/config failure before rendition upload for " + prefixStr,
+                            "ListObjectsV2",
+                            prefixStr,
+                            s3Ex
+                    );
+                }
+                // Non-auth listing failure falls back cleanly to create-only PUT path.
+                return Map.of();
+            } catch (Exception ex) {
+                return Map.of();
+            }
+            if (resp != null && resp.contents() != null) {
+                for (S3Object obj : resp.contents()) {
+                    if (obj == null || obj.key() == null || !obj.key().startsWith(prefixStr)) {
+                        continue;
+                    }
+                    String rel = obj.key().substring(prefixStr.length());
+                    long sz = obj.size() != null ? obj.size() : -1L;
+                    String etag = normalizeETag(obj.eTag());
+                    existing.put(rel, new PreexistingRemoteObject(sz, etag));
+                }
+            }
+            continuationToken = (resp != null && Boolean.TRUE.equals(resp.isTruncated()))
+                    ? resp.nextContinuationToken()
+                    : null;
+            if (continuationToken != null && !seenTokens.add(continuationToken)) {
+                break;
+            }
+        } while (continuationToken != null);
+        return existing;
+    }
+
+    private static boolean canSafelyReusePreexistingRemoteObject(
+            RenditionObjectToUpload localObj,
+            PreexistingRemoteObject remote
+    ) {
+        if (remote == null || remote.sizeBytes() != localObj.sizeBytes()) {
+            return false;
+        }
+        String etag = remote.unquotedETag();
+        // Only trust single-part MD5 ETag (exact 32 hex chars, no '-' multipart suffix).
+        if (etag == null || etag.length() != 32 || !etag.matches("^[0-9a-f]{32}$")) {
+            return false;
+        }
+        try {
+            String localMd5 = computeFileMd5Hex(localObj.localFilePath(), localObj.sizeBytes());
+            return etag.equalsIgnoreCase(localMd5);
+        } catch (IOException ex) {
+            return false;
+        }
+    }
+
+    private static String normalizeETag(String rawETag) {
+        if (rawETag == null || rawETag.isBlank()) {
+            return null;
+        }
+        String trimmed = rawETag.trim();
+        if (trimmed.length() >= 2 && trimmed.startsWith("\"") && trimmed.endsWith("\"")) {
+            trimmed = trimmed.substring(1, trimmed.length() - 1);
+        }
+        return trimmed.toLowerCase(Locale.ROOT);
+    }
+
+    private static String computeFileMd5Hex(Path path, long expectedSize) throws IOException {
+        if (Files.isSymbolicLink(path) || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("Unsafe local file for MD5 check: " + path);
+        }
+        if (Files.size(path) != expectedSize) {
+            throw new IOException("Local file size changed during MD5 check: " + path);
+        }
+        try {
+            MessageDigest md5 = MessageDigest.getInstance("MD5");
+            byte[] buf = new byte[64 * 1024];
+            try (InputStream in = Files.newInputStream(path, StandardOpenOption.READ)) {
+                int read;
+                while ((read = in.read(buf)) != -1) {
+                    md5.update(buf, 0, read);
+                }
+            }
+            return HexFormat.of().formatHex(md5.digest());
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("MD5 algorithm unavailable", e);
         }
     }
 
@@ -737,6 +951,36 @@ public class R2HlsBucketClient implements AutoCloseable {
                         .prefix(prefix)
                         .continuationToken(continuationToken)
                         .build());
+            } catch (S3Exception s3Ex) {
+                if (HlsStorageAuthorizationException.isAuthorizationOrConfigError(
+                        s3Ex.statusCode(),
+                        s3Ex.awsErrorDetails() != null ? s3Ex.awsErrorDetails().errorCode() : null,
+                        s3Ex.getMessage())) {
+                    throw translateS3ExceptionForKey(
+                            "Remote ListObjectsV2 authorization/config failure for " + prefix,
+                            "ListObjectsV2",
+                            prefix,
+                            s3Ex
+                    );
+                }
+                return new HlsRemoteRenditionInspection(
+                        RemoteInspectionStatus.UNREACHABLE_OR_TIMEOUT,
+                        command.renditionPrefix(),
+                        remoteSizesByRel.size(),
+                        remoteTotalBytes,
+                        false,
+                        false,
+                        false,
+                        null,
+                        null,
+                        List.of(),
+                        unexpectedKeys,
+                        List.of(),
+                        listCalls,
+                        getCalls,
+                        Instant.now(),
+                        "Remote ListObjectsV2 failed: " + s3Ex.getMessage()
+                );
             } catch (Exception ex) {
                 return new HlsRemoteRenditionInspection(
                         RemoteInspectionStatus.UNREACHABLE_OR_TIMEOUT,
@@ -1060,6 +1304,36 @@ public class R2HlsBucketClient implements AutoCloseable {
                         getCalls,
                         Instant.now(),
                         "Remote object disappeared during GET verification: " + expected.relativePath()
+                );
+            } catch (S3Exception s3Ex) {
+                if (HlsStorageAuthorizationException.isAuthorizationOrConfigError(
+                        s3Ex.statusCode(),
+                        s3Ex.awsErrorDetails() != null ? s3Ex.awsErrorDetails().errorCode() : null,
+                        s3Ex.getMessage())) {
+                    throw translateS3ExceptionForKey(
+                            "Remote ListObjectsV2 authorization/config failure for " + prefix,
+                            "ListObjectsV2",
+                            prefix,
+                            s3Ex
+                    );
+                }
+                return new HlsRemoteRenditionInspection(
+                        RemoteInspectionStatus.UNREACHABLE_OR_TIMEOUT,
+                        command.renditionPrefix(),
+                        remoteSizesByRel.size(),
+                        remoteTotalBytes,
+                        false,
+                        false,
+                        false,
+                        null,
+                        null,
+                        List.of(),
+                        unexpectedKeys,
+                        List.of(),
+                        listCalls,
+                        getCalls,
+                        Instant.now(),
+                        "Remote ListObjectsV2 failed: " + s3Ex.getMessage()
                 );
             } catch (Exception ex) {
                 return new HlsRemoteRenditionInspection(
@@ -2264,10 +2538,137 @@ public class R2HlsBucketClient implements AutoCloseable {
         }
     }
 
+    public HlsStorageCapabilityProbeResult verifyWriteReadDeleteCapability(
+            HlsStorageDestination destination,
+            BooleanSupplier abortCheck
+    ) {
+        if (isClosed.get()) {
+            throw new StorageException("Cannot run R2 preflight capability probe: adapter is closed.");
+        }
+        if (abortCheck != null && abortCheck.getAsBoolean()) {
+            throw new IllegalStateException("R2 preflight capability probe aborted before start.");
+        }
+        String bucket = properties.bucket();
+        String datePart = DateTimeFormatter.ofPattern("yyyyMMdd").withZone(ZoneOffset.UTC).format(Instant.now());
+        String probeKey = "diagnostics/hls-preflight/" + datePart + "/" + UUID.randomUUID() + ".probe";
+        byte[] payload = ("kiemlai-hls-capability-probe:" + UUID.randomUUID()).getBytes(StandardCharsets.UTF_8);
+        ContentHash expectedSha = sha256Bytes(payload);
+
+        // 1. Conditional PutObject matching production If-None-Match: * contract
+        try {
+            PutObjectRequest.Builder putBuilder = PutObjectRequest.builder()
+                    .bucket(bucket)
+                    .key(probeKey)
+                    .ifNoneMatch("*")
+                    .contentType("text/plain; charset=utf-8")
+                    .contentLength((long) payload.length)
+                    .cacheControl("no-store");
+            s3Client.putObject(putBuilder.build(), RequestBody.fromBytes(payload));
+        } catch (S3Exception e) {
+            throw translateS3ExceptionForKey(
+                    "R2 preflight PutObject failed for bucket " + bucket + " key " + probeKey,
+                    "PREFLIGHT_PUT",
+                    probeKey,
+                    e
+            );
+        } catch (SdkClientException e) {
+            throw new StorageException(
+                    "R2 preflight PutObject failed (network/client error) for bucket " + bucket + ": " + e.getMessage(), e
+            );
+        }
+
+        boolean readVerified = false;
+        boolean deleteVerified = false;
+        boolean cleanupSucceeded = false;
+        String failureCategory = null;
+        String detail = "Preflight write/read/delete capability verified.";
+        Throwable readFailure = null;
+        try {
+            // 2. GetObject + exact length & SHA-256 verification
+            try (ResponseInputStream<GetObjectResponse> resp = s3Client.getObject(
+                    GetObjectRequest.builder().bucket(bucket).key(probeKey).build()
+            )) {
+                byte[] downloaded = resp.readAllBytes();
+                if (downloaded.length != payload.length || !expectedSha.equals(sha256Bytes(downloaded))) {
+                    throw new StorageException(
+                            "R2 preflight GetObject content mismatch for bucket " + bucket + " key " + probeKey
+                    );
+                }
+                readVerified = true;
+            } catch (S3Exception e) {
+                throw translateS3ExceptionForKey(
+                        "R2 preflight GetObject failed for bucket " + bucket + " key " + probeKey,
+                        "PREFLIGHT_GET",
+                        probeKey,
+                        e
+                );
+            } catch (IOException | SdkClientException e) {
+                throw new StorageException(
+                        "R2 preflight GetObject failed for bucket " + bucket + " key " + probeKey + ": " + e.getMessage(), e
+                );
+            }
+        } catch (RuntimeException ex) {
+            readFailure = ex;
+            throw ex;
+        } finally {
+            // 3. Best-effort cleanup DeleteObject with honest reporting
+            try {
+                s3Client.deleteObject(DeleteObjectRequest.builder().bucket(bucket).key(probeKey).build());
+                deleteVerified = true;
+                cleanupSucceeded = true;
+            } catch (S3Exception | SdkClientException delEx) {
+                deleteVerified = false;
+                cleanupSucceeded = false;
+                failureCategory = "PROBE_CLEANUP_FAILED";
+                detail = "Preflight write/read verified, but diagnostic probe cleanup failed for bucket "
+                        + bucket + " key " + probeKey + ": " + delEx.getMessage();
+                if (readFailure != null) {
+                    readFailure.addSuppressed(delEx);
+                }
+            }
+        }
+
+        if (readVerified && !cleanupSucceeded && failureCategory != null) {
+            // Honest reporting: do not claim cleanup succeeded when DeleteObject failed.
+            return new HlsStorageCapabilityProbeResult(
+                    destination, bucket, true, true, false, false, probeKey, failureCategory, detail
+            );
+        }
+        return new HlsStorageCapabilityProbeResult(
+                destination,
+                bucket,
+                true,
+                readVerified,
+                deleteVerified,
+                cleanupSucceeded,
+                probeKey,
+                failureCategory,
+                detail
+        );
+    }
+
     private static StorageException translateS3Exception(String message, S3Exception e) {
         int statusCode = e.statusCode();
         String errorCode = e.awsErrorDetails() != null ? e.awsErrorDetails().errorCode() : "UNKNOWN";
-        return new StorageException(message + " (HTTP " + statusCode + ", code: " + errorCode + "): " + e.getMessage(), e);
+        String formatted = message + " (HTTP " + statusCode + ", code: " + errorCode + "): " + e.getMessage();
+        if (HlsStorageAuthorizationException.isAuthorizationOrConfigError(statusCode, errorCode, e.getMessage())) {
+            return new HlsStorageAuthorizationException(
+                    statusCode, errorCode, null, "R2_S3_OPERATION", null, formatted, e
+            );
+        }
+        return new StorageException(formatted, e);
+    }
+
+    private StorageException translateS3ExceptionForKey(String message, String operation, String key, S3Exception e) {
+        int statusCode = e.statusCode();
+        String errorCode = e.awsErrorDetails() != null ? e.awsErrorDetails().errorCode() : "UNKNOWN";
+        String formatted = message + " (HTTP " + statusCode + ", code: " + errorCode + "): " + e.getMessage();
+        if (HlsStorageAuthorizationException.isAuthorizationOrConfigError(statusCode, errorCode, e.getMessage())) {
+            return new HlsStorageAuthorizationException(
+                    statusCode, errorCode, properties.bucket(), operation, key, formatted, e
+            );
+        }
+        return new StorageException(formatted, e);
     }
 
     private static S3Client createS3Client(R2HlsBucketConfig properties) {

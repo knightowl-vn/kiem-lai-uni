@@ -309,6 +309,20 @@ public class CancelOrSupersedeMediaVideoPackagingUseCase {
                     now,
                     supersedePurgeAfter
             );
+            demoteActiveRefsForSupersededTrackPackage(trackPkg.id());
+        }
+    }
+
+    private void demoteActiveRefsForSupersededTrackPackage(UUID packageId) {
+        if (renditionPort == null || packageId == null) {
+            return;
+        }
+        List<MediaHlsPackageRenditionRef> refs =
+                renditionPort.findRefsByPackageIdForUpdateOrderBySortOrderAsc(packageId);
+        boolean hasActiveRefs = refs.stream().anyMatch(r -> r.refRole() == HlsPackageRenditionRefRole.ACTIVE_PACKAGE);
+        if (hasActiveRefs) {
+            // Preserve healthy rollback references while ensuring SUPERSEDED packages never retain ACTIVE_PACKAGE role.
+            renditionPort.updateRefRoleForPackage(packageId, HlsPackageRenditionRefRole.ROLLBACK_RETAINED, null);
         }
     }
 

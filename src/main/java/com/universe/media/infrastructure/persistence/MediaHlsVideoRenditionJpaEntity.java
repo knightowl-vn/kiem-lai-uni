@@ -125,7 +125,7 @@ public class MediaHlsVideoRenditionJpaEntity implements Persistable<String> {
     @Column(name = "status", nullable = false, length = 24)
     private String status;
 
-    @Column(name = "attempt_fence_token", nullable = false, updatable = false, length = 64)
+    @Column(name = "attempt_fence_token", nullable = false, updatable = true, length = 64)
     private String attemptFenceToken;
 
     @Column(name = "deletion_fence_token", length = 64)
@@ -283,6 +283,7 @@ public class MediaHlsVideoRenditionJpaEntity implements Persistable<String> {
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }
     public String getAttemptFenceToken() { return attemptFenceToken; }
+    void setAttemptFenceToken(String attemptFenceToken) { this.attemptFenceToken = attemptFenceToken; }
     public String getDeletionFenceToken() { return deletionFenceToken; }
     public void setDeletionFenceToken(String deletionFenceToken) { this.deletionFenceToken = deletionFenceToken; }
     public Instant getDeletionReservedAt() { return deletionReservedAt; }

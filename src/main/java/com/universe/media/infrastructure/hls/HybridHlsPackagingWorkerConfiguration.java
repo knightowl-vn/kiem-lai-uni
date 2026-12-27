@@ -5,6 +5,7 @@ import com.universe.media.application.hls.FailMediaVideoPackagingJobUseCase;
 import com.universe.media.application.hls.HlsPackagingArtifactLimits;
 import com.universe.media.application.hls.HlsPackagingRetentionPolicy;
 import com.universe.media.application.hls.HlsRenditionRemoteVerificationService;
+import com.universe.media.application.hls.HlsStorageHealthGate;
 import com.universe.media.application.hls.HybridHlsAudioPackagingCoordinator;
 import com.universe.media.application.hls.IncrementalHlsRenditionCoordinator;
 import com.universe.media.application.hls.MediaAudioSourceDownloadPort;
@@ -36,6 +37,26 @@ import java.util.List;
 public class HybridHlsPackagingWorkerConfiguration {
 
     @Bean
+    public HlsStorageHealthGate hlsStorageHealthGate(ClockPort clockPort) {
+        return new HlsStorageHealthGate(clockPort);
+    }
+
+    @Bean
+    public HlsLocalEncodeCheckpointStore hlsLocalEncodeCheckpointStore(
+            HlsPackagingProperties packagingProperties,
+            LocalFfmpegHlsPackagingEngine packagingEngine,
+            ClockPort clockPort
+    ) {
+        java.nio.file.Path scratchRoot = packagingEngine.scratchRootDir() != null
+                ? packagingEngine.scratchRootDir()
+                : packagingProperties.scratchRootDir();
+        HlsScratchOwnership ownership = packagingEngine.scratchOwnership() != null
+                ? packagingEngine.scratchOwnership()
+                : new HlsScratchOwnership();
+        return new HlsLocalEncodeCheckpointStore(scratchRoot, ownership, clockPort);
+    }
+
+    @Bean
     public IncrementalHlsRenditionCoordinator incrementalHlsRenditionCoordinator(
             LocalFfmpegHlsPackagingEngine packagingEngine,
             HlsDualDestinationStoragePort storagePort,
@@ -43,7 +64,8 @@ public class HybridHlsPackagingWorkerConfiguration {
             MediaHlsVideoRenditionPort renditionPort,
             HlsRenditionRemoteVerificationService remoteVerificationService,
             CompleteVerifiedIncrementalHlsPublicationUseCase publicationUseCase,
-            ClockPort clockPort
+            ClockPort clockPort,
+            HlsLocalEncodeCheckpointStore checkpointStore
     ) {
         return new IncrementalHlsRenditionCoordinator(
                 packagingEngine,
@@ -52,7 +74,9 @@ public class HybridHlsPackagingWorkerConfiguration {
                 renditionPort,
                 remoteVerificationService,
                 publicationUseCase,
-                clockPort
+                clockPort,
+                com.universe.media.application.ports.storage.HlsStorageKeyFormat.V2,
+                checkpointStore
         );
     }
 
@@ -60,9 +84,10 @@ public class HybridHlsPackagingWorkerConfiguration {
     public HybridHlsAudioPackagingCoordinator hybridHlsAudioPackagingCoordinator(
             LocalFfmpegHlsPackagingEngine packagingEngine,
             HlsDualDestinationStoragePort storagePort,
-            MediaHlsTrackPackagePort trackPackagePort
+            MediaHlsTrackPackagePort trackPackagePort,
+            ClockPort clockPort
     ) {
-        return new HybridHlsAudioPackagingCoordinator(packagingEngine, storagePort, trackPackagePort);
+        return new HybridHlsAudioPackagingCoordinator(packagingEngine, storagePort, trackPackagePort, clockPort);
     }
 
     @Bean
@@ -77,7 +102,8 @@ public class HybridHlsPackagingWorkerConfiguration {
             HlsPackagingRetentionPolicy retentionPolicy,
             FailMediaVideoPackagingJobUseCase failMediaVideoPackagingJobUseCase,
             HybridR2HlsStorageProperties hybridStorageProperties,
-            IncrementalHlsRenditionCoordinator incrementalRenditionCoordinator
+            IncrementalHlsRenditionCoordinator incrementalRenditionCoordinator,
+            HlsStorageHealthGate storageHealthGate
     ) {
         LocalHlsPackageInventory.InventoryLimits limits =
                 LocalHlsPackageInventory.InventoryLimits.boundedByRemote(
@@ -110,7 +136,8 @@ public class HybridHlsPackagingWorkerConfiguration {
                 HlsPackageKeyValidator.REQUIRED_PROVIDER_ID,
                 hybridStorageProperties.publicHls().bucket(),
                 policy,
-                incrementalRenditionCoordinator
+                incrementalRenditionCoordinator,
+                storageHealthGate
         );
     }
 }

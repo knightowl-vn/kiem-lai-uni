@@ -487,11 +487,11 @@ test('polling integration handles FAILED, CANCELLED, incomplete SUCCEEDED, REUSE
             assert.equal(harness.overallBadge.textContent, 'Đang xử lý');
             assert.equal(harness.activeTimers().length, 1);
 
-            // Hiding tab pauses polling immediately
+            // Hiding tab pauses polling immediately with clear background-processing copy
             harness.doc.hidden = true;
             harness.doc.dispatch('visibilitychange');
             assert.equal(harness.activeTimers().length, 0);
-            assert.match(harness.pollingHint.textContent, /Tạm dừng/);
+            assert.match(harness.pollingHint.textContent, /Tab đang ẩn — hệ thống vẫn tiếp tục xử lý nền/);
         });
     }
 
@@ -1807,4 +1807,53 @@ test('OPT05-FIX01: simpleVideoIngestForm sends encodingProfile, 4K-only renditio
         globalThis.ScreenAdminHlsProgress = prevProgress;
         globalThis.ScreenAdminIncrementalHlsInstance = prevIncInst;
     }
+});
+
+test('AUDIT-FIX01 (Defects A/B/F + AUD-FIN-07): hides eyebrow/format without playable HLS, hides duplicate request button, and suppresses duplicate poll timer when incremental coordinator is mounted', async () => {
+    const harness = createFakeDomHarness();
+    const extraEls = new Map();
+    const origGet = harness.doc.getElementById.bind(harness.doc);
+    harness.doc.getElementById = (id) => extraEls.get(id) || origGet(id);
+    const addEl = (id, tag = 'div') => {
+        const el = harness.doc.createElement(tag);
+        el.id = id;
+        extraEls.set(id, el);
+        return el;
+    };
+    harness.section.setAttribute('data-video-is-local-first', 'true');
+    const incSection = addEl('incrementalHlsSection', 'section');
+    const eyebrow = addEl('activeVideoEyebrow', 'span');
+    const formatText = addEl('videoCardFormatText', 'strong');
+    formatText.textContent = 'HLS';
+
+    let statusCalls = 0;
+    const fetchImpl = (url) => {
+        if (url.endsWith('/hybrid-packaging/status')) {
+            statusCalls += 1;
+            return Promise.resolve(makeJsonResponse(200, backendStatusPayload({
+                videoOnlyReady: false,
+                readyVideoRenditions: [],
+                latestJobRequestedRenditions: ['2160p', '1080p', '720p'],
+                latestJobStatus: 'PENDING'
+            })));
+        }
+        return Promise.resolve(makeJsonResponse(200, { audioTracks: [], subtitles: [] }));
+    };
+
+    await withDomEnvironment(harness, fetchImpl, async () => {
+        adminHls.initHybridHlsAdmin();
+        await harness.flushMicrotasks();
+
+        assert.ok(incSection);
+        // Defect A: no playable HLS -> eyebrow MUST be hidden
+        assert.equal(eyebrow.style.display, 'none');
+        // Defect B: MUST NOT fall back to latestJobRequestedRenditions (4K/1080p/720p)
+        assert.doesNotMatch(formatText.textContent, /4K|2160|1080|720/);
+        // Defect F: duplicate requestHybridPackagingBtn hidden when canonical #incrementalHlsSection exists
+        assert.equal(harness.requestBtn.style.display, 'none');
+        // AUD-FIN-07: MUST NOT schedule duplicate competing poll timer when #incrementalHlsSection owns polling
+        assert.equal(harness.activeTimers().length, 0);
+        assert.equal(statusCalls, 1);
+        harness.win.dispatch('pagehide');
+    });
 });

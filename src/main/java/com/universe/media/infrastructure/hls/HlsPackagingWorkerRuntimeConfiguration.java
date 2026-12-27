@@ -97,7 +97,8 @@ public class HlsPackagingWorkerRuntimeConfiguration {
                 packagingProperties.defaultSegmentDurationSeconds(),
                 MediaVideoPackagingMode.HYBRID,
                 sourceLocalityFilter,
-                workerProperties.efficientMaxAttemptDuration()
+                workerProperties.efficientMaxAttemptDuration(),
+                workerProperties.offlineComputationGrace()
         );
     }
 
@@ -108,9 +109,11 @@ public class HlsPackagingWorkerRuntimeConfiguration {
             HeartbeatMediaVideoPackagingJobUseCase heartbeatUseCase,
             ClaimedHlsPackagingLeaseProcessor leaseProcessor,
             HlsWorkerRuntimePolicy policy,
-            ClockPort clockPort
+            ClockPort clockPort,
+            org.springframework.beans.factory.ObjectProvider<com.universe.media.application.hls.HlsStorageHealthGate> storageHealthGateProvider,
+            org.springframework.beans.factory.ObjectProvider<com.universe.media.application.hls.IncrementalHlsRenditionCoordinator> incrementalCoordinatorProvider
     ) {
-        return new RunOneHlsPackagingJobUseCase(
+        RunOneHlsPackagingJobUseCase useCase = new RunOneHlsPackagingJobUseCase(
                 admissionPort,
                 claimJobUseCase,
                 heartbeatUseCase,
@@ -118,5 +121,23 @@ public class HlsPackagingWorkerRuntimeConfiguration {
                 policy,
                 clockPort
         );
+        if (storageHealthGateProvider != null) {
+            com.universe.media.application.hls.HlsStorageHealthGate gate = storageHealthGateProvider.getIfAvailable();
+            if (gate != null) {
+                useCase.setStorageHealthGate(gate);
+            }
+        }
+        if (incrementalCoordinatorProvider != null) {
+            com.universe.media.application.hls.IncrementalHlsRenditionCoordinator coordinator =
+                    incrementalCoordinatorProvider.getIfAvailable();
+            if (coordinator != null) {
+                useCase.setStorageRecoveryProbe(() -> coordinator.verifyStorageReadinessForJob(
+                        () -> false,
+                        com.universe.media.application.ports.storage.HlsStorageDestination.PUBLIC_HLS,
+                        com.universe.media.application.ports.storage.HlsStorageDestination.PRIVATE_HLS
+                ));
+            }
+        }
+        return useCase;
     }
 }

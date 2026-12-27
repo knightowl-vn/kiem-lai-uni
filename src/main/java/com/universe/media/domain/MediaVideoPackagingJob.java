@@ -773,16 +773,34 @@ public final class MediaVideoPackagingJob {
             Duration retryBackoff,
             Instant now
     ) {
+        recordAttemptFailure(workerId, expectedLeaseGeneration, error, retryBackoff, null, now);
+    }
+
+    /**
+     * Records a transient failure for the active fenced lease while optionally persisting a
+     * truthful final progress snapshot (e.g., {@code UPLOAD_FAILED_CHECKPOINT_RETAINED}) in the
+     * same terminal database transaction.
+     */
+    public void recordAttemptFailure(
+            String workerId,
+            long expectedLeaseGeneration,
+            String error,
+            Duration retryBackoff,
+            HlsPackagingProgressSnapshot finalProgressSnapshotOrNull,
+            Instant now
+    ) {
         assertValidActiveLease(workerId, expectedLeaseGeneration, now);
         Objects.requireNonNull(retryBackoff, "retryBackoff cannot be null.");
         clearActiveLeaseAndSetError(error, "Packaging attempt failed.");
+        if (finalProgressSnapshotOrNull != null) {
+            this.progressJson = finalProgressSnapshotOrNull.toBoundedJson();
+        }
 
         if (this.attemptCount < this.maxAttempts) {
             this.status = MediaVideoPackagingJobStatus.PENDING;
             this.nextAttemptAt = now.plus(retryBackoff);
             this.progressPhase = HlsPackagingProgressPhase.QUEUED;
             this.progressPercent = null;
-            this.progressJson = null;
         } else {
             this.status = MediaVideoPackagingJobStatus.FAILED;
             this.progressPhase = HlsPackagingProgressPhase.FAILED;
@@ -801,8 +819,25 @@ public final class MediaVideoPackagingJob {
             String error,
             Instant now
     ) {
+        recordPermanentFailure(workerId, expectedLeaseGeneration, error, null, now);
+    }
+
+    /**
+     * Records a deterministic non-retryable permanent failure while optionally persisting a
+     * truthful final progress snapshot (e.g., {@code UPLOAD_FAILED_CHECKPOINT_RETAINED}) atomically.
+     */
+    public void recordPermanentFailure(
+            String workerId,
+            long expectedLeaseGeneration,
+            String error,
+            HlsPackagingProgressSnapshot finalProgressSnapshotOrNull,
+            Instant now
+    ) {
         assertValidActiveLease(workerId, expectedLeaseGeneration, now);
         clearActiveLeaseAndSetError(error, "Permanent non-retryable packaging failure.");
+        if (finalProgressSnapshotOrNull != null) {
+            this.progressJson = finalProgressSnapshotOrNull.toBoundedJson();
+        }
         this.status = MediaVideoPackagingJobStatus.FAILED;
         this.progressPhase = HlsPackagingProgressPhase.FAILED;
         this.progressPercent = null;
@@ -850,7 +885,12 @@ public final class MediaVideoPackagingJob {
         this.progressPhase = HlsPackagingProgressPhase.CANCELLED;
         this.progressPercent = null;
         if (reason != null && !reason.isBlank()) {
-            this.lastError = truncateError(reason);
+            String trimmedReason = reason.trim();
+            if (this.lastError != null && !this.lastError.isBlank() && !this.lastError.contains(trimmedReason)) {
+                this.lastError = truncateError(trimmedReason + " | Lỗi lần thử trước: " + this.lastError.trim());
+            } else {
+                this.lastError = truncateError(trimmedReason);
+            }
         }
         touch(now);
     }
