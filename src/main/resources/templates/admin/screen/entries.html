@@ -43,10 +43,21 @@
                         Cấu trúc: <strong th:text="${title.structure}">SERIES</strong> | Quản lý các tập phim, bản chiếu rạp, ngoại truyện và trailer.
                     </p>
                 </div>
-                <a th:href="@{/admin/screen/titles/{titleId}/entries/new(titleId=${title.id})}" class="admin-primary-button"
-                   style="text-decoration: none; padding: 10px 18px; border-radius: 6px;">
-                    + Thêm Screen Entry
-                </a>
+                <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                    <a th:if="${title.status.name() != 'ARCHIVED'}"
+                       th:href="@{/admin/screen/titles/{titleId}/bulk-intake(titleId=${title.id})}" class="admin-primary-button"
+                       style="text-decoration: none; padding: 10px 18px; border-radius: 6px;">
+                        Thêm video hàng loạt
+                    </a>
+                    <a th:href="@{/admin/screen/titles/{titleId}/entries/new(titleId=${title.id})}" class="admin-secondary-button"
+                       style="text-decoration: none; padding: 10px 16px; border-radius: 6px;">
+                        + Thêm Screen Entry
+                    </a>
+                    <a th:href="@{/admin/screen/media-operations}" class="admin-secondary-button"
+                       style="text-decoration: none; padding: 10px 14px; border-radius: 6px;">
+                        Hàng đợi xử lý media
+                    </a>
+                </div>
             </div>
 
             <section th:if="${#lists.isEmpty(entries)}" class="admin-empty-state">

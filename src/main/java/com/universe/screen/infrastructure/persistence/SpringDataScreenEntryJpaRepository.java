@@ -168,4 +168,25 @@ public interface SpringDataScreenEntryJpaRepository extends JpaRepository<Screen
 
     @Query(value = "SELECT id, video_media_asset_id FROM screen_entries WHERE title_id = :titleId ORDER BY id ASC LOCK IN SHARE MODE", nativeQuery = true)
     List<Object[]> findEntryVideoBindingsByTitleIdCurrentRead(@Param("titleId") String titleId);
+
+    @Query("SELECT e FROM ScreenEntryJpaEntity e WHERE e.videoMediaAssetId IN :videoAssetIds ORDER BY e.id ASC")
+    List<ScreenEntryJpaEntity> findByVideoMediaAssetIdIn(@Param("videoAssetIds") java.util.Collection<String> videoAssetIds);
+
+    @Query("SELECT e FROM ScreenEntryJpaEntity e WHERE e.id IN :entryIds ORDER BY e.id ASC")
+    List<ScreenEntryJpaEntity> findByIdIn(@Param("entryIds") java.util.Collection<String> entryIds);
+
+    @Query("""
+            SELECT DISTINCT e.videoMediaAssetId
+            FROM ScreenEntryJpaEntity e
+            JOIN ScreenTitleJpaEntity t ON t.id = e.titleId
+            WHERE e.videoMediaAssetId IS NOT NULL
+              AND (LOWER(e.title) LIKE LOWER(CONCAT('%', :q, '%'))
+                   OR LOWER(e.slug) LIKE LOWER(CONCAT('%', :q, '%'))
+                   OR LOWER(t.title) LIKE LOWER(CONCAT('%', :q, '%'))
+                   OR LOWER(t.slug) LIKE LOWER(CONCAT('%', :q, '%')))
+            """)
+    List<String> findVideoMediaAssetIdsMatchingSearch(
+            @Param("q") String query,
+            org.springframework.data.domain.Pageable pageable
+    );
 }

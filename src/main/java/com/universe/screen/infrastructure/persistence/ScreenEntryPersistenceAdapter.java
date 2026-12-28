@@ -415,6 +415,59 @@ public class ScreenEntryPersistenceAdapter implements ScreenEntryRepositoryPort 
                 .toList();
     }
 
+    @Override
+    public List<ScreenEntry> findByVideoMediaAssetIdIn(Collection<UUID> videoMediaAssetIds) {
+        if (videoMediaAssetIds == null || videoMediaAssetIds.isEmpty()) {
+            return List.of();
+        }
+        List<String> ids = videoMediaAssetIds.stream()
+                .filter(Objects::nonNull)
+                .map(UUID::toString)
+                .distinct()
+                .toList();
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        return repository.findByVideoMediaAssetIdIn(ids).stream()
+                .map(ScreenEntryPersistenceMapper::toDomain)
+                .toList();
+    }
+
+    @Override
+    public List<ScreenEntry> findAllByIdIn(Collection<UUID> entryIds) {
+        if (entryIds == null || entryIds.isEmpty()) {
+            return List.of();
+        }
+        List<String> ids = entryIds.stream()
+                .filter(Objects::nonNull)
+                .map(UUID::toString)
+                .distinct()
+                .toList();
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        return repository.findByIdIn(ids).stream()
+                .map(ScreenEntryPersistenceMapper::toDomain)
+                .toList();
+    }
+
+    @Override
+    public List<UUID> findVideoMediaAssetIdsMatchingSearch(String query, int limit) {
+        if (query == null || query.isBlank() || limit <= 0) {
+            return List.of();
+        }
+        String trimmed = query.trim();
+        int safeLimit = Math.min(limit, 200);
+        return repository.findVideoMediaAssetIdsMatchingSearch(
+                        trimmed,
+                        org.springframework.data.domain.PageRequest.of(0, safeLimit)
+                )
+                .stream()
+                .filter(Objects::nonNull)
+                .map(UUID::fromString)
+                .toList();
+    }
+
     private static EntryVideoBinding toEntryVideoBinding(Object[] row) {
         UUID entryId = UUID.fromString(row[0].toString());
         UUID videoMediaAssetId = row.length > 1 && row[1] != null

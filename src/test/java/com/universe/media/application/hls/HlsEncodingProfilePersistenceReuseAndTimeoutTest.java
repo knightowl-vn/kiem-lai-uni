@@ -314,7 +314,7 @@ class HlsEncodingProfilePersistenceReuseAndTimeoutTest {
     void shouldVerifyBitstreamMetadataAndEmitAccurateManifestCodecAndBandwidth(@TempDir Path tempDir) throws Exception {
         HlsLadderPlanner planner = new HlsLadderPlanner();
         HlsLadderPlanner.ProbedVideoSource src = new HlsLadderPlanner.ProbedVideoSource(
-                3840, 1608, 0, "1:1", "", 3840, 1608, "25/1", "25/1", 25.0, 16.0,
+                3840, 1608, 0, "1:1", "", 3840, 1608, "25/1", "25/1", 25.0, 8.0,
                 "h264", "yuv420p", 8, "bt709", "bt709", "bt709", false, 0, null, 0, 0, null
         );
         HlsLadderPlanner.HlsPackagingPlan plan = planner.planVideoOnly(

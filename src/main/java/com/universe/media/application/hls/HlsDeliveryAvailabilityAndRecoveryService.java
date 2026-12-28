@@ -305,6 +305,7 @@ public class HlsDeliveryAvailabilityAndRecoveryService {
         int verifiedCount = 0;
         int missingCount = 0;
         boolean storageUnavailable = false;
+        boolean storageAuthFailed = false;
         boolean dbUnavailableFound = false;
 
         for (MediaHlsPackageRenditionRef ref : refs) {
@@ -350,6 +351,9 @@ public class HlsDeliveryAvailabilityAndRecoveryService {
             } else if (res.status() == ReceiptProductionStatus.STORAGE_UNAVAILABLE
                     || res.status() == ReceiptProductionStatus.INSPECTION_FAILED) {
                 storageUnavailable = true;
+                if (isAuthorizationFailureDetail(res.detail())) {
+                    storageAuthFailed = true;
+                }
                 details.add(new RenditionAvailabilityDetail(
                         hydrated.getId(), hydrated.getQualityTier(), hydrated.getStatus(),
                         PhysicalAvailabilityState.STORAGE_UNAVAILABLE, res.missingRelativePaths(),
@@ -433,8 +437,10 @@ public class HlsDeliveryAvailabilityAndRecoveryService {
                     true, currentVersion.getContentHash(), HistoricalMetadataState.READY_SHARED_IMMUTABLE,
                     activePkg.id(), aggregatePhys, RecoveryDecision.REMOTE_CHECK_UNAVAILABLE,
                     false, true, false, List.copyOf(details), totalListReqs, totalGetReqs,
-                    "REMOTE_VERIFICATION_UNAVAILABLE",
-                    "Remote storage verification could not complete; failing closed for zero-copy reuse."
+                    storageAuthFailed ? "REMOTE_STORAGE_AUTHORIZATION_FAILED" : "REMOTE_VERIFICATION_UNAVAILABLE",
+                    storageAuthFailed
+                            ? "R2 storage authorization or bucket permission failed (401/403). Check R2 credentials; existing objects were NOT assumed missing."
+                            : "Remote storage verification could not complete due to temporary connectivity/timeout failure; existing objects were NOT assumed missing."
             );
         }
 
@@ -446,5 +452,20 @@ public class HlsDeliveryAvailabilityAndRecoveryService {
                 "IMMUTABLE_RENDITION_OBJECTS_MISSING",
                 "One or more immutable rendition objects are missing in remote storage; existing source identity remains valid — explicit delivery recovery rebuild is required."
         );
+    }
+
+    private static boolean isAuthorizationFailureDetail(String detail) {
+        if (detail == null || detail.isBlank()) {
+            return false;
+        }
+        String upper = detail.toUpperCase(java.util.Locale.ROOT);
+        return upper.contains("R2_AUTHORIZATION_FAILED")
+                || upper.contains("ACCESSDENIED")
+                || upper.contains("INVALIDACCESSKEYID")
+                || upper.contains("SIGNATUREDOESNOTMATCH")
+                || upper.contains("EXPIREDTOKEN")
+                || upper.contains("NOSUCHBUCKET")
+                || upper.contains("403")
+                || upper.contains("401");
     }
 }

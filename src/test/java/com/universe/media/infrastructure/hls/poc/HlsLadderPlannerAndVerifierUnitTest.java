@@ -184,8 +184,13 @@ public class HlsLadderPlannerAndVerifierUnitTest {
     @Test
     @DisplayName("Verifier rejects missing/truncated/corrupt files, path escapes, incomplete VOD, and multi-audio duplication")
     void shouldRejectInvalidOrTamperedHlsPackages(@TempDir Path tempDir) throws Exception {
+        HlsLadderPlanner.ProbedVideoSource sixSecond720pSource = new HlsLadderPlanner.ProbedVideoSource(
+                1280, 720, 0, "1:1", "16:9", 1280, 720,
+                "24/1", "24/1", 24.0, 6.0, "h264", "yuv420p", 8,
+                "bt709", "bt709", "bt709", true, 2, "aac", 48000, 2, "stereo"
+        );
         HlsLadderPlanner.HlsPackagingPlan plan = planner.plan(
-                source(1280, 720, 0, "1:1", 24.0, "yuv420p", 8, "bt709", "bt709", true, 2),
+                sixSecond720pSource,
                 6, HlsLadderPlanner.Below720Policy.SOURCE_FALLBACK_NO_UPSCALE, HlsLadderPlanner.HdrPolicy.REJECT_EXPLICIT
         );
         FfprobeMediaSourceProbe stubProbe = new FfprobeMediaSourceProbe("ffprobe", new BoundedSubprocessRunner(), Duration.ofSeconds(60)) {

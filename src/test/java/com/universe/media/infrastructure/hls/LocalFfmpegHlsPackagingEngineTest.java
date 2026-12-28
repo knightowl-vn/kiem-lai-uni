@@ -466,8 +466,13 @@ class LocalFfmpegHlsPackagingEngineTest {
             }
         };
         LocalHlsPackageVerifier verifier = new LocalHlsPackageVerifier(stubProbe);
+        HlsLadderPlanner.ProbedVideoSource sixSecond720pSource = new HlsLadderPlanner.ProbedVideoSource(
+                1280, 720, 0, "1:1", "16:9", 1280, 720,
+                "24/1", "24/1", 24.0, 6.0, "h264", "yuv420p", 8,
+                "bt709", "bt709", "bt709", true, 2, "aac", 48000, 2, "stereo"
+        );
         HlsLadderPlanner.HlsPackagingPlan plan = new HlsLadderPlanner().plan(
-                sample720pSource(), 6,
+                sixSecond720pSource, 6,
                 HlsLadderPlanner.Below720Policy.SOURCE_FALLBACK_NO_UPSCALE,
                 HlsLadderPlanner.HdrPolicy.REJECT_EXPLICIT
         );

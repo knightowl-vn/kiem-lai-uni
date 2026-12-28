@@ -1,5 +1,6 @@
 package com.universe.media.application.hls;
 
+import com.universe.media.application.exceptions.HlsStorageAuthorizationException;
 import com.universe.media.application.ports.storage.HlsDualDestinationStoragePort;
 import com.universe.media.application.ports.storage.HlsRenditionStorageContracts.HlsRemoteRenditionInspection;
 import com.universe.media.application.ports.storage.HlsRenditionStorageContracts.HlsRemoteRenditionInspectionCommand;
@@ -216,6 +217,17 @@ public class HlsRenditionRemoteVerificationService {
                     0,
                     "Interrupted while waiting for remote verification concurrency permit."
             );
+        } catch (HlsStorageAuthorizationException authEx) {
+            return new ReceiptProductionResult(
+                    ReceiptProductionStatus.STORAGE_UNAVAILABLE,
+                    null,
+                    List.of(),
+                    List.of(),
+                    List.of(),
+                    0,
+                    0,
+                    "R2_AUTHORIZATION_FAILED: " + authEx.getMessage()
+            );
         } catch (RuntimeException ex) {
             return new ReceiptProductionResult(
                     ReceiptProductionStatus.INSPECTION_FAILED,
@@ -342,6 +354,8 @@ public class HlsRenditionRemoteVerificationService {
                         || attempt >= maxTransientRetries) {
                     return inspection;
                 }
+            } catch (HlsStorageAuthorizationException authEx) {
+                throw authEx;
             } catch (RuntimeException ex) {
                 lastEx = ex;
                 if (attempt >= maxTransientRetries) {

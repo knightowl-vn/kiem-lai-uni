@@ -471,8 +471,7 @@ class Ms08AuditFix01RegressionTest {
     @Test
     @DisplayName("AUD-FIN-03 (Real FFmpeg): libx264 initializes with exact bounded threads=4 and lookahead_threads=1")
     void realFfmpegLibx264LogsShouldConfirmBoundedEncoderThreads() throws Exception {
-        Path tmpBase = Path.of("C:\\KiemLai-TestTmp", "audit-fix01-ffmpeg-" + UUID.randomUUID());
-        java.nio.file.Files.createDirectories(tmpBase);
+        Path tmpBase = java.nio.file.Files.createTempDirectory("audit-fix01-ffmpeg-");
         try {
             Path srcMp4 = tmpBase.resolve("synthetic.mp4");
             Process gen = new ProcessBuilder(
@@ -515,7 +514,7 @@ class Ms08AuditFix01RegressionTest {
             String encLog = new String(enc.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
             int exit = enc.waitFor();
             java.nio.file.Files.writeString(
-                    Path.of("C:\\KiemLai-TestTmp", "ffmpeg-thread-verification.log"),
+                    tmpBase.resolve("ffmpeg-thread-verification.log"),
                     encLog,
                     java.nio.charset.StandardCharsets.UTF_8
             );

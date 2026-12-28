@@ -3520,3 +3520,48 @@ html[data-theme="dark"] .staged-repl-panel .hls-badge-neutral {
         align-items: flex-start;
     }
 }
+
+/* =========================================================
+   PHASE B / C REFINEMENTS: HLS-FIRST DISCLOSURE & HISTORY
+   ========================================================= */
+.screen-source-disclosure,
+.inc-job-history-summary {
+    margin-top: 8px;
+    padding: 8px 12px;
+    border: 1px solid var(--border, #e5e7eb);
+    border-radius: 10px;
+    background: #f8f9fb;
+    font-size: 13px;
+}
+
+.screen-source-disclosure > summary,
+.inc-job-history-summary > summary {
+    cursor: pointer;
+    font-weight: 600;
+    color: var(--text-secondary, #4b5563);
+    user-select: none;
+}
+
+.screen-source-disclosure-body {
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px solid var(--border, #e5e7eb);
+}
+
+.inc-preserve-notice {
+    margin-top: 10px;
+    padding: 8px 12px;
+    border-radius: 8px;
+    background: #eef6ff;
+    border: 1px solid #bfdbfe;
+    color: #1e40af;
+    font-size: 13px;
+    font-weight: 500;
+}
+
+.staged-repl-panel--compact {
+    padding: 8px 12px !important;
+    margin-top: 10px !important;
+    background: #f8f9fb !important;
+    border-color: var(--border, #e5e7eb) !important;
+}

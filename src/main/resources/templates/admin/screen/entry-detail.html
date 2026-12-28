@@ -58,6 +58,8 @@
                             <a th:href="@{/admin/screen/titles/{titleId}/entries(titleId=${title.id})}">← Danh sách tập</a>
                             <span>•</span>
                             <a th:href="@{/admin/screen/titles/{id}(id=${title.id})}" th:text="${title.title}">Tên tựa phim</a>
+                            <span>•</span>
+                            <a th:href="@{/admin/screen/media-operations}">Hàng đợi xử lý media</a>
                         </div>
                         <div class="screen-entry-title-row">
                             <h2>
@@ -373,21 +375,29 @@
                             </p>
                         </div>
 
-                        <!-- Compact Active Video Summary (Only when attached) -->
+                        <!-- Compact HLS-First Published Video Summary (Only when attached) -->
                         <div id="simpleAttachedVideoBox"
                              th:style="${entry.videoMediaAssetId != null} ? 'display: block;' : 'display: none;'">
                             <div class="screen-video-layout">
                                 <div class="screen-video-summary">
                                     <div class="screen-video-name-row">
-                                        <span id="simpleVideoDisplayName" class="screen-video-filename" th:text="${videoDisplayName}">Tập 01 - Video</span>
-                                        <span id="incHlsSourceFilename"
-                                              class="screen-source-filename-pill"
-                                              th:if="${videoLocalRelativePath != null}"
-                                              th:attr="data-local-relative-path=${videoLocalRelativePath}"
-                                              th:text="${videoLocalRelativePath}"></span>
+                                        <span id="simpleVideoDisplayName" class="screen-video-filename"
+                                              th:text="${entry.title + (entry.number != null ? (' (#' + entry.number + ')') : '')}">Tập 1</span>
                                     </div>
 
                                     <div class="screen-video-facts">
+                                        <span class="screen-video-fact">
+                                            <span>Chất lượng phát sóng:</span>
+                                            <strong id="videoCardFormatText">Đang tải...</strong>
+                                        </span>
+                                        <span class="screen-video-fact" id="videoCardProfileFact" style="display: none;">
+                                            <span>Hồ sơ mã hóa:</span>
+                                            <strong id="videoCardProfileText">—</strong>
+                                        </span>
+                                        <span class="screen-video-fact" id="videoCardSizeFact" style="display: none;">
+                                            <span>Dung lượng phát sóng:</span>
+                                            <strong id="videoCardSizeText" class="inc-tabular">—</strong>
+                                        </span>
                                         <span class="screen-video-fact">
                                             <span>Thời lượng:</span>
                                             <strong id="videoCardDurationText">
@@ -403,26 +413,49 @@
                                                 <span th:unless="${entry.durationSeconds != null and entry.durationSeconds > 0}">Chưa có</span>
                                             </strong>
                                         </span>
-                                        <span class="screen-video-fact">
-                                            <span>Định dạng:</span>
-                                            <strong id="videoCardFormatText">HLS</strong>
-                                        </span>
-                                        <span class="screen-video-fact" id="simpleLocalFirstSummaryBox"
-                                              th:style="${videoIsLocalFirst == true} ? 'display: inline-flex;' : 'display: none;'">
-                                            <span>Tệp nguồn cục bộ:</span>
-                                            <strong id="simpleLocalSourcePathText"
-                                                    th:text="${videoLocalRelativePath != null ? videoLocalRelativePath : 'Đã đăng ký (cục bộ)'}">Đã đăng ký (cục bộ)</strong>
-                                        </span>
-                                        <span id="incHlsSourceMeta" class="screen-video-fact"></span>
                                     </div>
 
                                     <div id="simpleProcessingSubtext" class="hls-subtext" style="margin-top: 0;"></div>
+
+                                    <!-- Collapsed-by-default Original Source Disclosure (Phase B2) -->
+                                    <details id="hlsSourceDisclosure" class="screen-source-disclosure">
+                                        <summary>Nguồn mã hóa</summary>
+                                        <div class="screen-source-disclosure-body">
+                                            <div class="screen-video-facts">
+                                                <span class="screen-video-fact" id="simpleLocalFirstSummaryBox"
+                                                      th:style="${videoIsLocalFirst == true} ? 'display: inline-flex;' : 'display: none;'">
+                                                    <span>Đường dẫn tương đối:</span>
+                                                    <strong id="simpleLocalSourcePathText"
+                                                            th:text="${videoLocalRelativePath != null ? videoLocalRelativePath : 'Đã đăng ký (cục bộ)'}">Đã đăng ký (cục bộ)</strong>
+                                                </span>
+                                                <span class="screen-video-fact">
+                                                    <span>Tên tệp:</span>
+                                                    <code id="incHlsSourceFilename"
+                                                          class="screen-source-filename-pill"
+                                                          th:attr="data-local-relative-path=${videoLocalRelativePath}"
+                                                          th:text="${videoLocalRelativePath != null ? videoLocalRelativePath : videoDisplayName}">—</code>
+                                                </span>
+                                                <span id="incHlsSourceMeta" class="screen-video-fact"></span>
+                                            </div>
+                                            <div id="incHlsSourceOfflineNote" class="hls-subtext" style="display: none; margin-top: 6px;"></div>
+                                        </div>
+                                    </details>
                                 </div>
                             </div>
                         </div>
 
                         <!-- Primary & Secondary Video Actions -->
                         <div id="simplePrimaryActions" class="screen-video-actions" style="margin-top: 12px;">
+                            <!-- Single Primary Watch Live Page CTA (Phase B1) -->
+                            <a id="simplePublicWatchLink"
+                               th:if="${entry.videoMediaAssetId != null and (videoVisibility == 'PUBLIC' or videoIsLocalFirst == true) and title.status.name() == 'PUBLISHED' and entry.status.name() == 'PUBLISHED'}"
+                               th:href="@{/screen/{titleSlug}/watch/{entrySlug}(titleSlug=${title.slug}, entrySlug=${entry.slug})}"
+                               target="_blank"
+                               rel="noopener noreferrer"
+                               class="admin-primary-button">
+                                Phát thử ↗
+                            </a>
+
                             <!-- Method A1: PUBLISHED + Staged Replacement Eligible (swap to a DIFFERENT local MP4 file) -->
                             <button type="button"
                                     id="openStagedReplacementBtn"
@@ -444,16 +477,6 @@
                                     th:text="${entry.videoMediaAssetId != null} ? 'Thay video' : 'Chọn video'">
                                 Chọn video
                             </button>
-
-                            <!-- Watch Live Page -->
-                            <a id="simplePublicWatchLink"
-                               th:if="${entry.videoMediaAssetId != null and (videoVisibility == 'PUBLIC' or videoIsLocalFirst == true) and title.status.name() == 'PUBLISHED' and entry.status.name() == 'PUBLISHED'}"
-                               th:href="@{/screen/{titleSlug}/watch/{entrySlug}(titleSlug=${title.slug}, entrySlug=${entry.slug})}"
-                               target="_blank"
-                               rel="noopener noreferrer"
-                               class="admin-secondary-button">
-                                Phát thử ↗
-                            </a>
 
                             <!-- Contextual Retry / Refresh (hidden unless active/failed) -->
                             <button type="button"
@@ -834,9 +857,6 @@
                                 <button type="button" id="incHlsVerifyRemoteBtn" class="admin-secondary-button hls-btn-sm" style="display: none;">
                                     Kiểm tra lưu trữ
                                 </button>
-                                <button type="button" id="incHlsOpenRebuildBtn" class="admin-secondary-button hls-btn-sm" style="display: none;" aria-expanded="false">
-                                    Đóng gói lại
-                                </button>
                                 <button type="button" id="incHlsRefreshBtn" class="admin-secondary-button hls-btn-sm">
                                     Làm mới
                                 </button>
@@ -858,7 +878,13 @@
                             <div id="incHlsAvailabilityMessage" class="inc-availability-message"></div>
                         </div>
 
-                        <!-- Single Compact Current-Operation Card -->
+                        <!-- Compact Collapsed History Summary for Terminal SUCCEEDED/CANCELLED Jobs (Phase B4) -->
+                        <details id="incHlsJobHistorySummary" class="inc-job-history-summary" style="display: none;">
+                            <summary id="incHlsJobHistorySummaryText">Lịch sử xử lý gần nhất</summary>
+                            <div id="incHlsJobHistoryDetails" class="hls-subtext inc-tabular" style="margin-top: 8px;"></div>
+                        </details>
+
+                        <!-- Single Compact Current-Operation Card (Visible only while Active or Actionable FAILED) -->
                         <div id="incHlsActiveJobCard" class="inc-section-block inc-job-block" style="display: none;" role="status" aria-live="polite">
                             <div class="inc-subpanel-head">
                                 <div class="inc-job-title-row">
@@ -993,6 +1019,9 @@
                             <div class="inc-subpanel-head">
                                 <h4>Bổ sung chất lượng</h4>
                             </div>
+                            <div id="incHlsAddSourceUnavailableNote" class="hls-alert hls-alert-warning" style="display: none; margin-bottom: 10px;" role="status">
+                                Không tìm thấy tệp nguồn trên máy chủ này nên tạm thời chưa thể mã hóa thêm chất lượng mới. Video HLS đã xuất bản vẫn phát bình thường.
+                            </div>
                             <div class="inc-config-row">
                                 <div class="inc-config-group">
                                     <span class="inc-field-label">Chọn thêm</span>
@@ -1000,10 +1029,11 @@
                                 </div>
                                 <div class="inc-config-cta">
                                     <button type="button" id="incHlsAddSubmitBtn" class="admin-primary-button" disabled>
-                                        Xử lý &amp; tải lên R2
+                                        Bổ sung chất lượng đã chọn
                                     </button>
                                 </div>
                             </div>
+                            <div id="incHlsAddPreserveNotice" class="inc-preserve-notice" style="display: none;"></div>
                             <ul id="incHlsAddSummaryList" class="inc-summary-inline"></ul>
                         </div>
 
@@ -1048,11 +1078,24 @@
                         </div>
                     </section>
 
-                    <!-- Single Collapsed Advanced Video Disclosure: Rollback, Legacy Recovery, Diagnostics & Protected Detach -->
+                    <!-- Single Collapsed Advanced Video Disclosure: Repackage, Rollback, Legacy Recovery & Protected Detach (Phase B6) -->
                     <details class="screen-adv-group" id="videoAdvancedOptionsGroup">
-                        <summary>Quản lý nâng cao</summary>
+                        <summary>Thao tác nâng cao</summary>
                         <div class="screen-adv-group-body">
                             <div id="hybridTracksAlert" style="display: none;"></div>
+
+                            <!-- Rare Maintenance: Explicit Full Repackaging moved out of primary header (Phase B6) -->
+                            <div id="incHlsAdvancedRebuildCard" class="hls-subcard" style="display: none;">
+                                <div class="hls-status-bar">
+                                    <div>
+                                        <strong style="font-size: 14px;">Đóng gói lại toàn bộ gói HLS</strong>
+                                        <div class="hls-subtext">Chỉ dùng khi muốn thay đổi hồ sơ mã hóa hoặc tạo lại toàn bộ các mức chất lượng từ tệp gốc (tốn nhiều thời gian mã hóa). Để thêm 1080p/720p, hãy dùng mục "Bổ sung chất lượng" ở trên.</div>
+                                    </div>
+                                    <button type="button" id="incHlsOpenRebuildBtn" class="admin-secondary-button hls-btn-sm hls-btn-warn" style="display: none;" aria-expanded="false">
+                                        Đóng gói lại
+                                    </button>
+                                </div>
+                            </div>
 
                             <!-- Protected Rollback Panel (shown only when eligible) -->
                             <div id="incHlsRollbackPanel" class="hls-subcard" style="display: none;">

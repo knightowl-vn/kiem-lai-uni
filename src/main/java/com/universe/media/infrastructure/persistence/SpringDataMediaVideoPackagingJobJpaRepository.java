@@ -237,4 +237,59 @@ public interface SpringDataMediaVideoPackagingJobJpaRepository
     );
 
     boolean existsByAssetId(String assetId);
+
+    @Query("""
+            SELECT j.status, COUNT(j)
+            FROM MediaVideoPackagingJobJpaEntity j
+            WHERE j.packagingMode = :packagingMode
+            GROUP BY j.status
+            """)
+    List<Object[]> countByStatusForMode(@Param("packagingMode") MediaVideoPackagingMode packagingMode);
+
+    @Query("""
+            SELECT COUNT(j)
+            FROM MediaVideoPackagingJobJpaEntity j
+            WHERE j.packagingMode = :packagingMode
+              AND j.status = com.universe.media.domain.MediaVideoPackagingJobStatus.SUCCEEDED
+              AND j.completedAt >= :since
+            """)
+    long countSucceededSinceForMode(
+            @Param("packagingMode") MediaVideoPackagingMode packagingMode,
+            @Param("since") Instant since
+    );
+
+    @Query("""
+            SELECT MAX(j.heartbeatAt)
+            FROM MediaVideoPackagingJobJpaEntity j
+            WHERE j.packagingMode = :packagingMode
+              AND j.status = com.universe.media.domain.MediaVideoPackagingJobStatus.LEASED
+            """)
+    Instant findLatestActiveLeaseHeartbeatAt(@Param("packagingMode") MediaVideoPackagingMode packagingMode);
+
+    @Query("""
+            SELECT j FROM MediaVideoPackagingJobJpaEntity j
+            WHERE j.packagingMode = :packagingMode
+              AND (:filterByStatus = false OR j.status IN :statuses)
+              AND (:filterByAssets = false OR j.assetId IN :assetIds)
+            ORDER BY
+              CASE
+                WHEN j.status = com.universe.media.domain.MediaVideoPackagingJobStatus.LEASED THEN 0
+                WHEN j.status = com.universe.media.domain.MediaVideoPackagingJobStatus.PENDING THEN 1
+                ELSE 2
+              END ASC,
+              CASE
+                WHEN j.status = com.universe.media.domain.MediaVideoPackagingJobStatus.PENDING THEN j.nextAttemptAt
+                ELSE NULL
+              END ASC,
+              j.updatedAt DESC,
+              j.id DESC
+            """)
+    org.springframework.data.domain.Page<MediaVideoPackagingJobJpaEntity> findOperationsPage(
+            @Param("packagingMode") MediaVideoPackagingMode packagingMode,
+            @Param("filterByStatus") boolean filterByStatus,
+            @Param("statuses") Collection<MediaVideoPackagingJobStatus> statuses,
+            @Param("filterByAssets") boolean filterByAssets,
+            @Param("assetIds") Collection<String> assetIds,
+            Pageable pageable
+    );
 }

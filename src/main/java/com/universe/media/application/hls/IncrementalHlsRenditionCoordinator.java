@@ -608,6 +608,9 @@ public class IncrementalHlsRenditionCoordinator {
             byte[] masterBytes = masterManifestText.getBytes(StandardCharsets.UTF_8);
             ContentHash masterSha256 = sha256Bytes(masterBytes);
 
+            // Authoritative lease fencing strictly enforced immediately BEFORE publishing master.m3u8 to R2 (Phase C3)
+            requireLeaseHeld(leaseToken, leaseCheck);
+
             storagePort.putImmutablePublicTextArtifact(
                     masterManifestKey,
                     masterBytes,
@@ -1352,6 +1355,9 @@ public class IncrementalHlsRenditionCoordinator {
             byte[] masterBytes = masterManifestText.getBytes(StandardCharsets.UTF_8);
             ContentHash masterSha256 = sha256Bytes(masterBytes);
 
+            // Authoritative lease fencing strictly enforced immediately BEFORE publishing master.m3u8 to R2 (Phase C3)
+            requireLeaseHeld(leaseToken, leaseCheck);
+
             storagePort.putImmutablePublicTextArtifact(
                     masterManifestKey,
                     masterBytes,
@@ -1985,6 +1991,9 @@ public class IncrementalHlsRenditionCoordinator {
             );
             byte[] masterBytes = masterManifestText.getBytes(StandardCharsets.UTF_8);
             ContentHash masterSha256 = sha256Bytes(masterBytes);
+
+            // Authoritative lease fencing strictly enforced immediately BEFORE publishing master.m3u8 to R2 (Phase C3)
+            requireLeaseHeld(leaseToken, leaseCheck);
 
             storagePort.putImmutablePublicTextArtifact(
                     masterManifestKey,

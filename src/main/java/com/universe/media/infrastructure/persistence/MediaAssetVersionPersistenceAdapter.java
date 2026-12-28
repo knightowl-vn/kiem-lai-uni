@@ -10,7 +10,10 @@ import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Component;
 
+import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -26,6 +29,28 @@ public class MediaAssetVersionPersistenceAdapter implements MediaAssetVersionRep
             SpringDataMediaAssetVersionJpaRepository repository
     ) {
         this.repository = repository;
+    }
+
+    @Override
+    public Map<UUID, String> findOriginalFilenamesByIds(Collection<UUID> versionIds) {
+        if (versionIds == null || versionIds.isEmpty()) {
+            return Map.of();
+        }
+        List<String> idStrings = versionIds.stream()
+                .filter(Objects::nonNull)
+                .map(UUID::toString)
+                .distinct()
+                .toList();
+        if (idStrings.isEmpty()) {
+            return Map.of();
+        }
+        Map<UUID, String> result = new LinkedHashMap<>();
+        for (Object[] row : repository.findOriginalFilenamesByIdIn(idStrings)) {
+            if (row != null && row.length >= 2 && row[0] != null) {
+                result.put(UUID.fromString(String.valueOf(row[0])), row[1] != null ? String.valueOf(row[1]) : null);
+            }
+        }
+        return result;
     }
 
     @Override

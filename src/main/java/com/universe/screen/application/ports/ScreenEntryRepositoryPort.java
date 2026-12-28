@@ -299,4 +299,27 @@ public interface ScreenEntryRepositoryPort {
      * @return true if at least one other published reference under a published title exists, false otherwise
      */
     boolean hasOtherPublishedReference(UUID videoMediaAssetId, UUID excludingEntryId);
+
+    /**
+     * Batch resolves Screen entries attached to any of the given video MediaAsset IDs (ZERO N+1,
+     * backed by {@code idx_screen_entries_video_media_asset_id}).
+     */
+    default List<ScreenEntry> findByVideoMediaAssetIdIn(Collection<UUID> videoMediaAssetIds) {
+        return List.of();
+    }
+
+    /**
+     * Batch resolves Screen entries by primary key IDs (ZERO N+1).
+     */
+    default List<ScreenEntry> findAllByIdIn(Collection<UUID> entryIds) {
+        return List.of();
+    }
+
+    /**
+     * Bounded search returning distinct video MediaAsset IDs whose associated ScreenTitle or ScreenEntry
+     * matches the case-insensitive query fragment (for central Media Operations queue search).
+     */
+    default List<UUID> findVideoMediaAssetIdsMatchingSearch(String query, int limit) {
+        return List.of();
+    }
 }

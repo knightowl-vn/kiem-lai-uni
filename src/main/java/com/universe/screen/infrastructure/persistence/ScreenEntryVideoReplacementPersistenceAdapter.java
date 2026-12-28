@@ -235,4 +235,22 @@ public class ScreenEntryVideoReplacementPersistenceAdapter implements ScreenEntr
         }
         return repository.findMaxCandidateGenerationByScreenEntryId(screenEntryId.toString());
     }
+
+    @Override
+    public List<ScreenEntryVideoReplacement> findByCandidateVideoMediaAssetIdIn(Collection<UUID> candidateVideoAssetIds) {
+        if (candidateVideoAssetIds == null || candidateVideoAssetIds.isEmpty()) {
+            return List.of();
+        }
+        List<String> ids = candidateVideoAssetIds.stream()
+                .filter(Objects::nonNull)
+                .map(UUID::toString)
+                .distinct()
+                .toList();
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        return repository.findByCandidateVideoMediaAssetIdIn(ids).stream()
+                .map(ScreenEntryVideoReplacementPersistenceMapper::toDomain)
+                .toList();
+    }
 }

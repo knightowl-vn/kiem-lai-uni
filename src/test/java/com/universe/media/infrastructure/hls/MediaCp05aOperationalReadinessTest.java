@@ -122,13 +122,15 @@ class MediaCp05aOperationalReadinessTest {
             long idleTimeout = env.getRequiredProperty("spring.datasource.hikari.idle-timeout", Long.class);
             long keepalive = env.getRequiredProperty("spring.datasource.hikari.keepalive-time", Long.class);
             long maxLifetime = env.getRequiredProperty("spring.datasource.hikari.max-lifetime", Long.class);
+            long validationTimeout = env.getRequiredProperty("spring.datasource.hikari.validation-timeout", Long.class);
 
             assertThat(maxPool).isEqualTo(10);
             assertThat(minIdle).isEqualTo(2).isLessThanOrEqualTo(maxPool);
             assertThat(connTimeout).isEqualTo(30000L);
             assertThat(idleTimeout).isEqualTo(300000L).isLessThan(maxLifetime);
-            assertThat(keepalive).isEqualTo(120000L).isGreaterThanOrEqualTo(30000L).isLessThan(maxLifetime);
-            assertThat(maxLifetime).isEqualTo(1200000L);
+            assertThat(keepalive).isEqualTo(60000L).isGreaterThanOrEqualTo(30000L).isLessThan(maxLifetime);
+            assertThat(maxLifetime).isEqualTo(480000L);
+            assertThat(validationTimeout).isEqualTo(5000L);
 
             assertThat(env.getProperty("server.servlet.session.cookie.secure")).isEqualTo("false");
             assertThat(env.getProperty("server.forward-headers-strategy")).isEqualTo("none");

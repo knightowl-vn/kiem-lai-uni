@@ -158,6 +158,25 @@ public final class HlsStorageHealthGate {
         return blockedReason().isPresent();
     }
 
+    public record StorageHealthSnapshot(
+            boolean open,
+            String reason,
+            Instant blockedUntil
+    ) {
+    }
+
+    public synchronized StorageHealthSnapshot snapshot() {
+        Instant now = clockPort.now();
+        if (blockedUntil != null && now.isBefore(blockedUntil)) {
+            return new StorageHealthSnapshot(
+                    true,
+                    lastReason != null ? lastReason : "R2 storage health gate OPEN.",
+                    blockedUntil
+            );
+        }
+        return new StorageHealthSnapshot(false, null, null);
+    }
+
     public synchronized void recordSuccess() {
         consecutiveAuthFailures = 0;
         consecutiveTransientFailures = 0;

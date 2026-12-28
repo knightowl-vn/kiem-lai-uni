@@ -49,4 +49,8 @@ public interface ScreenEntryVideoReplacementRepositoryPort {
     Optional<ScreenEntryVideoReplacement> findByPackagingJobIdForUpdate(UUID packagingJobId);
 
     long findMaxCandidateGenerationByScreenEntryId(UUID screenEntryId);
+
+    default List<ScreenEntryVideoReplacement> findByCandidateVideoMediaAssetIdIn(Collection<UUID> candidateVideoAssetIds) {
+        return List.of();
+    }
 }

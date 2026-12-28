@@ -792,16 +792,18 @@ public final class MediaVideoPackagingJob {
         assertValidActiveLease(workerId, expectedLeaseGeneration, now);
         Objects.requireNonNull(retryBackoff, "retryBackoff cannot be null.");
         clearActiveLeaseAndSetError(error, "Packaging attempt failed.");
-        if (finalProgressSnapshotOrNull != null) {
-            this.progressJson = finalProgressSnapshotOrNull.toBoundedJson();
-        }
-
         if (this.attemptCount < this.maxAttempts) {
             this.status = MediaVideoPackagingJobStatus.PENDING;
             this.nextAttemptAt = now.plus(retryBackoff);
             this.progressPhase = HlsPackagingProgressPhase.QUEUED;
             this.progressPercent = null;
+            this.progressJson = finalProgressSnapshotOrNull != null
+                    ? finalProgressSnapshotOrNull.toBoundedJson()
+                    : null;
         } else {
+            if (finalProgressSnapshotOrNull != null) {
+                this.progressJson = finalProgressSnapshotOrNull.toBoundedJson();
+            }
             this.status = MediaVideoPackagingJobStatus.FAILED;
             this.progressPhase = HlsPackagingProgressPhase.FAILED;
             this.progressPercent = null;

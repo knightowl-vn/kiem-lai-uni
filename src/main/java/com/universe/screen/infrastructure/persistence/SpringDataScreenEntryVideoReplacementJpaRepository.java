@@ -96,4 +96,7 @@ public interface SpringDataScreenEntryVideoReplacementJpaRepository
 
     @Query("SELECT COALESCE(MAX(r.candidateGeneration), 0) FROM ScreenEntryVideoReplacementJpaEntity r WHERE r.screenEntryId = :entryId")
     long findMaxCandidateGenerationByScreenEntryId(@Param("entryId") String entryId);
+
+    @Query("SELECT r FROM ScreenEntryVideoReplacementJpaEntity r WHERE r.candidateVideoMediaAssetId IN :assetIds")
+    List<ScreenEntryVideoReplacementJpaEntity> findByCandidateVideoMediaAssetIdIn(@Param("assetIds") Collection<String> assetIds);
 }

@@ -358,24 +358,11 @@ public class SecurityBeanConfig {
 
                 .exceptionHandling(exception -> exception
                         .accessDeniedHandler(
-                                (request, response, exceptionThrown) -> {
-                                    String accept = request.getHeader("Accept");
-                                    String xRequestedWith = request.getHeader("X-Requested-With");
-                                    String uri = request.getRequestURI();
-                                    boolean wantsJson = (accept != null && accept.contains("application/json"))
-                                            || "XMLHttpRequest".equalsIgnoreCase(xRequestedWith)
-                                            || (uri != null && uri.contains("/api/"));
-                                    if (wantsJson) {
-                                        response.setStatus(jakarta.servlet.http.HttpServletResponse.SC_FORBIDDEN);
-                                        response.setContentType("application/json;charset=UTF-8");
-                                        response.getWriter().write("{\"code\":\"ACCESS_DENIED\",\"message\":\"Không có quyền thực hiện thao tác này.\"}");
-                                    } else {
+                                (request, response, exceptionThrown) ->
                                         response.sendRedirect(
                                                 request.getContextPath()
                                                         + "/access-denied"
-                                        );
-                                    }
-                                }
+                                        )
                         )
                 )
 

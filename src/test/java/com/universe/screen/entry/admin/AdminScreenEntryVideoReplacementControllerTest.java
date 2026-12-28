@@ -132,6 +132,7 @@ class AdminScreenEntryVideoReplacementControllerTest {
         mockMvc.perform(post("/admin/screen/titles/{titleId}/entries/{entryId}/video-replacements", titleId, entryId)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body)
+                        .principal(new TestingAuthenticationToken("owner", "n/a"))
                         .with(req -> {
                             req.setRemoteAddr("::1");
                             return req;

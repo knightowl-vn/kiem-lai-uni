@@ -75,6 +75,11 @@
 ? ' active'
 : ''"> <span
 				class="menu-icon">🎬</span> <span>Quản lý Screen</span>
+			</a> <a th:href="@{/admin/screen/media-operations}" class="sidebar-link"
+				th:classappend="${activeMenu == 'screen-media-ops'}
+? ' active'
+: ''"> <span
+				class="menu-icon">⚙</span> <span>Hàng đợi xử lý media</span>
 			</a>
 
 			<div class="sidebar-divider"></div>

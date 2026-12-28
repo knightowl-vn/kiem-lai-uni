@@ -583,7 +583,7 @@ test('OPT05B: Published episode with legacy HLS / missing R2 exposes explicit qu
     // Published episode with legacy HLS shows recovery/rebuild panel with explicit quality controls
     assert.equal(byId.incHlsRecoveryPanel.style.display, 'block');
     assert.equal(byId.incHlsSourceFilename.textContent, 'kiem-lai-ep01-4k.mp4');
-    assert.equal(byId.incHlsSourceMeta.textContent, '2.05 GB • Sẵn sàng');
+    assert.equal(byId.incHlsSourceMeta.textContent, '2.05 GB • Có tệp nguồn cục bộ');
     assert.equal(byId.incHlsRecoveryProfile.value, 'efficient-h264-v1');
     // Competing retry button inside CANCELLED job card is hidden when recovery panel is already open
     assert.equal(byId.incHlsRetryJobBtn.style.display, 'none');
@@ -684,14 +684,12 @@ test('OPT05B: Terminal CANCELLED and FAILED jobs never show active progress bar,
     assert.doesNotMatch(byId.incHlsJobErrorText.textContent, /C:\\secret/);
     assert.equal(byId.incHlsRetryJobBtn.style.display, 'inline-flex');
 
-    // 3. Ready state -> 4K row has "Phát thử" link to publicWatchUrl, 1080p row has direct "Bổ sung" button
+    // 3. Ready state -> 4K row shows "Giữ nguyên" (no duplicate per-row "Phát thử" button), 1080p row has direct "Bổ sung" button
     statusMode = 'IDLE';
     await ctrl.loadStatus(false);
     const row4k = byId.incHlsTiersBody.children[0];
     const row1080 = byId.incHlsTiersBody.children[1];
-    assert.equal(row4k.children[3].children[0].textContent, 'Phát thử');
-    assert.equal(row4k.children[3].children[0].getAttribute('href'), '/screen/kiem-lai/tap-1');
-    assert.equal(row4k.children[3].children[0].getAttribute('rel'), 'noopener noreferrer');
+    assert.equal(row4k.children[3].children[0].textContent, 'Giữ nguyên');
     const add1080Btn = row1080.children[3].children[0];
     assert.equal(add1080Btn.textContent, 'Bổ sung');
     add1080Btn.click();
@@ -1008,4 +1006,162 @@ test('FIX02 (F-03 & F-13): FAILED preserves checkpointRetained message, CANCELLE
             globalThis.confirm = origConfirm;
         }
     }
+});
+
+test('NEXT01-04 Phase B/C: HLS-first refinements — terminal history collapse, no hidden-tab notice on terminal jobs, storage auth vs timeout distinction, offline source notice, and 4K preservation copy', async () => {
+    const { doc, byId } = buildIncrementalDom({ featureEnabled: true });
+    byId.incHlsJobHistorySummary = createEl('details', 'incHlsJobHistorySummary');
+    byId.incHlsJobHistorySummaryText = createEl('summary', 'incHlsJobHistorySummaryText');
+    byId.incHlsJobHistoryDetails = createEl('div', 'incHlsJobHistoryDetails');
+    byId.incHlsAddPreserveNotice = createEl('div', 'incHlsAddPreserveNotice');
+    byId.incHlsAddSourceUnavailableNote = createEl('div', 'incHlsAddSourceUnavailableNote');
+    byId.incHlsSourceOfflineNote = createEl('div', 'incHlsSourceOfflineNote');
+
+    // 1. Storage verification distinguishes NOT_CHECKED vs connectivity timeout vs 401/403 auth failure
+    const notCheckedBanner = incrementalUi.resolveAvailabilityBanner({
+        hasVideo: true,
+        currentAvailableTiers: ['2160p'],
+        recoveryAssessment: {
+            historicalMetadataState: 'READY_SHARED_IMMUTABLE',
+            physicalAvailabilityState: 'NOT_CHECKED',
+            decision: 'REMOTE_CHECK_UNAVAILABLE',
+            reasonCode: 'REMOTE_VERIFICATION_REQUIRED_FOR_REUSE'
+        }
+    });
+    assert.equal(notCheckedBanner.key, 'UNVERIFIED_METADATA_ONLY');
+    assert.doesNotMatch(notCheckedBanner.title, /Không kết nối được R2/);
+
+    const authFailBanner = incrementalUi.resolveAvailabilityBanner({
+        hasVideo: true,
+        currentAvailableTiers: ['2160p'],
+        recoveryAssessment: {
+            historicalMetadataState: 'READY_SHARED_IMMUTABLE',
+            physicalAvailabilityState: 'STORAGE_UNAVAILABLE',
+            decision: 'REMOTE_CHECK_UNAVAILABLE',
+            reasonCode: 'REMOTE_STORAGE_AUTHORIZATION_FAILED'
+        }
+    });
+    assert.equal(authFailBanner.key, 'REMOTE_AUTH_FAILED');
+    assert.match(authFailBanner.title, /401\/403/);
+
+    const timeoutBanner = incrementalUi.resolveAvailabilityBanner({
+        hasVideo: true,
+        currentAvailableTiers: ['2160p'],
+        recoveryAssessment: {
+            historicalMetadataState: 'READY_SHARED_IMMUTABLE',
+            physicalAvailabilityState: 'STORAGE_UNAVAILABLE',
+            decision: 'REMOTE_CHECK_UNAVAILABLE',
+            reasonCode: 'REMOTE_VERIFICATION_UNAVAILABLE'
+        }
+    });
+    assert.equal(timeoutBanner.key, 'REMOTE_CHECK_UNAVAILABLE');
+    assert.match(timeoutBanner.message, /không kết luận thiếu tệp/i);
+
+    // 2. Completed SUCCEEDED job collapses into incHlsJobHistorySummary & hiding tab does NOT write hidden-tab copy
+    let mode = 'SUCCEEDED_HEALTHY_4K';
+    const postCalls = [];
+    const fetchMock = async (url, init = {}) => {
+        if (url.includes('/status')) {
+            const base = {
+                hasVideo: true,
+                incrementalFeatureEnabled: true,
+                localFirstEnabled: true,
+                localSourceAvailable: mode !== 'OFFLINE_SOURCE',
+                sourceVersionId: 'sv-1',
+                activeVideoPackageId: 'pkg-4k',
+                activeVideoPackageVersion: 1,
+                activeStorageLayout: 'SHARED_IMMUTABLE_RENDITIONS',
+                encodingProfile: 'efficient-h264-v1',
+                currentAvailableTiers: ['2160p'],
+                missingStandardTiers: ['1080p', '720p'],
+                tierEligibilities: [
+                    { qualityTier: '2160p', renditionId: 'r4k', dbStatus: 'VERIFIED_AVAILABLE', reusableCandidate: true, recordedBytes: 1_240_000_000, segmentCount: 263 }
+                ],
+                recoveryAssessment: {
+                    historicalMetadataState: 'READY_SHARED_IMMUTABLE',
+                    physicalAvailabilityState: 'VERIFIED_PRESENT',
+                    decision: 'SAFE_TO_REUSE_FOR_INCREMENTAL',
+                    safeForZeroCopyReuse: true,
+                    renditionDetails: [{ qualityTier: '2160p', physicalState: 'VERIFIED_PRESENT', missingObjectCount: 0 }]
+                },
+                rollbackCandidates: []
+            };
+            if (mode === 'SUCCEEDED_HEALTHY_4K') {
+                base.activeJob = {
+                    jobId: 'job-ok-1',
+                    jobIntent: 'INITIAL_OR_FULL',
+                    status: 'SUCCEEDED',
+                    requestedRenditions: ['2160p'],
+                    encodingProfile: 'efficient-h264-v1',
+                    attemptCount: 1,
+                    maxAttempts: 3,
+                    cancellable: false,
+                    updatedAt: '2026-12-27T10:00:00Z'
+                };
+            } else if (mode === 'FAILED_RETAINED_ADD') {
+                base.activeJob = {
+                    jobId: 'job-f-add',
+                    jobIntent: 'INCREMENTAL_ADD_RENDITIONS',
+                    status: 'FAILED',
+                    requestedRenditions: ['2160p', '1080p'],
+                    encodingProfile: 'efficient-h264-v1',
+                    attemptCount: 1,
+                    maxAttempts: 3,
+                    cancellable: false,
+                    lastError: 'R2 403',
+                    progress: { phase: 'FAILED', checkpointRetained: true, detailStage: 'UPLOAD_FAILED_CHECKPOINT_RETAINED' }
+                };
+            }
+            return { ok: true, status: 200, text: async () => JSON.stringify(base) };
+        }
+        if (url.endsWith('/add-renditions')) {
+            postCalls.push(JSON.parse(init.body));
+            return { ok: true, status: 202, text: async () => JSON.stringify({ outcome: 'ENQUEUED', jobId: 'job-retry-add', encodeOnlyTiers: ['1080p'], reuseTiers: ['2160p'] }) };
+        }
+        return { ok: false, status: 404, text: async () => '{}' };
+    };
+
+    const ctrl = incrementalUi.initIncrementalHlsAdmin(doc, { fetch: fetchMock, HlsProgressUi: progressUi });
+    await new Promise((r) => setTimeout(r, 0));
+
+    assert.equal(byId.incHlsActiveJobCard.style.display, 'none');
+    assert.equal(byId.incHlsJobHistorySummary.style.display, 'block');
+    assert.match(byId.incHlsJobHistorySummaryText.textContent, /Hoàn thành/);
+
+    // Hiding tab on terminal SUCCEEDED job MUST NOT stamp hidden-tab message
+    doc.hidden = true;
+    doc.dispatchEvent({ type: 'visibilitychange' });
+    assert.equal(byId.incHlsPollingNote.textContent, '');
+    doc.hidden = false;
+
+    // Selecting both 1080p and 720p shows clear 4K preservation confirmation notice
+    const cb1080 = byId.incHlsAddCheckboxes.children[0].children[0];
+    const cb720 = byId.incHlsAddCheckboxes.children[1].children[0];
+    cb1080.checked = true;
+    cb1080.dispatchEvent({ type: 'change' });
+    cb720.checked = true;
+    cb720.dispatchEvent({ type: 'change' });
+    assert.equal(byId.incHlsAddPreserveNotice.style.display, 'block');
+    assert.equal(
+        byId.incHlsAddPreserveNotice.textContent,
+        'Bổ sung chất lượng đã chọn. Video 4K hiện tại vẫn được giữ nguyên, không cần mã hóa lại.'
+    );
+
+    // Offline local source while 4K HLS is healthy disables add submit & explains truthfully
+    mode = 'OFFLINE_SOURCE';
+    await ctrl.loadStatus({ verifyRemote: false });
+    assert.equal(byId.incHlsAddSourceUnavailableNote.style.display, 'block');
+    assert.equal(byId.incHlsSourceOfflineNote.style.display, 'block');
+    assert.equal(byId.incHlsAddSubmitBtn.disabled, true);
+
+    // FAILED incremental job with retained checkpoint shows "Thử tải lên lại (không mã hóa lại)" and submits /add-renditions directly
+    mode = 'FAILED_RETAINED_ADD';
+    await ctrl.loadStatus({ verifyRemote: false });
+    assert.equal(byId.incHlsActiveJobCard.style.display, 'block');
+    assert.equal(byId.incHlsRetryJobBtn.textContent, 'Thử tải lên lại (không mã hóa lại)');
+    await ctrl.retryStoppedJob();
+    assert.equal(postCalls.length, 1);
+    assert.deepEqual(postCalls[0].requestedAdditions, ['1080p']);
+
+    ctrl.destroy();
 });

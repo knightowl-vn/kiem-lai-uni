@@ -151,4 +151,49 @@ public interface MediaVideoPackagingJobRepositoryPort {
     }
 
     boolean existsByAssetId(UUID assetId);
+
+    record PackagingJobStatusCounts(
+            long waitingCount,
+            long activeCount,
+            long failedCount,
+            long recentCompletedCount,
+            long cancelledCount
+    ) {
+        public static PackagingJobStatusCounts empty() {
+            return new PackagingJobStatusCounts(0L, 0L, 0L, 0L, 0L);
+        }
+    }
+
+    record OperationsJobPage(
+            List<MediaVideoPackagingJob> items,
+            int page,
+            int size,
+            long totalElements,
+            int totalPages
+    ) {
+        public OperationsJobPage {
+            items = items == null ? List.of() : List.copyOf(items);
+        }
+    }
+
+    default PackagingJobStatusCounts summarizeStatusCounts(
+            MediaVideoPackagingMode packagingMode,
+            Instant recentCompletedSince
+    ) {
+        return PackagingJobStatusCounts.empty();
+    }
+
+    default Optional<Instant> findLatestActiveLeaseHeartbeatAt(MediaVideoPackagingMode packagingMode) {
+        return Optional.empty();
+    }
+
+    default OperationsJobPage findOperationsPage(
+            MediaVideoPackagingMode packagingMode,
+            java.util.Collection<MediaVideoPackagingJobStatus> statusesOrNull,
+            java.util.Collection<UUID> assetIdsOrNull,
+            int page,
+            int size
+    ) {
+        return new OperationsJobPage(List.of(), Math.max(0, page), Math.max(1, size), 0L, 0);
+    }
 }

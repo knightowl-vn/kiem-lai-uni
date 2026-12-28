@@ -435,6 +435,78 @@ public class MediaVideoPackagingJobPersistenceAdapter implements MediaVideoPacka
         return repository.existsByAssetId(assetId.toString());
     }
 
+    @Override
+    public PackagingJobStatusCounts summarizeStatusCounts(
+            MediaVideoPackagingMode packagingMode,
+            Instant recentCompletedSince
+    ) {
+        Objects.requireNonNull(packagingMode, "packagingMode cannot be null.");
+        long waiting = 0L;
+        long active = 0L;
+        long failed = 0L;
+        long cancelled = 0L;
+        for (Object[] row : repository.countByStatusForMode(packagingMode)) {
+            if (row == null || row.length < 2 || row[0] == null || row[1] == null) {
+                continue;
+            }
+            MediaVideoPackagingJobStatus st = (MediaVideoPackagingJobStatus) row[0];
+            long count = ((Number) row[1]).longValue();
+            switch (st) {
+                case PENDING -> waiting = count;
+                case LEASED -> active = count;
+                case FAILED -> failed = count;
+                case CANCELLED -> cancelled = count;
+                case SUCCEEDED -> { /* recentCompleted counted separately with bounded cutoff */ }
+            }
+        }
+        long recentCompleted = recentCompletedSince != null
+                ? repository.countSucceededSinceForMode(packagingMode, recentCompletedSince)
+                : 0L;
+        return new PackagingJobStatusCounts(waiting, active, failed, recentCompleted, cancelled);
+    }
+
+    @Override
+    public Optional<Instant> findLatestActiveLeaseHeartbeatAt(MediaVideoPackagingMode packagingMode) {
+        Objects.requireNonNull(packagingMode, "packagingMode cannot be null.");
+        return Optional.ofNullable(repository.findLatestActiveLeaseHeartbeatAt(packagingMode));
+    }
+
+    @Override
+    public OperationsJobPage findOperationsPage(
+            MediaVideoPackagingMode packagingMode,
+            java.util.Collection<MediaVideoPackagingJobStatus> statusesOrNull,
+            java.util.Collection<UUID> assetIdsOrNull,
+            int page,
+            int size
+    ) {
+        Objects.requireNonNull(packagingMode, "packagingMode cannot be null.");
+        int safePage = Math.max(0, page);
+        int safeSize = Math.max(1, Math.min(50, size));
+        boolean filterByStatus = statusesOrNull != null && !statusesOrNull.isEmpty();
+        java.util.Collection<MediaVideoPackagingJobStatus> effectiveStatuses = filterByStatus
+                ? statusesOrNull
+                : List.of(MediaVideoPackagingJobStatus.PENDING);
+
+        boolean filterByAssets = assetIdsOrNull != null;
+        List<String> assetIdStrings = filterByAssets
+                ? assetIdsOrNull.stream().filter(Objects::nonNull).map(UUID::toString).distinct().toList()
+                : List.of("__unused__");
+        if (filterByAssets && assetIdStrings.isEmpty()) {
+            return new OperationsJobPage(List.of(), safePage, safeSize, 0L, 0);
+        }
+
+        org.springframework.data.domain.Page<MediaVideoPackagingJobJpaEntity> result = repository.findOperationsPage(
+                packagingMode,
+                filterByStatus,
+                effectiveStatuses,
+                filterByAssets,
+                assetIdStrings,
+                PageRequest.of(safePage, safeSize)
+        );
+        List<MediaVideoPackagingJob> items = result.getContent().stream().map(this::toDomain).toList();
+        return new OperationsJobPage(items, safePage, safeSize, result.getTotalElements(), result.getTotalPages());
+    }
+
     private MediaVideoPackagingJob toDomain(MediaVideoPackagingJobJpaEntity e) {
         return MediaVideoPackagingJob.rehydrate(
                 UUID.fromString(e.getId()),

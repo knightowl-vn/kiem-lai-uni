@@ -1018,13 +1018,18 @@
             }
 
             var isCompactHistorical = !state.currentReplacement
-                && (detail.status === 'CANCELLED' || detail.status === 'CUTOVER_COMMITTED');
+                && (detail.status === 'CANCELLED' || detail.status === 'CUTOVER_COMMITTED' || detail.status === 'SUPERSEDED');
             if (section && section.classList) {
                 if (isCompactHistorical) {
                     section.classList.add('staged-repl-panel--compact');
                 } else {
                     section.classList.remove('staged-repl-panel--compact');
                 }
+            }
+            var headEl = section && typeof section.querySelector === 'function' ? section.querySelector('.staged-repl-head') : null;
+            if (headEl) {
+                var drawerOpenNow = !!(drawer && drawer.style.display !== 'none');
+                headEl.style.display = (isCompactHistorical && !drawerOpenNow) ? 'none' : '';
             }
             if (historySummary) {
                 if (isCompactHistorical) {
@@ -1886,9 +1891,10 @@
 
         document.addEventListener('visibilitychange', function () {
             if (state.tornDown || state.reloadTriggered) return;
+            var needsPoll = !state.featureDisabled && !state.mutating && shouldPollReplacement(state.currentReplacement);
             if (document.hidden) {
-                stopPolling('Tạm dừng tự động cập nhật khi tab đang ẩn.', false);
-            } else if (!state.featureDisabled && !state.mutating && shouldPollReplacement(state.currentReplacement)) {
+                stopPolling(needsPoll ? 'Tạm dừng tự động cập nhật khi tab đang ẩn.' : '', false);
+            } else if (needsPoll) {
                 state.consecutivePollErrors = 0;
                 fetchStatus({ isPoll: true });
             }

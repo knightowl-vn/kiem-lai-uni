@@ -363,6 +363,28 @@ class ProductionConfigurationGuardTest {
         }
     }
 
+    @Test
+    @DisplayName("Hikari network allowlist permits validated connectTimeout/socketTimeout/tcpKeepAlive and rejects unsafe properties")
+    void hikariDataSourcePropertiesAllowlistEnforcesStrictBoundsAndBlocksTlsOverrides() {
+        MockEnvironment validEnv = validProdEnvironment("prod");
+        validEnv.setProperty("spring.datasource.hikari.data-source-properties.connectTimeout", "15000");
+        validEnv.setProperty("spring.datasource.hikari.data-source-properties.socketTimeout", "60000");
+        validEnv.setProperty("spring.datasource.hikari.data-source-properties.tcpKeepAlive", "true");
+        assertThatCode(() -> ProductionConfigurationGuard.validate(validEnv)).doesNotThrowAnyException();
+
+        MockEnvironment tlsBypassEnv = validProdEnvironment("prod");
+        tlsBypassEnv.setProperty("spring.datasource.hikari.data-source-properties.useSSL", "false");
+        assertThatThrownBy(() -> ProductionConfigurationGuard.validate(tlsBypassEnv))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("non-allowlisted property");
+
+        MockEnvironment outOfRangeEnv = validProdEnvironment("prod");
+        outOfRangeEnv.setProperty("spring.datasource.hikari.data-source-properties.socketTimeout", "0");
+        assertThatThrownBy(() -> ProductionConfigurationGuard.validate(outOfRangeEnv))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("between 1 and 300000 ms");
+    }
+
     private static MockEnvironment validProdEnvironment(String profile) {
         MockEnvironment env = new MockEnvironment();
         env.setActiveProfiles(profile);

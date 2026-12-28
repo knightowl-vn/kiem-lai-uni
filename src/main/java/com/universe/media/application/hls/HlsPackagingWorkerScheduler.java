@@ -4,6 +4,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ScheduledFuture;
@@ -101,6 +102,7 @@ public final class HlsPackagingWorkerScheduler {
     private final AtomicReference<HlsWorkerRunOutcome> lastOutcome = new AtomicReference<>();
     private final AtomicReference<TickDecision> lastDecision = new AtomicReference<>();
     private final AtomicReference<String> haltReason = new AtomicReference<>();
+    private final AtomicReference<Instant> lastTickCompletedAt = new AtomicReference<>();
 
     private ScheduledThreadPoolExecutor schedulerExecutor;
     private ScheduledFuture<?> pendingTickFuture;
@@ -420,6 +422,22 @@ public final class HlsPackagingWorkerScheduler {
         return Optional.ofNullable(haltReason.get());
     }
 
+    public String workerId() {
+        return workerUseCase.workerId();
+    }
+
+    public boolean isInTick() {
+        return inTick.get();
+    }
+
+    public Optional<Instant> lastTickCompletedAt() {
+        return Optional.ofNullable(lastTickCompletedAt.get());
+    }
+
+    public Duration maxIdleBackoffInterval() {
+        return policy.idleMaxInterval();
+    }
+
     private void executeScheduledTick() {
         schedulerThread.compareAndSet(null, Thread.currentThread());
         if (!canContinueTick()) {
@@ -470,6 +488,7 @@ public final class HlsPackagingWorkerScheduler {
 
             lastDecision.set(decision);
             completedTickCount.incrementAndGet();
+            lastTickCompletedAt.set(Instant.now());
 
             if (!decision.continueScheduling()) {
                 if (decision.directiveKind() == ScheduleDirectiveKind.HALT_UNSAFE_DRAIN

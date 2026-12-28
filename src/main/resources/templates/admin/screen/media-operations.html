@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="_csrf" th:content="${_csrf?.token}" />
+    <meta name="_csrf_header" th:content="${_csrf?.headerName}" />
+    <title>Hàng đợi xử lý media | Kiếm Lai Universe</title>
+    <link rel="stylesheet" th:href="@{/css/admin/dashboard.css}">
+    <link rel="stylesheet" th:href="@{/css/screen/screen-admin-entry.css}">
+    <style>
+        .media-ops-page { display: flex; flex-direction: column; gap: 16px; max-width: 1240px; }
+        .media-ops-header { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 12px; }
+        .media-ops-kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+        .media-ops-kpi { padding: 14px 16px; border: 1px solid var(--border, #e5e7eb); border-radius: 12px; background: var(--surface, #fff); }
+        .media-ops-kpi-label { font-size: 12px; color: var(--text-secondary, #5f6368); font-weight: 600; }
+        .media-ops-kpi-value { margin-top: 6px; font-size: 20px; font-weight: 700; color: var(--text-primary, #202124); font-variant-numeric: tabular-nums; }
+        .media-ops-kpi-sub { margin-top: 4px; font-size: 12px; color: var(--text-secondary, #5f6368); }
+        .media-ops-toolbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
+        .media-ops-filters { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+        .media-ops-filter-btn { padding: 6px 12px; border-radius: 8px; border: 1px solid var(--border, #d1d5db); background: #fff; font-size: 13px; font-weight: 600; color: #374151; cursor: pointer; }
+        .media-ops-filter-btn.is-active { background: var(--primary-light, #eeeafd); border-color: var(--primary, #5d4da8); color: var(--primary, #5d4da8); }
+        .media-ops-search { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+        .media-ops-search input { min-width: 220px; padding: 7px 11px; border: 1px solid var(--border, #d1d5db); border-radius: 8px; font-size: 13px; }
+        .media-ops-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--border, #e5e7eb); border-radius: 12px; background: #fff; }
+        .media-ops-table { width: 100%; border-collapse: collapse; font-size: 13px; min-width: 780px; }
+        .media-ops-table th, .media-ops-table td { padding: 11px 12px; text-align: left; border-bottom: 1px solid #f1f3f4; vertical-align: top; }
+        .media-ops-table th { font-size: 12px; font-weight: 700; color: #4b5563; background: #f9fafb; white-space: nowrap; }
+        .media-ops-progress-mini { height: 6px; width: 120px; background: #e5e7eb; border-radius: 999px; overflow: hidden; margin-top: 5px; }
+        .media-ops-progress-fill { height: 100%; background: var(--primary, #5d4da8); border-radius: 999px; }
+        .media-ops-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+        .media-ops-pagination { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 13px; color: var(--text-secondary, #5f6368); }
+        @media (max-width: 640px) {
+            .media-ops-search input { min-width: 0; width: 100%; }
+            .media-ops-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        }
+    </style>
+</head>
+<body>
+<div class="admin-layout">
+    <div th:replace="~{admin/fragments/sidebar :: sidebar(${activeMenu})}"></div>
+
+    <main class="admin-main">
+        <div th:replace="~{admin/fragments/header :: header(${pageTitle})}"></div>
+
+        <section class="dashboard-content">
+            <div class="media-ops-page"
+                 id="mediaOperationsRoot"
+                 th:data-api-base="@{/admin/screen/media-operations/api/jobs}"
+                 th:data-initial-status="${statusFilter}"
+                 th:data-initial-query="${searchQuery}">
+
+                <header class="screen-card media-ops-header">
+                    <div>
+                        <span class="screen-entry-eyebrow">VẬN HÀNH SCREEN HLS</span>
+                        <h2 style="margin: 4px 0 4px; font-size: 22px;">Hàng đợi xử lý media</h2>
+                        <p class="screen-card-subtitle" style="margin: 0;">
+                            Theo dõi tập phim đang mã hóa, đang chờ tuần tự (mặc định 1 tác vụ/lần), lỗi tải lên và bản mã hóa giữ tạm.
+                        </p>
+                    </div>
+                    <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+                        <a th:href="@{/admin/screen/titles}" class="admin-secondary-button">← Quản lý Screen</a>
+                        <button type="button" id="opsRefreshBtn" class="admin-secondary-button">Làm mới</button>
+                    </div>
+                </header>
+
+                <div id="opsAlert" style="display: none;" role="status" aria-live="polite"></div>
+
+                <!-- Summary KPI Strip (D1) -->
+                <div class="media-ops-kpi-grid" aria-label="Tổng quan hàng đợi xử lý media">
+                    <div class="media-ops-kpi">
+                        <div class="media-ops-kpi-label">Trạng thái Worker</div>
+                        <div class="media-ops-kpi-value" style="font-size: 15px;">
+                            <span id="opsWorkerBadge" class="hls-badge hls-badge-neutral"
+                                  th:text="${queuePage.summary().workerHealthState()}">Đang tải...</span>
+                        </div>
+                        <div id="opsWorkerMeta" class="media-ops-kpi-sub">Đồng thời: 1 tác vụ</div>
+                    </div>
+                    <div class="media-ops-kpi">
+                        <div class="media-ops-kpi-label">Đang xử lý</div>
+                        <div id="opsActiveCount" class="media-ops-kpi-value" th:text="${queuePage.summary().activeCount()}">0</div>
+                        <div class="media-ops-kpi-sub">Đang mã hóa / tải lên</div>
+                    </div>
+                    <div class="media-ops-kpi">
+                        <div class="media-ops-kpi-label">Đang chờ</div>
+                        <div id="opsWaitingCount" class="media-ops-kpi-value" th:text="${queuePage.summary().waitingCount()}">0</div>
+                        <div class="media-ops-kpi-sub">Theo thứ tự hàng đợi</div>
+                    </div>
+                    <div class="media-ops-kpi">
+                        <div class="media-ops-kpi-label">Thất bại</div>
+                        <div id="opsFailedCount" class="media-ops-kpi-value" th:text="${queuePage.summary().failedCount()}">0</div>
+                        <div class="media-ops-kpi-sub">Cần kiểm tra / thử lại</div>
+                    </div>
+                    <div class="media-ops-kpi">
+                        <div class="media-ops-kpi-label">Hoàn thành (24h)</div>
+                        <div id="opsCompletedCount" class="media-ops-kpi-value" th:text="${queuePage.summary().recentCompletedCount()}">0</div>
+                        <div class="media-ops-kpi-sub">Đã xuất bản HLS</div>
+                    </div>
+                    <div class="media-ops-kpi">
+                        <div class="media-ops-kpi-label">Lưu trữ R2</div>
+                        <div class="media-ops-kpi-value" style="font-size: 14px;">
+                            <span id="opsStorageBadge" class="hls-badge hls-badge-neutral"
+                                  th:text="${queuePage.summary().storageHealthState()}">Chưa kiểm tra</span>
+                        </div>
+                        <div id="opsStorageMeta" class="media-ops-kpi-sub">Trạng thái gần nhất</div>
+                    </div>
+                </div>
+
+                <!-- Filters & Search -->
+                <div class="screen-card" style="padding: 16px 18px;">
+                    <div class="media-ops-toolbar">
+                        <div class="media-ops-filters" role="group" aria-label="Lọc trạng thái tác vụ">
+                            <button type="button" class="media-ops-filter-btn is-active" data-status-filter="ALL">Tất cả</button>
+                            <button type="button" class="media-ops-filter-btn" data-status-filter="ACTIVE">Đang xử lý</button>
+                            <button type="button" class="media-ops-filter-btn" data-status-filter="WAITING">Đang chờ</button>
+                            <button type="button" class="media-ops-filter-btn" data-status-filter="FAILED">Thất bại</button>
+                            <button type="button" class="media-ops-filter-btn" data-status-filter="COMPLETED">Hoàn thành</button>
+                            <button type="button" class="media-ops-filter-btn" data-status-filter="CANCELLED">Đã hủy</button>
+                        </div>
+                        <form id="opsSearchForm" class="media-ops-search">
+                            <input type="search" id="opsSearchInput" th:value="${searchQuery}"
+                                   placeholder="Tìm theo tên phim hoặc tập..." aria-label="Tìm theo tên phim hoặc tập">
+                            <button type="submit" class="admin-secondary-button hls-btn-sm">Tìm</button>
+                        </form>
+                    </div>
+                    <div id="opsPollingNote" class="hls-subtext" style="margin-top: 8px;"></div>
+                </div>
+
+                <!-- Paginated Queue Table (D2 & D3) -->
+                <div class="media-ops-table-wrap">
+                    <table class="media-ops-table" aria-label="Danh sách tác vụ xử lý video HLS">
+                        <thead>
+                        <tr>
+                            <th>Phim / Tập</th>
+                            <th>Tệp nguồn &amp; Yêu cầu</th>
+                            <th>Trạng thái &amp; Tiến độ</th>
+                            <th>Thời gian &amp; Lần thử</th>
+                            <th>Thao tác</th>
+                        </tr>
+                        </thead>
+                        <tbody id="opsTableBody">
+                        <tr>
+                            <td colspan="5" class="hls-subtext" style="padding: 18px; text-align: center;">Đang tải danh sách hàng đợi...</td>
+                        </tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <div class="media-ops-pagination">
+                    <div id="opsPageSummary">Hiển thị 0 tác vụ</div>
+                    <div style="display: flex; gap: 8px;">
+                        <button type="button" id="opsPrevPageBtn" class="admin-secondary-button hls-btn-sm" disabled>← Trang trước</button>
+                        <button type="button" id="opsNextPageBtn" class="admin-secondary-button hls-btn-sm" disabled>Trang sau →</button>
+                    </div>
+                </div>
+
+            </div>
+        </section>
+    </main>
+</div>
+
+<script th:src="@{/js/screen/screen-admin-hls-progress.js}"></script>
+<script th:src="@{/js/screen/screen-admin-media-operations.js}"></script>
+</body>
+</html>

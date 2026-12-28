@@ -57,6 +57,11 @@ public class ProductionConfigurationGuard
             "spring.flyway.user",
             "spring.flyway.password"
     );
+    private static final Set<String> ALLOWED_HIKARI_DS_NETWORK_PROPERTIES = Set.of(
+            "connecttimeout",
+            "sockettimeout",
+            "tcpkeepalive"
+    );
 
     @Override
     public int getOrder() {
@@ -400,7 +405,29 @@ public class ProductionConfigurationGuard
             BindResult<Map<String, String>> bound = Binder.get(env)
                     .bind("spring.datasource.hikari.data-source-properties", Bindable.mapOf(String.class, String.class));
             if (bound.isBound() && !bound.get().isEmpty()) {
-                violations.add("spring.datasource.hikari.data-source-properties must not be set in production");
+                for (Map.Entry<String, String> entry : bound.get().entrySet()) {
+                    String rawKey = entry.getKey() == null ? "" : entry.getKey().trim();
+                    String canonicalKey = rawKey.replace("-", "").toLowerCase(Locale.ROOT);
+                    if (!ALLOWED_HIKARI_DS_NETWORK_PROPERTIES.contains(canonicalKey)) {
+                        violations.add("spring.datasource.hikari.data-source-properties must not set non-allowlisted property '" + rawKey + "' in production");
+                        continue;
+                    }
+                    String rawVal = entry.getValue() == null ? "" : entry.getValue().trim();
+                    if ("tcpkeepalive".equals(canonicalKey)) {
+                        if (!"true".equalsIgnoreCase(rawVal) && !"false".equalsIgnoreCase(rawVal)) {
+                            violations.add("spring.datasource.hikari.data-source-properties." + rawKey + " must be true or false");
+                        }
+                    } else {
+                        try {
+                            int ms = Integer.parseInt(rawVal);
+                            if (ms <= 0 || ms > 300_000) {
+                                violations.add("spring.datasource.hikari.data-source-properties." + rawKey + " must be between 1 and 300000 ms");
+                            }
+                        } catch (NumberFormatException nfe) {
+                            violations.add("spring.datasource.hikari.data-source-properties." + rawKey + " must be a positive integer");
+                        }
+                    }
+                }
             }
         } catch (RuntimeException ex) {
             violations.add("spring.datasource.hikari.data-source-properties has an invalid or unresolved value");
