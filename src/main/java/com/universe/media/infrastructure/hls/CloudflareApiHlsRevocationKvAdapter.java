@@ -1,7 +1,7 @@
 package com.universe.media.infrastructure.hls;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import com.universe.media.application.ports.storage.HlsRevocationKvTargetPort;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;

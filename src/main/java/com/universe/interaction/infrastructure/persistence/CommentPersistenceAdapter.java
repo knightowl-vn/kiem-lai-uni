@@ -6,6 +6,9 @@ import com.universe.interaction.application.query.CommentTargetMetrics;
 import com.universe.interaction.domain.Comment;
 import com.universe.interaction.domain.CommentSortMode;
 import com.universe.interaction.domain.CommentTarget;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Slice;
@@ -38,13 +41,24 @@ public class CommentPersistenceAdapter implements CommentRepositoryPort {
 
     private final SpringDataCommentRepository repository;
     private final CommentPersistenceMapper mapper;
+    private final EntityManager entityManager;
 
     public CommentPersistenceAdapter(
             SpringDataCommentRepository repository,
             CommentPersistenceMapper mapper
     ) {
+        this(repository, mapper, null);
+    }
+
+    @Autowired
+    public CommentPersistenceAdapter(
+            SpringDataCommentRepository repository,
+            CommentPersistenceMapper mapper,
+            EntityManager entityManager
+    ) {
         this.repository = Objects.requireNonNull(repository, "SpringDataCommentRepository cannot be null.");
         this.mapper = Objects.requireNonNull(mapper, "CommentPersistenceMapper cannot be null.");
+        this.entityManager = entityManager;
     }
 
     @Override
@@ -72,7 +86,21 @@ public class CommentPersistenceAdapter implements CommentRepositoryPort {
         if (commentId == null) {
             throw new IllegalArgumentException("Comment ID cannot be null.");
         }
-        return repository.findByIdForUpdate(commentId.toString()).map(mapper::toDomain);
+        String rawId = commentId.toString();
+        if (entityManager != null) {
+            // Flush pending writes and evict only this single L1 snapshot so Hibernate 7 issues
+            // an authoritative SELECT ... FOR UPDATE locking current read under MySQL REPEATABLE READ.
+            entityManager.flush();
+            CommentJpaEntity ref = entityManager.getReference(CommentJpaEntity.class, rawId);
+            entityManager.detach(ref);
+            CommentJpaEntity entity = entityManager.find(
+                    CommentJpaEntity.class,
+                    rawId,
+                    LockModeType.PESSIMISTIC_WRITE
+            );
+            return Optional.ofNullable(entity).map(mapper::toDomain);
+        }
+        return repository.findByIdForUpdate(rawId).map(mapper::toDomain);
     }
 
     @Override

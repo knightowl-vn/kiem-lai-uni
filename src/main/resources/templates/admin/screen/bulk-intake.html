@@ -5,30 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="_csrf" th:content="${_csrf?.token}" />
     <meta name="_csrf_header" th:content="${_csrf?.headerName}" />
-    <title>Thêm video hàng loạt | Kiếm Lai Universe</title>
+    <title>Thêm video | Kiếm Lai Universe</title>
     <link rel="stylesheet" th:href="@{/css/admin/dashboard.css}">
     <link rel="stylesheet" th:href="@{/css/screen/screen-admin-entry.css}">
-    <style>
-        .bulk-page { display: flex; flex-direction: column; gap: 16px; max-width: 1240px; }
-        .bulk-header { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 12px; }
-        .bulk-settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; align-items: end; }
-        .bulk-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--border, #e5e7eb); border-radius: 12px; background: #fff; }
-        .bulk-table { width: 100%; border-collapse: collapse; font-size: 13px; min-width: 820px; }
-        .bulk-table th, .bulk-table td { padding: 10px 12px; text-align: left; border-bottom: 1px solid #f1f3f4; vertical-align: top; }
-        .bulk-table th { font-size: 12px; font-weight: 700; color: #4b5563; background: #f9fafb; white-space: nowrap; }
-        .bulk-table select, .bulk-table input[type="number"], .bulk-table input[type="text"] {
-            padding: 6px 8px; border: 1px solid #d1d5db; border-radius: 6px; font-size: 13px; max-width: 100%;
-        }
-        .bulk-summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 10px; margin-bottom: 12px; }
-        .bulk-summary-box { padding: 10px 12px; border: 1px solid var(--border, #e5e7eb); border-radius: 10px; background: #f9fafb; }
-        .bulk-summary-box-label { font-size: 12px; color: #5f6368; }
-        .bulk-summary-box-val { font-size: 18px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
-        .bulk-tier-inline { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-        .bulk-tier-inline label { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; font-weight: 600; cursor: pointer; }
-        @media (max-width: 640px) {
-            .bulk-summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-        }
-    </style>
 </head>
 <body>
 <div class="admin-layout">
@@ -38,163 +17,194 @@
         <div th:replace="~{admin/fragments/header :: header(${pageTitle})}"></div>
 
         <section class="dashboard-content">
-            <div class="bulk-page"
+            <div th:replace="~{admin/screen/fragments/workspace-nav :: workspaceNav('titles')}"></div>
+
+            <div class="kl-flat-workspace"
                  id="bulkIntakeRoot"
                  th:data-title-id="${title.id}"
                  th:data-api-base="@{/admin/screen/titles/{titleId}/bulk-intake/api(titleId=${title.id})}"
-                 th:data-ops-url="@{/admin/screen/media-operations}">
+                 th:data-ops-url="@{/admin/screen/media-operations}"
+                 th:data-worker-health-api="@{/admin/screen/worker-health/api/status}"
+                 th:data-async-intake="${asyncIntakeEnabled == true}"
+                 th:data-local-first-enabled="${localFirstEnabled == true}"
+                 th:data-current-actor="${currentActor != null ? currentActor : ''}"
+                 th:data-remote-upload-enabled="${uploadConfig != null and uploadConfig.remoteUploadConfigured()}"
+                 th:data-upload-endpoint="${uploadConfig != null ? uploadConfig.uploadPublicBaseUrl() : ''}"
+                 th:data-chunk-bytes="${uploadConfig != null ? uploadConfig.defaultChunkSizeBytes() : 16777216}"
+                 th:data-max-source-bytes="${uploadConfig != null ? uploadConfig.maxFileSizeBytes() : 21474836480L}"
+                 th:data-initial-worker-state="${primaryWorker != null ? primaryWorker.observedState() : 'UNKNOWN'}"
+                 th:data-initial-worker-id="${primaryWorker != null and primaryWorker.workerId() != null ? primaryWorker.workerId() : ''}"
+                 th:with="w=${primaryWorker},
+                          isWebOnlyRemote=${localFirstEnabled != true and uploadConfig != null and uploadConfig.remoteUploadConfigured()},
+                          wMissing=${w == null},
+                          wUnregistered=${w != null and w.workerId() == null and w.observedState() == 'OFFLINE'},
+                          wState=${w != null ? w.observedState() : 'UNKNOWN'}">
 
-                <header class="screen-card bulk-header">
+                <!-- Part 1: Compact Context Header -->
+                <header class="kl-page-head">
                     <div>
-                        <div class="screen-entry-breadcrumb">
-                            <span class="screen-entry-eyebrow">THÊM VIDEO HÀNG LOẠT</span>
-                            <span>•</span>
-                            <a th:href="@{/admin/screen/titles/{id}(id=${title.id})}" th:text="${title.title}">Tên tựa phim</a>
-                            <span>•</span>
-                            <a th:href="@{/admin/screen/titles/{id}/entries(id=${title.id})}">Danh sách tập</a>
-                        </div>
-                        <h2 style="margin: 4px 0 4px; font-size: 22px;">
-                            Thêm video hàng loạt — <span th:text="${title.title}">Tựa phim</span>
-                        </h2>
-                        <p class="screen-card-subtitle" style="margin: 0;">
-                            Chọn nhiều tệp MP4 từ thư mục nguồn cục bộ, kiểm tra ánh xạ tập phim và đưa tất cả vào hàng đợi xử lý tuần tự.
-                        </p>
+                        <nav class="kl-crumb" aria-label="Vị trí hiện tại">
+                            <a th:href="@{/admin/screen/titles/{id}/entries(id=${title.id})}" th:text="${title.title}">Tựa phim</a>
+                            <span>/</span>
+                            <span>Thêm video</span>
+                        </nav>
+                        <h1>Thêm video</h1>
                     </div>
-                    <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-                        <a th:href="@{/admin/screen/media-operations}" class="admin-secondary-button">Hàng đợi xử lý media</a>
-                        <button type="button" id="bulkReloadSourcesBtn" class="admin-secondary-button">Tải lại danh sách tệp</button>
+                    <div class="kl-head-actions">
+                        <a th:href="@{/admin/screen/media-operations}" target="_blank" rel="noopener" class="admin-secondary-button hls-btn-sm">Hàng đợi ↗</a>
+                        <button type="button" id="bulkReloadSourcesBtn" class="admin-secondary-button hls-btn-sm"
+                                th:hidden="${isWebOnlyRemote}">Tải lại</button>
                     </div>
                 </header>
 
-                <div id="bulkAlert" style="display: none;" role="status" aria-live="polite"></div>
+                <!-- Compact Pre-Upload Availability Line (DB heartbeat != browser upload connectivity) -->
+                <div id="bulkWorkerBar" class="kl-bulk-availability" role="status" aria-live="polite">
+                    <div class="kl-bulk-availability-main">
+                        <span class="kl-summary-label">Máy xử lý:</span>
+                        <span id="bulkWorkerBadge" class="kl-status">
+                            <span class="kl-dot"
+                                  th:classappend="${wState == 'ONLINE_IDLE' or wState == 'ONLINE_BUSY'} ? ' is-success' : (${wState == 'STALE' or wState == 'STORAGE_LOW'} ? ' is-warning' : (${(wState == 'OFFLINE' and !wUnregistered) or wState == 'INCOMPATIBLE_VERSION'} ? ' is-danger' : ' is-neutral'))"
+                                  aria-hidden="true"></span>
+                            <span th:text="${wMissing ? 'Chưa xác minh' : (wUnregistered ? 'Chưa đăng ký' : (wState == 'ONLINE_IDLE' or wState == 'ONLINE_BUSY' ? 'Hoạt động' : (wState == 'STALE' ? 'Tín hiệu chậm' : (wState == 'STORAGE_LOW' ? 'Đĩa đầy' : (wState == 'INCOMPATIBLE_VERSION' ? 'Lệch phiên bản' : (wState == 'OFFLINE' ? 'Ngoại tuyến' : 'Chưa xác minh'))))))}">Chưa xác minh</span>
+                        </span>
+                        <span id="bulkConnectivityBadge" class="kl-status" hidden></span>
+                    </div>
+                    <button type="button"
+                            id="bulkProbeConnectivityBtn"
+                            class="kl-text-action is-muted"
+                            th:hidden="${uploadConfig == null or !uploadConfig.remoteUploadConfigured()}">
+                        Kiểm tra kết nối
+                    </button>
+                </div>
 
-                <!-- Step 1: Shared Batch Processing Settings (E5) -->
-                <section class="screen-card">
-                    <div class="screen-card-head">
-                        <div>
-                            <h3>1. Cấu hình xử lý chung cho cả đợt</h3>
-                            <p class="screen-card-subtitle">Mặc định dùng hồ sơ H.264 tối ưu dung lượng (không nâng cấp ảo vượt độ phân giải nguồn).</p>
+                <div id="bulkAlert" class="hls-alert" hidden role="status" aria-live="polite"></div>
+
+                <!-- Part 2: Primary Action & Quality Toolbar -->
+                <div class="kl-toolbar">
+                    <div class="kl-toolbar-group">
+                        <input type="file" id="bulkDeviceFileInput" accept="video/mp4,.mp4" multiple hidden>
+                        <button type="button" id="bulkPickDeviceFilesBtn" class="admin-primary-button hls-btn-sm"
+                                th:hidden="${localFirstEnabled == true or uploadConfig == null or !uploadConfig.remoteUploadConfigured()}">+ Chọn video MP4</button>
+                        <div class="kl-check-inline" role="group" aria-label="Chất lượng">
+                            <label><input type="checkbox" id="bulkTier2160p" value="2160p" checked> 4K</label>
+                            <label><input type="checkbox" id="bulkTier1080p" value="1080p"> 1080p</label>
+                            <label><input type="checkbox" id="bulkTier720p" value="720p"> 720p</label>
                         </div>
                     </div>
-                    <div class="bulk-settings-grid">
-                        <div class="screen-field">
-                            <label for="bulkDefaultProfile">Hồ sơ mã hóa</label>
-                            <select id="bulkDefaultProfile">
-                                <option value="efficient-h264-v1" selected>H.264 — Tối ưu dung lượng (Khuyên dùng)</option>
-                                <option value="compat-h264-v1">H.264 — Tiêu chuẩn</option>
-                            </select>
-                        </div>
-                        <div class="screen-field">
-                            <label>Chất lượng mặc định</label>
-                            <div class="bulk-tier-inline" role="group" aria-label="Chọn chất lượng mặc định">
-                                <label><input type="checkbox" id="bulkTier2160p" value="2160p" checked> 4K</label>
-                                <label><input type="checkbox" id="bulkTier1080p" value="1080p"> 1080p</label>
-                                <label><input type="checkbox" id="bulkTier720p" value="720p"> 720p</label>
-                            </div>
-                        </div>
-                        <div class="screen-field">
-                            <label for="bulkSourceFilterInput">Lọc nhanh tên tệp</label>
-                            <input type="search" id="bulkSourceFilterInput" placeholder="VD: Phan1, Tap1...">
-                        </div>
+                    <div class="kl-toolbar-group">
+                        <label for="bulkSourceFilterInput" class="sr-only">Lọc tệp</label>
+                        <input type="search" id="bulkSourceFilterInput" class="kl-input" placeholder="Lọc tệp…">
                     </div>
-                </section>
+                </div>
 
-                <!-- Step 2: Source Selection & Episode Mapping Table (E2, E3, E4) -->
-                <section class="screen-card">
-                    <div class="screen-card-head">
-                        <div>
-                            <h3>2. Chọn tệp nguồn &amp; xác nhận ánh xạ tập phim</h3>
-                            <p class="screen-card-subtitle">
-                                Hệ thống chỉ <strong>gợi ý</strong> số tập từ tên tệp. Vui lòng kiểm tra kỹ từng dòng trước khi xem trước xác nhận.
-                            </p>
+                <!-- Progressive Disclosure for Advanced Options (Encoding Profile & Secondary Source Mode) -->
+                <details id="bulkAdvancedOptions" class="kl-disclosure" style="margin-bottom: 8px;">
+                    <summary>Tùy chọn nâng cao</summary>
+                    <div class="kl-disclosure-body kl-toolbar-group" style="padding: 8px 0 4px;">
+                        <div class="kl-radio-inline" role="radiogroup" aria-label="Nguồn video">
+                            <label>
+                                <input type="radio" name="bulkSourceMode" id="bulkModeDevice" value="REMOTE_UPLOAD"
+                                       th:checked="${isWebOnlyRemote}"
+                                       th:disabled="${uploadConfig == null or !uploadConfig.remoteUploadConfigured()}">
+                                Từ thiết bị này
+                            </label>
+                            <label>
+                                <input type="radio" name="bulkSourceMode" id="bulkModeWorker" value="WORKER_LIBRARY"
+                                       th:checked="${!isWebOnlyRemote}"
+                                       th:disabled="${isWebOnlyRemote}">
+                                Kho nguồn máy xử lý
+                            </label>
                         </div>
-                        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-                            <button type="button" id="bulkSelectMatchedBtn" class="admin-secondary-button hls-btn-sm">Chọn các tệp khớp gợi ý</button>
-                            <button type="button" id="bulkClearSelectionBtn" class="admin-secondary-button hls-btn-sm">Bỏ chọn tất cả</button>
-                        </div>
+                        <span class="kl-divider-v" aria-hidden="true"></span>
+                        <label for="bulkDefaultProfile" class="kl-summary-label">Hồ sơ mã hóa:</label>
+                        <select id="bulkDefaultProfile" class="kl-select">
+                            <option value="efficient-h264-v1" selected>H.264 Tối ưu</option>
+                            <option value="compat-h264-v1">H.264 Tiêu chuẩn</option>
+                        </select>
                     </div>
+                </details>
 
-                    <div class="bulk-table-wrap">
-                        <table class="bulk-table" aria-label="Bảng ánh xạ tệp nguồn với tập phim">
+                <!-- Part 3: Compact Mapping Table -->
+                <section id="bulkMappingSection" aria-label="Ánh xạ tập phim">
+                    <div class="kl-table-wrap">
+                        <table class="kl-data-table" aria-label="Bảng ánh xạ video và tập phim">
                             <thead>
                             <tr>
-                                <th style="width: 36px;">Chọn</th>
-                                <th>Tệp nguồn cục bộ</th>
-                                <th>Gợi ý từ tên tệp</th>
-                                <th>Đích ánh xạ (Tập phim)</th>
-                                <th>Tùy chỉnh dòng</th>
+                                <th style="width: 32px;"><span class="sr-only">Chọn</span></th>
+                                <th>Tệp video</th>
+                                <th>Tập phim</th>
+                                <th>Chất lượng</th>
+                                <th style="text-align: right;">Trạng thái</th>
                             </tr>
                             </thead>
                             <tbody id="bulkMappingBody">
                             <tr>
-                                <td colspan="5" class="hls-subtext" style="padding: 18px; text-align: center;">Đang tải danh sách tệp nguồn cục bộ...</td>
+                                <td colspan="5" class="hls-subtext" style="padding: 18px 0; text-align: center;">
+                                    Đang tải…
+                                </td>
                             </tr>
                             </tbody>
                         </table>
                     </div>
 
-                    <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 14px; flex-wrap: wrap;">
+                    <div class="kl-table-footer">
+                        <div class="kl-toolbar-group">
+                            <span id="bulkSelectionSummary" class="kl-tabular">0 video đã chọn</span>
+                            <button type="button" id="bulkSelectMatchedBtn" class="kl-text-action is-muted">Chọn khớp</button>
+                            <button type="button" id="bulkClearSelectionBtn" class="kl-text-action is-muted">Bỏ chọn</button>
+                        </div>
                         <button type="button" id="bulkPreviewBtn" class="admin-primary-button" disabled>
-                            Xem trước &amp; kiểm tra ánh xạ
+                            Kiểm tra ánh xạ
                         </button>
                     </div>
                 </section>
 
-                <!-- Step 3: Mandatory Preview & Confirmation Panel (E6) -->
-                <section id="bulkPreviewSection" class="screen-card" style="display: none;" aria-live="polite">
-                    <div class="screen-card-head">
-                        <div>
-                            <h3>3. Xem trước &amp; xác nhận đưa vào hàng đợi</h3>
-                            <p class="screen-card-subtitle">Chưa có tệp nào bị mã hóa hay ghi dữ liệu cho đến khi bạn nhấn xác nhận.</p>
-                        </div>
+                <!-- Confirmation Panel -->
+                <section id="bulkPreviewSection" style="display: none;" aria-live="polite">
+                    <div class="kl-section-head" style="display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px;">
+                        <h3>Xác nhận gửi</h3>
+                        <div id="bulkPreviewSummaryGrid" class="kl-summary-strip" style="padding: 0; border-bottom: 0; gap: 16px;"></div>
                     </div>
 
-                    <div id="bulkPreviewSummaryGrid" class="bulk-summary-grid"></div>
-
-                    <div class="bulk-table-wrap">
-                        <table class="bulk-table" aria-label="Bảng xem trước kết quả kiểm tra">
+                    <div class="kl-table-wrap">
+                        <table class="kl-data-table" aria-label="Xác nhận video gửi đi">
                             <thead>
                             <tr>
-                                <th>Tệp nguồn</th>
-                                <th>Tập đích</th>
-                                <th>Chất lượng &amp; Hồ sơ</th>
-                                <th>Kết quả kiểm tra</th>
+                                <th>Tệp video</th>
+                                <th>Tập phim</th>
+                                <th>Chất lượng</th>
+                                <th>Kết quả</th>
                             </tr>
                             </thead>
                             <tbody id="bulkPreviewBody"></tbody>
                         </table>
                     </div>
 
-                    <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 14px; flex-wrap: wrap;">
-                        <button type="button" id="bulkCancelPreviewBtn" class="admin-secondary-button">Quay lại chỉnh sửa</button>
+                    <div class="kl-table-footer">
+                        <button type="button" id="bulkCancelPreviewBtn" class="admin-secondary-button">Quay lại</button>
                         <button type="button" id="bulkConfirmSubmitBtn" class="admin-primary-button" disabled>
                             Thêm 0 tập vào hàng đợi
                         </button>
                     </div>
                 </section>
 
-                <!-- Step 4: Per-Item Submission Results & Detached Background Confirmation (E7, E8) -->
-                <section id="bulkResultSection" class="screen-card" style="display: none;" aria-live="polite">
-                    <div class="screen-card-head">
-                        <div>
-                            <h3>Kết quả đưa vào hàng đợi</h3>
-                        </div>
-                        <a th:href="@{/admin/screen/media-operations}" class="admin-primary-button hls-btn-sm">
-                            Mở Hàng đợi xử lý media →
-                        </a>
+                <!-- Durable Progress Tracker -->
+                <section id="bulkResultSection" style="display: none;" aria-live="polite">
+                    <div class="kl-section-head" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+                        <h3>Tiến độ</h3>
                     </div>
 
-                    <div id="bulkDetachedConfirmBanner" class="hls-alert hls-alert-success" style="display: none; margin-bottom: 12px;"></div>
-                    <div id="bulkLocalWorkerRuntimeNote" class="hls-subtext" style="margin-bottom: 12px;"></div>
+                    <div id="bulkDetachedConfirmBanner" class="hls-alert hls-alert-success" style="display: none; margin: 8px 0;"></div>
+                    <div id="bulkLocalWorkerRuntimeNote" class="hls-subtext" style="margin: 4px 0 8px;"></div>
 
-                    <div class="bulk-table-wrap">
-                        <table class="bulk-table" aria-label="Kết quả từng tập phim">
+                    <div class="kl-table-wrap">
+                        <table class="kl-data-table" aria-label="Tiến độ từng video">
                             <thead>
                             <tr>
-                                <th>Tệp nguồn</th>
                                 <th>Tập phim</th>
                                 <th>Trạng thái</th>
-                                <th>Chi tiết</th>
+                                <th>Tiến độ</th>
+                                <th style="text-align: right;">Thao tác</th>
                             </tr>
                             </thead>
                             <tbody id="bulkResultBody"></tbody>
@@ -207,6 +217,7 @@
     </main>
 </div>
 
+<script th:src="@{/js/screen/screen-admin-tus-uploader.js}"></script>
 <script th:src="@{/js/screen/screen-admin-bulk-intake.js}"></script>
 </body>
 </html>

@@ -1,7 +1,7 @@
 package com.universe.media.infrastructure.hls;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import com.universe.media.application.ports.storage.HlsStorageKeyFormat;
 import com.universe.media.domain.ContentHash;
 import com.universe.media.domain.HlsBitstreamProvenance;
@@ -67,7 +67,7 @@ public final class HlsLocalEncodeCheckpointStore {
     private static final Pattern SAFE_TIER_SUBDIR = Pattern.compile("^[A-Za-z0-9._-]{1,32}$");
     private static final Pattern SAFE_CHECKPOINT_KEY = Pattern.compile("^[a-f0-9]{64}$");
     private static final int STREAM_BUF = 64 * 1024;
-    private static final ObjectMapper MAPPER = new ObjectMapper().registerModule(new JavaTimeModule());
+    private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final ConcurrentHashMap<String, ReentrantLock> PROCESS_KEY_LOCKS = new ConcurrentHashMap<>();
 
     public record CheckpointKeyInput(
@@ -157,6 +157,41 @@ public final class HlsLocalEncodeCheckpointStore {
             List<CheckpointRenditionRecord> renditions,
             String manifestSha256
     ) {
+    }
+
+    public record CheckpointInventorySummary(
+            int checkpointCount,
+            long totalBytes
+    ) {
+    }
+
+    public CheckpointInventorySummary summarizeInventory() {
+        Path checkpointsDir = scratchRootDir.resolve(CHECKPOINTS_DIR_NAME);
+        if (!Files.isDirectory(checkpointsDir)) {
+            return new CheckpointInventorySummary(0, 0L);
+        }
+        int count = 0;
+        long totalBytes = 0L;
+        try (var stream = Files.list(checkpointsDir)) {
+            for (Path p : stream.toList()) {
+                String name = p.getFileName() != null ? p.getFileName().toString() : "";
+                if (!name.startsWith(CHECKPOINT_FILE_PREFIX) || !name.endsWith(CHECKPOINT_FILE_SUFFIX)) {
+                    continue;
+                }
+                try {
+                    LocalEncodeCheckpointManifest manifest = MAPPER.readValue(p.toFile(), LocalEncodeCheckpointManifest.class);
+                    if (manifest != null) {
+                        count++;
+                        totalBytes += Math.max(0L, manifest.totalSizeBytes());
+                    }
+                } catch (Exception ignored) {
+                    // Ignore unreadable/partial checkpoint manifest during passive telemetry summary
+                }
+            }
+        } catch (IOException ignored) {
+            return new CheckpointInventorySummary(0, 0L);
+        }
+        return new CheckpointInventorySummary(count, totalBytes);
     }
 
     public record SealedCheckpointHandle(
@@ -1047,7 +1082,7 @@ public final class HlsLocalEncodeCheckpointStore {
         try {
             byte[] bytes = MAPPER.writeValueAsBytes(unsigned);
             return sha256Hex(bytes);
-        } catch (IOException ex) {
+        } catch (JacksonException ex) {
             throw new IllegalStateException("Failed computing checkpoint manifest digest.", ex);
         }
     }

@@ -48,6 +48,7 @@ public final class HlsStorageHealthGate {
     private int consecutiveAuthFailures = 0;
     private int consecutiveTransientFailures = 0;
     private Instant blockedUntil = null;
+    private Instant lastVerifiedHealthyAt = null;
     private String lastReason = null;
     private boolean recoveryProbeInProgress = false;
 
@@ -161,8 +162,12 @@ public final class HlsStorageHealthGate {
     public record StorageHealthSnapshot(
             boolean open,
             String reason,
-            Instant blockedUntil
+            Instant blockedUntil,
+            Instant lastVerifiedHealthyAt
     ) {
+        public StorageHealthSnapshot(boolean open, String reason, Instant blockedUntil) {
+            this(open, reason, blockedUntil, null);
+        }
     }
 
     public synchronized StorageHealthSnapshot snapshot() {
@@ -171,10 +176,11 @@ public final class HlsStorageHealthGate {
             return new StorageHealthSnapshot(
                     true,
                     lastReason != null ? lastReason : "R2 storage health gate OPEN.",
-                    blockedUntil
+                    blockedUntil,
+                    lastVerifiedHealthyAt
             );
         }
-        return new StorageHealthSnapshot(false, null, null);
+        return new StorageHealthSnapshot(false, null, null, lastVerifiedHealthyAt);
     }
 
     public synchronized void recordSuccess() {
@@ -182,6 +188,7 @@ public final class HlsStorageHealthGate {
         consecutiveTransientFailures = 0;
         blockedUntil = null;
         lastReason = null;
+        lastVerifiedHealthyAt = clockPort.now();
     }
 
     /**
@@ -219,7 +226,11 @@ public final class HlsStorageHealthGate {
     }
 
     public synchronized void reset() {
-        recordSuccess();
+        consecutiveAuthFailures = 0;
+        consecutiveTransientFailures = 0;
+        blockedUntil = null;
+        lastReason = null;
+        lastVerifiedHealthyAt = null;
     }
 
     private static Duration boundedBackoff(Duration base, Duration max, int exponent) {

@@ -15,8 +15,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
-import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
+import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
+import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -519,27 +519,25 @@ class ScreenEntryJpaPersistenceIntegrationTest {
         Instant t1 = Instant.parse("2026-10-06T11:00:00Z");
         Instant t2 = Instant.parse("2026-10-06T12:00:00Z");
 
-        // Two episodes with identical number = 1 to test id ASC tie-break
-        UUID ep1AId = UUID.fromString("00000000-0000-0000-0000-000000000001"); // lower UUID
-        UUID ep1BId = UUID.fromString("00000000-0000-0000-0000-000000000002"); // higher UUID
-        UUID ep2Id = UUID.fromString("00000000-0000-0000-0000-000000000003");  // number 2
+        // Distinct active episode numbers (V117 enforces uq_screen_entries_active_episode_number)
+        // Inserted out of order (3, 1, 2) to prove ORDER BY number ASC, id ASC
+        UUID ep1Id = UUID.fromString("00000000-0000-0000-0000-000000000001");
+        UUID ep2Id = UUID.fromString("00000000-0000-0000-0000-000000000002");
+        UUID ep3Id = UUID.fromString("00000000-0000-0000-0000-000000000003");
 
-        // Published EPISODE 1B (inserted first to test tie-break opposite to insertion order)
-        ScreenEntry ep1B = ScreenEntry.createDraft(ep1BId, title.getId(), "ep-1b", ScreenEntryType.EPISODE, 1, "Ep 1B", t0);
-        ep1B.publish(t1);
+        ScreenEntry ep3 = ScreenEntry.createDraft(ep3Id, title.getId(), "ep-3", ScreenEntryType.EPISODE, 3, "Ep 3", t0);
+        ep3.publish(t1);
 
-        // Published EPISODE 1A (lower UUID, inserted after 1B)
-        ScreenEntry ep1A = ScreenEntry.createDraft(ep1AId, title.getId(), "ep-1a", ScreenEntryType.EPISODE, 1, "Ep 1A", t0);
-        ep1A.publish(t1);
+        ScreenEntry ep1 = ScreenEntry.createDraft(ep1Id, title.getId(), "ep-1", ScreenEntryType.EPISODE, 1, "Ep 1", t0);
+        ep1.publish(t1);
 
-        // Published EPISODE 2
         ScreenEntry ep2 = ScreenEntry.createDraft(ep2Id, title.getId(), "ep-2", ScreenEntryType.EPISODE, 2, "Ep 2", t0);
         ep2.publish(t1);
 
-        // DRAFT EPISODE (must be excluded)
-        ScreenEntry draftEp = ScreenEntry.createDraft(UUID.randomUUID(), title.getId(), "ep-draft", ScreenEntryType.EPISODE, 1, "Draft", t0);
+        // DRAFT EPISODE (distinct active number = 4; must be excluded)
+        ScreenEntry draftEp = ScreenEntry.createDraft(UUID.randomUUID(), title.getId(), "ep-draft", ScreenEntryType.EPISODE, 4, "Draft", t0);
 
-        // ARCHIVED EPISODE (must be excluded)
+        // ARCHIVED EPISODE (number = 1 allowed by V117 alongside published Ep 1; must be excluded)
         ScreenEntry archEp = ScreenEntry.createDraft(UUID.randomUUID(), title.getId(), "ep-arch", ScreenEntryType.EPISODE, 1, "Arch", t0);
         archEp.publish(t1);
         archEp.archive(t2);
@@ -556,12 +554,12 @@ class ScreenEntryJpaPersistenceIntegrationTest {
         ScreenEntry feature = ScreenEntry.createDraft(UUID.randomUUID(), title.getId(), "feat-nav", ScreenEntryType.FEATURE, null, "Feat", t0);
         feature.publish(t1);
 
-        // Save with 1B inserted before 1A
-        entryRepository.save(ep1B);
-        entryRepository.save(ep1A);
+        // Save archived ep first (status=ARCHIVED), then active episodes out of order (3, 1, 2)
+        entryRepository.save(archEp);
+        entryRepository.save(ep3);
+        entryRepository.save(ep1);
         entryRepository.save(ep2);
         entryRepository.save(draftEp);
-        entryRepository.save(archEp);
         entryRepository.save(special);
         entryRepository.save(trailer);
         entryRepository.save(feature);
@@ -569,10 +567,9 @@ class ScreenEntryJpaPersistenceIntegrationTest {
         List<ScreenEntry> episodes = entryRepository.findPublishedEpisodesByTitleId(title.getId());
 
         // Strictly PUBLISHED EPISODE only, ordered by number ASC, id ASC
-        // Proves id ASC tie-break: ep1A (lower UUID) comes before ep1B within equal number = 1
         assertThat(episodes).hasSize(3);
-        assertThat(episodes).extracting(ScreenEntry::getId).containsExactly(ep1AId, ep1BId, ep2Id);
-        assertThat(episodes).extracting(ScreenEntry::getNumber).containsExactly(1, 1, 2);
+        assertThat(episodes).extracting(ScreenEntry::getId).containsExactly(ep1Id, ep2Id, ep3Id);
+        assertThat(episodes).extracting(ScreenEntry::getNumber).containsExactly(1, 2, 3);
         assertThat(episodes).allMatch(e -> e.getType() == ScreenEntryType.EPISODE);
         assertThat(episodes).allMatch(e -> e.getStatus() == ScreenPublicationStatus.PUBLISHED);
     }

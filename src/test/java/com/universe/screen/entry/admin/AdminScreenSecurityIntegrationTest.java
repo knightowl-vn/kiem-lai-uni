@@ -33,9 +33,9 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.security.core.userdetails.UserDetailsService;
@@ -53,7 +53,6 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrlPattern;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest({AdminScreenFranchisePageController.class, AdminScreenFranchiseCommandController.class})
@@ -94,46 +93,46 @@ class AdminScreenSecurityIntegrationTest {
     @Autowired
     private MockMvc mockMvc;
 
-    @MockBean
+    @MockitoBean
     private SpringDataUserJpaRepository springDataUserJpaRepository;
 
-    @MockBean
+    @MockitoBean
     private UserIdentityContract userIdentityContract;
 
-    @MockBean
+    @MockitoBean
     private CurrentUserQueryPort currentUserQueryPort;
 
-    @MockBean
+    @MockitoBean
     private AuthenticatedEmailResolver authenticatedEmailResolver;
 
-    @MockBean
+    @MockitoBean
     private UserDetailsService userDetailsService;
 
-    @MockBean
+    @MockitoBean
     private GetScreenFranchiseListUseCase getScreenFranchiseListUseCase;
 
-    @MockBean
+    @MockitoBean
     private GetScreenFranchiseDetailUseCase getScreenFranchiseDetailUseCase;
 
-    @MockBean
+    @MockitoBean
     private GetScreenFranchiseMembersUseCase getScreenFranchiseMembersUseCase;
 
-    @MockBean
+    @MockitoBean
     private GetAvailableScreenTitlesUseCase getAvailableScreenTitlesUseCase;
 
-    @MockBean
+    @MockitoBean
     private CreateScreenFranchiseUseCase createScreenFranchiseUseCase;
 
-    @MockBean
+    @MockitoBean
     private UpdateScreenFranchiseUseCase updateScreenFranchiseUseCase;
 
-    @MockBean
+    @MockitoBean
     private AddScreenFranchiseMemberUseCase addScreenFranchiseMemberUseCase;
 
-    @MockBean
+    @MockitoBean
     private UpdateScreenFranchiseMemberOrderUseCase updateScreenFranchiseMemberOrderUseCase;
 
-    @MockBean
+    @MockitoBean
     private RemoveScreenFranchiseMemberUseCase removeScreenFranchiseMemberUseCase;
 
     @BeforeEach
@@ -172,7 +171,7 @@ class AdminScreenSecurityIntegrationTest {
     void shouldRedirectAnonymousToLogin() throws Exception {
         mockMvc.perform(get("/admin/screen/franchises"))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrlPattern("**/login"));
+                .andExpect(redirectedUrl("/login"));
     }
 
     @Test
@@ -212,7 +211,7 @@ class AdminScreenSecurityIntegrationTest {
                         .param("name", "Kiếm Lai")
                         .param("slug", "kiem-lai"))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrlPattern("**/login"));
+                .andExpect(redirectedUrl("/login"));
     }
 
     @Test

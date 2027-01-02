@@ -100,6 +100,19 @@ class FakeElement {
         return child;
     }
 
+    insertBefore(newChild, refChild) {
+        newChild.parentNode = this;
+        newChild.parentElement = this;
+        newChild.ownerDocument = this.ownerDocument;
+        const idx = refChild ? this.childNodes.indexOf(refChild) : -1;
+        if (idx === -1) {
+            this.childNodes.push(newChild);
+        } else {
+            this.childNodes.splice(idx, 0, newChild);
+        }
+        return newChild;
+    }
+
     removeChild(child) {
         const idx = this.childNodes.indexOf(child);
         if (idx !== -1) {

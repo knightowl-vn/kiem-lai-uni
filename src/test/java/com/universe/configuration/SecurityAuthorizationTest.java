@@ -38,8 +38,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
@@ -68,7 +68,6 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrlPattern;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.universe.identity.contracts.dto.UserDTO;
@@ -131,170 +130,170 @@ class SecurityAuthorizationTest {
     @Autowired
     private MockMvc mockMvc;
 
-    @MockBean
+    @MockitoBean
     private UserDetailsService userDetailsService;
 
-    @MockBean
+    @MockitoBean
     private GoogleOAuthSuccessHandler googleOAuthSuccessHandler;
 
-    @MockBean
+    @MockitoBean
     private AccountStatusFilter accountStatusFilter;
 
-    @MockBean
+    @MockitoBean
     private CustomAuthenticationFailureHandler authenticationFailureHandler;
 
-    @MockBean
+    @MockitoBean
     private ClientRegistrationRepository clientRegistrationRepository;
 
-    @MockBean
+    @MockitoBean
     private GetReaderNovelLandingUseCase getReaderNovelLandingUseCase;
 
-    @MockBean
+    @MockitoBean
     private GetReaderChapterListUseCase getReaderChapterListUseCase;
 
-    @MockBean
+    @MockitoBean
     private GetReaderChapterDetailUseCase getReaderChapterDetailUseCase;
 
-    @MockBean
+    @MockitoBean
     private GetVolumeListUseCase getVolumeListUseCase;
 
-    @MockBean
+    @MockitoBean
     private GetVolumeDetailUseCase getVolumeDetailUseCase;
 
-    @MockBean
+    @MockitoBean
     private GetNovelProfileUseCase getNovelProfileUseCase;
 
-    @MockBean
+    @MockitoBean
     private UpdateNovelProfileUseCase updateNovelProfileUseCase;
 
-    @MockBean
+    @MockitoBean
     private com.universe.novel.application.reader.GetContinueReadingUseCase getContinueReadingUseCase;
 
-    @MockBean
+    @MockitoBean
     private IsChapterBookmarkedUseCase isChapterBookmarkedUseCase;
 
-    @MockBean
+    @MockitoBean
     private BookmarkChapterUseCase bookmarkChapterUseCase;
 
-    @MockBean
+    @MockitoBean
     private UnbookmarkChapterUseCase unbookmarkChapterUseCase;
 
-    @MockBean
+    @MockitoBean
     private ListUserBookmarkedChaptersUseCase listUserBookmarkedChaptersUseCase;
 
-    @MockBean
+    @MockitoBean
     private RecordReadingHistoryUseCase recordReadingHistoryUseCase;
 
-    @MockBean
+    @MockitoBean
     private ListUserReadingHistoryUseCase listUserReadingHistoryUseCase;
 
-    @MockBean
+    @MockitoBean
     private RecordReadingProgressUseCase recordReadingProgressUseCase;
 
-    @MockBean
+    @MockitoBean
     private LookupContextualWikiUseCase lookupContextualWikiUseCase;
 
-    @MockBean
+    @MockitoBean
     private ResolveReaderChapterWikiUseCase resolveReaderChapterWikiUseCase;
 
-    @MockBean
+    @MockitoBean
     private AuthenticatedEmailResolver authenticatedEmailResolver;
 
-    @MockBean
+    @MockitoBean
     private com.universe.identity.contracts.interfaces.UserIdentityContract userIdentityContract;
 
-    @MockBean
+    @MockitoBean
     private CurrentUserQueryPort currentUserQueryPort;
 
-    @MockBean
+    @MockitoBean
     private GetMediaAssetContentUseCase getMediaAssetContentUseCase;
 
-    @MockBean
+    @MockitoBean
     private GetMediaImageVariantContentUseCase getMediaImageVariantContentUseCase;
 
 
-    @MockBean
+    @MockitoBean
     private com.universe.novel.application.narration.GetPublicChapterNarrationPlaybackUseCase getPublicPlaybackUseCase;
 
-    @MockBean
+    @MockitoBean
     private com.universe.novel.application.narration.PreparePublicChapterNarrationPlaybackUseCase preparePublicChapterPlaybackUseCase;
 
-    @MockBean
+    @MockitoBean
     private com.universe.novel.application.narration.GetPublicManagedVoiceCatalogUseCase getPublicManagedVoiceCatalogUseCase;
 
-    @MockBean
+    @MockitoBean
     private com.universe.wiki.application.saved.SaveWikiArticleUseCase saveWikiArticleUseCase;
 
-    @MockBean
+    @MockitoBean
     private com.universe.wiki.application.saved.UnsaveWikiArticleUseCase unsaveWikiArticleUseCase;
 
-    @MockBean
+    @MockitoBean
     private com.universe.wiki.application.article.query.published.ListPublishedWikiArticlesUseCase listPublishedArticlesUseCase;
 
-    @MockBean
+    @MockitoBean
     private com.universe.wiki.application.article.query.published.GetPublishedWikiArticleUseCase getPublishedArticleUseCase;
 
-    @MockBean
+    @MockitoBean
     private com.universe.wiki.contracts.path.ArticleTypePathMapper articleTypePathMapper;
 
-    @MockBean
+    @MockitoBean
     private com.universe.wiki.application.article.render.WikiMarkdownRenderer wikiMarkdownRenderer;
 
-    @MockBean
+    @MockitoBean
     private com.universe.wiki.application.saved.ListSavedWikiArticlesUseCase listSavedWikiArticlesUseCase;
 
-    @MockBean
+    @MockitoBean
     private com.universe.wiki.application.saved.IsWikiArticleSavedUseCase isWikiArticleSavedUseCase;
 
-    @MockBean
+    @MockitoBean
     private com.universe.wiki.application.appreciation.GetWikiAppreciationDetailStateUseCase getWikiAppreciationDetailStateUseCase;
 
-    @MockBean
+    @MockitoBean
     private com.universe.wiki.application.appreciation.GetWikiAppreciationSummariesUseCase getWikiAppreciationSummariesUseCase;
 
-    @MockBean
+    @MockitoBean
     private com.universe.wiki.contracts.interfaces.WikiContextualLookupContract wikiContextualLookupContract;
 
-    @MockBean
+    @MockitoBean
     private com.universe.wiki.application.article.query.contributor.GetWikiArticlePublicContributorsUseCase getWikiArticlePublicContributorsUseCase;
 
-    @MockBean
+    @MockitoBean
     private com.universe.wiki.application.ports.WikiPublicCoverImageDeliveryPort wikiPublicCoverImageDeliveryPort;
 
-    @MockBean
+    @MockitoBean
     private com.universe.wiki.application.article.query.published.GetPublicWikiCatalogOverviewUseCase getPublicWikiCatalogOverviewUseCase;
 
-    @MockBean
+    @MockitoBean
     private com.universe.wiki.application.article.query.published.GetPublicWikiArticleDetailUseCase getPublicWikiArticleDetailUseCase;
 
-    @MockBean
+    @MockitoBean
     private com.universe.interaction.entry.admin.AdminCommentReportQueueCoordinator adminCommentReportQueueCoordinator;
 
-    @MockBean
+    @MockitoBean
     private com.universe.search.contracts.interfaces.SearchAggregationContract searchAggregationContract;
 
-    @MockBean
+    @MockitoBean
     private com.universe.interaction.entry.admin.AdminCommentReportDetailCoordinator adminCommentReportDetailCoordinator;
 
-    @MockBean
+    @MockitoBean
     private com.universe.interaction.entry.admin.AdminCommentReportContextNavigationCoordinator adminCommentReportContextNavigationCoordinator;
 
-    @MockBean
+    @MockitoBean
     private com.universe.interaction.application.mutation.ResolveCommentReportUseCase resolveCommentReportUseCase;
 
-    @MockBean
+    @MockitoBean
     private com.universe.wiki.entry.admin.AdminWikiContributionCoordinator adminWikiContributionCoordinator;
 
-    @MockBean
+    @MockitoBean
     private com.universe.wiki.application.contribution.workflow.AdminWikiContributionWorkflowUseCase adminWikiContributionWorkflowUseCase;
 
-    @MockBean
+    @MockitoBean
     private com.universe.wiki.application.contribution.credit.GrantWikiContributionCreditUseCase grantWikiContributionCreditUseCase;
 
-    @MockBean
+    @MockitoBean
     private com.universe.wiki.application.contribution.credit.RevokeWikiContributionCreditUseCase revokeWikiContributionCreditUseCase;
 
-    @MockBean
+    @MockitoBean
     private ThymeleafViewResolver thymeleafViewResolver;
 
     @BeforeEach
@@ -463,7 +462,7 @@ class SecurityAuthorizationTest {
     void shouldRedirectAnonymousUserWhenAccessingNovelProfile() throws Exception {
         mockMvc.perform(get("/admin/novel/profile"))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrlPattern("**/login"));
+                .andExpect(redirectedUrl("/login"));
     }
 
     @Test
@@ -504,7 +503,7 @@ class SecurityAuthorizationTest {
     void shouldRedirectAnonymousUserWhenAccessingAdminRoute() throws Exception {
         mockMvc.perform(get("/admin/novel/volumes"))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrlPattern("**/login"));
+                .andExpect(redirectedUrl("/login"));
     }
 
     @Test
@@ -533,7 +532,7 @@ class SecurityAuthorizationTest {
     void shouldRedirectAnonymousWhenAccessingBookmarksPage() throws Exception {
         mockMvc.perform(get("/novel/bookmarks"))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrlPattern("**/login"));
+                .andExpect(redirectedUrl("/login"));
     }
 
     @Test
@@ -542,7 +541,7 @@ class SecurityAuthorizationTest {
     void shouldRedirectAnonymousWhenAccessingHistoryPage() throws Exception {
         mockMvc.perform(get("/novel/history"))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrlPattern("**/login"));
+                .andExpect(redirectedUrl("/login"));
     }
 
     @Test
@@ -552,7 +551,7 @@ class SecurityAuthorizationTest {
         UUID chapterId = UUID.randomUUID();
         mockMvc.perform(post("/novel/chapters/" + chapterId + "/progress").with(csrf()))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrlPattern("**/login"));
+                .andExpect(redirectedUrl("/login"));
     }
 
     @Test
@@ -562,7 +561,7 @@ class SecurityAuthorizationTest {
         UUID chapterId = UUID.randomUUID();
         mockMvc.perform(post("/novel/chapters/" + chapterId + "/bookmark").with(csrf()))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrlPattern("**/login"));
+                .andExpect(redirectedUrl("/login"));
     }
 
     @Test
@@ -572,7 +571,7 @@ class SecurityAuthorizationTest {
         UUID chapterId = UUID.randomUUID();
         mockMvc.perform(post("/novel/chapters/" + chapterId + "/history").with(csrf()))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrlPattern("**/login"));
+                .andExpect(redirectedUrl("/login"));
     }
 
     @Test
@@ -653,7 +652,7 @@ class SecurityAuthorizationTest {
                         .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
                         .content("{\"voiceKey\": \"" + voiceKey + "\"}"))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrlPattern("**/login"));
+                .andExpect(redirectedUrl("/login"));
     }
 
     @Test
@@ -727,7 +726,7 @@ class SecurityAuthorizationTest {
                         .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
                         .content("{\"voiceKey\": \"kiemlai-male-01\"}"))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrlPattern("**/login"));
+                .andExpect(redirectedUrl("/login"));
     }
 
     @Test
@@ -825,7 +824,7 @@ class SecurityAuthorizationTest {
 
         mockMvc.perform(post("/wiki/articles/" + articleId + "/save").with(csrf()))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrlPattern("**/login"));
+                .andExpect(redirectedUrl("/login"));
     }
 
     @Test
@@ -836,7 +835,7 @@ class SecurityAuthorizationTest {
 
         mockMvc.perform(delete("/wiki/articles/" + articleId + "/save").with(csrf()))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrlPattern("**/login"));
+                .andExpect(redirectedUrl("/login"));
     }
 
     @Test
@@ -901,7 +900,7 @@ class SecurityAuthorizationTest {
     void shouldRedirectAnonymousWhenAccessingWikiSavedPage() throws Exception {
         mockMvc.perform(get("/wiki/saved"))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrlPattern("**/login"));
+                .andExpect(redirectedUrl("/login"));
     }
 
     @Test
@@ -924,7 +923,7 @@ class SecurityAuthorizationTest {
     void shouldRedirectAnonymousWhenAccessingAdminCommentReportQueue() throws Exception {
         mockMvc.perform(get("/admin/comments/reports"))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrlPattern("**/login"));
+                .andExpect(redirectedUrl("/login"));
     }
 
     @Test
@@ -965,7 +964,7 @@ class SecurityAuthorizationTest {
         UUID reportId = UUID.randomUUID();
         mockMvc.perform(get("/admin/comments/reports/" + reportId))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrlPattern("**/login"));
+                .andExpect(redirectedUrl("/login"));
     }
 
     @Test
@@ -1009,7 +1008,7 @@ class SecurityAuthorizationTest {
         UUID reportId = UUID.randomUUID();
         mockMvc.perform(get("/admin/comments/reports/" + reportId + "/context"))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrlPattern("**/login"));
+                .andExpect(redirectedUrl("/login"));
     }
 
     @Test
@@ -1057,7 +1056,7 @@ class SecurityAuthorizationTest {
                         .with(csrf())
                         .param("action", "DELETE_COMMENT"))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrlPattern("**/login"));
+                .andExpect(redirectedUrl("/login"));
     }
 
     @Test
@@ -1112,7 +1111,7 @@ class SecurityAuthorizationTest {
     void shouldRedirectAnonymousUserWhenAccessingAdminWikiContributions() throws Exception {
         mockMvc.perform(get("/admin/wiki/contributions"))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrlPattern("**/login"));
+                .andExpect(redirectedUrl("/login"));
     }
 
     @Test
@@ -1155,7 +1154,7 @@ class SecurityAuthorizationTest {
         UUID contributionId = UUID.randomUUID();
         mockMvc.perform(get("/admin/wiki/contributions/" + contributionId))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrlPattern("**/login"));
+                .andExpect(redirectedUrl("/login"));
     }
 
     @Test
@@ -1201,7 +1200,7 @@ class SecurityAuthorizationTest {
                         .with(csrf())
                         .param("expectedVersion", "1"))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrlPattern("**/login"));
+                .andExpect(redirectedUrl("/login"));
     }
 
     @Test
@@ -1260,7 +1259,7 @@ class SecurityAuthorizationTest {
                         .param("expectedVersion", "1")
                         .param("resolutionNote", "Hợp lệ"))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrlPattern("**/login"));
+                .andExpect(redirectedUrl("/login"));
     }
 
     @Test
@@ -1322,7 +1321,7 @@ class SecurityAuthorizationTest {
                         .param("expectedVersion", "1")
                         .param("resolutionNote", "Không đúng"))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrlPattern("**/login"));
+                .andExpect(redirectedUrl("/login"));
     }
 
     @Test
@@ -1383,7 +1382,7 @@ class SecurityAuthorizationTest {
                         .with(csrf())
                         .param("creditNote", "Ghi chú hợp lệ"))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrlPattern("**/login"));
+                .andExpect(redirectedUrl("/login"));
     }
 
     @Test
@@ -1440,7 +1439,7 @@ class SecurityAuthorizationTest {
                         .with(csrf())
                         .param("revocationReason", "Lý do thu hồi hợp lệ"))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrlPattern("**/login"));
+                .andExpect(redirectedUrl("/login"));
     }
 
     @Test

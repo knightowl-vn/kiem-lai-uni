@@ -33,9 +33,9 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.security.core.userdetails.UserDetailsService;
@@ -95,34 +95,34 @@ class AdminScreenEntryViewRenderingTest {
     @Autowired
     private MockMvc mockMvc;
 
-    @MockBean
+    @MockitoBean
     private SpringDataUserJpaRepository springDataUserJpaRepository;
 
-    @MockBean
+    @MockitoBean
     private UserIdentityContract userIdentityContract;
 
-    @MockBean
+    @MockitoBean
     private CurrentUserQueryPort currentUserQueryPort;
 
-    @MockBean
+    @MockitoBean
     private AuthenticatedEmailResolver authenticatedEmailResolver;
 
-    @MockBean
+    @MockitoBean
     private UserDetailsService userDetailsService;
 
-    @MockBean
+    @MockitoBean
     private GetScreenTitleDetailUseCase getScreenTitleDetailUseCase;
 
-    @MockBean
+    @MockitoBean
     private GetScreenEntryListUseCase getScreenEntryListUseCase;
 
-    @MockBean
+    @MockitoBean
     private GetScreenEntryDetailUseCase getScreenEntryDetailUseCase;
 
-    @MockBean
+    @MockitoBean
     private MediaContract mediaContract;
 
-    @MockBean
+    @MockitoBean
     private com.universe.media.contracts.interfaces.MediaHlsLocalFirstContract mediaHlsLocalFirstContract;
 
     private ScreenTitleDTO sampleTitle;
@@ -162,15 +162,13 @@ class AdminScreenEntryViewRenderingTest {
 
         mockMvc.perform(get("/admin/screen/titles/{titleId}/entries", TITLE_ID))
                 .andExpect(status().isOk())
-                .andExpect(content().string(containsString("Danh sách Screen Entry")))
+                .andExpect(content().string(containsString("Danh sách tập")))
                 .andExpect(content().string(containsString("Kiếm Lai")))
                 .andExpect(content().string(containsString("Tập 1: Xuất Thế")))
                 .andExpect(content().string(containsString("tap-1")))
-                .andExpect(content().string(containsString("EPISODE")))
-                .andExpect(content().string(containsString("#1")))
-                .andExpect(content().string(containsString("1200s")))
-                .andExpect(content().string(containsString("DRAFT")))
-                .andExpect(content().string(containsString("+ Thêm Screen Entry")))
+                .andExpect(content().string(containsString("20 phút 0s")))
+                .andExpect(content().string(containsString("Bản nháp")))
+                .andExpect(content().string(containsString("+ Thêm tập")))
                 .andExpect(content().string(containsString("href=\"/admin/screen/titles\" class=\"sidebar-link  active\"")));
     }
 
@@ -183,8 +181,8 @@ class AdminScreenEntryViewRenderingTest {
 
         mockMvc.perform(get("/admin/screen/titles/{titleId}/entries", TITLE_ID))
                 .andExpect(status().isOk())
-                .andExpect(content().string(containsString("Chưa có Screen Entry nào")))
-                .andExpect(content().string(containsString("Tạo Screen Entry mới")));
+                .andExpect(content().string(containsString("Chưa có tập phim nào")))
+                .andExpect(content().string(containsString("Tạo tập mới")));
     }
 
     @Test

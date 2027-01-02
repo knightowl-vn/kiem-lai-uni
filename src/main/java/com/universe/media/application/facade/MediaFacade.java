@@ -111,14 +111,14 @@ public class MediaFacade implements MediaContract {
     @Autowired
     public MediaFacade(
             GetMediaAssetDetailUseCase getMediaAssetDetailUseCase,
-            GetMediaAssetCurrentMetadataUseCase getMediaAssetCurrentMetadataUseCase,
+            @Autowired(required = false) GetMediaAssetCurrentMetadataUseCase getMediaAssetCurrentMetadataUseCase,
             ChangeMediaVisibilityUseCase changeMediaVisibilityUseCase,
             ArchiveMediaAssetUseCase archiveMediaAssetUseCase,
             RestoreMediaAssetUseCase restoreMediaAssetUseCase,
             DeleteMediaAssetUseCase deleteMediaAssetUseCase,
             UploadMediaAssetUseCase uploadMediaAssetUseCase,
             UploadMediaAssetVersionUseCase uploadMediaAssetVersionUseCase,
-            GenerateMediaImageVariantUseCase generateMediaImageVariantUseCase,
+            @Autowired(required = false) GenerateMediaImageVariantUseCase generateMediaImageVariantUseCase,
             GetCurrentMediaAssetVersionSnapshotUseCase getCurrentMediaAssetVersionSnapshotUseCase,
             OpenMediaAssetVersionContentUseCase openMediaAssetVersionContentUseCase,
             AssignMediaAssetClientTagUseCase assignMediaAssetClientTagUseCase,
@@ -134,10 +134,7 @@ public class MediaFacade implements MediaContract {
                 getMediaAssetDetailUseCase,
                 "GetMediaAssetDetailUseCase cannot be null."
         );
-        this.getMediaAssetCurrentMetadataUseCase = Objects.requireNonNull(
-                getMediaAssetCurrentMetadataUseCase,
-                "GetMediaAssetCurrentMetadataUseCase cannot be null."
-        );
+        this.getMediaAssetCurrentMetadataUseCase = getMediaAssetCurrentMetadataUseCase;
         this.changeMediaVisibilityUseCase = Objects.requireNonNull(
                 changeMediaVisibilityUseCase,
                 "ChangeMediaVisibilityUseCase cannot be null."
@@ -162,10 +159,7 @@ public class MediaFacade implements MediaContract {
                 uploadMediaAssetVersionUseCase,
                 "UploadMediaAssetVersionUseCase cannot be null."
         );
-        this.generateMediaImageVariantUseCase = Objects.requireNonNull(
-                generateMediaImageVariantUseCase,
-                "GenerateMediaImageVariantUseCase cannot be null."
-        );
+        this.generateMediaImageVariantUseCase = generateMediaImageVariantUseCase;
         this.getCurrentMediaAssetVersionSnapshotUseCase = Objects.requireNonNull(
                 getCurrentMediaAssetVersionSnapshotUseCase,
                 "GetCurrentMediaAssetVersionSnapshotUseCase cannot be null."
@@ -512,6 +506,9 @@ public class MediaFacade implements MediaContract {
                 request.mediaAssetId(),
                 ImageVariantSpec.of(request.targetWidth())
         );
+        if (generateMediaImageVariantUseCase == null) {
+            throw new IllegalStateException("Image variant generation is disabled in this runtime role.");
+        }
         generateMediaImageVariantUseCase.execute(command);
     }
 
@@ -534,6 +531,11 @@ public class MediaFacade implements MediaContract {
     @Override
     public Optional<MediaAssetCurrentMetadataDTO> getAssetCurrentMetadata(UUID assetId) {
         Objects.requireNonNull(assetId, "Asset ID cannot be null.");
+        if (getMediaAssetCurrentMetadataUseCase == null) {
+            return getAssetDetail(assetId).map(d -> new MediaAssetCurrentMetadataDTO(
+                    d.id(), d.status(), d.visibility(), d.currentVersionNumber()
+            ));
+        }
 
         try {
             MediaAssetCurrentMetadataResult result = getMediaAssetCurrentMetadataUseCase.execute(
@@ -552,12 +554,12 @@ public class MediaFacade implements MediaContract {
 
     @Override
     public boolean supportsBatchCurrentMetadataLookup() {
-        return true;
+        return getMediaAssetCurrentMetadataUseCase != null;
     }
 
     @Override
     public Map<UUID, MediaAssetCurrentPlaybackMetadataDTO> getAssetsCurrentPlaybackMetadata(Collection<UUID> assetIds) {
-        if (assetIds == null || assetIds.isEmpty()) {
+        if (assetIds == null || assetIds.isEmpty() || getMediaAssetCurrentMetadataUseCase == null) {
             return Collections.emptyMap();
         }
         Map<UUID, GetMediaAssetCurrentMetadataUseCase.MediaAssetCurrentPlaybackMetadataResult> batch =

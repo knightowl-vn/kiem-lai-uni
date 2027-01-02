@@ -299,7 +299,8 @@ public class ManageScreenEntryVideoReplacementUseCase {
                 dubLabel,
                 archiveSuperseded,
                 updateDuration,
-                command.initiatedByPrincipalId()
+                command.initiatedByPrincipalId(),
+                command.preallocatedPackagingJobId()
         );
 
         if (!reservation.shouldExecutePreparation()) {
@@ -701,7 +702,8 @@ public class ManageScreenEntryVideoReplacementUseCase {
             String dubLabel,
             boolean archiveSuperseded,
             boolean updateDuration,
-            String principalId
+            String principalId,
+            UUID preallocatedPackagingJobIdOrNull
     ) {
         for (int attempt = 1; attempt <= MAX_LOCK_DISCOVERY_RETRIES; attempt++) {
             // B3.5: Discover baseLiveVideoId strictly OUTSIDE REQUIRES_NEW
@@ -762,7 +764,9 @@ public class ManageScreenEntryVideoReplacementUseCase {
                     UUID candVideoId = UUID.randomUUID();
                     UUID candOrigAudioId = UUID.randomUUID();
                     UUID candDubAudioId = candidateDubRelativePath != null ? UUID.randomUUID() : null;
-                    UUID preallocatedJobId = UUID.randomUUID();
+                    UUID preallocatedJobId = preallocatedPackagingJobIdOrNull != null
+                            ? preallocatedPackagingJobIdOrNull
+                            : UUID.randomUUID();
 
                     ScreenEntryVideoReplacement staged = ScreenEntryVideoReplacement.stageNew(
                             replacementId,
@@ -2079,8 +2083,45 @@ public class ManageScreenEntryVideoReplacementUseCase {
             UUID supersedesReplacementId,
             String initiatedByPrincipalId,
             List<String> requestedVideoRenditions,
-            String encodingProfile
+            String encodingProfile,
+            UUID preallocatedPackagingJobId
     ) {
+        public StageVideoReplacementCommand(
+                UUID titleId,
+                UUID entryId,
+                String idempotencyKey,
+                String candidateVideoRelativePath,
+                String originalAudioLanguage,
+                String originalAudioLabel,
+                String candidateDubbedAudioRelativePath,
+                String dubbedAudioLanguage,
+                String dubbedAudioLabel,
+                Boolean archiveSupersededOriginalAudio,
+                Boolean updateDurationOnCutover,
+                UUID supersedesReplacementId,
+                String initiatedByPrincipalId,
+                List<String> requestedVideoRenditions,
+                String encodingProfile
+        ) {
+            this(
+                    titleId,
+                    entryId,
+                    idempotencyKey,
+                    candidateVideoRelativePath,
+                    originalAudioLanguage,
+                    originalAudioLabel,
+                    candidateDubbedAudioRelativePath,
+                    dubbedAudioLanguage,
+                    dubbedAudioLabel,
+                    archiveSupersededOriginalAudio,
+                    updateDurationOnCutover,
+                    supersedesReplacementId,
+                    initiatedByPrincipalId,
+                    requestedVideoRenditions,
+                    encodingProfile,
+                    null
+            );
+        }
         public StageVideoReplacementCommand(
                 UUID titleId,
                 UUID entryId,

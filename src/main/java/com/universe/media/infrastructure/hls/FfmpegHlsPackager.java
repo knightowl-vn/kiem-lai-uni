@@ -348,6 +348,12 @@ public class FfmpegHlsPackager {
         cmd.add("high");
         cmd.add("-pix_fmt:v");
         cmd.add("yuv420p");
+        cmd.add("-colorspace:v");
+        cmd.add("bt709");
+        cmd.add("-color_trc:v");
+        cmd.add("bt709");
+        cmd.add("-color_primaries:v");
+        cmd.add("bt709");
         cmd.add("-sc_threshold:v");
         cmd.add("0");
         cmd.add("-force_key_frames:v");

@@ -10,7 +10,9 @@ import com.universe.notification.application.usecase.MarkAllNotificationsReadUse
 import com.universe.notification.application.usecase.MarkNotificationReadUseCase;
 import com.universe.notification.contracts.dto.NotificationPageDTO;
 import com.universe.notification.contracts.dto.UnreadNotificationCountDTO;
+import com.universe.shared.time.ClockPort;
 import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -44,12 +46,30 @@ public class NotificationApiController {
     private final ListUserNotificationsUseCase listUserNotificationsUseCase;
     private final MarkNotificationReadUseCase markNotificationReadUseCase;
     private final MarkAllNotificationsReadUseCase markAllNotificationsReadUseCase;
+    private final ClockPort clockPort;
 
     public NotificationApiController(
             GetUnreadNotificationCountUseCase getUnreadNotificationCountUseCase,
             ListUserNotificationsUseCase listUserNotificationsUseCase,
             MarkNotificationReadUseCase markNotificationReadUseCase,
             MarkAllNotificationsReadUseCase markAllNotificationsReadUseCase
+    ) {
+        this(
+                getUnreadNotificationCountUseCase,
+                listUserNotificationsUseCase,
+                markNotificationReadUseCase,
+                markAllNotificationsReadUseCase,
+                Instant::now
+        );
+    }
+
+    @Autowired
+    public NotificationApiController(
+            GetUnreadNotificationCountUseCase getUnreadNotificationCountUseCase,
+            ListUserNotificationsUseCase listUserNotificationsUseCase,
+            MarkNotificationReadUseCase markNotificationReadUseCase,
+            MarkAllNotificationsReadUseCase markAllNotificationsReadUseCase,
+            ClockPort clockPort
     ) {
         this.getUnreadNotificationCountUseCase = Objects.requireNonNull(
                 getUnreadNotificationCountUseCase,
@@ -66,6 +86,10 @@ public class NotificationApiController {
         this.markAllNotificationsReadUseCase = Objects.requireNonNull(
                 markAllNotificationsReadUseCase,
                 "MarkAllNotificationsReadUseCase cannot be null."
+        );
+        this.clockPort = Objects.requireNonNull(
+                clockPort,
+                "ClockPort cannot be null."
         );
     }
 
@@ -120,7 +144,7 @@ public class NotificationApiController {
         }
 
         try {
-            markNotificationReadUseCase.execute(id, identity.get().userId(), Instant.now());
+            markNotificationReadUseCase.execute(id, identity.get().userId(), clockPort.now());
             return ResponseEntity.noContent().build();
         } catch (NotificationNotFoundException ex) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).build();
@@ -135,7 +159,7 @@ public class NotificationApiController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
 
-        markAllNotificationsReadUseCase.execute(identity.get().userId(), Instant.now());
+        markAllNotificationsReadUseCase.execute(identity.get().userId(), clockPort.now());
         return ResponseEntity.noContent().build();
     }
 }

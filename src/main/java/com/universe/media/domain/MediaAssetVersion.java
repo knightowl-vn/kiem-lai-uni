@@ -42,6 +42,8 @@ public final class MediaAssetVersion {
 
     private final Instant createdAt;
 
+    private final String sourceStorageRootId;
+
     private MediaAssetVersion(
             UUID id,
             UUID assetId,
@@ -54,6 +56,24 @@ public final class MediaAssetVersion {
             long sizeBytes,
             String originalFilename,
             Instant createdAt
+    ) {
+        this(id, assetId, versionNumber, storageLocation, publicUrl, contentHash, contentHashStatus,
+                mimeType, sizeBytes, originalFilename, createdAt, null);
+    }
+
+    private MediaAssetVersion(
+            UUID id,
+            UUID assetId,
+            int versionNumber,
+            StorageLocation storageLocation,
+            String publicUrl,
+            ContentHash contentHash,
+            ContentHashStatus contentHashStatus,
+            MimeType mimeType,
+            long sizeBytes,
+            String originalFilename,
+            Instant createdAt,
+            String sourceStorageRootId
     ) {
         this.id =
                 Objects.requireNonNull(
@@ -115,6 +135,11 @@ public final class MediaAssetVersion {
                         createdAt,
                         "Creation timestamp cannot be null."
                 );
+
+        this.sourceStorageRootId =
+                (sourceStorageRootId != null && !sourceStorageRootId.isBlank())
+                        ? sourceStorageRootId.trim()
+                        : null;
     }
 
     public static MediaAssetVersion create(
@@ -316,6 +341,18 @@ public final class MediaAssetVersion {
 
     public Instant getCreatedAt() {
         return createdAt;
+    }
+
+    public String getSourceStorageRootId() {
+        return sourceStorageRootId;
+    }
+
+    public MediaAssetVersion withSourceStorageRootId(String storageRootId) {
+        return new MediaAssetVersion(
+                id, assetId, versionNumber, storageLocation, publicUrl,
+                contentHash, contentHashStatus, mimeType, sizeBytes,
+                originalFilename, createdAt, storageRootId
+        );
     }
 
     @Override

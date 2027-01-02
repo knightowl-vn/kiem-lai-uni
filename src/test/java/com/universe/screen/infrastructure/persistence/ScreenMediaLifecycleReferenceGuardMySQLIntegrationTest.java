@@ -72,9 +72,9 @@ import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.autoconfigure.domain.EntityScan;
-import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
-import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
+import org.springframework.boot.persistence.autoconfigure.EntityScan;
+import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
+import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
@@ -378,6 +378,8 @@ class ScreenMediaLifecycleReferenceGuardMySQLIntegrationTest {
         return titleId;
     }
 
+    private final java.util.concurrent.atomic.AtomicInteger episodeNumberSeq = new java.util.concurrent.atomic.AtomicInteger(1);
+
     private UUID createTrackedEntry(UUID titleId, String status) {
         if ("PUBLISHED".equals(status)) {
             return createTrackedPublishedEntry(titleId, Instant.now().minus(Duration.ofMinutes(5)));
@@ -387,8 +389,9 @@ class ScreenMediaLifecycleReferenceGuardMySQLIntegrationTest {
         Timestamp ts = Timestamp.from(Instant.now().minus(Duration.ofMinutes(5)));
         jdbcTemplate.update("""
                 INSERT INTO screen_entries (id, title_id, slug, type, number, title, status, created_at, updated_at)
-                VALUES (?, ?, ?, 'EPISODE', 1, 'Entry Fixture', ?, ?, ?)
-                """, entryId.toString(), titleId.toString(), "entry-" + entryId.toString().substring(0, 8), status, ts, ts);
+                VALUES (?, ?, ?, 'EPISODE', ?, 'Entry Fixture', ?, ?, ?)
+                """, entryId.toString(), titleId.toString(), "entry-" + entryId.toString().substring(0, 8),
+                episodeNumberSeq.getAndIncrement(), status, ts, ts);
         return entryId;
     }
 
@@ -399,9 +402,9 @@ class ScreenMediaLifecycleReferenceGuardMySQLIntegrationTest {
         Timestamp pubTs = Timestamp.from(publishedAt);
         jdbcTemplate.update("""
                 INSERT INTO screen_entries (id, title_id, slug, type, number, title, status, published_at, created_at, updated_at)
-                VALUES (?, ?, ?, 'EPISODE', 1, 'Published Entry Fixture', 'PUBLISHED', ?, ?, ?)
+                VALUES (?, ?, ?, 'EPISODE', ?, 'Published Entry Fixture', 'PUBLISHED', ?, ?, ?)
                 """, entryId.toString(), titleId.toString(), "entry-" + entryId.toString().substring(0, 8),
-                pubTs, createdAt, pubTs);
+                episodeNumberSeq.getAndIncrement(), pubTs, createdAt, pubTs);
         return entryId;
     }
 

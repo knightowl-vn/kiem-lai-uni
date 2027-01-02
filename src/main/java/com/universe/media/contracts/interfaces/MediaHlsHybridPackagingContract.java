@@ -102,6 +102,15 @@ public interface MediaHlsHybridPackagingContract {
     }
 
     /**
+     * Cancels ONLY the exact packaging job identified by {@code jobId} on {@code videoMediaAssetId}
+     * under Global Lock Order ({@code MediaAsset -> Job}) without affecting any other job or healthy
+     * {@code READY} package on the same asset.
+     */
+    default boolean cancelExactPackagingJob(UUID videoMediaAssetId, UUID jobId, String reason) {
+        return false;
+    }
+
+    /**
      * Pre-locks T2 {@code media_video_packaging_jobs} for {@code videoMediaAssetId} in {@code id ASC}
      * order inside an already-active transaction holding T1 {@code MediaAsset FOR UPDATE}, preserving
      * Global Lock Order ({@code T1 -> T2 -> T3/T4 -> ... -> T7}) before consumer archive/detach/replace.

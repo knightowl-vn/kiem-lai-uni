@@ -1,8 +1,8 @@
 package com.universe.homepage.infrastructure.persistence;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import com.universe.homepage.domain.HomepageConfigurationPayload;
 import com.universe.homepage.domain.HomepageDestinationRegistry;
 import com.universe.homepage.domain.HomepagePosterProvenance;
@@ -49,7 +49,7 @@ public class HomepagePayloadJsonCodec {
         PayloadWire wire = new PayloadWire(payload.schemaVersion(), orderedWire, mapWire);
         try {
             return objectMapper.writeValueAsString(wire);
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new IllegalStateException("Failed to serialize homepage configuration payload", e);
         }
     }
@@ -63,7 +63,7 @@ public class HomepagePayloadJsonCodec {
             if (wire == null) {
                 throw new IllegalStateException("Malformed homepage payload_json: null root");
             }
-            int schemaVersion = wire.schemaVersion() > 0
+            int schemaVersion = wire.schemaVersion() != null && wire.schemaVersion() > 0
                     ? wire.schemaVersion()
                     : HomepageConfigurationPayload.CURRENT_SCHEMA_VERSION;
 
@@ -96,7 +96,7 @@ public class HomepagePayloadJsonCodec {
                 legacyOrdered.add(fromWire(key.name(), sw));
             }
             return new HomepageConfigurationPayload(schemaVersion, legacyOrdered);
-        } catch (JsonProcessingException | IllegalArgumentException e) {
+        } catch (JacksonException | IllegalArgumentException e) {
             throw new IllegalStateException("Failed to deserialize homepage configuration payload: " + e.getMessage(), e);
         }
     }
@@ -176,16 +176,16 @@ public class HomepagePayloadJsonCodec {
                 strToUuid(w.desktopImageVersionId()),
                 strToUuid(w.mobileImageAssetId()),
                 strToUuid(w.mobileImageVersionId()),
-                w.desktopVideoEnabled(),
+                Boolean.TRUE.equals(w.desktopVideoEnabled()),
                 strToUuid(w.desktopVideoAssetId()),
                 strToUuid(w.desktopVideoVersionId()),
-                w.mobileVideoEnabled(),
+                Boolean.TRUE.equals(w.mobileVideoEnabled()),
                 strToUuid(w.mobileVideoAssetId()),
                 strToUuid(w.mobileVideoVersionId()),
-                w.focalDesktopX(),
-                w.focalDesktopY(),
-                w.focalMobileX(),
-                w.focalMobileY(),
+                w.focalDesktopX() != null ? w.focalDesktopX() : 0,
+                w.focalDesktopY() != null ? w.focalDesktopY() : 0,
+                w.focalMobileX() != null ? w.focalMobileX() : 0,
+                w.focalMobileY() != null ? w.focalMobileY() : 0,
                 w.contentDesktopX(),
                 w.contentDesktopY(),
                 w.contentMobileX(),
@@ -333,7 +333,7 @@ public class HomepagePayloadJsonCodec {
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     record PayloadWire(
-            int schemaVersion,
+            Integer schemaVersion,
             List<SceneWire> orderedScenes,
             Map<String, SceneWire> scenes
     ) {}
@@ -399,16 +399,16 @@ public class HomepagePayloadJsonCodec {
             String desktopImageVersionId,
             String mobileImageAssetId,
             String mobileImageVersionId,
-            boolean desktopVideoEnabled,
+            Boolean desktopVideoEnabled,
             String desktopVideoAssetId,
             String desktopVideoVersionId,
-            boolean mobileVideoEnabled,
+            Boolean mobileVideoEnabled,
             String mobileVideoAssetId,
             String mobileVideoVersionId,
-            int focalDesktopX,
-            int focalDesktopY,
-            int focalMobileX,
-            int focalMobileY,
+            Integer focalDesktopX,
+            Integer focalDesktopY,
+            Integer focalMobileX,
+            Integer focalMobileY,
             Integer contentDesktopX,
             Integer contentDesktopY,
             Integer contentMobileX,

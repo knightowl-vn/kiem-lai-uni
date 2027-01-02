@@ -55,6 +55,7 @@ public class HlsPackagingWorkerRuntimeConfiguration {
             HlsWorkerRuntimeProperties workerProperties,
             HlsPackagingProperties packagingProperties,
             HybridR2HlsStorageProperties hybridStorageProperties,
+            org.springframework.beans.factory.ObjectProvider<MediaWorkerNodeProperties> nodePropertiesProvider,
             @Value("${media.hls.local-first.enabled:false}") boolean localFirstEnabled
     ) {
         String outputBucket = hybridStorageProperties.publicHls().bucket();
@@ -79,10 +80,17 @@ public class HlsPackagingWorkerRuntimeConfiguration {
                             + maxEfficientEncodeTimeout + ")."
             );
         }
+        MediaWorkerNodeProperties nodeProps = nodePropertiesProvider != null ? nodePropertiesProvider.getIfAvailable() : null;
+        String effectiveWorkerId = (nodeProps != null && nodeProps.workerId() != null && !nodeProps.workerId().isBlank())
+                ? nodeProps.workerId()
+                : HlsWorkerIdentity.generateInstanceId();
         HlsWorkerSourceLocalityFilter sourceLocalityFilter =
                 workerProperties.sourceLocalityMode().resolveFilter(localFirstEnabled);
+        if (localFirstEnabled && nodeProps != null && nodeProps.storageRootId() != null && !nodeProps.storageRootId().isBlank()) {
+            sourceLocalityFilter = sourceLocalityFilter.withStorageRootId(nodeProps.storageRootId());
+        }
         return new HlsWorkerRuntimePolicy(
-                HlsWorkerIdentity.generateInstanceId(),
+                effectiveWorkerId,
                 workerProperties.maxConcurrentJobs(),
                 workerProperties.leaseDuration(),
                 workerProperties.heartbeatInterval(),

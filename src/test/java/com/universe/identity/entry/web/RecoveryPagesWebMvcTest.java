@@ -28,8 +28,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
@@ -91,31 +91,31 @@ class RecoveryPagesWebMvcTest {
     @Autowired
     private WebApplicationContext webApplicationContext;
 
-    @MockBean
+    @MockitoBean
     private ForgotPasswordService forgotPasswordService;
 
-    @MockBean
+    @MockitoBean
     private ResetPasswordService resetPasswordService;
 
-    @MockBean
+    @MockitoBean
     private UserDetailsService userDetailsService;
 
-    @MockBean
+    @MockitoBean
     private GoogleOAuthSuccessHandler googleOAuthSuccessHandler;
 
-    @MockBean
+    @MockitoBean
     private AccountStatusFilter accountStatusFilter;
 
-    @MockBean
+    @MockitoBean
     private ClientRegistrationRepository clientRegistrationRepository;
 
-    @MockBean
+    @MockitoBean
     private CurrentUserQueryPort currentUserQueryPort;
 
-    @MockBean
+    @MockitoBean
     private AuthenticatedEmailResolver authenticatedEmailResolver;
 
-    @MockBean
+    @MockitoBean
     private PublicHomepageReadContract publicHomepageReadContract;
 
     @BeforeEach

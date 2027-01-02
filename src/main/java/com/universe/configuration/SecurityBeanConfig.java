@@ -1,10 +1,20 @@
 package com.universe.configuration;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.annotation.Order;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.web.cors.CorsConfiguration;
+import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
+
+import java.util.Arrays;
+import java.util.List;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.client.web.AuthorizationRequestRepository;
@@ -17,7 +27,7 @@ import org.springframework.security.web.header.writers.StaticHeadersWriter;
 import org.springframework.security.web.header.writers.frameoptions.XFrameOptionsHeaderWriter;
 import org.springframework.security.web.savedrequest.HttpSessionRequestCache;
 import org.springframework.security.web.savedrequest.RequestCache;
-import org.springframework.security.web.util.matcher.AntPathRequestMatcher;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.security.web.util.matcher.NegatedRequestMatcher;
 import org.springframework.security.web.util.matcher.OrRequestMatcher;
 import org.springframework.security.web.util.matcher.RequestMatcher;
@@ -33,6 +43,7 @@ import com.universe.identity.infrastructure.security.SafeReturnToValidator;
 import com.universe.identity.infrastructure.security.StateCorrelationOAuth2AuthorizationRequestRepository;
 
 @Configuration
+@Conditional(NotMediaWorkerRoleCondition.class)
 public class SecurityBeanConfig {
 
     private static final int REMEMBER_ME_VALIDITY_SECONDS =
@@ -122,7 +133,9 @@ public class SecurityBeanConfig {
     }
 
     @Bean
+    @Order(2)
     @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
+    @Conditional(NotMediaWorkerRoleCondition.class)
     public SecurityFilterChain securityFilterChain(
             HttpSecurity http,
             RequestCache requestCache,
@@ -138,11 +151,11 @@ public class SecurityBeanConfig {
             );
         }
 
-        AntPathRequestMatcher adminHomepagePreviewMatcher =
-                new AntPathRequestMatcher("/admin/homepage/preview");
+        PathPatternRequestMatcher adminHomepagePreviewMatcher =
+                PathPatternRequestMatcher.withDefaults().matcher("/admin/homepage/preview");
         RequestMatcher recoveryNoReferrerMatcher = new OrRequestMatcher(
-                new AntPathRequestMatcher("/reset-password"),
-                new AntPathRequestMatcher("/forgot-password")
+                PathPatternRequestMatcher.withDefaults().matcher("/reset-password"),
+                PathPatternRequestMatcher.withDefaults().matcher("/forgot-password")
         );
 
         http

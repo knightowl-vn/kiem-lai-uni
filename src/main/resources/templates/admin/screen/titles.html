@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Quản lý Screen Title | Kiếm Lai Universe</title>
     <link rel="stylesheet" th:href="@{/css/admin/dashboard.css}">
+    <link rel="stylesheet" th:href="@{/css/screen/screen-admin-entry.css}">
 </head>
 <body>
 <div class="admin-layout">
@@ -26,19 +27,23 @@
                 Có lỗi xảy ra.
             </div>
 
-            <!-- Tab navigation between Titles and Franchises -->
-            <div style="display: flex; gap: 8px; margin-bottom: 20px; border-bottom: 1px solid #e0e0e0; padding-bottom: 8px; flex-wrap: wrap;">
+            <!-- Primary Screen Workspace Navigation -->
+            <div th:replace="~{admin/screen/fragments/workspace-nav :: workspaceNav('titles')}"></div>
+
+            <!-- Secondary Catalog Navigation: Titles and Franchises -->
+            <nav class="kl-sub-nav" aria-label="Danh mục quản lý phim">
                 <a th:href="@{/admin/screen/titles}"
-                   style="text-decoration: none; padding: 6px 14px; border-radius: 4px; font-size: 14px; font-weight: 600; background: #1a73e8; color: #fff;">
+                   class="kl-sub-nav-link is-active"
+                   aria-current="page">
                     Tiêu đề Screen
                 </a>
                 <a th:href="@{/admin/screen/franchises}"
-                   style="text-decoration: none; padding: 6px 14px; border-radius: 4px; font-size: 14px; font-weight: 600; background: #f1f3f4; color: #3c4043;">
+                   class="kl-sub-nav-link">
                     Franchise
                 </a>
-            </div>
+            </nav>
 
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px;">
+            <div class="kl-catalog-head">
                 <div>
                     <span style="font-size: 12px; font-weight: 600; text-transform: uppercase; color: #5f6368; letter-spacing: 0.5px;">SCREEN MODULE</span>
                     <h2 style="margin: 4px 0 6px; font-size: 24px;">Danh sách Screen Title</h2>

@@ -251,19 +251,29 @@ public class MediaAudioSourceResolver implements MediaAudioSourceDownloadPort {
 
     @Override
     public DownloadedSourceScope downloadVerifiedAudioSource(MediaAudioSourceSnapshot snapshot) {
+        return downloadVerifiedAudioSource(snapshot, null);
+    }
+
+    @Override
+    public DownloadedSourceScope downloadVerifiedAudioSource(
+            MediaAudioSourceSnapshot snapshot,
+            DownloadedSourceScope.VerifiedPhysicalFileEvidence priorAttemptVideoEvidenceOrNull
+    ) {
         Objects.requireNonNull(snapshot, "MediaAudioSourceSnapshot cannot be null.");
         validateAudioSnapshotForDownload(snapshot);
         return downloadVerifiedInternal(
                 snapshot.toDownloadMetadataSnapshot(),
                 AUDIO_PART_FILE_SUFFIX,
-                AUDIO_VERIFIED_FILE_SUFFIX
+                AUDIO_VERIFIED_FILE_SUFFIX,
+                priorAttemptVideoEvidenceOrNull
         );
     }
 
     private DownloadedSourceScope downloadVerifiedInternal(
             MediaVideoSourceSnapshot snapshot,
             String partSuffix,
-            String verifiedSuffix
+            String verifiedSuffix,
+            DownloadedSourceScope.VerifiedPhysicalFileEvidence priorAttemptVideoEvidenceOrNull
     ) {
         if (TransactionSynchronizationManager.isActualTransactionActive()) {
             throw new IllegalStateException(
@@ -284,7 +294,13 @@ public class MediaAudioSourceResolver implements MediaAudioSourceDownloadPort {
         // Zero-copy local-first path: verify confined owner file in place without duplicating multi-GB media
         // into temporary staging files, and return a non-deleting scope that NEVER mutates/deletes originals.
         if (storagePort instanceof DirectLocalSourceFileResolver directResolver) {
-            return LocalFirstVideoSourceResolver.verifyDirectLocalSourceInPlace(directResolver, snapshot, properties.totalTimeout(), nanoTimeSupplier);
+            return LocalFirstVideoSourceResolver.verifyOrReuseDirectLocalSourceInAttempt(
+                    directResolver,
+                    snapshot,
+                    priorAttemptVideoEvidenceOrNull,
+                    properties.totalTimeout(),
+                    nanoTimeSupplier
+            );
         }
 
         final Path realTempRoot;

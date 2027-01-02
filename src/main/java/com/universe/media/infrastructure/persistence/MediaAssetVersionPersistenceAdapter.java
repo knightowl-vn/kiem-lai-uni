@@ -68,6 +68,7 @@ public class MediaAssetVersionPersistenceAdapter implements MediaAssetVersionRep
         entity.setVersionNumber(version.getVersionNumber());
         entity.setStorageProviderId(version.getStorageLocation().providerId().value());
         entity.setStorageKey(version.getStorageLocation().key().value());
+        entity.setSourceStorageRootId(version.getSourceStorageRootId());
         entity.setPublicUrl(version.getPublicUrl());
         entity.setContentHash(version.getContentHash().value());
         entity.setContentHashStatus(version.getContentHashStatus());
@@ -173,6 +174,43 @@ public class MediaAssetVersionPersistenceAdapter implements MediaAssetVersionRep
         repository.deleteByAssetId(assetId.toString());
     }
 
+    @Override
+    public boolean relocateVerifiedLocalSourceLocation(
+            UUID versionId,
+            UUID assetId,
+            int versionNumber,
+            String expectedProviderId,
+            String expectedContentHash,
+            long expectedSizeBytes,
+            String newStorageRootId,
+            String newStorageKey
+    ) {
+        Objects.requireNonNull(versionId, "versionId cannot be null.");
+        Objects.requireNonNull(assetId, "assetId cannot be null.");
+        Objects.requireNonNull(expectedProviderId, "expectedProviderId cannot be null.");
+        Objects.requireNonNull(expectedContentHash, "expectedContentHash cannot be null.");
+        Objects.requireNonNull(newStorageRootId, "newStorageRootId cannot be null.");
+        Objects.requireNonNull(newStorageKey, "newStorageKey cannot be null.");
+        try {
+            int updated = repository.relocateVerifiedLocalSourceLocation(
+                    versionId.toString(),
+                    assetId.toString(),
+                    versionNumber,
+                    expectedProviderId,
+                    expectedContentHash,
+                    expectedSizeBytes,
+                    newStorageRootId,
+                    newStorageKey
+            );
+            return updated == 1;
+        } catch (DataIntegrityViolationException ex) {
+            if (isConstraintViolation(ex, UQ_PROVIDER_KEY)) {
+                throw new DuplicateStorageLocationException(StorageLocation.of(expectedProviderId, newStorageKey));
+            }
+            throw ex;
+        }
+    }
+
     private boolean isConstraintViolation(DataIntegrityViolationException ex, String targetConstraint) {
         String target = targetConstraint.toLowerCase();
         Throwable current = ex;
@@ -207,6 +245,6 @@ public class MediaAssetVersionPersistenceAdapter implements MediaAssetVersionRep
                 entity.getSizeBytes(),
                 entity.getOriginalFilename(),
                 entity.getCreatedAt()
-        );
+        ).withSourceStorageRootId(entity.getSourceStorageRootId());
     }
 }

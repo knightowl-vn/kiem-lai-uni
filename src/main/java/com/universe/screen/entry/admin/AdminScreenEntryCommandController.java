@@ -176,6 +176,43 @@ public class AdminScreenEntryCommandController {
         }
     }
 
+    @PostMapping("/bulk-publish")
+    public String bulkPublishEntries(
+            @PathVariable UUID titleId,
+            @RequestParam(name = "entryIds", required = false) java.util.List<UUID> entryIds,
+            RedirectAttributes redirectAttributes
+    ) {
+        if (entryIds == null || entryIds.isEmpty()) {
+            redirectAttributes.addFlashAttribute("errorMessage", "Vui lòng chọn ít nhất một tập bản nháp đã sẵn sàng HLS để xuất bản.");
+            return "redirect:/admin/screen/titles/" + titleId + "/entries";
+        }
+        int publishedCount = 0;
+        java.util.List<String> skippedReasons = new java.util.ArrayList<>();
+        for (UUID entryId : entryIds.stream().filter(Objects::nonNull).distinct().toList()) {
+            try {
+                publishScreenEntryUseCase.execute(titleId, entryId);
+                publishedCount++;
+            } catch (Exception ex) {
+                skippedReasons.add(ex.getMessage());
+            }
+        }
+        if (publishedCount > 0) {
+            redirectAttributes.addFlashAttribute(
+                    "successMessage",
+                    "Đã xuất bản công khai " + publishedCount + " tập phim."
+                            + (skippedReasons.isEmpty() ? "" : " (" + skippedReasons.size() + " tập chưa đủ điều kiện bị bỏ qua)")
+            );
+        } else {
+            redirectAttributes.addFlashAttribute(
+                    "errorMessage",
+                    skippedReasons.isEmpty()
+                            ? "Không có tập nào đủ điều kiện xuất bản."
+                            : skippedReasons.get(0)
+            );
+        }
+        return "redirect:/admin/screen/titles/" + titleId + "/entries";
+    }
+
     @PostMapping("/{entryId}/publish")
     public String publishEntry(
             @PathVariable UUID titleId,

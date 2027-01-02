@@ -48,9 +48,9 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.autoconfigure.domain.EntityScan;
-import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
-import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
+import org.springframework.boot.persistence.autoconfigure.EntityScan;
+import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
+import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
@@ -379,6 +379,8 @@ class ScreenVideoVisibilityLifecycleMySQLIntegrationTest {
         return titleRepository.findById(id).orElseThrow();
     }
 
+    private final AtomicInteger episodeNumberSeq = new AtomicInteger(1);
+
     private ScreenEntry seedEntry(UUID titleId, UUID videoAssetId, String status) {
         UUID id = UUID.randomUUID();
         Instant now = Instant.now();
@@ -387,8 +389,9 @@ class ScreenVideoVisibilityLifecycleMySQLIntegrationTest {
 
         jdbcTemplate.update("""
                 INSERT INTO screen_entries (id, title_id, slug, type, number, title, video_media_asset_id, status, published_at, created_at, updated_at)
-                VALUES (?, ?, ?, 'EPISODE', 1, 'Entry Test', ?, ?, ?, ?, ?)
-                """, id.toString(), titleId.toString(), slug, videoAssetId != null ? videoAssetId.toString() : null,
+                VALUES (?, ?, ?, 'EPISODE', ?, 'Entry Test', ?, ?, ?, ?, ?)
+                """, id.toString(), titleId.toString(), slug, episodeNumberSeq.getAndIncrement(),
+                videoAssetId != null ? videoAssetId.toString() : null,
                 status, "PUBLISHED".equals(status) ? tsNow : null, tsNow, tsNow);
         trackedEntryIds.add(id);
 

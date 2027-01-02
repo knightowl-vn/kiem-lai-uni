@@ -419,7 +419,13 @@ public class MediaHlsIncrementalRenditionContractService implements MediaHlsIncr
                 : defaultEncodingProfile;
         String idempotencyKey = normalizeIdempotencyKeyOrNull(request.idempotencyKey());
         return executeInWriteTx(() -> doRequestInitialOrRecoveryInTx(
-                request.videoAssetId(), null, selected, profile, idempotencyKey, HlsPackagingJobIntent.INITIAL_OR_FULL
+                request.videoAssetId(),
+                null,
+                selected,
+                profile,
+                idempotencyKey,
+                HlsPackagingJobIntent.INITIAL_OR_FULL,
+                request.preallocatedPackagingJobId()
         ));
     }
 
@@ -458,7 +464,8 @@ public class MediaHlsIncrementalRenditionContractService implements MediaHlsIncr
                 targets,
                 profile,
                 idempotencyKey,
-                HlsPackagingJobIntent.EXPLICIT_DELIVERY_RECOVERY
+                HlsPackagingJobIntent.EXPLICIT_DELIVERY_RECOVERY,
+                null
         ));
     }
 
@@ -596,7 +603,8 @@ public class MediaHlsIncrementalRenditionContractService implements MediaHlsIncr
             HlsRequestedRenditions selected,
             HlsEncodingProfile profile,
             String idempotencyKey,
-            HlsPackagingJobIntent intent
+            HlsPackagingJobIntent intent,
+            UUID preallocatedPackagingJobIdOrNull
     ) {
         MediaAsset asset = lockAndValidateActiveVideoAsset(videoAssetId);
         MediaAssetVersion currentVersion = loadCurrentVersion(asset);
@@ -679,8 +687,11 @@ public class MediaHlsIncrementalRenditionContractService implements MediaHlsIncr
         }
 
         Instant now = clockPort.now();
+        UUID effectiveJobId = preallocatedPackagingJobIdOrNull != null
+                ? preallocatedPackagingJobIdOrNull
+                : UUID.randomUUID();
         MediaVideoPackagingJob job = MediaVideoPackagingJob.createPending(
-                UUID.randomUUID(),
+                effectiveJobId,
                 videoAssetId,
                 currentVersion.getId(),
                 currentVersion.getVersionNumber(),
@@ -696,7 +707,7 @@ public class MediaHlsIncrementalRenditionContractService implements MediaHlsIncr
                 idempotencyKey,
                 MediaVideoPackagingJob.DEFAULT_MAX_ATTEMPTS,
                 now
-        );
+        ).withTargetStorageRootId(currentVersion.getSourceStorageRootId());
         MediaVideoPackagingJob saved = packagingJobRepositoryPort.save(job);
         List<String> tiers = selected.tiers().stream().map(t -> t.id()).toList();
         return new IncrementalJobRequestResultDTO(
@@ -939,7 +950,7 @@ public class MediaHlsIncrementalRenditionContractService implements MediaHlsIncr
                 idempotencyKey,
                 MediaVideoPackagingJob.DEFAULT_MAX_ATTEMPTS,
                 now
-        );
+        ).withTargetStorageRootId(currentVersion.getSourceStorageRootId());
         MediaVideoPackagingJob saved = packagingJobRepositoryPort.save(job);
         return new IncrementalJobRequestResultDTO(
                 IncrementalRequestOutcome.ENQUEUED,

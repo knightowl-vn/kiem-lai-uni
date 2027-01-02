@@ -435,7 +435,7 @@ public class CreateMediaVideoPackagingJobUseCase {
                 effectiveX264Preset,
                 maxAttempts,
                 now
-        );
+        ).withTargetStorageRootId(currentVersion.getSourceStorageRootId());
 
         return packagingJobRepositoryPort.save(job);
     }

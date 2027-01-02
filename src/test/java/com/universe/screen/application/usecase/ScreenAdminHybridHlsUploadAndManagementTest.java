@@ -1,8 +1,7 @@
 package com.universe.screen.application.usecase;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import com.universe.media.contracts.dto.MediaTypeDTO;
 import com.universe.media.contracts.dto.MediaVisibilityDTO;
 import com.universe.media.contracts.dto.UploadMediaAssetRequestDTO;
@@ -377,7 +376,7 @@ class ScreenAdminHybridHlsUploadAndManagementTest {
         UUID jobId = UUID.randomUUID();
         Instant now = Instant.parse("2026-12-07T01:00:00Z");
 
-        ObjectMapper mapper = new ObjectMapper().registerModule(new JavaTimeModule());
+        ObjectMapper mapper = new ObjectMapper();
         ManageScreenEntryTracksUseCase tracksUseCase = mock(ManageScreenEntryTracksUseCase.class);
         ManageScreenTrackVisibilityTransitionUseCase transitionUseCase = mock(ManageScreenTrackVisibilityTransitionUseCase.class);
         ManageScreenEntryHybridPackagingUseCase packagingUseCase = mock(ManageScreenEntryHybridPackagingUseCase.class);

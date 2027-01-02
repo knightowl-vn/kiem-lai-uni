@@ -253,4 +253,146 @@ public class ScreenEntryVideoReplacementPersistenceAdapter implements ScreenEntr
                 .map(ScreenEntryVideoReplacementPersistenceMapper::toDomain)
                 .toList();
     }
+
+    @Override
+    public List<ScreenEntryVideoReplacement> findByPackagingJobIdIn(Collection<UUID> packagingJobIds) {
+        if (packagingJobIds == null || packagingJobIds.isEmpty()) {
+            return List.of();
+        }
+        List<String> ids = packagingJobIds.stream()
+                .filter(Objects::nonNull)
+                .map(UUID::toString)
+                .distinct()
+                .toList();
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        return repository.findByPackagingJobIdIn(ids).stream()
+                .map(ScreenEntryVideoReplacementPersistenceMapper::toDomain)
+                .toList();
+    }
+
+    @Override
+    public List<ScreenEntryVideoReplacement> findActiveReplacements(int limit) {
+        int safeLimit = Math.max(1, Math.min(200, limit));
+        return repository.findActiveReplacements(PageRequest.of(0, safeLimit)).stream()
+                .map(ScreenEntryVideoReplacementPersistenceMapper::toDomain)
+                .toList();
+    }
+
+    @Override
+    public List<ScreenEntryVideoReplacement> findActiveReplacementsMatchingSearch(
+            Collection<UUID> entryIds,
+            String searchQuery,
+            int limit
+    ) {
+        String trimmed = searchQuery != null ? searchQuery.trim() : "";
+        if (trimmed.isEmpty()) {
+            return findActiveReplacements(limit);
+        }
+        int safeLimit = Math.max(1, Math.min(200, limit));
+        List<String> idStrings = entryIds == null
+                ? List.of()
+                : entryIds.stream().filter(Objects::nonNull).map(UUID::toString).distinct().toList();
+        boolean hasIds = !idStrings.isEmpty();
+        return repository.findActiveReplacementsMatchingSearch(
+                hasIds,
+                hasIds ? idStrings : List.of("__none__"),
+                trimmed,
+                PageRequest.of(0, safeLimit)
+        ).stream().map(ScreenEntryVideoReplacementPersistenceMapper::toDomain).toList();
+    }
+
+    @Override
+    public List<ScreenEntryVideoReplacement> findFailedReplacements(int limit) {
+        int safeLimit = Math.max(1, Math.min(200, limit));
+        return repository.findFailedReplacements(PageRequest.of(0, safeLimit)).stream()
+                .map(ScreenEntryVideoReplacementPersistenceMapper::toDomain)
+                .toList();
+    }
+
+    @Override
+    public List<ScreenEntryVideoReplacement> findFailedReplacementsMatchingSearch(
+            Collection<UUID> entryIds,
+            String searchQuery,
+            int limit
+    ) {
+        String trimmed = searchQuery != null ? searchQuery.trim() : "";
+        if (trimmed.isEmpty()) {
+            return findFailedReplacements(limit);
+        }
+        int safeLimit = Math.max(1, Math.min(200, limit));
+        List<String> idStrings = entryIds == null
+                ? List.of()
+                : entryIds.stream().filter(Objects::nonNull).map(UUID::toString).distinct().toList();
+        boolean hasIds = !idStrings.isEmpty();
+        return repository.findFailedReplacementsMatchingSearch(
+                hasIds,
+                hasIds ? idStrings : List.of("__none__"),
+                trimmed,
+                PageRequest.of(0, safeLimit)
+        ).stream().map(ScreenEntryVideoReplacementPersistenceMapper::toDomain).toList();
+    }
+
+    @Override
+    public List<ReplacementAccountingLink> findReplacementLinksForAccounting(
+            java.time.Instant recentCutoverSince,
+            int limit
+    ) {
+        int safeLimit = Math.max(1, Math.min(500, limit));
+        java.time.Instant effectiveSince = recentCutoverSince != null ? recentCutoverSince : java.time.Instant.EPOCH;
+        return repository.findReplacementLinksForAccounting(effectiveSince, PageRequest.of(0, safeLimit)).stream()
+                .map(p -> new ReplacementAccountingLink(
+                        UUID.fromString(p.getId()),
+                        com.universe.screen.domain.ScreenVideoReplacementStatus.valueOf(p.getStatus()),
+                        p.getPackagingJobId() != null ? UUID.fromString(p.getPackagingJobId()) : null,
+                        p.getCutoverAt()
+                ))
+                .toList();
+    }
+
+    @Override
+    public List<ScreenEntryVideoReplacement> findRecentTerminalReplacements(int limit) {
+        int safeLimit = Math.max(1, Math.min(100, limit));
+        return repository.findRecentTerminalReplacements(PageRequest.of(0, safeLimit)).stream()
+                .map(ScreenEntryVideoReplacementPersistenceMapper::toDomain)
+                .toList();
+    }
+
+    @Override
+    public ReplacementStatusCounts summarizeStatusCounts(java.time.Instant recentCutoverSince) {
+        long staged = 0L;
+        long packaging = 0L;
+        long readyForCutover = 0L;
+        long failed = 0L;
+        long cutoverCommitted = 0L;
+        long cancelled = 0L;
+        long superseded = 0L;
+        for (Object[] row : repository.countByStatus()) {
+            if (row == null || row.length < 2 || row[0] == null || row[1] == null) continue;
+            String st = row[0].toString();
+            long count = ((Number) row[1]).longValue();
+            switch (st) {
+                case "STAGED" -> staged = count;
+                case "PACKAGING" -> packaging = count;
+                case "READY_FOR_CUTOVER" -> readyForCutover = count;
+                case "FAILED" -> failed = count;
+                case "CUTOVER_COMMITTED" -> cutoverCommitted = count;
+                case "CANCELLED" -> cancelled = count;
+                case "SUPERSEDED" -> superseded = count;
+                default -> {}
+            }
+        }
+        long recentCutover = (cutoverCommitted > 0L && recentCutoverSince != null)
+                ? repository.countCutoverCommittedSince(recentCutoverSince)
+                : 0L;
+        return new ReplacementStatusCounts(
+                staged,
+                packaging,
+                readyForCutover,
+                failed,
+                recentCutover,
+                cutoverCommitted + cancelled + superseded
+        );
+    }
 }

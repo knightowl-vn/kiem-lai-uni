@@ -213,10 +213,12 @@ public class ProcessClaimedHybridHlsPackagingLeaseUseCase implements ClaimedHlsP
             progressTracker.markProbingSource();
 
             TrackPackageRecord videoPkg;
+            DownloadedSourceScope.VerifiedPhysicalFileEvidence attemptVerifiedVideoFileEvidence = null;
             HlsPackagingJobIntent jobIntent = lease.effectiveJobIntent();
             if (jobIntent == HlsPackagingJobIntent.INCREMENTAL_ADD_RENDITIONS) {
                 activeSourceScope = videoSourceDownloadPort.downloadVerifiedSource(videoSnapshot);
                 validateDownloadedSourceScope(videoSnapshot, activeSourceScope);
+                attemptVerifiedVideoFileEvidence = activeSourceScope.physicalFileEvidence().orElse(null);
 
                 leaseGuard.ensureActive();
                 HybridHlsAudioPackagingCoordinator.LeaseFencingCheck incLeaseCheck = buildLeaseFencingCheck(
@@ -332,6 +334,7 @@ public class ProcessClaimedHybridHlsPackagingLeaseUseCase implements ClaimedHlsP
                 if (stagedVideoOutcome == null) {
                     activeSourceScope = videoSourceDownloadPort.downloadVerifiedSource(videoSnapshot);
                     validateDownloadedSourceScope(videoSnapshot, activeSourceScope);
+                    attemptVerifiedVideoFileEvidence = activeSourceScope.physicalFileEvidence().orElse(null);
 
                     leaseGuard.ensureActive();
                     final DownloadedSourceScope videoScopeRef = activeSourceScope;
@@ -447,7 +450,10 @@ public class ProcessClaimedHybridHlsPackagingLeaseUseCase implements ClaimedHlsP
                     }
 
                     leaseGuard.ensureActive();
-                    activeSourceScope = audioSourceDownloadPort.downloadVerifiedAudioSource(audioSnapshot);
+                    activeSourceScope = audioSourceDownloadPort.downloadVerifiedAudioSource(
+                            audioSnapshot,
+                            attemptVerifiedVideoFileEvidence
+                    );
                     validateDownloadedSourceScope(audioSnapshot.toDownloadMetadataSnapshot(), activeSourceScope);
 
                     leaseGuard.ensureActive();

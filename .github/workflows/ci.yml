@@ -77,10 +77,10 @@ jobs:
       - name: Checkout source code
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Set up JDK 25
         uses: actions/setup-java@v4
         with:
-          java-version: '17'
+          java-version: '25'
           distribution: 'temurin'
           cache: maven
 
@@ -195,56 +195,29 @@ jobs:
       - name: Run Node.js JavaScript test suites
         run: |
           set -euo pipefail
-          # Temporary narrow exclusion list for pre-existing out-of-scope Novel/Wiki failures
-          # confirmed on baseline 930ecca1 (remove each entry as soon as its suite is repaired):
-          # - src/test/js/novel/chapter-audio-on-demand.test.js (stale contentVersion validation mock)
-          # - src/test/js/novel/reader-comment-history.test.js (stale DOM anchor.parentNode.insertBefore mock)
-          # - src/test/js/wiki/wiki-saved.test.js (stale saved-label assertion 'Đã lưu' vs 'Lưu bài viết')
-          excluded_js_tests=(
-            "src/test/js/novel/chapter-audio-on-demand.test.js"
-            "src/test/js/novel/reader-comment-history.test.js"
-            "src/test/js/wiki/wiki-saved.test.js"
-          )
-
-          for excluded in "${excluded_js_tests[@]}"; do
-            if [ ! -f "${excluded}" ]; then
-              echo "Configured temporary JS test exclusion does not exist: ${excluded}" >&2
-              exit 1
-            fi
-          done
-
           mapfile -t all_js_tests < <(find src/test/js -type f \( -name '*.test.js' -o -name '*.test.mjs' \) | sort)
-          included_js_tests=()
-          matched_excluded_tests=()
+          echo "JavaScript test discovery summary: discovered=${#all_js_tests[@]}, included=${#all_js_tests[@]}, temporarily_excluded=0"
 
-          for test_file in "${all_js_tests[@]}"; do
-            is_excluded=false
-            for excluded in "${excluded_js_tests[@]}"; do
-              if [ "${test_file}" = "${excluded}" ]; then
-                is_excluded=true
-                matched_excluded_tests+=("${test_file}")
-                break
-              fi
-            done
-            if [ "${is_excluded}" = false ]; then
-              included_js_tests+=("${test_file}")
-            fi
-          done
-
-          echo "JavaScript test discovery summary: discovered=${#all_js_tests[@]}, included=${#included_js_tests[@]}, temporarily_excluded=${#matched_excluded_tests[@]}"
-          if [ "${#matched_excluded_tests[@]}" -gt 0 ]; then
-            echo "Temporarily excluded pre-existing out-of-scope JS test files:"
-            printf '  - %s\n' "${matched_excluded_tests[@]}"
-          fi
-
-          if [ "${#included_js_tests[@]}" -eq 0 ]; then
-            echo "No JavaScript test files included under src/test/js." >&2
+          if [ "${#all_js_tests[@]}" -eq 0 ]; then
+            echo "No JavaScript test files found under src/test/js." >&2
             exit 1
           fi
 
-          node --test "${included_js_tests[@]}"
+          node --test "${all_js_tests[@]}"
 
       - name: Run Cloudflare Worker tests
         run: |
           set -euo pipefail
           node --test cloudflare-worker/private-hls-audio-worker/worker.test.mjs
+
+      - name: Verify executable Java 25 fat-JAR packaging (excludes devtools)
+        run: |
+          set -euo pipefail
+          ./mvnw -B -DskipTests package
+          JAR_PATH="$(ls -1 target/KiemLai-*.jar | grep -v '\.original$' | head -n 1)"
+          test -f "${JAR_PATH}"
+          if jar tf "${JAR_PATH}" | grep -q 'spring-boot-devtools'; then
+            echo "ERROR: spring-boot-devtools must not be packaged in production JAR!" >&2
+            exit 1
+          fi
+          echo "Verified executable JAR: ${JAR_PATH} ($(stat -c%s "${JAR_PATH}") bytes)"

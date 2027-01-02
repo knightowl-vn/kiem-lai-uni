@@ -69,4 +69,24 @@ public class GetCommunityPostEngagementCountsUseCase implements CommunityPostEng
 
         return result;
     }
+
+    @Override
+    public Map<UUID, String> getViewerReactionsForPosts(Collection<UUID> postIds, UUID viewerUserId) {
+        if (postIds == null || postIds.isEmpty() || viewerUserId == null) {
+            return Map.of();
+        }
+        Map<UUID, ReactionType> userReactions = reactionRepositoryPort.findUserReactionsForTargetIds(
+                viewerUserId, ReactionTargetType.COMMUNITY_POST, postIds
+        );
+        if (userReactions == null || userReactions.isEmpty()) {
+            return Map.of();
+        }
+        Map<UUID, String> result = new HashMap<>(userReactions.size());
+        for (Map.Entry<UUID, ReactionType> entry : userReactions.entrySet()) {
+            if (entry.getKey() != null && entry.getValue() != null) {
+                result.put(entry.getKey(), entry.getValue().name());
+            }
+        }
+        return result;
+    }
 }

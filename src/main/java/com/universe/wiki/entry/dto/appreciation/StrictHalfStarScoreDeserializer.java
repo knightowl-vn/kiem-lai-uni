@@ -1,12 +1,12 @@
 package com.universe.wiki.entry.dto.appreciation;
 
-import com.fasterxml.jackson.core.JsonParser;
-import com.fasterxml.jackson.core.JsonToken;
-import com.fasterxml.jackson.databind.DeserializationContext;
-import com.fasterxml.jackson.databind.JsonDeserializer;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.JsonParser;
+import tools.jackson.core.JsonToken;
+import tools.jackson.databind.DeserializationContext;
+import tools.jackson.databind.ValueDeserializer;
 import com.universe.wiki.domain.appreciation.WikiAppreciationScore;
 
-import java.io.IOException;
 import java.math.BigDecimal;
 
 /**
@@ -22,10 +22,10 @@ import java.math.BigDecimal;
  *   <li>Từ chối các giá trị không chia hết cho bước nhảy 0.5 (như 4.7, 4.5000000000000001, 1.25).</li>
  * </ul>
  */
-public class StrictHalfStarScoreDeserializer extends JsonDeserializer<BigDecimal> {
+public class StrictHalfStarScoreDeserializer extends ValueDeserializer<BigDecimal> {
 
     @Override
-    public BigDecimal deserialize(JsonParser p, DeserializationContext ctxt) throws IOException {
+    public BigDecimal deserialize(JsonParser p, DeserializationContext ctxt) throws JacksonException {
         JsonToken token = p.currentToken();
         if (token != JsonToken.VALUE_NUMBER_INT && token != JsonToken.VALUE_NUMBER_FLOAT) {
             throw new IllegalArgumentException("Mức độ yêu thích phải là số hợp lệ từ 1.0 đến 5.0 (bước 0.5).");

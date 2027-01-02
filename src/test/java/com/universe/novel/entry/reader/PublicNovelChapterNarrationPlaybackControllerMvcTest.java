@@ -25,8 +25,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -50,7 +50,6 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrlPattern;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(controllers = PublicNovelChapterNarrationPlaybackController.class)
@@ -71,34 +70,34 @@ class PublicNovelChapterNarrationPlaybackControllerMvcTest {
     @Autowired
     private MockMvc mockMvc;
 
-    @MockBean
+    @MockitoBean
     private GetPublicChapterNarrationPlaybackUseCase getPublicPlaybackUseCase;
 
-    @MockBean
+    @MockitoBean
     private PreparePublicChapterNarrationPlaybackUseCase preparePublicChapterPlaybackUseCase;
 
-    @MockBean
+    @MockitoBean
     private UserDetailsService userDetailsService;
 
-    @MockBean
+    @MockitoBean
     private GoogleOAuthSuccessHandler googleOAuthSuccessHandler;
 
-    @MockBean
+    @MockitoBean
     private AccountStatusFilter accountStatusFilter;
 
-    @MockBean
+    @MockitoBean
     private CustomAuthenticationFailureHandler authenticationFailureHandler;
 
-    @MockBean
+    @MockitoBean
     private ClientRegistrationRepository clientRegistrationRepository;
 
-    @MockBean
+    @MockitoBean
     private CurrentUserQueryPort currentUserQueryPort;
 
-    @MockBean
+    @MockitoBean
     private com.universe.shared.security.AuthenticatedEmailResolver authenticatedEmailResolver;
 
-    @MockBean
+    @MockitoBean
     private com.universe.identity.contracts.interfaces.UserIdentityContract userIdentityContract;
 
     @BeforeEach
@@ -139,7 +138,7 @@ class PublicNovelChapterNarrationPlaybackControllerMvcTest {
     void shouldRejectAnonymousAccessToRetiredManifestEndpoint() throws Exception {
         mockMvc.perform(get("/api/novel/chapters/" + CHAPTER_ID + "/narration/manifest"))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrlPattern("**/login"));
+                .andExpect(redirectedUrl("/login"));
     }
 
     @Test
@@ -151,7 +150,7 @@ class PublicNovelChapterNarrationPlaybackControllerMvcTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"voiceKey\": \"" + VOICE_KEY + "\"}"))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrlPattern("**/login"));
+                .andExpect(redirectedUrl("/login"));
     }
 
     @Test

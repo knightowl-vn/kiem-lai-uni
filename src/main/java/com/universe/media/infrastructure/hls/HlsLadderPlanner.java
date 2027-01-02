@@ -63,19 +63,29 @@ public final class HlsLadderPlanner {
             int audioSampleRateHz,
             String audioLanguage
     ) {
-        public boolean isHdrOr10Bit() {
+        public boolean isTrueHdr() {
+            String transfer = colorTransfer == null ? "" : colorTransfer.toLowerCase(Locale.ROOT);
+            String primaries = colorPrimaries == null ? "" : colorPrimaries.toLowerCase(Locale.ROOT);
+            String space = colorSpace == null ? "" : colorSpace.toLowerCase(Locale.ROOT);
+            return transfer.contains("smpte2084")
+                    || transfer.contains("arib-std-b67")
+                    || primaries.contains("bt2020")
+                    || space.contains("bt2020");
+        }
+
+        public boolean isTenBitSdr() {
+            if (isTrueHdr()) {
+                return false;
+            }
             if (bitsPerRawSample >= 10) {
                 return true;
             }
             String pix = pixelFormat == null ? "" : pixelFormat.toLowerCase(Locale.ROOT);
-            if (pix.contains("10") || pix.contains("12") || pix.contains("p010") || pix.contains("p016")) {
-                return true;
-            }
-            String transfer = colorTransfer == null ? "" : colorTransfer.toLowerCase(Locale.ROOT);
-            String primaries = colorPrimaries == null ? "" : colorPrimaries.toLowerCase(Locale.ROOT);
-            return transfer.contains("smpte2084")
-                    || transfer.contains("arib-std-b67")
-                    || primaries.contains("bt2020");
+            return pix.contains("10") || pix.contains("12") || pix.contains("p010") || pix.contains("p016");
+        }
+
+        public boolean isHdrOr10Bit() {
+            return isTrueHdr() || isTenBitSdr();
         }
     }
 
@@ -522,9 +532,10 @@ public final class HlsLadderPlanner {
             );
         }
 
-        if (source.isHdrOr10Bit()) {
+        if (source.isTrueHdr()) {
             throw new UnsupportedHlsSourceException(
-                    "Source uses 10-bit/HDR signaling (pix_fmt=" + source.pixelFormat()
+                    "Source uses true 10-bit/HDR signaling (pix_fmt=" + source.pixelFormat()
+                            + ", space=" + source.colorSpace()
                             + ", transfer=" + source.colorTransfer()
                             + ", primaries=" + source.colorPrimaries()
                             + "); explicit HDR/tone-mapping policy is required rather than silent SDR conversion."

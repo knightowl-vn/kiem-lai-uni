@@ -1,7 +1,7 @@
 package com.universe.novel.infrastructure.narration.audio;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import com.universe.novel.application.narration.SegmentAudioEncodingRequest;
 import com.universe.novel.application.narration.SegmentAudioEncodingResult;
 import com.universe.novel.application.ports.SegmentAudioEncoderPort;

@@ -70,8 +70,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.security.core.userdetails.UserDetailsService;
@@ -130,76 +130,76 @@ class NovelChapterCommentControllerTest {
     @Autowired
     private MockMvc mockMvc;
 
-    @MockBean
+    @MockitoBean
     private UserDetailsService userDetailsService;
 
-    @MockBean
+    @MockitoBean
     private GoogleOAuthSuccessHandler googleOAuthSuccessHandler;
 
-    @MockBean
+    @MockitoBean
     private AccountStatusFilter accountStatusFilter;
 
-    @MockBean
+    @MockitoBean
     private CustomAuthenticationFailureHandler authenticationFailureHandler;
 
-    @MockBean
+    @MockitoBean
     private ClientRegistrationRepository clientRegistrationRepository;
 
-    @MockBean
+    @MockitoBean
     private CurrentUserQueryPort currentUserQueryPort;
 
-    @MockBean
+    @MockitoBean
     private com.universe.shared.security.AuthenticatedEmailResolver authenticatedEmailResolver;
 
-    @MockBean
+    @MockitoBean
     private ReaderChapterAccessQueryPort readerChapterAccessQueryPort;
 
-    @MockBean
+    @MockitoBean
     private ListCommentRootsUseCase listCommentRootsUseCase;
 
-    @MockBean
+    @MockitoBean
     private GetCommentThreadUseCase getCommentThreadUseCase;
 
-    @MockBean
+    @MockitoBean
     private ValidateCommentTargetScopeUseCase validateCommentTargetScopeUseCase;
 
-    @MockBean
+    @MockitoBean
     private CreateRootCommentUseCase createRootCommentUseCase;
 
-    @MockBean
+    @MockitoBean
     private ReplyCommentUseCase replyCommentUseCase;
 
-    @MockBean
+    @MockitoBean
     private EditCommentUseCase editCommentUseCase;
 
-    @MockBean
+    @MockitoBean
     private DeleteCommentUseCase deleteCommentUseCase;
 
-    @MockBean
+    @MockitoBean
     private FindVisibleRootCommentIdsUseCase findVisibleRootCommentIdsUseCase;
 
-    @MockBean
+    @MockitoBean
     private CountVisibleActiveRepliesByRootIdsUseCase countVisibleActiveRepliesByRootIdsUseCase;
 
-    @MockBean
+    @MockitoBean
     private ResolveChapterCommentAnchorsForChapterUseCase resolveChapterCommentAnchorsForChapterUseCase;
 
-    @MockBean
+    @MockitoBean
     private NovelInlineCommentCreationCoordinator novelInlineCommentCreationCoordinator;
 
-    @MockBean
+    @MockitoBean
     private NovelBlockDiscussionQueryCoordinator novelBlockDiscussionQueryCoordinator;
 
-    @MockBean
+    @MockitoBean
     private NovelChapterDiscussionFeedQueryCoordinator novelChapterDiscussionFeedQueryCoordinator;
 
-    @MockBean
+    @MockitoBean
     private GetPublicCommentRevisionsUseCase getPublicCommentRevisionsUseCase;
 
-    @MockBean
+    @MockitoBean
     private SubmitCommentReportUseCase submitCommentReportUseCase;
 
-    @MockBean
+    @MockitoBean
     private GetBatchReactionSummariesUseCase getBatchReactionSummariesUseCase;
 
     @BeforeEach

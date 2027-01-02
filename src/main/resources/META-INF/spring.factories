@@ -1,1 +1,2 @@
 org.springframework.context.ApplicationListener=com.universe.configuration.ProductionConfigurationGuard
+org.springframework.context.ApplicationContextInitializer=com.universe.configuration.MediaWorkerTypeExcludeInitializer

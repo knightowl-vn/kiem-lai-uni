@@ -131,6 +131,16 @@ public interface ScreenLocalFirstSourcePort {
 
     Optional<LocalFirstAssetSnapshot> inspectLocalFirstAsset(UUID mediaAssetId);
 
+    default RelocatedLocalMediaView relocateLocalSourceVersion(
+            UUID mediaAssetId,
+            String verifiedSha256,
+            long expectedSizeBytes,
+            String newStorageRootId,
+            String newRelativePath
+    ) {
+        throw new UnsupportedOperationException("Local-first source relocation is not configured.");
+    }
+
     default String computeLocalSourceContentHash(String relativePath) {
         return null;
     }
@@ -301,6 +311,17 @@ public interface ScreenLocalFirstSourcePort {
         }
     }
 
+    record RelocatedLocalMediaView(
+            UUID assetId,
+            UUID versionId,
+            int versionNumber,
+            String previousStorageRootId,
+            String newStorageRootId,
+            String newRelativePath,
+            int reboundPendingJobsCount
+    ) {
+    }
+
     record LocalFirstAssetSnapshot(
             UUID assetId,
             String mediaType,
@@ -313,8 +334,27 @@ public interface ScreenLocalFirstSourcePort {
             long sizeBytes,
             String mimeType,
             String contentHash,
-            boolean physicallyAccessible
+            boolean physicallyAccessible,
+            String sourceStorageRootId
     ) {
+        public LocalFirstAssetSnapshot(
+                UUID assetId,
+                String mediaType,
+                String status,
+                String visibility,
+                int currentVersionNumber,
+                String clientTag,
+                String originalFilename,
+                String relativePath,
+                long sizeBytes,
+                String mimeType,
+                String contentHash,
+                boolean physicallyAccessible
+        ) {
+            this(assetId, mediaType, status, visibility, currentVersionNumber, clientTag,
+                    originalFilename, relativePath, sizeBytes, mimeType, contentHash, physicallyAccessible, null);
+        }
+
         public LocalFirstAssetSnapshot(
                 UUID assetId,
                 String mediaType,
@@ -329,7 +369,7 @@ public interface ScreenLocalFirstSourcePort {
                 String contentHash
         ) {
             this(assetId, mediaType, status, visibility, currentVersionNumber, clientTag,
-                    originalFilename, relativePath, sizeBytes, mimeType, contentHash, true);
+                    originalFilename, relativePath, sizeBytes, mimeType, contentHash, true, null);
         }
 
         public LocalFirstAssetSnapshot(
@@ -345,7 +385,7 @@ public interface ScreenLocalFirstSourcePort {
                 String mimeType
         ) {
             this(assetId, mediaType, status, visibility, currentVersionNumber, clientTag,
-                    originalFilename, relativePath, sizeBytes, mimeType, null, true);
+                    originalFilename, relativePath, sizeBytes, mimeType, null, true, null);
         }
     }
 }

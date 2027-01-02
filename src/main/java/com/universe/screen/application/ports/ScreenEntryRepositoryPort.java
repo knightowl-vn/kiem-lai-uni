@@ -242,6 +242,10 @@ public interface ScreenEntryRepositoryPort {
 
     boolean existsByTitleIdAndSlug(UUID titleId, String slug);
 
+    default boolean existsActiveEpisodeByTitleIdAndNumber(UUID titleId, int episodeNumber) {
+        return false;
+    }
+
     /**
      * Inspects entry IDs referencing a given video MediaAsset ID using a physical locking current-read.
      *
@@ -321,5 +325,25 @@ public interface ScreenEntryRepositoryPort {
      */
     default List<UUID> findVideoMediaAssetIdsMatchingSearch(String query, int limit) {
         return List.of();
+    }
+
+    /**
+     * Bounded search returning distinct ScreenEntry IDs whose title/slug or parent ScreenTitle
+     * matches the case-insensitive query fragment (including entries without a video MediaAsset yet).
+     */
+    default List<UUID> findEntryIdsMatchingSearch(String query, int limit) {
+        return List.of();
+    }
+
+    /**
+     * Single-query bounded search returning {@code (entryId, videoMediaAssetId)} bindings for entries
+     * matching {@code query} by entry title/slug or parent ScreenTitle title/slug.
+     */
+    default List<EntryVideoBinding> findEntryVideoBindingsMatchingSearch(String query, int limit) {
+        List<UUID> ids = findEntryIdsMatchingSearch(query, limit);
+        if (ids == null || ids.isEmpty()) {
+            return List.of();
+        }
+        return ids.stream().map(id -> new EntryVideoBinding(id, null)).toList();
     }
 }

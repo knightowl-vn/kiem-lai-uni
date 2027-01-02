@@ -83,6 +83,33 @@ public class ManageScreenEntryHybridPackagingUseCase {
             List<String> requestedVideoRenditions,
             String requestedEncodingProfileOrNull
     ) {
+        return doRequestHybridPackaging(null, titleId, entryId, requestedVideoRenditions, requestedEncodingProfileOrNull);
+    }
+
+    /**
+     * Durable preallocated-job-ID Hybrid HLS packaging request used by fenced background intake handoff
+     * so retries and crash recovery reconcile deterministically against the exact primary key.
+     */
+    public HybridPackagingRequestOutcomeView requestHybridPackagingWithJobId(
+            UUID preallocatedJobId,
+            UUID titleId,
+            UUID entryId,
+            List<String> requestedVideoRenditions,
+            String requestedEncodingProfileOrNull
+    ) {
+        Objects.requireNonNull(preallocatedJobId, "preallocatedJobId cannot be null.");
+        return doRequestHybridPackaging(
+                preallocatedJobId, titleId, entryId, requestedVideoRenditions, requestedEncodingProfileOrNull
+        );
+    }
+
+    private HybridPackagingRequestOutcomeView doRequestHybridPackaging(
+            UUID preallocatedJobIdOrNull,
+            UUID titleId,
+            UUID entryId,
+            List<String> requestedVideoRenditions,
+            String requestedEncodingProfileOrNull
+    ) {
         List<String> canonicalRenditions = normalizeRequestedRenditionsOrNull(requestedVideoRenditions);
         String normalizedProfile = normalizeEncodingProfileOrNull(requestedEncodingProfileOrNull);
         EntryPackagingContext context = loadEntryContext(titleId, entryId);
@@ -98,7 +125,15 @@ public class ManageScreenEntryHybridPackagingUseCase {
             );
         }
         HybridPackagingRequestOutcomeView rawOutcome;
-        if (normalizedProfile != null) {
+        if (preallocatedJobIdOrNull != null) {
+            rawOutcome = hybridPackagingPort.requestHybridPackagingWithJobId(
+                    preallocatedJobIdOrNull,
+                    context.videoMediaAssetId(),
+                    context.audioExpectations(),
+                    canonicalRenditions,
+                    normalizedProfile
+            );
+        } else if (normalizedProfile != null) {
             rawOutcome = hybridPackagingPort.requestHybridPackaging(
                     context.videoMediaAssetId(),
                     context.audioExpectations(),

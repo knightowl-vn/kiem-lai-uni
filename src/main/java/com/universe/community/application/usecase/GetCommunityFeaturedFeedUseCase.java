@@ -130,9 +130,9 @@ public class GetCommunityFeaturedFeedUseCase {
         Map<UUID, CommunityPostPublicDTO> postMap = hydratedPosts.stream()
                 .collect(Collectors.toMap(CommunityPostPublicDTO::id, p -> p, (p1, p2) -> p1));
 
-        Map<UUID, CommunityPostEngagementMetricsPort.PostEngagementMetrics> winningViewerMetrics =
+        Map<UUID, String> winningViewerReactions =
                 (viewerUserId != null && !winningIds.isEmpty())
-                        ? engagementMetricsPort.getEngagementMetricsForPosts(winningIds, viewerUserId)
+                        ? engagementMetricsPort.getViewerReactionsForPosts(winningIds, viewerUserId)
                         : null;
 
         // Assemble DTOs preserving exact computed ranking order
@@ -140,10 +140,9 @@ public class GetCommunityFeaturedFeedUseCase {
         for (ScoredCandidate candidate : winningCandidates) {
             CommunityPostPublicDTO post = postMap.get(candidate.postId());
             if (post != null) {
-                String userReaction = null;
-                if (winningViewerMetrics != null && winningViewerMetrics.containsKey(candidate.postId())) {
-                    userReaction = winningViewerMetrics.get(candidate.postId()).currentUserReaction();
-                }
+                String userReaction = (winningViewerReactions != null)
+                        ? winningViewerReactions.get(candidate.postId())
+                        : null;
 
                 feedItems.add(new CommunityPostFeedItemDTO(
                         post.id(),

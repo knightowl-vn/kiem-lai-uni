@@ -1,5 +1,6 @@
 package com.universe.screen.infrastructure.persistence;
 
+import com.universe.screen.application.exceptions.ScreenEntryEpisodeNumberConflictException;
 import com.universe.screen.application.exceptions.ScreenEntrySlugAlreadyExistsException;
 import com.universe.screen.application.ports.ScreenEntryRepositoryPort;
 import com.universe.screen.domain.ScreenEntry;
@@ -22,8 +23,13 @@ import java.util.UUID;
 public class ScreenEntryPersistenceAdapter implements ScreenEntryRepositoryPort {
 
     private static final String TARGET_UNIQUE_CONSTRAINT = "uq_screen_entries_title_slug";
+    private static final String TARGET_ACTIVE_EPISODE_UNIQUE_CONSTRAINT = "uq_screen_entries_active_episode_number";
     private static final java.util.regex.Pattern CONSTRAINT_PATTERN = java.util.regex.Pattern.compile(
             "(^|[^a-zA-Z0-9_])" + java.util.regex.Pattern.quote(TARGET_UNIQUE_CONSTRAINT) + "([^a-zA-Z0-9_]|$)",
+            java.util.regex.Pattern.CASE_INSENSITIVE
+    );
+    private static final java.util.regex.Pattern ACTIVE_EPISODE_CONSTRAINT_PATTERN = java.util.regex.Pattern.compile(
+            "(^|[^a-zA-Z0-9_])" + java.util.regex.Pattern.quote(TARGET_ACTIVE_EPISODE_UNIQUE_CONSTRAINT) + "([^a-zA-Z0-9_]|$)",
             java.util.regex.Pattern.CASE_INSENSITIVE
     );
 
@@ -58,8 +64,27 @@ public class ScreenEntryPersistenceAdapter implements ScreenEntryRepositoryPort 
             if (isSlugConstraintViolation(ex)) {
                 throw new ScreenEntrySlugAlreadyExistsException(entry.getSlug(), ex);
             }
+            if (isActiveEpisodeNumberConstraintViolation(ex)) {
+                throw new ScreenEntryEpisodeNumberConflictException(entry.getTitleId(), entry.getNumber(), ex);
+            }
             throw ex;
         }
+    }
+
+    private boolean isActiveEpisodeNumberConstraintViolation(DataIntegrityViolationException ex) {
+        Throwable current = ex;
+        while (current != null) {
+            if (current instanceof org.hibernate.exception.ConstraintViolationException cve) {
+                if (cve.getConstraintName() != null && ACTIVE_EPISODE_CONSTRAINT_PATTERN.matcher(cve.getConstraintName()).find()) {
+                    return true;
+                }
+            }
+            if (current.getMessage() != null && ACTIVE_EPISODE_CONSTRAINT_PATTERN.matcher(current.getMessage()).find()) {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
     }
 
     private boolean isSlugConstraintViolation(DataIntegrityViolationException ex) {
@@ -267,6 +292,14 @@ public class ScreenEntryPersistenceAdapter implements ScreenEntryRepositoryPort 
     }
 
     @Override
+    public boolean existsActiveEpisodeByTitleIdAndNumber(UUID titleId, int episodeNumber) {
+        if (titleId == null || episodeNumber <= 0) {
+            return false;
+        }
+        return repository.existsActiveEpisodeByTitleIdAndNumber(titleId.toString(), episodeNumber);
+    }
+
+    @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public List<UUID> findEntryIdsByVideoMediaAssetIdForUpdate(UUID videoMediaAssetId) {
         Objects.requireNonNull(videoMediaAssetId, "Video media asset ID cannot be null.");
@@ -465,6 +498,39 @@ public class ScreenEntryPersistenceAdapter implements ScreenEntryRepositoryPort 
                 .stream()
                 .filter(Objects::nonNull)
                 .map(UUID::fromString)
+                .toList();
+    }
+
+    @Override
+    public List<UUID> findEntryIdsMatchingSearch(String query, int limit) {
+        if (query == null || query.isBlank() || limit <= 0) {
+            return List.of();
+        }
+        String trimmed = query.trim();
+        int safeLimit = Math.min(limit, 200);
+        return repository.findEntryIdsMatchingSearch(
+                        trimmed,
+                        org.springframework.data.domain.PageRequest.of(0, safeLimit)
+                )
+                .stream()
+                .filter(Objects::nonNull)
+                .map(UUID::fromString)
+                .toList();
+    }
+
+    @Override
+    public List<EntryVideoBinding> findEntryVideoBindingsMatchingSearch(String query, int limit) {
+        if (query == null || query.isBlank() || limit <= 0) {
+            return List.of();
+        }
+        String trimmed = query.trim();
+        int safeLimit = Math.min(limit, 200);
+        return repository.findEntryVideoBindingsMatchingSearch(
+                        trimmed,
+                        org.springframework.data.domain.PageRequest.of(0, safeLimit)
+                )
+                .stream()
+                .map(ScreenEntryPersistenceAdapter::toEntryVideoBinding)
                 .toList();
     }
 

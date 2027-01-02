@@ -615,65 +615,7 @@ class HlsAcceptanceFix01ContractTest {
                     .contains("\"avgBandwidth\":");
         }
 
-        // 2. Real production BOUNDED SPOOL path with efficient-h264-v1 (verifies avcC SPS + spool window provenance preservation!)
-        HlsSpoolUploaderProperties spoolProps = new HlsSpoolUploaderProperties(
-                true, 32, 64L * 1024L * 1024L, 128L * 1024L * 1024L, 2, 50L, 1
-        );
-        HlsDualDestinationStoragePort storagePort = mock(HlsDualDestinationStoragePort.class);
-        UUID assetId = UUID.randomUUID();
-        UUID pkgUuid = UUID.randomUUID();
-        when(storagePort.verifyRemoteTypedPackage(any(HlsTypedRemoteVerificationCommand.class)))
-                .thenAnswer(inv -> {
-                    HlsTypedRemoteVerificationCommand cmd = inv.getArgument(0);
-                    HlsTypedPackageManifest manifest = cmd.expectedManifest();
-                    return HlsTypedPackageVerification.fromRemoteVerification(
-                            cmd.bucketName(),
-                            manifest,
-                            new HlsTypedPackageVerification.RemoteVerificationEvidence(
-                                    HlsRemoteIntegrityProof.STREAMED_GET_MANIFESTS_AND_INITS_WITH_EXACT_LISTING,
-                                    true,
-                                    true,
-                                    true,
-                                    2,
-                                    manifest.entryManifestSha256(),
-                                    manifest.totalSizeBytes(),
-                                    manifest.objectCount(),
-                                    T0
-                            )
-                    );
-                });
-        LocalFfmpegHlsPackagingEngine.SpoolVideoPackagingResult spoolResult = engine.packageVideoOnlySourceWithSpool(
-                sourceMp4,
-                HlsRequestedRenditions.fromRequestOrNull(List.of("720p")),
-                HlsStorageKeyFormat.V2,
-                assetId,
-                1,
-                pkgUuid,
-                StorageProviderId.of("r2-hls"),
-                HlsStorageDestination.PUBLIC_HLS,
-                "kiemlai-pub",
-                spoolProps,
-                storagePort,
-                () -> true,
-                null,
-                null,
-                null,
-                null,
-                null,
-                8,
-                HlsEncodingProfile.EFFICIENT_H264_V1,
-                "slow"
-        );
-        assertThat(spoolResult.spoolResult().localReport().renditionsSummaryJson())
-                .contains("\"profile\":\"efficient-h264-v1\"")
-                .contains("\"segDur\":8")
-                .contains("\"preset\":\"slow\"")
-                .contains("\"codecs\":\"avc1.64001f\"")
-                .contains("\"level\":\"3.1\"")
-                .contains("\"bandwidth\":")
-                .contains("\"avgBandwidth\":");
-
-        // 3. Real production AUDIO_ONLY path measures real peakBps & avgBps in renditionsSummaryJson
+        // 2. Real production AUDIO_ONLY path measures real peakBps & avgBps in renditionsSummaryJson
         try (LocalFfmpegHlsPackagingEngine.LocalHlsAudioPackagingResult audioResult = engine.packageAudioOnlySource(
                 sourceMp4,
                 8,

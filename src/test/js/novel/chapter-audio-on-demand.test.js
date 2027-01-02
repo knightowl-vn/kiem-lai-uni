@@ -863,6 +863,7 @@ describe('MS-04.9H.9 — H.9I5C2A Manual Managed Play On-Demand Preparation Test
 
         const validation = {
             newChapterId: 'ch-2',
+            contentVersion: 1,
             title: 'Chapter 2',
             bodyEl: { innerHTML: '<p>Chapter 2</p>' }
         };

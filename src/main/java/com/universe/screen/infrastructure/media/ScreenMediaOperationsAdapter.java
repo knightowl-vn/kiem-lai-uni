@@ -57,6 +57,63 @@ public class ScreenMediaOperationsAdapter implements ScreenMediaOperationsPort {
     }
 
     @Override
+    public WorkspacePackagingWindowView getWorkspacePackagingWindow(
+            String statusFilter,
+            Collection<UUID> assetIdsOrNull,
+            int limit
+    ) {
+        MediaHlsOperationsQueueContract.WorkspacePackagingWindowDTO dto =
+                queueContract.getWorkspacePackagingWindow(statusFilter, assetIdsOrNull, limit);
+        List<MediaQueueJobView> items = dto.items().stream().map(this::mapJob).toList();
+        return new WorkspacePackagingWindowView(
+                dto.waitingCount(),
+                dto.activeCount(),
+                dto.failedCount(),
+                dto.recentCompletedCount(),
+                dto.cancelledCount(),
+                items,
+                dto.totalElements()
+        );
+    }
+
+    @Override
+    public List<JobStatusSummaryView> summarizeJobStatusesByIds(Collection<UUID> jobIds) {
+        if (jobIds == null || jobIds.isEmpty()) {
+            return List.of();
+        }
+        return queueContract.summarizeJobStatusesByIds(jobIds).stream()
+                .map(s -> new JobStatusSummaryView(s.jobId(), s.status(), s.completedAt()))
+                .toList();
+    }
+
+    @Override
+    public List<MediaQueueJobView> findJobsByIds(Collection<UUID> jobIds) {
+        if (jobIds == null || jobIds.isEmpty()) {
+            return List.of();
+        }
+        return queueContract.findJobsByIds(jobIds).stream().map(this::mapJob).toList();
+    }
+
+    @Override
+    public java.util.Map<UUID, EpisodeMediaReadinessView> summarizeEpisodeMediaStates(Collection<UUID> videoAssetIds) {
+        if (videoAssetIds == null || videoAssetIds.isEmpty()) {
+            return java.util.Map.of();
+        }
+        java.util.Map<UUID, MediaHlsOperationsQueueContract.AssetMediaReadinessSummaryDTO> raw =
+                queueContract.summarizeAssetMediaStates(videoAssetIds);
+        java.util.Map<UUID, EpisodeMediaReadinessView> out = new java.util.LinkedHashMap<>();
+        raw.forEach((id, dto) -> out.put(id, new EpisodeMediaReadinessView(
+                dto.assetId(),
+                dto.hlsReady(),
+                dto.readyTiers(),
+                dto.processingState(),
+                dto.activeJobStatus(),
+                dto.lastError()
+        )));
+        return out;
+    }
+
+    @Override
     public boolean cancelJobById(UUID jobId, String reason) {
         try {
             return queueContract.cancelJobById(jobId, reason);
@@ -111,6 +168,7 @@ public class ScreenMediaOperationsAdapter implements ScreenMediaOperationsPort {
                 j.createdAt(),
                 j.updatedAt(),
                 j.heartbeatAt(),
+                j.attemptStartedAt(),
                 j.nextAttemptAt(),
                 j.completedAt()
         );

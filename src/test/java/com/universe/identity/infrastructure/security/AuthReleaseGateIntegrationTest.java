@@ -50,9 +50,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
@@ -302,22 +302,22 @@ class AuthReleaseGateIntegrationTest {
     @Autowired
     private BlockingQueue<DispatchedResetEmail> dispatchedEmails;
 
-    @MockBean
+    @MockitoBean
     private SpringDataUserJpaRepository springDataUserJpaRepository;
 
-    @MockBean
+    @MockitoBean
     private RegisterUserUseCase registerUserUseCase;
 
-    @MockBean
+    @MockitoBean
     private GoogleOAuthUserService googleOAuthUserService;
 
-    @MockBean
+    @MockitoBean
     private ClientRegistrationRepository clientRegistrationRepository;
 
-    @MockBean
+    @MockitoBean
     private CurrentUserQueryPort currentUserQueryPort;
 
-    @MockBean
+    @MockitoBean
     private PublicHomepageReadContract publicHomepageReadContract;
 
     @BeforeEach
@@ -560,6 +560,10 @@ class AuthReleaseGateIntegrationTest {
         MvcResult loginResult = mockMvc.perform(post("/login")
                         .secure(true)
                         .session(preLoginSession)
+                        .with(req -> {
+                            req.setRequestedSessionId(preLoginId);
+                            return req;
+                        })
                         .with(csrf())
                         .param("username", ALICE_EMAIL)
                         .param("password", "AlicePass1")
@@ -667,7 +671,7 @@ class AuthReleaseGateIntegrationTest {
         // Device A's old Remember-Me cookie MUST NOT silently reauthenticate
         MvcResult rejectedRm = mockMvc.perform(get("https://localhost/protected/gate-probe").cookie(rememberMeA))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrl("https://localhost/login"))
+                .andExpect(redirectedUrl("/login"))
                 .andReturn();
         assertThat(ReleaseGateProbeController.BROWSER_HITS.get()).isEqualTo(browserHitsBefore);
         assertThat(rejectedRm.getResponse().getCookie("remember-me")).isNotNull();
@@ -747,7 +751,7 @@ class AuthReleaseGateIntegrationTest {
         // Device A old Remember-Me rejected
         mockMvc.perform(get("https://localhost/protected/gate-probe").cookie(rememberMeA))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrl("https://localhost/login"));
+                .andExpect(redirectedUrl("/login"));
     }
 
     @Test

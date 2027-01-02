@@ -39,9 +39,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
@@ -69,7 +69,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrlPattern;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(AdminHomepageController.class)
@@ -104,22 +103,22 @@ class AdminHomepageSecurityWebMvcTest {
     @Autowired
     private MockMvc mockMvc;
 
-    @MockBean private GetAdminHomepageStateUseCase getAdminStateUseCase;
-    @MockBean private SaveHomepageDraftUseCase saveDraftUseCase;
-    @MockBean private PublishHomepageDraftUseCase publishDraftUseCase;
-    @MockBean private RestoreHomepageRevisionToDraftUseCase restoreRevisionUseCase;
-    @MockBean private RestoreHomepageDefaultsToDraftUseCase restoreDefaultsUseCase;
-    @MockBean private ListHomepageMediaCandidatesUseCase listMediaCandidatesUseCase;
-    @MockBean private UploadHomepageImageUseCase uploadHomepageImageUseCase;
-    @MockBean private UploadHomepageVideoUseCase uploadHomepageVideoUseCase;
-    @MockBean private PrepareAndUploadHomepageVideoUseCase prepareAndUploadHomepageVideoUseCase;
-    @MockBean private GenerateHomepageVideoPosterUseCase generateHomepageVideoPosterUseCase;
-    @MockBean private UserIdentityContract userIdentityContract;
-    @MockBean private CurrentUserQueryPort currentUserQueryPort;
-    @MockBean private AuthenticatedEmailResolver authenticatedEmailResolver;
-    @MockBean private SpringDataUserJpaRepository userRepository;
-    @MockBean private GoogleOAuthUserService googleOAuthUserService;
-    @MockBean private UserDetailsService userDetailsService;
+    @MockitoBean private GetAdminHomepageStateUseCase getAdminStateUseCase;
+    @MockitoBean private SaveHomepageDraftUseCase saveDraftUseCase;
+    @MockitoBean private PublishHomepageDraftUseCase publishDraftUseCase;
+    @MockitoBean private RestoreHomepageRevisionToDraftUseCase restoreRevisionUseCase;
+    @MockitoBean private RestoreHomepageDefaultsToDraftUseCase restoreDefaultsUseCase;
+    @MockitoBean private ListHomepageMediaCandidatesUseCase listMediaCandidatesUseCase;
+    @MockitoBean private UploadHomepageImageUseCase uploadHomepageImageUseCase;
+    @MockitoBean private UploadHomepageVideoUseCase uploadHomepageVideoUseCase;
+    @MockitoBean private PrepareAndUploadHomepageVideoUseCase prepareAndUploadHomepageVideoUseCase;
+    @MockitoBean private GenerateHomepageVideoPosterUseCase generateHomepageVideoPosterUseCase;
+    @MockitoBean private UserIdentityContract userIdentityContract;
+    @MockitoBean private CurrentUserQueryPort currentUserQueryPort;
+    @MockitoBean private AuthenticatedEmailResolver authenticatedEmailResolver;
+    @MockitoBean private SpringDataUserJpaRepository userRepository;
+    @MockitoBean private GoogleOAuthUserService googleOAuthUserService;
+    @MockitoBean private UserDetailsService userDetailsService;
 
     @BeforeEach
     void setUp() {
@@ -172,15 +171,15 @@ class AdminHomepageSecurityWebMvcTest {
     void guestIsRedirectedToLoginOnAdminHomepageEndpoints() throws Exception {
         mockMvc.perform(get("/admin/homepage"))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrlPattern("**/login"));
+                .andExpect(redirectedUrl("/login"));
 
         mockMvc.perform(get("/admin/homepage/preview"))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrlPattern("**/login"));
+                .andExpect(redirectedUrl("/login"));
 
         mockMvc.perform(get("/admin/homepage/api/state"))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrlPattern("**/login"));
+                .andExpect(redirectedUrl("/login"));
     }
 
     @Test
@@ -250,7 +249,7 @@ class AdminHomepageSecurityWebMvcTest {
     @Test
     @WithMockUser(username = "admin@universe.local", roles = "ADMIN")
     void workingPreviewPostRequiresCsrfValidatesPayloadAndNeverMutatesDraftOrPublished() throws Exception {
-        String validWorkingScenesJson = new com.fasterxml.jackson.databind.ObjectMapper()
+        String validWorkingScenesJson = new tools.jackson.databind.ObjectMapper()
                 .writeValueAsString(HomepageDefaultsFactory.defaultPayload().getScenes());
 
         // Missing CSRF on POST /admin/homepage/preview -> rejected
@@ -293,7 +292,7 @@ class AdminHomepageSecurityWebMvcTest {
                         .contentType(MediaType.APPLICATION_FORM_URLENCODED)
                         .param("payloadJson", "{}"))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrlPattern("**/login"));
+                .andExpect(redirectedUrl("/login"));
     }
 
     @Test
@@ -366,7 +365,7 @@ class AdminHomepageSecurityWebMvcTest {
         MockMultipartFile file = new MockMultipartFile("file", "hero.png", "image/png", new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A});
         mockMvc.perform(multipart("/admin/homepage/api/media-upload").file(file).with(csrf()))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrlPattern("**/login"));
+                .andExpect(redirectedUrl("/login"));
     }
 
     @Test

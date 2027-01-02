@@ -35,6 +35,7 @@ import com.universe.screen.domain.ScreenTrackKind;
 import com.universe.screen.domain.ScreenTrackPublicationStatus;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.List;
 import java.util.Locale;
@@ -145,6 +146,11 @@ public class ManageScreenEntryLocalFirstIngestUseCase {
     public LocalFirstVideoIngestResult ingestLocalVideo(IngestLocalVideoCommand command) {
         Objects.requireNonNull(command, "IngestLocalVideoCommand cannot be null.");
         requireEnabled();
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException(
+                    "ingestLocalVideo() must execute outside an active database transaction (invokes FFprobe and streaming SHA-256)."
+            );
+        }
 
         // =========================================================================
         // PHASE 1: UPFRONT VALIDATION & PROBING (strictly outside DB tx, 0 writes)
@@ -630,12 +636,20 @@ public class ManageScreenEntryLocalFirstIngestUseCase {
                         ? canonicalRequestedRenditions
                         : resolveEligibleTierNamesFromProbe(effectiveVideoProbe);
                 IncrementalJobRequestOutcomeView immutableOutcome =
-                        incrementalHlsPort.requestInitialImmutablePublication(
-                                effectiveVideoAssetId,
-                                effectiveInitialRenditions,
-                                normalizedEncodingProfile,
-                                normalizeIdempotencyKeyOrNull(command.idempotencyKey())
-                        );
+                        command.preallocatedPackagingJobId() != null
+                                ? incrementalHlsPort.requestInitialImmutablePublication(
+                                        effectiveVideoAssetId,
+                                        effectiveInitialRenditions,
+                                        normalizedEncodingProfile,
+                                        normalizeIdempotencyKeyOrNull(command.idempotencyKey()),
+                                        command.preallocatedPackagingJobId()
+                                )
+                                : incrementalHlsPort.requestInitialImmutablePublication(
+                                        effectiveVideoAssetId,
+                                        effectiveInitialRenditions,
+                                        normalizedEncodingProfile,
+                                        normalizeIdempotencyKeyOrNull(command.idempotencyKey())
+                                );
                 HybridPackagingStatusView statusSnapshot = null;
                 try {
                     statusSnapshot = hybridPackagingUseCase.getHybridPackagingStatus(
@@ -1325,8 +1339,35 @@ public class ManageScreenEntryLocalFirstIngestUseCase {
             String dubbedAudioLabel,
             List<String> requestedVideoRenditions,
             String encodingProfile,
-            String idempotencyKey
+            String idempotencyKey,
+            UUID preallocatedPackagingJobId
     ) {
+        public IngestLocalVideoCommand(
+                UUID titleId,
+                UUID entryId,
+                String relativePath,
+                boolean replaceExisting,
+                UUID expectedCurrentVideoMediaAssetId,
+                boolean extractEmbeddedOriginalAudio,
+                String originalAudioLanguage,
+                String originalAudioLabel,
+                boolean publishOriginalAudioTrack,
+                boolean enqueueHybridPackaging,
+                String dubbedAudioRelativePath,
+                String dubbedAudioLanguage,
+                String dubbedAudioLabel,
+                List<String> requestedVideoRenditions,
+                String encodingProfile,
+                String idempotencyKey
+        ) {
+            this(
+                    titleId, entryId, relativePath, replaceExisting, expectedCurrentVideoMediaAssetId,
+                    extractEmbeddedOriginalAudio, originalAudioLanguage, originalAudioLabel,
+                    publishOriginalAudioTrack, enqueueHybridPackaging, dubbedAudioRelativePath,
+                    dubbedAudioLanguage, dubbedAudioLabel, requestedVideoRenditions, encodingProfile,
+                    idempotencyKey, null
+            );
+        }
         public IngestLocalVideoCommand(
                 UUID titleId,
                 UUID entryId,

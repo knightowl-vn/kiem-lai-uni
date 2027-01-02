@@ -1,6 +1,6 @@
 package com.universe.screen.entry.admin;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.universe.configuration.SecurityBeanConfig;
 import com.universe.identity.application.oauth.GoogleOAuthUserService;
 import com.universe.identity.application.ports.CurrentUserQueryPort;
@@ -30,9 +30,9 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
@@ -56,7 +56,6 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrlPattern;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(AdminScreenEntryVideoController.class)
@@ -102,31 +101,31 @@ class AdminScreenEntryVideoSecurityIntegrationTest {
     @Autowired
     private ObjectMapper objectMapper;
 
-    @MockBean
+    @MockitoBean
     private SpringDataUserJpaRepository springDataUserJpaRepository;
 
-    @MockBean
+    @MockitoBean
     private UserIdentityContract userIdentityContract;
 
-    @MockBean
+    @MockitoBean
     private CurrentUserQueryPort currentUserQueryPort;
 
-    @MockBean
+    @MockitoBean
     private AuthenticatedEmailResolver authenticatedEmailResolver;
 
-    @MockBean
+    @MockitoBean
     private UserDetailsService userDetailsService;
 
-    @MockBean
+    @MockitoBean
     private GetScreenTitleDetailUseCase getScreenTitleDetailUseCase;
 
-    @MockBean
+    @MockitoBean
     private GetScreenEntryDetailUseCase getScreenEntryDetailUseCase;
 
-    @MockBean
+    @MockitoBean
     private DetachScreenEntryVideoUseCase detachScreenEntryVideoUseCase;
 
-    @MockBean
+    @MockitoBean
     private ReconcileScreenEntryVideoVisibilityUseCase reconcileScreenEntryVideoVisibilityUseCase;
 
     private Instant now;
@@ -183,7 +182,7 @@ class AdminScreenEntryVideoSecurityIntegrationTest {
                         .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrlPattern("**/login"));
+                .andExpect(redirectedUrl("/login"));
 
         verify(detachScreenEntryVideoUseCase, never()).execute(any(), any(), any());
     }
@@ -305,7 +304,7 @@ class AdminScreenEntryVideoSecurityIntegrationTest {
         mockMvc.perform(post("/admin/screen/titles/{titleId}/entries/{entryId}/video/reconcile", TITLE_ID, ENTRY_ID)
                         .with(csrf()))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrlPattern("**/login"));
+                .andExpect(redirectedUrl("/login"));
 
         verify(reconcileScreenEntryVideoVisibilityUseCase, never()).execute(any(), any());
     }

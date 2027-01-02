@@ -21,9 +21,9 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.security.core.userdetails.UserDetailsService;
@@ -46,7 +46,6 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.model;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrlPattern;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.view;
 
@@ -90,22 +89,22 @@ class ReaderReadingHistorySecurityIntegrationTest {
     @Autowired
     private MockMvc mockMvc;
 
-    @MockBean
+    @MockitoBean
     private SpringDataUserJpaRepository springDataUserJpaRepository;
 
-    @MockBean
+    @MockitoBean
     private RecordReadingHistoryUseCase recordReadingHistoryUseCase;
 
-    @MockBean
+    @MockitoBean
     private ListUserReadingHistoryUseCase listUserReadingHistoryUseCase;
 
-    @MockBean
+    @MockitoBean
     private CurrentUserQueryPort currentUserQueryPort;
 
-    @MockBean
+    @MockitoBean
     private AuthenticatedEmailResolver authenticatedEmailResolver;
 
-    @MockBean
+    @MockitoBean
     private UserDetailsService userDetailsService;
 
     @BeforeEach
@@ -138,7 +137,7 @@ class ReaderReadingHistorySecurityIntegrationTest {
     void postHistoryAnonymousShouldRedirectToLogin() throws Exception {
         mockMvc.perform(post("/novel/chapters/" + CHAPTER_ID + "/history").with(csrf()))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrlPattern("**/login"));
+                .andExpect(redirectedUrl("/login"));
 
         verifyNoInteractions(recordReadingHistoryUseCase);
     }
@@ -171,7 +170,7 @@ class ReaderReadingHistorySecurityIntegrationTest {
     void getHistoryAnonymousShouldRedirectToLogin() throws Exception {
         mockMvc.perform(get("/novel/history"))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrlPattern("**/login"));
+                .andExpect(redirectedUrl("/login"));
 
         verifyNoInteractions(listUserReadingHistoryUseCase);
     }

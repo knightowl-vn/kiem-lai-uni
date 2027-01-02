@@ -24,9 +24,9 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.security.core.userdetails.UserDetailsService;
@@ -44,7 +44,6 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.flash;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrlPattern;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(AdminNovelChapterWikiReferenceCommandController.class)
@@ -86,28 +85,28 @@ class AdminNovelChapterWikiReferenceCommandSecurityIntegrationTest {
     @Autowired
     private MockMvc mockMvc;
 
-    @MockBean
+    @MockitoBean
     private SpringDataUserJpaRepository springDataUserJpaRepository;
 
-    @MockBean
+    @MockitoBean
     private BindChapterWideWikiReferenceUseCase bindChapterWideWikiReferenceUseCase;
 
-    @MockBean
+    @MockitoBean
     private BindOccurrenceSpecificWikiReferenceUseCase bindOccurrenceSpecificWikiReferenceUseCase;
 
-    @MockBean
+    @MockitoBean
     private RemoveChapterWikiReferenceUseCase removeChapterWikiReferenceUseCase;
 
-    @MockBean
+    @MockitoBean
     private UserIdentityContract userIdentityContract;
 
-    @MockBean
+    @MockitoBean
     private CurrentUserQueryPort currentUserQueryPort;
 
-    @MockBean
+    @MockitoBean
     private AuthenticatedEmailResolver authenticatedEmailResolver;
 
-    @MockBean
+    @MockitoBean
     private UserDetailsService userDetailsService;
 
     @BeforeEach
@@ -146,7 +145,7 @@ class AdminNovelChapterWikiReferenceCommandSecurityIntegrationTest {
                         .param("term", "Trần Bình An")
                         .param("wikiArticleId", ARTICLE_ID.toString()))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrlPattern("**/login"));
+                .andExpect(redirectedUrl("/login"));
     }
 
     @Test

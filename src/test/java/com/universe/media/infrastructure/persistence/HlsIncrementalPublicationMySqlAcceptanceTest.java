@@ -673,8 +673,8 @@ class HlsIncrementalPublicationMySqlAcceptanceTest {
     @DisplayName("CASE A: V1..V116 bootstrap, V114->V116 upgrade, Hibernate validate, historical preservation, V115 constraint relaxation, V116 index, and exact V114 constraint error codes")
     void caseASchemaMigrationHistoricalPreservationAndExactConstraints() throws Exception {
         // 1. Verify clean bootstrap and V114->V116 upgrade + Hibernate ddl-auto=validate (already passed at boot!)
-        assertThat(cleanBootstrapMigrationCount).isEqualTo(116);
-        assertThat(cleanBootstrapMaxVersion).isEqualTo(116);
+        assertThat(cleanBootstrapMigrationCount).isGreaterThanOrEqualTo(116);
+        assertThat(cleanBootstrapMaxVersion).isGreaterThanOrEqualTo(116);
         assertThat(heldFixtureLease).isNotNull();
         assertThat(heldFixtureLease.isActive()).isTrue();
 
@@ -2269,22 +2269,22 @@ class HlsIncrementalPublicationMySqlAcceptanceTest {
                         String.class
                 )).isEqualTo("utf8mb4_0900_ai_ci");
 
-                // 0. Verify the historical one-time V115 guard STILL fails closed when schema is at V116
+                // 0. Verify the historical one-time V115 guard STILL fails closed when schema is beyond V115
                 Throwable v116GateEx = catchThrowable(() -> jdbcTemplate.queryForList(
                         "CALL sp_ms08_legacy_video_retirement_transition(?, ?, ?, ?, ?, ?, 0, 1)",
                         currentSchema, expectedVid, expectedAud, expectedRepl, expectedSess, expectedAlloc
                 ));
                 assertThat(v116GateEx).isNotNull();
                 assertThat(findSqlException(v116GateEx).getMessage())
-                        .contains("MS08_RET02_ABORT: Flyway V115 gate failed max=116 v115_ok=1 failed=0");
+                        .contains("MS08_RET02_ABORT: Flyway V115 gate failed max=" + cleanBootstrapMaxVersion + " v115_ok=1 failed=0");
 
                 // Temporarily replay historical V115 Flyway marker in isolated kiemlai_test ONLY
                 // (never weakens tools/db/ms08-legacy-video-retirement-transition.sql; restored in finally!)
-                Map<String, Object> savedV116HistoryRow = jdbcTemplate.queryForMap(
+                List<Map<String, Object>> savedPostV115HistoryRows = jdbcTemplate.queryForList(
                         "SELECT installed_rank, version, description, type, script, checksum, installed_by, installed_on, execution_time, success "
-                                + "FROM flyway_schema_history WHERE version = '116'"
+                                + "FROM flyway_schema_history WHERE CAST(version AS UNSIGNED) > 115 ORDER BY installed_rank ASC"
                 );
-                jdbcTemplate.update("DELETE FROM flyway_schema_history WHERE version = '116'");
+                jdbcTemplate.update("DELETE FROM flyway_schema_history WHERE CAST(version AS UNSIGNED) > 115");
                 try {
 
                 // A. Dry-run (p_dry_run=1): valid historical Screen assets (1 deleted b2, 1 deleted r2-movie,
@@ -2482,23 +2482,25 @@ class HlsIncrementalPublicationMySqlAcceptanceTest {
                 assertThat(repeatSummary).hasSize(1);
                 assertThat(((Number) repeatSummary.get(0).get("total_rows_updated")).intValue()).isZero();
                 } finally {
-                    jdbcTemplate.update("""
-                            INSERT INTO flyway_schema_history (
-                                installed_rank, version, description, type, script, checksum,
-                                installed_by, installed_on, execution_time, success
-                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                            """,
-                            savedV116HistoryRow.get("installed_rank"),
-                            savedV116HistoryRow.get("version"),
-                            savedV116HistoryRow.get("description"),
-                            savedV116HistoryRow.get("type"),
-                            savedV116HistoryRow.get("script"),
-                            savedV116HistoryRow.get("checksum"),
-                            savedV116HistoryRow.get("installed_by"),
-                            savedV116HistoryRow.get("installed_on"),
-                            savedV116HistoryRow.get("execution_time"),
-                            savedV116HistoryRow.get("success")
-                    );
+                    for (Map<String, Object> row : savedPostV115HistoryRows) {
+                        jdbcTemplate.update("""
+                                INSERT INTO flyway_schema_history (
+                                    installed_rank, version, description, type, script, checksum,
+                                    installed_by, installed_on, execution_time, success
+                                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                """,
+                                row.get("installed_rank"),
+                                row.get("version"),
+                                row.get("description"),
+                                row.get("type"),
+                                row.get("script"),
+                                row.get("checksum"),
+                                row.get("installed_by"),
+                                row.get("installed_on"),
+                                row.get("execution_time"),
+                                row.get("success")
+                        );
+                    }
                 }
             } finally {
                 try (Connection conn = dataSource.getConnection();

@@ -39,10 +39,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
-import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
-import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
+import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -115,16 +115,16 @@ class CommentReplyNotificationIntegrationTest {
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
-    @MockBean
+    @MockitoBean
     private WikiArticleQueryPort wikiArticleQueryPort;
 
-    @MockBean
+    @MockitoBean
     private CommunityPostQueryPort communityPostQueryPort;
 
-    @MockBean
+    @MockitoBean
     private CommunityPostInteractionMutationPort communityPostInteractionMutationPort;
 
-    @MockBean
+    @MockitoBean
     private ScreenDiscussionContract screenDiscussionContract;
 
     @Autowired
@@ -145,7 +145,7 @@ class CommentReplyNotificationIntegrationTest {
     @Autowired
     private MarkAllNotificationsReadUseCase markAllNotificationsReadUseCase;
 
-    @SpyBean
+    @MockitoSpyBean
     private NotificationPersistenceAdapter notificationPersistenceAdapter;
 
     @BeforeEach

@@ -2,6 +2,7 @@ package com.universe.media.application.hls;
 
 import com.universe.media.application.ports.MediaAssetRepositoryPort;
 import com.universe.media.application.ports.MediaAssetVersionRepositoryPort;
+import com.universe.media.application.ports.MediaSourceIntakeRepositoryPort;
 import com.universe.media.application.ports.MediaVideoHlsPackageRepositoryPort;
 import com.universe.media.application.ports.MediaVideoPackagingJobCandidate;
 import com.universe.media.application.ports.MediaVideoPackagingJobRepositoryPort;
@@ -11,6 +12,8 @@ import com.universe.media.contracts.interfaces.MediaHlsAudioTrackTargetProvider.
 import com.universe.media.domain.MediaAsset;
 import com.universe.media.domain.MediaAssetStatus;
 import com.universe.media.domain.MediaAssetVersion;
+import com.universe.media.domain.MediaSourceIntake;
+import com.universe.media.domain.MediaSourceIntakeStatus;
 import com.universe.media.domain.MediaVideoHlsPackage;
 import com.universe.media.domain.MediaVideoHlsPackageStatus;
 import com.universe.media.domain.MediaVideoPackagingJob;
@@ -31,6 +34,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Claims or reclaims one eligible HLS packaging job using a bounded lock-free candidate scan
@@ -51,6 +55,7 @@ public class ClaimMediaVideoPackagingJobUseCase {
     private final TransactionTemplate requiresNewTransactionTemplate;
     private final List<MediaHlsAudioTrackTargetProvider> audioTrackTargetProviders;
     private final CompleteVerifiedIncrementalHlsPublicationUseCase incrementalPublicationUseCase;
+    private final MediaSourceIntakeRepositoryPort sourceIntakeRepositoryPortOrNull;
 
     @Autowired
     public ClaimMediaVideoPackagingJobUseCase(
@@ -61,7 +66,8 @@ public class ClaimMediaVideoPackagingJobUseCase {
             ClockPort clockPort,
             PlatformTransactionManager transactionManager,
             ObjectProvider<MediaHlsAudioTrackTargetProvider> audioTrackTargetProviders,
-            ObjectProvider<CompleteVerifiedIncrementalHlsPublicationUseCase> incrementalPublicationUseCaseProvider
+            ObjectProvider<CompleteVerifiedIncrementalHlsPublicationUseCase> incrementalPublicationUseCaseProvider,
+            ObjectProvider<MediaSourceIntakeRepositoryPort> sourceIntakeRepositoryPortProvider
     ) {
         this(
                 mediaAssetRepositoryPort,
@@ -71,7 +77,8 @@ public class ClaimMediaVideoPackagingJobUseCase {
                 clockPort,
                 transactionManager,
                 audioTrackTargetProviders != null ? audioTrackTargetProviders.orderedStream().toList() : List.of(),
-                incrementalPublicationUseCaseProvider != null ? incrementalPublicationUseCaseProvider.getIfAvailable() : null
+                incrementalPublicationUseCaseProvider != null ? incrementalPublicationUseCaseProvider.getIfAvailable() : null,
+                sourceIntakeRepositoryPortProvider != null ? sourceIntakeRepositoryPortProvider.getIfAvailable() : null
         );
     }
 
@@ -143,6 +150,30 @@ public class ClaimMediaVideoPackagingJobUseCase {
             List<MediaHlsAudioTrackTargetProvider> audioTrackTargetProviders,
             CompleteVerifiedIncrementalHlsPublicationUseCase incrementalPublicationUseCase
     ) {
+        this(
+                mediaAssetRepositoryPort,
+                mediaAssetVersionRepositoryPort,
+                packagingJobRepositoryPort,
+                hlsPackageRepositoryPort,
+                clockPort,
+                transactionManager,
+                audioTrackTargetProviders,
+                incrementalPublicationUseCase,
+                null
+        );
+    }
+
+    public ClaimMediaVideoPackagingJobUseCase(
+            MediaAssetRepositoryPort mediaAssetRepositoryPort,
+            MediaAssetVersionRepositoryPort mediaAssetVersionRepositoryPort,
+            MediaVideoPackagingJobRepositoryPort packagingJobRepositoryPort,
+            MediaVideoHlsPackageRepositoryPort hlsPackageRepositoryPort,
+            ClockPort clockPort,
+            PlatformTransactionManager transactionManager,
+            List<MediaHlsAudioTrackTargetProvider> audioTrackTargetProviders,
+            CompleteVerifiedIncrementalHlsPublicationUseCase incrementalPublicationUseCase,
+            MediaSourceIntakeRepositoryPort sourceIntakeRepositoryPortOrNull
+    ) {
         this.mediaAssetRepositoryPort = Objects.requireNonNull(mediaAssetRepositoryPort, "MediaAssetRepositoryPort cannot be null.");
         this.mediaAssetVersionRepositoryPort = mediaAssetVersionRepositoryPort;
         this.packagingJobRepositoryPort = Objects.requireNonNull(packagingJobRepositoryPort, "MediaVideoPackagingJobRepositoryPort cannot be null.");
@@ -153,6 +184,7 @@ public class ClaimMediaVideoPackagingJobUseCase {
         this.requiresNewTransactionTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.audioTrackTargetProviders = audioTrackTargetProviders != null ? List.copyOf(audioTrackTargetProviders) : List.of();
         this.incrementalPublicationUseCase = incrementalPublicationUseCase;
+        this.sourceIntakeRepositoryPortOrNull = sourceIntakeRepositoryPortOrNull;
     }
 
     public Optional<ClaimedVideoPackagingLease> claimNext(
@@ -238,6 +270,7 @@ public class ClaimMediaVideoPackagingJobUseCase {
                 );
 
         for (MediaVideoPackagingJobCandidate candidate : candidates) {
+            AtomicReference<FencedJobCancellationNotice> fencedCancellationRef = new AtomicReference<>();
             Optional<ClaimedVideoPackagingLease> claimed = requiresNewTransactionTemplate.execute(status ->
                     tryClaimCandidateInTransaction(
                             candidate,
@@ -247,14 +280,46 @@ public class ClaimMediaVideoPackagingJobUseCase {
                             outputBucketName.trim(),
                             segmentDurationSeconds,
                             expectedPackagingMode,
-                            sourceLocalityFilter
+                            sourceLocalityFilter,
+                            fencedCancellationRef
                     )
             );
+            FencedJobCancellationNotice fencedNotice = fencedCancellationRef.get();
+            if (fencedNotice != null && expectedPackagingMode == MediaVideoPackagingMode.HYBRID
+                    && !audioTrackTargetProviders.isEmpty()) {
+                notifyPostCommitIntakeFenceCancellation(fencedNotice);
+            }
             if (claimed != null && claimed.isPresent()) {
                 return claimed;
             }
         }
         return Optional.empty();
+    }
+
+    private record FencedJobCancellationNotice(UUID assetId, UUID jobId, String reason) {
+    }
+
+    private void notifyPostCommitIntakeFenceCancellation(FencedJobCancellationNotice notice) {
+        for (MediaHlsAudioTrackTargetProvider provider : audioTrackTargetProviders) {
+            if (provider == null) {
+                continue;
+            }
+            try {
+                provider.onHybridJobPackagingOutcome(
+                        notice.assetId(),
+                        notice.jobId(),
+                        false,
+                        false,
+                        false,
+                        null,
+                        true,
+                        "INTAKE_CANCELLED",
+                        notice.reason()
+                );
+            } catch (RuntimeException ignored) {
+                // Best-effort post-commit notification; packaging job cancellation is already committed.
+            }
+        }
     }
 
     public static void validateSegmentDurationSeconds(int segmentDurationSeconds) {
@@ -276,7 +341,8 @@ public class ClaimMediaVideoPackagingJobUseCase {
             String outputBucketName,
             int segmentDurationSeconds,
             MediaVideoPackagingMode expectedPackagingMode,
-            HlsWorkerSourceLocalityFilter sourceLocalityFilter
+            HlsWorkerSourceLocalityFilter sourceLocalityFilter,
+            AtomicReference<FencedJobCancellationNotice> fencedCancellationOut
     ) {
         // STEP 1: MediaAsset lock FIRST (eliminates implicit InnoDB FK S-lock cycle on Package INSERT)
         Optional<MediaAsset> assetOpt = mediaAssetRepositoryPort.findByIdForUpdate(candidate.assetId());
@@ -328,6 +394,36 @@ public class ClaimMediaVideoPackagingJobUseCase {
             job.markExhaustedFailure("Lease expired after maximum attempts (" + job.getMaxAttempts() + ").", lockedNow);
             packagingJobRepositoryPort.save(job);
             return Optional.empty();
+        }
+
+        // STEP 2.4 (FINAL-GUARDS01): Non-locking durable source-intake claim fence under T1 -> T2.
+        // Never acquires a row lock on media_source_intakes (preserving T0 -> T1 -> T2 lock ordering).
+        // Prevents any job linked to a cancelled, failed, or unfinalized intake from being claimed,
+        // and deterministically self-heal-cancels ONLY this exact job if its intake was cancelled/failed.
+        if (sourceIntakeRepositoryPortOrNull != null) {
+            Optional<MediaSourceIntake> intakeOpt = sourceIntakeRepositoryPortOrNull.findByPackagingJobId(job.getId());
+            if (intakeOpt.isPresent()) {
+                MediaSourceIntake originatingIntake = intakeOpt.get();
+                MediaSourceIntakeStatus intakeStatus = originatingIntake.getStatus();
+                if (intakeStatus == MediaSourceIntakeStatus.CANCELLED
+                        || intakeStatus == MediaSourceIntakeStatus.INTAKE_FAILED) {
+                    String fenceReason = "Originating source intake [" + originatingIntake.getId()
+                            + "] is " + intakeStatus + "; cancelling exact packaging job.";
+                    abandonPreviousAttemptPackageIfProcessing(job, fenceReason, lockedNow);
+                    abandonJobOwnedHybridCandidatesIfPresent(asset.getId(), job, fenceReason);
+                    job.cancel(fenceReason, lockedNow);
+                    packagingJobRepositoryPort.save(job);
+                    if (fencedCancellationOut != null) {
+                        fencedCancellationOut.set(new FencedJobCancellationNotice(asset.getId(), job.getId(), fenceReason));
+                    }
+                    return Optional.empty();
+                }
+                if (intakeStatus != MediaSourceIntakeStatus.PACKAGING_JOB_CREATED) {
+                    // Handoff still in flight (READY_FOR_PACKAGING / SOURCE_VERIFIED / VALIDATING_SOURCE):
+                    // defer cleanly without cancelling until finalization commits or cancels.
+                    return Optional.empty();
+                }
+            }
         }
 
         // STEP 2.5 (CP04-B B5): Authoritative T5 candidate replacement fencing strictly AFTER
@@ -405,6 +501,12 @@ public class ClaimMediaVideoPackagingJobUseCase {
             MediaVideoPackagingJob job,
             HlsWorkerSourceLocalityFilter sourceLocalityFilter
     ) {
+        if (!sourceLocalityFilter.matchesStorageRoot(job.getTargetStorageRootId())) {
+            return false;
+        }
+        if (sourceLocalityFilter.matchMode() == HlsWorkerSourceLocalityFilter.MatchMode.ANY) {
+            return true;
+        }
         if (mediaAssetVersionRepositoryPort == null) {
             // Fail closed: cannot prove source-locality eligibility without version repository access.
             return false;

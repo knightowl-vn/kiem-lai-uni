@@ -189,6 +189,7 @@ public class ManageScreenMediaOperationsUseCase {
                     job.createdAt(),
                     job.updatedAt(),
                     job.heartbeatAt(),
+                    job.attemptStartedAt(),
                     job.nextAttemptAt(),
                     job.completedAt()
             ));
@@ -250,9 +251,24 @@ public class ManageScreenMediaOperationsUseCase {
             Instant createdAt,
             Instant updatedAt,
             Instant heartbeatAt,
+            Instant attemptStartedAt,
             Instant nextAttemptAt,
             Instant completedAt
     ) {
+        public ScreenMediaOperationsRowView(
+                UUID jobId, UUID assetId, UUID titleId, String titleName,
+                UUID entryId, String entryTitle, Integer episodeNumber, String episodeAdminUrl,
+                String sourceFilename, List<String> requestedRenditions, String operationKind,
+                String jobIntent, String status, String encodingProfile,
+                int attemptCount, int maxAttempts, boolean cancellable, boolean retryEligible,
+                boolean checkpointRetained, PackagingProgressView progress, String lastError,
+                Instant createdAt, Instant updatedAt, Instant heartbeatAt, Instant nextAttemptAt, Instant completedAt
+        ) {
+            this(jobId, assetId, titleId, titleName, entryId, entryTitle, episodeNumber, episodeAdminUrl,
+                    sourceFilename, requestedRenditions, operationKind, jobIntent, status, encodingProfile,
+                    attemptCount, maxAttempts, cancellable, retryEligible, checkpointRetained, progress, lastError,
+                    createdAt, updatedAt, heartbeatAt, null, nextAttemptAt, completedAt);
+        }
     }
 
     public record ScreenMediaOperationsPageView(

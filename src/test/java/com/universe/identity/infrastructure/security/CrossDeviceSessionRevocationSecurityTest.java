@@ -26,9 +26,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.ResponseEntity;
@@ -180,25 +180,25 @@ class CrossDeviceSessionRevocationSecurityTest {
     @Autowired
     private Map<String, UserJpaEntity> accountStore;
 
-    @MockBean
+    @MockitoBean
     private SpringDataUserJpaRepository userJpaRepository;
 
-    @MockBean
+    @MockitoBean
     private ResetPasswordService resetPasswordService;
 
-    @MockBean
+    @MockitoBean
     private GoogleOAuthUserService googleOAuthUserService;
 
-    @MockBean
+    @MockitoBean
     private ClientRegistrationRepository clientRegistrationRepository;
 
-    @MockBean
+    @MockitoBean
     private CurrentUserQueryPort currentUserQueryPort;
 
-    @MockBean
+    @MockitoBean
     private AuthenticatedEmailResolver authenticatedEmailResolver;
 
-    @MockBean
+    @MockitoBean
     private PublicHomepageReadContract publicHomepageReadContract;
 
     @BeforeEach
@@ -242,6 +242,10 @@ class CrossDeviceSessionRevocationSecurityTest {
 
         MvcResult loginA = mockMvc.perform(post("/login")
                         .session(preLoginSessionA)
+                        .with(req -> {
+                            req.setRequestedSessionId(preLoginSessionIdA);
+                            return req;
+                        })
                         .with(csrf())
                         .param("username", USER_A_EMAIL)
                         .param("password", "AliceOldPass1")
@@ -325,7 +329,7 @@ class CrossDeviceSessionRevocationSecurityTest {
         // 7. Device A sends ONLY the old remember-me cookie -> MUST NOT silently reauthenticate!
         MvcResult rejectedRememberMe = mockMvc.perform(get("/protected/browser-probe").cookie(rememberMeCookieA))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrl("http://localhost/login"))
+                .andExpect(redirectedUrl("/login"))
                 .andReturn();
         assertThat(ProtectedProbeController.PROTECTED_PAGE_HITS.get()).isEqualTo(hitsBeforeRevokedAttempts);
         Cookie cancelledCookie = rejectedRememberMe.getResponse().getCookie("remember-me");

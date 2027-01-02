@@ -26,10 +26,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
@@ -112,26 +112,26 @@ class MediaVideoDeliveryIntegrationTest {
     @Autowired
     private TestB2StoragePort b2StoragePort;
 
-    @MockBean
+    @MockitoBean
     private GetMediaImageVariantContentUseCase getMediaImageVariantContentUseCase;
 
     // Security mock beans required by SecurityBeanConfig
-    @MockBean
+    @MockitoBean
     private AccountStatusFilter accountStatusFilter;
 
-    @MockBean
+    @MockitoBean
     private UserDetailsService userDetailsService;
 
-    @MockBean
+    @MockitoBean
     private CustomAuthenticationFailureHandler customAuthenticationFailureHandler;
 
-    @MockBean
+    @MockitoBean
     private GoogleOAuthSuccessHandler googleOAuthSuccessHandler;
 
-    @MockBean
+    @MockitoBean
     private com.universe.identity.application.ports.CurrentUserQueryPort currentUserQueryPort;
 
-    @MockBean
+    @MockitoBean
     private com.universe.shared.security.AuthenticatedEmailResolver authenticatedEmailResolver;
 
     @BeforeEach

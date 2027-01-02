@@ -1,6 +1,6 @@
 package com.universe.homepage.domain;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.universe.homepage.application.PublicHomepageSnapshotMapper;
 import com.universe.homepage.contracts.dto.HomepageFontFamily;
 import com.universe.homepage.contracts.dto.HomepageFontWeight;

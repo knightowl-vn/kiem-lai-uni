@@ -201,6 +201,22 @@ public interface MediaHlsLocalFirstContract {
     Optional<LocalFirstAssetInfoDTO> inspectLocalFirstAsset(UUID mediaAssetId);
 
     /**
+     * Atomically relocates an existing ACTIVE {@code local-source} asset's current version to a new
+     * storage root and relative path ONLY when verified SHA-256 and exact byte size match the existing
+     * version, preserving {@code assetId}, {@code versionId}, {@code versionNumber}, and all healthy HLS.
+     * Also rebinds any unleased {@code PENDING} packaging jobs for that source version.
+     */
+    default RelocatedLocalSourceDTO relocateLocalSourceVersion(
+            UUID mediaAssetId,
+            String verifiedSha256,
+            long expectedSizeBytes,
+            String newStorageRootId,
+            String newRelativePath
+    ) {
+        throw new UnsupportedOperationException("Local-first source relocation is not configured.");
+    }
+
+    /**
      * Streams SHA-256 content hash for an authorized local-first source file strictly outside
      * any database transaction so Screen can verify exact source identity during retry reconciliation
      * without creating duplicate MediaAsset rows or reusing a modified file.
@@ -396,6 +412,17 @@ public interface MediaHlsLocalFirstContract {
         }
     }
 
+    record RelocatedLocalSourceDTO(
+            UUID assetId,
+            UUID versionId,
+            int versionNumber,
+            String previousStorageRootId,
+            String newStorageRootId,
+            String newRelativePath,
+            int reboundPendingJobsCount
+    ) {
+    }
+
     record LocalFirstAssetInfoDTO(
             UUID assetId,
             MediaTypeDTO mediaType,
@@ -408,8 +435,27 @@ public interface MediaHlsLocalFirstContract {
             long sizeBytes,
             String mimeType,
             String contentHash,
-            boolean physicallyAccessible
+            boolean physicallyAccessible,
+            String sourceStorageRootId
     ) {
+        public LocalFirstAssetInfoDTO(
+                UUID assetId,
+                MediaTypeDTO mediaType,
+                MediaAssetStatusDTO status,
+                MediaVisibilityDTO visibility,
+                int currentVersionNumber,
+                String clientTag,
+                String originalFilename,
+                String relativePath,
+                long sizeBytes,
+                String mimeType,
+                String contentHash,
+                boolean physicallyAccessible
+        ) {
+            this(assetId, mediaType, status, visibility, currentVersionNumber, clientTag,
+                    originalFilename, relativePath, sizeBytes, mimeType, contentHash, physicallyAccessible, null);
+        }
+
         public LocalFirstAssetInfoDTO(
                 UUID assetId,
                 MediaTypeDTO mediaType,
@@ -424,7 +470,7 @@ public interface MediaHlsLocalFirstContract {
                 String contentHash
         ) {
             this(assetId, mediaType, status, visibility, currentVersionNumber, clientTag,
-                    originalFilename, relativePath, sizeBytes, mimeType, contentHash, true);
+                    originalFilename, relativePath, sizeBytes, mimeType, contentHash, true, null);
         }
 
         public LocalFirstAssetInfoDTO(
@@ -440,7 +486,7 @@ public interface MediaHlsLocalFirstContract {
                 String mimeType
         ) {
             this(assetId, mediaType, status, visibility, currentVersionNumber, clientTag,
-                    originalFilename, relativePath, sizeBytes, mimeType, null, true);
+                    originalFilename, relativePath, sizeBytes, mimeType, null, true, null);
         }
     }
 }

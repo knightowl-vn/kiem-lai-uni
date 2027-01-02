@@ -46,4 +46,17 @@ public interface MediaAssetVersionRepositoryPort {
     void deleteByAssetId(
             UUID assetId
     );
+
+    default boolean relocateVerifiedLocalSourceLocation(
+            UUID versionId,
+            UUID assetId,
+            int versionNumber,
+            String expectedProviderId,
+            String expectedContentHash,
+            long expectedSizeBytes,
+            String newStorageRootId,
+            String newStorageKey
+    ) {
+        return false;
+    }
 }

@@ -31,4 +31,24 @@ public interface CommunityPostEngagementQueryPort {
     default Map<UUID, CommunityPostEngagementCountsDTO> getEngagementCountsForPosts(Collection<UUID> postIds) {
         return getEngagementCountsForPosts(postIds, null);
     }
+
+    /**
+     * Batch retrieves only the viewer's active reaction type for the given post IDs without
+     * recomputing aggregate reaction/comment counts (used by Featured Feed winning-page hydration).
+     */
+    default Map<UUID, String> getViewerReactionsForPosts(Collection<UUID> postIds, UUID viewerUserId) {
+        if (postIds == null || postIds.isEmpty() || viewerUserId == null) {
+            return Map.of();
+        }
+        Map<UUID, CommunityPostEngagementCountsDTO> full = getEngagementCountsForPosts(postIds, viewerUserId);
+        Map<UUID, String> reactions = new java.util.HashMap<>();
+        if (full != null) {
+            for (Map.Entry<UUID, CommunityPostEngagementCountsDTO> entry : full.entrySet()) {
+                if (entry.getKey() != null && entry.getValue() != null && entry.getValue().currentUserReaction() != null) {
+                    reactions.put(entry.getKey(), entry.getValue().currentUserReaction());
+                }
+            }
+        }
+        return reactions;
+    }
 }

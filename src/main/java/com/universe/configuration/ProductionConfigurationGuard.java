@@ -1,6 +1,7 @@
 package com.universe.configuration;
 
 import com.universe.identity.infrastructure.security.TrustedClientIpResolver;
+import com.universe.shared.runtime.KiemLaiRuntimeRole;
 import org.springframework.boot.context.event.ApplicationEnvironmentPreparedEvent;
 import org.springframework.boot.context.properties.bind.BindResult;
 import org.springframework.boot.context.properties.bind.Bindable;
@@ -79,22 +80,61 @@ public class ProductionConfigurationGuard
         }
 
         List<String> violations = new ArrayList<>();
+        KiemLaiRuntimeRole role = KiemLaiRuntimeRole.LOCAL_DEV_INTEGRATED;
+        String rawRole = environment.getProperty("kiemlai.runtime.role", "LOCAL_DEV_INTEGRATED");
+        try {
+            role = KiemLaiRuntimeRole.parseOrDefault(rawRole);
+        } catch (IllegalArgumentException ex) {
+            violations.add(ex.getMessage());
+        }
 
-        validateBaseUrl(environment, violations);
-        validateCookieSettings(environment, violations);
-        validateRememberMeKey(environment, violations);
-        validateFlywayAndSchema(environment, violations);
-        validateErrorSettings(environment, violations);
-        validateDatasourceUrl(environment, violations);
-        validateDatasourceOverrides(environment, violations);
-        validateProxySettings(environment, violations);
-        validateMailTlsSettings(environment, violations);
+        if (role == KiemLaiRuntimeRole.MEDIA_WORKER) {
+            validateWorkerFlywayAndSchema(environment, violations);
+            validateErrorSettings(environment, violations);
+            validateDatasourceUrl(environment, violations);
+            validateDatasourceOverrides(environment, violations);
+            validateWorkerUploadSecurity(environment, violations);
+        } else {
+            validateBaseUrl(environment, violations);
+            validateCookieSettings(environment, violations);
+            validateRememberMeKey(environment, violations);
+            validateFlywayAndSchema(environment, violations);
+            validateErrorSettings(environment, violations);
+            validateDatasourceUrl(environment, violations);
+            validateDatasourceOverrides(environment, violations);
+            validateProxySettings(environment, violations);
+            validateMailTlsSettings(environment, violations);
+        }
 
         if (!violations.isEmpty()) {
             throw new IllegalStateException(
                     "Production configuration guard failed closed (" + violations.size() + " violation(s)): "
                             + String.join("; ", violations)
             );
+        }
+    }
+
+    private static void validateWorkerFlywayAndSchema(ConfigurableEnvironment env, List<String> violations) {
+        validateBooleanProperty(env, "spring.flyway.enabled", false, violations);
+        validateDdlAuto(env, violations);
+        validateSqlInitMode(env, violations);
+    }
+
+    private static void validateWorkerUploadSecurity(ConfigurableEnvironment env, List<String> violations) {
+        boolean uploadEnabled = Boolean.parseBoolean(env.getProperty("media.worker.upload.enabled", "false"));
+        if (!uploadEnabled) {
+            return;
+        }
+        String secret = safeGetProperty(env, "media.worker.upload.signing-secret", violations);
+        if (secret == null || secret.isBlank()) {
+            violations.add("media.worker.upload.signing-secret must be set when media.worker.upload.enabled=true");
+            return;
+        }
+        if (secret.length() < MIN_REMEMBER_ME_KEY_LENGTH) {
+            violations.add("media.worker.upload.signing-secret must be at least " + MIN_REMEMBER_ME_KEY_LENGTH + " characters");
+        }
+        if (secret.chars().distinct().count() < MIN_DISTINCT_KEY_CHARS) {
+            violations.add("media.worker.upload.signing-secret must not consist of trivially repeated characters");
         }
     }
 
@@ -435,28 +475,41 @@ public class ProductionConfigurationGuard
     }
 
     private static void validateProxySettings(ConfigurableEnvironment env, List<String> violations) {
-        String strategy = safeGetProperty(env, "server.forward-headers-strategy", violations);
-        if (strategy != null && !strategy.isBlank() && !"none".equalsIgnoreCase(strategy.trim())) {
-            violations.add("server.forward-headers-strategy must be none for the initial direct-processing production contract");
-        }
-
         String rawTrust = safeGetProperty(env, "identity.password-reset.proxy.trust-forwarded-headers", violations);
         boolean trustForwarded = rawTrust != null && Boolean.parseBoolean(rawTrust.trim());
-        if (!trustForwarded) {
-            return;
+        boolean trustedProxiesValid = false;
+        if (trustForwarded) {
+            String trustedProxies = safeGetProperty(env, "identity.password-reset.proxy.trusted-proxies", violations);
+            if (trustedProxies == null || trustedProxies.isBlank()) {
+                violations.add("identity.password-reset.proxy.trusted-proxies must contain at least one valid IP or CIDR when trust-forwarded-headers is true");
+            } else {
+                String[] parts = trustedProxies.split(",", -1);
+                boolean allValid = true;
+                for (String part : parts) {
+                    String token = part.trim();
+                    if (!TrustedClientIpResolver.isValidTrustedProxyEntry(token)) {
+                        violations.add("identity.password-reset.proxy.trusted-proxies contains an invalid, empty, or wildcard entry");
+                        allValid = false;
+                        break;
+                    }
+                }
+                trustedProxiesValid = allValid;
+            }
         }
-        String trustedProxies = safeGetProperty(env, "identity.password-reset.proxy.trusted-proxies", violations);
-        if (trustedProxies == null || trustedProxies.isBlank()) {
-            violations.add("identity.password-reset.proxy.trusted-proxies must contain at least one valid IP or CIDR when trust-forwarded-headers is true");
-            return;
-        }
-        String[] parts = trustedProxies.split(",", -1);
-        for (String part : parts) {
-            String token = part.trim();
-            if (!TrustedClientIpResolver.isValidTrustedProxyEntry(token)) {
-                violations.add("identity.password-reset.proxy.trusted-proxies contains an invalid, empty, or wildcard entry");
+
+        String strategy = safeGetProperty(env, "server.forward-headers-strategy", violations);
+        if (strategy != null && !strategy.isBlank()) {
+            String normalizedStrategy = strategy.trim().toLowerCase(Locale.ROOT);
+            if ("none".equals(normalizedStrategy)) {
                 return;
             }
+            if ("framework".equals(normalizedStrategy) || "native".equals(normalizedStrategy)) {
+                if (!trustForwarded || !trustedProxiesValid) {
+                    violations.add("server.forward-headers-strategy must be none unless identity.password-reset.proxy.trust-forwarded-headers=true with explicit valid trusted-proxies");
+                }
+                return;
+            }
+            violations.add("server.forward-headers-strategy has an unsupported value (allowed: none, framework, native)");
         }
     }
 

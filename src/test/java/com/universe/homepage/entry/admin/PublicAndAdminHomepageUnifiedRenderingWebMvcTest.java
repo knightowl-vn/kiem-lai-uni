@@ -1,6 +1,6 @@
 package com.universe.homepage.entry.admin;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.universe.configuration.SecurityBeanConfig;
 import com.universe.homepage.application.PublicHomepageSnapshotMapper;
 import com.universe.homepage.application.ports.HomepageMediaAssetInfo;
@@ -47,9 +47,9 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
@@ -111,22 +111,22 @@ class PublicAndAdminHomepageUnifiedRenderingWebMvcTest {
     @Autowired private MockMvc mockMvc;
     @Autowired private ObjectMapper objectMapper;
 
-    @MockBean private PublicHomepageReadContract publicHomepageReadContract;
-    @MockBean private GetAdminHomepageStateUseCase getAdminStateUseCase;
-    @MockBean private SaveHomepageDraftUseCase saveDraftUseCase;
-    @MockBean private PublishHomepageDraftUseCase publishDraftUseCase;
-    @MockBean private RestoreHomepageRevisionToDraftUseCase restoreRevisionUseCase;
-    @MockBean private RestoreHomepageDefaultsToDraftUseCase restoreDefaultsUseCase;
-    @MockBean private ListHomepageMediaCandidatesUseCase listMediaCandidatesUseCase;
-    @MockBean private UploadHomepageImageUseCase uploadHomepageImageUseCase;
-    @MockBean private UploadHomepageVideoUseCase uploadHomepageVideoUseCase;
-    @MockBean private UpdateHomepageMediaRightsUseCase updateHomepageMediaRightsUseCase;
-    @MockBean private UserIdentityContract userIdentityContract;
-    @MockBean private CurrentUserQueryPort currentUserQueryPort;
-    @MockBean private AuthenticatedEmailResolver authenticatedEmailResolver;
-    @MockBean private SpringDataUserJpaRepository userRepository;
-    @MockBean private GoogleOAuthUserService googleOAuthUserService;
-    @MockBean private UserDetailsService userDetailsService;
+    @MockitoBean private PublicHomepageReadContract publicHomepageReadContract;
+    @MockitoBean private GetAdminHomepageStateUseCase getAdminStateUseCase;
+    @MockitoBean private SaveHomepageDraftUseCase saveDraftUseCase;
+    @MockitoBean private PublishHomepageDraftUseCase publishDraftUseCase;
+    @MockitoBean private RestoreHomepageRevisionToDraftUseCase restoreRevisionUseCase;
+    @MockitoBean private RestoreHomepageDefaultsToDraftUseCase restoreDefaultsUseCase;
+    @MockitoBean private ListHomepageMediaCandidatesUseCase listMediaCandidatesUseCase;
+    @MockitoBean private UploadHomepageImageUseCase uploadHomepageImageUseCase;
+    @MockitoBean private UploadHomepageVideoUseCase uploadHomepageVideoUseCase;
+    @MockitoBean private UpdateHomepageMediaRightsUseCase updateHomepageMediaRightsUseCase;
+    @MockitoBean private UserIdentityContract userIdentityContract;
+    @MockitoBean private CurrentUserQueryPort currentUserQueryPort;
+    @MockitoBean private AuthenticatedEmailResolver authenticatedEmailResolver;
+    @MockitoBean private SpringDataUserJpaRepository userRepository;
+    @MockitoBean private GoogleOAuthUserService googleOAuthUserService;
+    @MockitoBean private UserDetailsService userDetailsService;
 
     @BeforeEach
     void setUp() {

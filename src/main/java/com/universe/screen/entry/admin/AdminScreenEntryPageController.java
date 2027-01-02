@@ -8,6 +8,8 @@ import com.universe.screen.application.dto.ScreenEntryDTO;
 import com.universe.screen.application.dto.ScreenTitleDTO;
 import com.universe.screen.application.exceptions.ScreenEntryNotFoundException;
 import com.universe.screen.application.exceptions.ScreenTitleNotFoundException;
+import com.universe.screen.application.ports.ScreenMediaOperationsPort;
+import com.universe.screen.application.ports.ScreenMediaOperationsPort.EpisodeMediaReadinessView;
 import com.universe.screen.application.usecase.GetScreenEntryDetailUseCase;
 import com.universe.screen.application.usecase.GetScreenEntryListUseCase;
 import com.universe.screen.application.usecase.GetScreenTitleDetailUseCase;
@@ -50,6 +52,7 @@ public class AdminScreenEntryPageController {
     private final GetScreenEntryDetailUseCase getScreenEntryDetailUseCase;
     private final MediaContract mediaContract;
     private final MediaHlsLocalFirstContract mediaHlsLocalFirstContract;
+    private final ScreenMediaOperationsPort mediaOperationsPort;
     private final boolean stagedReplacementEnabled;
     private final boolean incrementalRenditionsEnabled;
     private final String defaultHlsEncodingProfile;
@@ -99,6 +102,7 @@ public class AdminScreenEntryPageController {
             GetScreenEntryDetailUseCase getScreenEntryDetailUseCase,
             @Autowired(required = false) MediaContract mediaContract,
             @Autowired(required = false) MediaHlsLocalFirstContract mediaHlsLocalFirstContract,
+            @Autowired(required = false) ScreenMediaOperationsPort mediaOperationsPort,
             @Value("${media.hls.local-first.staged-replacement.enabled:false}") boolean stagedReplacementEnabled,
             @Value("${media.hls.packaging.profile:compat-h264-v1}") String defaultHlsEncodingProfile
     ) {
@@ -108,6 +112,7 @@ public class AdminScreenEntryPageController {
                 getScreenEntryDetailUseCase,
                 mediaContract,
                 mediaHlsLocalFirstContract,
+                mediaOperationsPort,
                 stagedReplacementEnabled,
                 true,
                 defaultHlsEncodingProfile
@@ -124,11 +129,36 @@ public class AdminScreenEntryPageController {
             boolean incrementalRenditionsEnabled,
             String defaultHlsEncodingProfile
     ) {
+        this(
+                getScreenTitleDetailUseCase,
+                getScreenEntryListUseCase,
+                getScreenEntryDetailUseCase,
+                mediaContract,
+                mediaHlsLocalFirstContract,
+                null,
+                stagedReplacementEnabled,
+                incrementalRenditionsEnabled,
+                defaultHlsEncodingProfile
+        );
+    }
+
+    public AdminScreenEntryPageController(
+            GetScreenTitleDetailUseCase getScreenTitleDetailUseCase,
+            GetScreenEntryListUseCase getScreenEntryListUseCase,
+            GetScreenEntryDetailUseCase getScreenEntryDetailUseCase,
+            MediaContract mediaContract,
+            MediaHlsLocalFirstContract mediaHlsLocalFirstContract,
+            ScreenMediaOperationsPort mediaOperationsPort,
+            boolean stagedReplacementEnabled,
+            boolean incrementalRenditionsEnabled,
+            String defaultHlsEncodingProfile
+    ) {
         this.getScreenTitleDetailUseCase = Objects.requireNonNull(getScreenTitleDetailUseCase, "GetScreenTitleDetailUseCase cannot be null.");
         this.getScreenEntryListUseCase = Objects.requireNonNull(getScreenEntryListUseCase, "GetScreenEntryListUseCase cannot be null.");
         this.getScreenEntryDetailUseCase = Objects.requireNonNull(getScreenEntryDetailUseCase, "GetScreenEntryDetailUseCase cannot be null.");
         this.mediaContract = mediaContract;
         this.mediaHlsLocalFirstContract = mediaHlsLocalFirstContract;
+        this.mediaOperationsPort = mediaOperationsPort;
         this.stagedReplacementEnabled = stagedReplacementEnabled;
         this.incrementalRenditionsEnabled = incrementalRenditionsEnabled;
         this.defaultHlsEncodingProfile = (defaultHlsEncodingProfile != null && !defaultHlsEncodingProfile.isBlank())
@@ -149,9 +179,26 @@ public class AdminScreenEntryPageController {
             ScreenTitleDTO title = getScreenTitleDetailUseCase.execute(titleId);
             List<ScreenEntryDTO> entries = getScreenEntryListUseCase.execute(titleId);
 
+            java.util.Map<UUID, EpisodeMediaReadinessView> mediaSummaries = java.util.Map.of();
+            if (mediaOperationsPort != null && entries != null && !entries.isEmpty()) {
+                List<UUID> videoAssetIds = entries.stream()
+                        .map(ScreenEntryDTO::videoMediaAssetId)
+                        .filter(Objects::nonNull)
+                        .distinct()
+                        .toList();
+                if (!videoAssetIds.isEmpty()) {
+                    try {
+                        mediaSummaries = mediaOperationsPort.summarizeEpisodeMediaStates(videoAssetIds);
+                    } catch (Exception ex) {
+                        log.warn("Failed to batch-summarize episode HLS readiness for title {}: {}", titleId, ex.getMessage());
+                    }
+                }
+            }
+
             model.addAttribute("title", title);
             model.addAttribute("entries", entries);
-            model.addAttribute("pageTitle", "Quản lý Screen Entry - " + title.title());
+            model.addAttribute("mediaSummaries", mediaSummaries);
+            model.addAttribute("pageTitle", "Danh sách tập — " + title.title());
             model.addAttribute("activeMenu", ACTIVE_MENU);
             model.addAttribute("activeSubMenu", ACTIVE_SUB_MENU);
 

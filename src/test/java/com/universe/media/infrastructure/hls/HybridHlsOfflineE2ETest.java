@@ -1,6 +1,6 @@
 package com.universe.media.infrastructure.hls;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.universe.media.application.hls.HlsMasterManifestComposer;
 import com.universe.media.application.hls.HlsMasterManifestComposer.AudioRendition;
 import com.universe.media.application.hls.HlsMasterManifestComposer.VideoVariant;

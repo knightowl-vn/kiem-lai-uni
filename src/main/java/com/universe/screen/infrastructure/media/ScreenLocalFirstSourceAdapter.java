@@ -333,6 +333,28 @@ public class ScreenLocalFirstSourceAdapter implements ScreenLocalFirstSourcePort
     }
 
     @Override
+    public RelocatedLocalMediaView relocateLocalSourceVersion(
+            UUID mediaAssetId,
+            String verifiedSha256,
+            long expectedSizeBytes,
+            String newStorageRootId,
+            String newRelativePath
+    ) {
+        MediaHlsLocalFirstContract.RelocatedLocalSourceDTO r = localFirstContract.relocateLocalSourceVersion(
+                mediaAssetId, verifiedSha256, expectedSizeBytes, newStorageRootId, newRelativePath
+        );
+        return new RelocatedLocalMediaView(
+                r.assetId(),
+                r.versionId(),
+                r.versionNumber(),
+                r.previousStorageRootId(),
+                r.newStorageRootId(),
+                r.newRelativePath(),
+                r.reboundPendingJobsCount()
+        );
+    }
+
+    @Override
     public String computeLocalSourceContentHash(String relativePath) {
         try {
             return localFirstContract.computeLocalSourceContentHash(relativePath);
@@ -423,7 +445,8 @@ public class ScreenLocalFirstSourceAdapter implements ScreenLocalFirstSourcePort
                 dto.sizeBytes(),
                 dto.mimeType(),
                 dto.contentHash(),
-                dto.physicallyAccessible()
+                dto.physicallyAccessible(),
+                dto.sourceStorageRootId()
         );
     }
 

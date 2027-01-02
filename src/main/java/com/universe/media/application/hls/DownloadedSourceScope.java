@@ -4,6 +4,8 @@ import com.universe.media.domain.ContentHash;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.util.Optional;
 
 /**
  * Explicit caller-owned lifecycle scope retaining a locally downloaded and SHA-256-verified
@@ -19,6 +21,21 @@ import java.nio.file.Path;
 public interface DownloadedSourceScope extends AutoCloseable {
 
     /**
+     * Cryptographically verified physical file evidence captured within a single packaging attempt
+     * so embedded audio tracks referencing the exact same unchanged local MP4 can avoid re-hashing
+     * multi-GB files without trusting filename/size/mtime alone (DEF-11).
+     */
+    record VerifiedPhysicalFileEvidence(
+            Path realPath,
+            Object fileKey,
+            FileTime lastModifiedTime,
+            long verifiedSizeBytes,
+            ContentHash verifiedSha256,
+            boolean immutableManagedUpload
+    ) {
+    }
+
+    /**
      * Returns the verified local temporary source MP4 file path while this scope is open.
      *
      * @throws IllegalStateException if this scope has already been closed
@@ -32,6 +49,10 @@ public interface DownloadedSourceScope extends AutoCloseable {
     long verifiedSizeBytes();
 
     boolean isClosed();
+
+    default Optional<VerifiedPhysicalFileEvidence> physicalFileEvidence() {
+        return Optional.empty();
+    }
 
     /**
      * Returns {@code true} when this scope reads directly from an externally hosted local-first

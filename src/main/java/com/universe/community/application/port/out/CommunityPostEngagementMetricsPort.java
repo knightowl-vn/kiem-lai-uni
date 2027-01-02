@@ -31,6 +31,26 @@ public interface CommunityPostEngagementMetricsPort {
     }
 
     /**
+     * Batch retrieves only the viewer's reaction type for the winning page of post IDs without
+     * recomputing aggregate reaction and comment counts.
+     */
+    default Map<UUID, String> getViewerReactionsForPosts(Collection<UUID> postIds, UUID viewerUserId) {
+        if (postIds == null || postIds.isEmpty() || viewerUserId == null) {
+            return Map.of();
+        }
+        Map<UUID, PostEngagementMetrics> full = getEngagementMetricsForPosts(postIds, viewerUserId);
+        Map<UUID, String> reactions = new java.util.HashMap<>();
+        if (full != null) {
+            for (Map.Entry<UUID, PostEngagementMetrics> entry : full.entrySet()) {
+                if (entry.getKey() != null && entry.getValue() != null && entry.getValue().currentUserReaction() != null) {
+                    reactions.put(entry.getKey(), entry.getValue().currentUserReaction());
+                }
+            }
+        }
+        return reactions;
+    }
+
+    /**
      * Raw engagement counts supplied by Interaction context.
      */
     record PostEngagementMetrics(long reactionCount, long commentCount, String currentUserReaction) {

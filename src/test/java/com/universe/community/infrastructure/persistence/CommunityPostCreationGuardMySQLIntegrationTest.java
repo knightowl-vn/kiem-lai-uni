@@ -16,13 +16,13 @@ import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
+import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
 import com.universe.community.application.usecase.CommunityPostImageUploadUseCase;
 import com.universe.community.application.usecase.CreateCommunityPostWithImageUseCase;
 import com.universe.community.domain.CommunityPostStatus;
-import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
-import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -96,10 +96,10 @@ class CommunityPostCreationGuardMySQLIntegrationTest {
     @Autowired
     private CreateCommunityPostWithImageUseCase createPostWithImageUseCase;
 
-    @MockBean
+    @MockitoBean
     private CommunityPostImageUploadUseCase imageUploadUseCase;
 
-    @SpyBean
+    @MockitoSpyBean
     private CommunityPostCreationGuardPersistenceAdapter guardAdapter;
 
     @Autowired

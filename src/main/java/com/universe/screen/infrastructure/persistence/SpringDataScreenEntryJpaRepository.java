@@ -88,6 +88,19 @@ public interface SpringDataScreenEntryJpaRepository extends JpaRepository<Screen
 
     boolean existsByTitleIdAndSlug(String titleId, String slug);
 
+    @Query("""
+            SELECT COUNT(e) > 0
+            FROM ScreenEntryJpaEntity e
+            WHERE e.titleId = :titleId
+              AND e.type = 'EPISODE'
+              AND e.status <> 'ARCHIVED'
+              AND e.number = :episodeNumber
+            """)
+    boolean existsActiveEpisodeByTitleIdAndNumber(
+            @Param("titleId") String titleId,
+            @Param("episodeNumber") int episodeNumber
+    );
+
     @Query(value = "SELECT id FROM screen_entries WHERE video_media_asset_id = :videoMediaAssetId ORDER BY id ASC FOR UPDATE", nativeQuery = true)
     List<String> findEntryIdsByVideoMediaAssetIdForUpdate(@Param("videoMediaAssetId") String videoMediaAssetId);
 
@@ -186,6 +199,35 @@ public interface SpringDataScreenEntryJpaRepository extends JpaRepository<Screen
                    OR LOWER(t.slug) LIKE LOWER(CONCAT('%', :q, '%')))
             """)
     List<String> findVideoMediaAssetIdsMatchingSearch(
+            @Param("q") String query,
+            org.springframework.data.domain.Pageable pageable
+    );
+
+    @Query("""
+            SELECT DISTINCT e.id
+            FROM ScreenEntryJpaEntity e
+            JOIN ScreenTitleJpaEntity t ON t.id = e.titleId
+            WHERE LOWER(e.title) LIKE LOWER(CONCAT('%', :q, '%'))
+               OR LOWER(e.slug) LIKE LOWER(CONCAT('%', :q, '%'))
+               OR LOWER(t.title) LIKE LOWER(CONCAT('%', :q, '%'))
+               OR LOWER(t.slug) LIKE LOWER(CONCAT('%', :q, '%'))
+            """)
+    List<String> findEntryIdsMatchingSearch(
+            @Param("q") String query,
+            org.springframework.data.domain.Pageable pageable
+    );
+
+    @Query("""
+            SELECT e.id, e.videoMediaAssetId
+            FROM ScreenEntryJpaEntity e
+            JOIN ScreenTitleJpaEntity t ON t.id = e.titleId
+            WHERE LOWER(e.title) LIKE LOWER(CONCAT('%', :q, '%'))
+               OR LOWER(e.slug) LIKE LOWER(CONCAT('%', :q, '%'))
+               OR LOWER(t.title) LIKE LOWER(CONCAT('%', :q, '%'))
+               OR LOWER(t.slug) LIKE LOWER(CONCAT('%', :q, '%'))
+            ORDER BY e.updatedAt DESC, e.id DESC
+            """)
+    List<Object[]> findEntryVideoBindingsMatchingSearch(
             @Param("q") String query,
             org.springframework.data.domain.Pageable pageable
     );

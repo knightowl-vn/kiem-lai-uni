@@ -42,7 +42,7 @@ public final class ScreenBulkEpisodeFilenameParser {
 
     private static final Pattern EXTENSION_PATTERN = Pattern.compile("\\.[A-Za-z0-9]{2,5}$");
     private static final Pattern NOISE_TOKENS = Pattern.compile(
-            "(?i)(?:^|[\\s._\\-\\(\\)\\[\\]])(?:4k|8k|2k|2160p|1440p|1080p|720p|480p|360p|uhd|fhd|hd|sd|hdr10\\+?|hdr|sdr|10bit|8bit|x264|h\\.?264|avc|x265|h\\.?265|hevc|av1|aac|flac|dts|ac3|web-?dl|webrip|bluray|bdrip|remux|remaster(?:ed)?|\\d{2,3}fps)(?=$|[\\s._\\-\\(\\)\\[\\]])"
+            "(?i)(?:^|[\\s._\\-\\(\\)\\[\\]])(?:4k|8k|2k|2160p|1440p|1080p|720p|480p|360p|uhd|fhd|hd|sd|hdr10\\+?|hdr|sdr|10bit|8bit|x264|h\\.?264|avc|x265|h\\.?265|hevc|av1|aac|flac|dts|ac3|web-?dl|webrip|web|bluray|bdrip|remux|remaster(?:ed)?|gb|big5|chs|cht|baha|b-global|\\d{2,3}fps)(?=$|[\\s._\\-\\(\\)\\[\\]])"
     );
     private static final Pattern SPECIAL_PATTERN = Pattern.compile(
             "(?i)(?:^|[\\s._\\-\\(\\)\\[\\]])(?:special|dac[\\s._-]*biet|ngoai[\\s._-]*truyen|ova|oad|sp\\s*\\d*)(?=$|[\\s._\\-\\(\\)\\[\\]])"
@@ -55,6 +55,9 @@ public final class ScreenBulkEpisodeFilenameParser {
     );
     private static final Pattern EPISODE_EXPLICIT_PATTERN = Pattern.compile(
             "(?i)(?:^|[\\s._\\-\\(\\)\\[\\]])(?:tap|episode|ep|e)[\\s._\\-]*(\\d{1,4})(?=$|[\\s._\\-\\(\\)\\[\\]])"
+    );
+    private static final Pattern EPISODE_CJK_PATTERN = Pattern.compile(
+            "第\\s*(\\d{1,4})\\s*[集话話]"
     );
     private static final Pattern STANDALONE_NUMBER_PATTERN = Pattern.compile(
             "(?:^|[\\s._\\-\\(\\)\\[\\]])(\\d{1,4})(?=$|[\\s._\\-\\(\\)\\[\\]])"
@@ -150,11 +153,18 @@ public final class ScreenBulkEpisodeFilenameParser {
             withoutSeason = seasonMatcher.replaceAll(" ");
         }
 
-        // 3. Extract explicit episode tokens ("Tap1", "Tập 10", "EP02", "Episode 5")
+        // 3. Extract explicit episode tokens ("Tap1", "Tập 10", "EP02", "Episode 5", "第13集")
         Matcher epMatcher = EPISODE_EXPLICIT_PATTERN.matcher(withoutSeason);
         Set<Integer> explicitEpisodes = new LinkedHashSet<>();
         while (epMatcher.find()) {
             Integer ep = parsePositiveInt(epMatcher.group(1));
+            if (ep != null) {
+                explicitEpisodes.add(ep);
+            }
+        }
+        Matcher cjkMatcher = EPISODE_CJK_PATTERN.matcher(withoutExt);
+        while (cjkMatcher.find()) {
+            Integer ep = parsePositiveInt(cjkMatcher.group(1));
             if (ep != null) {
                 explicitEpisodes.add(ep);
             }

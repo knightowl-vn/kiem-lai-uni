@@ -82,6 +82,12 @@ public class MediaAssetVersionJpaEntity implements Persistable<String> {
     private String storageKey;
 
     @Column(
+            name = "source_storage_root_id",
+            length = 64
+    )
+    private String sourceStorageRootId;
+
+    @Column(
             name = "public_url",
             length = 1000
     )
@@ -184,6 +190,14 @@ public class MediaAssetVersionJpaEntity implements Persistable<String> {
 
     public void setStorageKey(String storageKey) {
         this.storageKey = storageKey;
+    }
+
+    public String getSourceStorageRootId() {
+        return sourceStorageRootId;
+    }
+
+    public void setSourceStorageRootId(String sourceStorageRootId) {
+        this.sourceStorageRootId = sourceStorageRootId;
     }
 
     public String getPublicUrl() {

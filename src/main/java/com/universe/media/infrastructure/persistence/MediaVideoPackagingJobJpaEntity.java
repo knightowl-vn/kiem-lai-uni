@@ -40,6 +40,9 @@ public class MediaVideoPackagingJobJpaEntity implements Persistable<String> {
     @Column(name = "packaging_mode", nullable = false, updatable = false, length = 20)
     private MediaVideoPackagingMode packagingMode = MediaVideoPackagingMode.LEGACY;
 
+    @Column(name = "target_storage_root_id", updatable = false, length = 64)
+    private String targetStorageRootId;
+
     @Column(name = "requested_renditions", updatable = false, length = 32)
     private String requestedRenditions;
 
@@ -91,6 +94,9 @@ public class MediaVideoPackagingJobJpaEntity implements Persistable<String> {
 
     @Column(name = "heartbeat_at")
     private Instant heartbeatAt;
+
+    @Column(name = "attempt_started_at")
+    private Instant attemptStartedAt;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "progress_phase", length = 32)
@@ -156,6 +162,8 @@ public class MediaVideoPackagingJobJpaEntity implements Persistable<String> {
     public void setSourceVersionNumber(int sourceVersionNumber) { this.sourceVersionNumber = sourceVersionNumber; }
     public MediaVideoPackagingMode getPackagingMode() { return packagingMode; }
     public void setPackagingMode(MediaVideoPackagingMode packagingMode) { this.packagingMode = packagingMode; }
+    public String getTargetStorageRootId() { return targetStorageRootId; }
+    public void setTargetStorageRootId(String targetStorageRootId) { this.targetStorageRootId = targetStorageRootId; }
     public String getRequestedRenditions() { return requestedRenditions; }
     public void setRequestedRenditions(String requestedRenditions) { this.requestedRenditions = requestedRenditions; }
     public String getEncodingProfile() { return encodingProfile; }
@@ -200,6 +208,8 @@ public class MediaVideoPackagingJobJpaEntity implements Persistable<String> {
     public void setLeaseExpiresAt(Instant leaseExpiresAt) { this.leaseExpiresAt = leaseExpiresAt; }
     public Instant getHeartbeatAt() { return heartbeatAt; }
     public void setHeartbeatAt(Instant heartbeatAt) { this.heartbeatAt = heartbeatAt; }
+    public Instant getAttemptStartedAt() { return attemptStartedAt; }
+    public void setAttemptStartedAt(Instant attemptStartedAt) { this.attemptStartedAt = attemptStartedAt; }
     public HlsPackagingProgressPhase getProgressPhase() { return progressPhase; }
     public void setProgressPhase(HlsPackagingProgressPhase progressPhase) { this.progressPhase = progressPhase; }
     public Integer getProgressPercent() { return progressPercent; }

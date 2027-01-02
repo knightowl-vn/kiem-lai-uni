@@ -2,12 +2,14 @@ package com.universe.screen.application.usecase;
 
 import com.universe.screen.application.commands.CreateScreenEntryCommand;
 import com.universe.screen.application.dto.ScreenEntryDTO;
+import com.universe.screen.application.exceptions.ScreenEntryEpisodeNumberConflictException;
 import com.universe.screen.application.exceptions.ScreenEntrySlugAlreadyExistsException;
 import com.universe.screen.application.exceptions.ScreenTitleNotFoundException;
 import com.universe.screen.application.ports.ScreenEntryRepositoryPort;
 import com.universe.screen.application.ports.ScreenTitleRepositoryPort;
 import com.universe.screen.domain.ScreenEntry;
 import com.universe.screen.domain.ScreenEntryCompatibility;
+import com.universe.screen.domain.ScreenEntryType;
 import com.universe.screen.domain.ScreenPublicationStatus;
 import com.universe.screen.domain.ScreenSlugGenerator;
 import com.universe.screen.domain.ScreenSlugValidator;
@@ -56,6 +58,13 @@ public class CreateScreenEntryUseCase {
         }
 
         ScreenEntryCompatibility.validateCompatibility(title.getStructure(), command.type());
+
+        if (command.type() == ScreenEntryType.EPISODE
+                && command.number() != null
+                && command.number() > 0
+                && entryRepository.existsActiveEpisodeByTitleIdAndNumber(command.titleId(), command.number())) {
+            throw new ScreenEntryEpisodeNumberConflictException(command.titleId(), command.number());
+        }
 
         String normalizedSlug;
         if (command.slug() == null || command.slug().isBlank()) {

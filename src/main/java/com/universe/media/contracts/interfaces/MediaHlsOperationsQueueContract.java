@@ -66,9 +66,40 @@ public interface MediaHlsOperationsQueueContract {
             Instant createdAt,
             Instant updatedAt,
             Instant heartbeatAt,
+            Instant attemptStartedAt,
             Instant nextAttemptAt,
             Instant completedAt
     ) {
+        public OperationsQueueJobDTO(
+                UUID jobId,
+                UUID assetId,
+                UUID sourceVersionId,
+                int sourceVersionNumber,
+                String sourceFilename,
+                String jobIntent,
+                String status,
+                List<String> requestedRenditions,
+                String encodingProfile,
+                int attemptCount,
+                int maxAttempts,
+                boolean cancellable,
+                boolean retryEligible,
+                boolean checkpointRetained,
+                PackagingProgressDTO progress,
+                String lastError,
+                Instant createdAt,
+                Instant updatedAt,
+                Instant heartbeatAt,
+                Instant nextAttemptAt,
+                Instant completedAt
+        ) {
+            this(
+                    jobId, assetId, sourceVersionId, sourceVersionNumber, sourceFilename,
+                    jobIntent, status, requestedRenditions, encodingProfile,
+                    attemptCount, maxAttempts, cancellable, retryEligible, checkpointRetained,
+                    progress, lastError, createdAt, updatedAt, heartbeatAt, null, nextAttemptAt, completedAt
+            );
+        }
     }
 
     record OperationsQueuePageDTO(
@@ -99,6 +130,88 @@ public interface MediaHlsOperationsQueueContract {
             int page,
             int size
     );
+
+    record WorkspacePackagingWindowDTO(
+            long waitingCount,
+            long activeCount,
+            long failedCount,
+            long recentCompletedCount,
+            long cancelledCount,
+            List<OperationsQueueJobDTO> items,
+            long totalElements
+    ) {
+        public WorkspacePackagingWindowDTO {
+            items = items == null ? List.of() : List.copyOf(items);
+        }
+    }
+
+    record JobStatusSummaryDTO(
+            UUID jobId,
+            String status,
+            Instant completedAt
+    ) {
+    }
+
+    /**
+     * Dedicated bounded workspace read window (up to 200 deterministically ordered jobs)
+     * that reuses a single packaging status aggregation without re-querying worker node tables.
+     * Preserves legacy 1..50 limits on {@link #getOperationsQueuePage}.
+     */
+    default WorkspacePackagingWindowDTO getWorkspacePackagingWindow(
+            String statusFilter,
+            Collection<UUID> assetIdsOrNull,
+            int limit
+    ) {
+        OperationsQueuePageDTO page = getOperationsQueuePage(statusFilter, assetIdsOrNull, 0, Math.max(1, Math.min(50, limit)));
+        OperationsQueueSummaryDTO s = page.summary();
+        return new WorkspacePackagingWindowDTO(
+                s != null ? s.waitingCount() : 0L,
+                s != null ? s.activeCount() : 0L,
+                s != null ? s.failedCount() : 0L,
+                s != null ? s.recentCompletedCount() : 0L,
+                s != null ? s.cancelledCount() : 0L,
+                page.items(),
+                page.totalElements()
+        );
+    }
+
+    default List<JobStatusSummaryDTO> summarizeJobStatusesByIds(Collection<UUID> jobIds) {
+        if (jobIds == null || jobIds.isEmpty()) {
+            return List.of();
+        }
+        return findJobsByIds(jobIds).stream()
+                .map(j -> new JobStatusSummaryDTO(j.jobId(), j.status(), j.completedAt()))
+                .toList();
+    }
+
+    default List<OperationsQueueJobDTO> findJobsByIds(Collection<UUID> jobIds) {
+        return List.of();
+    }
+
+    /**
+     * Compact batch summary of HLS readiness and active/latest packaging state for a single video asset
+     * (used by multi-episode Admin list views without N+1 queries or R2/filesystem calls).
+     */
+    record AssetMediaReadinessSummaryDTO(
+            UUID assetId,
+            boolean hlsReady,
+            List<String> readyTiers,
+            String processingState,
+            String activeJobStatus,
+            String lastError
+    ) {
+        public AssetMediaReadinessSummaryDTO {
+            readyTiers = readyTiers == null ? List.of() : List.copyOf(readyTiers);
+        }
+    }
+
+    /**
+     * Batch-summarizes current HLS rendition readiness and active/latest packaging job state for
+     * the supplied video asset IDs in bounded constant SQL queries (ZERO N+1).
+     */
+    default java.util.Map<UUID, AssetMediaReadinessSummaryDTO> summarizeAssetMediaStates(Collection<UUID> assetIds) {
+        return java.util.Map.of();
+    }
 
     /**
      * Safely cancels an active (PENDING/LEASED) packaging job by jobId using existing fenced cancellation.

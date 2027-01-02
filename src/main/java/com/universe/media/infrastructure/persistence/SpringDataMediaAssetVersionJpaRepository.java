@@ -1,6 +1,7 @@
 package com.universe.media.infrastructure.persistence;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -34,5 +35,28 @@ public interface SpringDataMediaAssetVersionJpaRepository
 
     void deleteByAssetId(
             String assetId
+    );
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            UPDATE MediaAssetVersionJpaEntity v
+            SET v.sourceStorageRootId = :newStorageRootId,
+                v.storageKey = :newStorageKey
+            WHERE v.id = :versionId
+              AND v.assetId = :assetId
+              AND v.versionNumber = :versionNumber
+              AND v.storageProviderId = :expectedProviderId
+              AND v.contentHash = :expectedContentHash
+              AND v.sizeBytes = :expectedSizeBytes
+            """)
+    int relocateVerifiedLocalSourceLocation(
+            @Param("versionId") String versionId,
+            @Param("assetId") String assetId,
+            @Param("versionNumber") int versionNumber,
+            @Param("expectedProviderId") String expectedProviderId,
+            @Param("expectedContentHash") String expectedContentHash,
+            @Param("expectedSizeBytes") long expectedSizeBytes,
+            @Param("newStorageRootId") String newStorageRootId,
+            @Param("newStorageKey") String newStorageKey
     );
 }

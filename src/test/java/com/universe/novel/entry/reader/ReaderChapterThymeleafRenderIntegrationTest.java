@@ -48,9 +48,27 @@ class ReaderChapterThymeleafRenderIntegrationTest {
         org.springframework.web.context.support.StaticWebApplicationContext applicationContext =
                 new org.springframework.web.context.support.StaticWebApplicationContext();
         applicationContext.setServletContext(servletContext);
-        var expressionHandler =
-                new org.springframework.security.web.access.expression.DefaultWebSecurityExpressionHandler();
-        expressionHandler.setApplicationContext(applicationContext);
+        var delegate =
+                new org.springframework.security.web.access.expression.DefaultHttpSecurityExpressionHandler();
+        delegate.setApplicationContext(applicationContext);
+        org.springframework.security.access.expression.SecurityExpressionHandler<
+                org.springframework.security.web.FilterInvocation> expressionHandler =
+                new org.springframework.security.access.expression.SecurityExpressionHandler<>() {
+                    @Override
+                    public org.springframework.expression.ExpressionParser getExpressionParser() {
+                        return delegate.getExpressionParser();
+                    }
+
+                    @Override
+                    public org.springframework.expression.EvaluationContext createEvaluationContext(
+                            org.springframework.security.core.Authentication authentication,
+                            org.springframework.security.web.FilterInvocation fi
+                    ) {
+                        var ctx = new org.springframework.security.web.access.intercept.RequestAuthorizationContext(
+                                fi.getRequest());
+                        return delegate.createEvaluationContext(() -> authentication, ctx);
+                    }
+                };
         applicationContext.getBeanFactory().registerSingleton(
                 "webSecurityExpressionHandler",
                 expressionHandler

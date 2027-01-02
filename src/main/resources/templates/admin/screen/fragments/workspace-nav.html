@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org">
+<body>
+<nav class="kl-workspace-nav"
+     th:fragment="workspaceNav(activeTab)"
+     aria-label="Không gian quản lý Screen">
+    <a th:href="@{/admin/screen/titles}"
+       class="kl-workspace-nav-link"
+       th:classappend="${activeTab == 'titles'} ? ' is-active' : ''"
+       th:attr="aria-current=${activeTab == 'titles' ? 'page' : null}">
+        Danh sách phim
+    </a>
+    <a th:href="@{/admin/screen/media-operations}"
+       class="kl-workspace-nav-link"
+       th:classappend="${activeTab == 'queue'} ? ' is-active' : ''"
+       th:attr="aria-current=${activeTab == 'queue' ? 'page' : null}">
+        Hàng đợi
+    </a>
+</nav>
+</body>
+</html>

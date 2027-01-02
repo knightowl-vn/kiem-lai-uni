@@ -24,6 +24,19 @@ public interface SpringDataMediaVideoPackagingJobJpaRepository
         String getAssetId();
     }
 
+    interface JobStatusSummaryProjection {
+        String getId();
+        MediaVideoPackagingJobStatus getStatus();
+        Instant getCompletedAt();
+    }
+
+    @Query("""
+            SELECT j.id AS id, j.status AS status, j.completedAt AS completedAt
+            FROM MediaVideoPackagingJobJpaEntity j
+            WHERE j.id IN :ids
+            """)
+    List<JobStatusSummaryProjection> findJobStatusSummariesByIdIn(@Param("ids") Collection<String> ids);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT j FROM MediaVideoPackagingJobJpaEntity j WHERE j.id = :id")
     Optional<MediaVideoPackagingJobJpaEntity> findByIdForUpdate(@Param("id") String id);
@@ -116,6 +129,47 @@ public interface SpringDataMediaVideoPackagingJobJpaRepository
             @Param("packagingMode") MediaVideoPackagingMode packagingMode,
             @Param("now") Instant now,
             Pageable pageable
+    );
+
+    @Query("""
+            SELECT j.id AS id, j.assetId AS assetId
+            FROM MediaVideoPackagingJobJpaEntity j
+            JOIN MediaAssetVersionJpaEntity v ON v.id = j.sourceVersionId
+            WHERE j.packagingMode = :packagingMode
+              AND v.storageProviderId IN :includedProviderIds
+              AND (
+                  (:storageRootId IS NULL AND (j.targetStorageRootId IS NULL OR j.targetStorageRootId = 'primary-library'))
+                  OR (:storageRootId IS NOT NULL AND (
+                      j.targetStorageRootId = :storageRootId
+                      OR (j.targetStorageRootId IS NULL AND :storageRootId = 'primary-library')
+                  ))
+              )
+              AND ((j.status = com.universe.media.domain.MediaVideoPackagingJobStatus.PENDING AND j.nextAttemptAt <= :now)
+                   OR (j.status = com.universe.media.domain.MediaVideoPackagingJobStatus.LEASED
+                       AND (j.leaseExpiresAt IS NULL OR j.leaseExpiresAt <= :now)))
+            ORDER BY j.nextAttemptAt ASC, j.createdAt ASC, j.id ASC
+            """)
+    List<CandidateProjection> findClaimableCandidatesByModeAndIncludedSourceProvidersAndStorageRoot(
+            @Param("packagingMode") MediaVideoPackagingMode packagingMode,
+            @Param("includedProviderIds") Collection<String> includedProviderIds,
+            @Param("storageRootId") String storageRootId,
+            @Param("now") Instant now,
+            Pageable pageable
+    );
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            UPDATE MediaVideoPackagingJobJpaEntity j
+            SET j.targetStorageRootId = :newStorageRootId,
+                j.updatedAt = CASE WHEN :updatedAt >= j.createdAt THEN :updatedAt ELSE j.createdAt END
+            WHERE j.sourceVersionId = :sourceVersionId
+              AND j.status = com.universe.media.domain.MediaVideoPackagingJobStatus.PENDING
+              AND j.leaseOwner IS NULL
+            """)
+    int rebindUnleasedPendingJobsStorageRoot(
+            @Param("sourceVersionId") String sourceVersionId,
+            @Param("newStorageRootId") String newStorageRootId,
+            @Param("updatedAt") Instant updatedAt
     );
 
     @Query("""

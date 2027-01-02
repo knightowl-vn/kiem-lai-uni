@@ -12,7 +12,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class AdminScreenTemplateContractTest {
 
     @Test
-    @DisplayName("Sidebar contract: sidebar contains exactly one Screen item 'Quản lý Screen' and no separate 'Tiêu đề Screen'")
+    @DisplayName("Sidebar contract: sidebar contains exactly one Screen item 'Quản lý Screen' and no separate Screen sub-items")
     void sidebarContainsScreenLinks() throws Exception {
         String sidebar = read("src/main/resources/templates/admin/fragments/sidebar.html");
 
@@ -20,6 +20,40 @@ class AdminScreenTemplateContractTest {
         assertThat(sidebar).contains("th:href=\"@{/admin/screen/titles}\"");
         assertThat(sidebar).doesNotContain("Tiêu đề Screen");
         assertThat(sidebar).doesNotContain("th:href=\"@{/admin/screen/franchises}\"");
+        assertThat(sidebar).doesNotContain("th:href=\"@{/admin/screen/media-operations}\"");
+        assertThat(sidebar).doesNotContain("th:href=\"@{/admin/screen/worker-health}\"");
+        assertThat(sidebar).doesNotContain("Hàng đợi xử lý media");
+        assertThat(sidebar).doesNotContain("Máy xử lý media");
+    }
+
+    @Test
+    @DisplayName("Workspace nav contract: shared Screen workspace fragment links Danh sách phim and Hàng đợi cleanly")
+    void workspaceNavFragmentAndTemplatesMatchConsolidationContract() throws Exception {
+        String fragment = read("src/main/resources/templates/admin/screen/fragments/workspace-nav.html");
+        String titles = read("src/main/resources/templates/admin/screen/titles.html");
+        String franchises = read("src/main/resources/templates/admin/screen/franchises.html");
+        String mediaOps = read("src/main/resources/templates/admin/screen/media-operations.html");
+        String workerHealth = read("src/main/resources/templates/admin/screen/worker-health.html");
+
+        assertThat(fragment).contains("th:fragment=\"workspaceNav(activeTab)\"");
+        assertThat(fragment).contains("th:href=\"@{/admin/screen/titles}\"");
+        assertThat(fragment).contains("Danh sách phim");
+        assertThat(fragment).contains("th:href=\"@{/admin/screen/media-operations}\"");
+        assertThat(fragment).contains("Hàng đợi");
+        assertThat(fragment).contains("aria-current");
+
+        assertThat(titles).contains("admin/screen/fragments/workspace-nav :: workspaceNav('titles')");
+        assertThat(franchises).contains("admin/screen/fragments/workspace-nav :: workspaceNav('titles')");
+        assertThat(mediaOps).contains("admin/screen/fragments/workspace-nav :: workspaceNav('queue')");
+        assertThat(workerHealth).contains("admin/screen/fragments/workspace-nav :: workspaceNav('queue')");
+
+        // Media Operations must not duplicate large <h1> heading (already rendered by admin header)
+        assertThat(mediaOps).doesNotContain("<h1>");
+        assertThat(mediaOps).contains("id=\"opsWorkerPanel\"");
+        assertThat(mediaOps).contains("id=\"opsWorkerDetails\"");
+        assertThat(mediaOps).contains("Chi tiết kỹ thuật");
+        assertThat(mediaOps).contains("Cloudflare Tunnel");
+        assertThat(workerHealth).contains("Cloudflare Tunnel");
     }
 
     @Test
@@ -173,9 +207,9 @@ class AdminScreenTemplateContractTest {
         assertThat(template).contains("th:href=\"@{/admin/screen/titles/{id}(id=${title.id})}\"");
         assertThat(template).contains("th:href=\"@{/admin/screen/titles/{titleId}/entries/new(titleId=${title.id})}\"");
         assertThat(template).contains("th:each=\"entry : ${entries}\"");
-        assertThat(template).contains("th:text=\"${entry.title}\"");
+        assertThat(template).contains("th:text=\"${entry.number != null and !#strings.startsWith(#strings.toLowerCase(entry.title), 'tập ' + entry.number) ? ('Tập ' + entry.number + ' · ' + entry.title) : entry.title}\"");
         assertThat(template).contains("th:text=\"${entry.slug}\"");
-        assertThat(template).contains("th:text=\"${entry.status}\"");
+        assertThat(template).contains("entry.status.name()");
         assertThat(template).contains("/admin/screen/titles/{titleId}/entries/{entryId}(titleId=${title.id}, entryId=${entry.id})");
         assertThat(template).contains("/edit(titleId=${title.id}, entryId=${entry.id})");
     }

@@ -23,9 +23,9 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
-import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
-import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
+import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -100,10 +100,10 @@ class CommentEditDeleteRevisionIntegrationTest {
 
     private org.springframework.transaction.support.TransactionTemplate txTemplate;
 
-    @SpyBean
+    @MockitoSpyBean
     private CommentRevisionPersistenceAdapter revisionAdapter;
 
-    @SpyBean
+    @MockitoSpyBean
     private CommentPersistenceAdapter commentAdapter;
 
     @Autowired

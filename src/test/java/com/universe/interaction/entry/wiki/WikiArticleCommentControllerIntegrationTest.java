@@ -50,8 +50,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.security.core.userdetails.UserDetailsService;
@@ -101,49 +101,49 @@ class WikiArticleCommentControllerIntegrationTest {
     @Autowired
     private MockMvc mockMvc;
 
-    @MockBean
+    @MockitoBean
     private UserDetailsService userDetailsService;
 
-    @MockBean
+    @MockitoBean
     private GoogleOAuthSuccessHandler googleOAuthSuccessHandler;
 
-    @MockBean
+    @MockitoBean
     private CustomAuthenticationFailureHandler customAuthenticationFailureHandler;
 
-    @MockBean
+    @MockitoBean
     private AccountStatusFilter accountStatusFilter;
 
-    @MockBean
+    @MockitoBean
     private CurrentUserQueryPort currentUserQueryPort;
 
-    @MockBean
+    @MockitoBean
     private AuthenticatedEmailResolver authenticatedEmailResolver;
 
-    @MockBean
+    @MockitoBean
     private WikiArticleQueryPort wikiArticleQueryPort;
 
-    @MockBean
+    @MockitoBean
     private WikiArticleDiscussionQueryCoordinator wikiArticleDiscussionQueryCoordinator;
 
-    @MockBean
+    @MockitoBean
     private CreateRootCommentUseCase createRootCommentUseCase;
 
-    @MockBean
+    @MockitoBean
     private ReplyCommentUseCase replyCommentUseCase;
 
-    @MockBean
+    @MockitoBean
     private EditCommentUseCase editCommentUseCase;
 
-    @MockBean
+    @MockitoBean
     private DeleteCommentUseCase deleteCommentUseCase;
 
-    @MockBean
+    @MockitoBean
     private ValidateCommentTargetScopeUseCase validateCommentTargetScopeUseCase;
 
-    @MockBean
+    @MockitoBean
     private GetPublicCommentRevisionsUseCase getPublicCommentRevisionsUseCase;
 
-    @MockBean
+    @MockitoBean
     private SubmitCommentReportUseCase submitCommentReportUseCase;
 
     @BeforeEach

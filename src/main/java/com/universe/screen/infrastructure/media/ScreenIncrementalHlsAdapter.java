@@ -79,13 +79,27 @@ public class ScreenIncrementalHlsAdapter implements ScreenIncrementalHlsPort {
             String requestedEncodingProfileOrNull,
             String idempotencyKey
     ) {
+        return requestInitialImmutablePublication(
+                videoAssetId, selectedRenditions, requestedEncodingProfileOrNull, idempotencyKey, null
+        );
+    }
+
+    @Override
+    public IncrementalJobRequestOutcomeView requestInitialImmutablePublication(
+            UUID videoAssetId,
+            List<String> selectedRenditions,
+            String requestedEncodingProfileOrNull,
+            String idempotencyKey,
+            UUID preallocatedPackagingJobId
+    ) {
         try {
             IncrementalJobRequestResultDTO res = incrementalContract.requestInitialImmutablePublication(
                     new InitialImmutablePublicationRequest(
                             videoAssetId,
                             selectedRenditions,
                             requestedEncodingProfileOrNull,
-                            idempotencyKey
+                            idempotencyKey,
+                            preallocatedPackagingJobId
                     )
             );
             return mapOutcome(res);

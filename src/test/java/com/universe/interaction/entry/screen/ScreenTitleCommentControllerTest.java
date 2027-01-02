@@ -46,8 +46,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.security.core.userdetails.UserDetailsService;
@@ -77,7 +77,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrlPattern;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(controllers = ScreenTitleCommentController.class)
@@ -98,52 +98,52 @@ class ScreenTitleCommentControllerTest {
     @Autowired
     private MockMvc mockMvc;
 
-    @MockBean
+    @MockitoBean
     private UserDetailsService userDetailsService;
 
-    @MockBean
+    @MockitoBean
     private GoogleOAuthSuccessHandler googleOAuthSuccessHandler;
 
-    @MockBean
+    @MockitoBean
     private CustomAuthenticationFailureHandler customAuthenticationFailureHandler;
 
-    @MockBean
+    @MockitoBean
     private AccountStatusFilter accountStatusFilter;
 
-    @MockBean
+    @MockitoBean
     private ClientRegistrationRepository clientRegistrationRepository;
 
-    @MockBean
+    @MockitoBean
     private CurrentUserQueryPort currentUserQueryPort;
 
-    @MockBean
+    @MockitoBean
     private AuthenticatedEmailResolver authenticatedEmailResolver;
 
-    @MockBean
+    @MockitoBean
     private ScreenDiscussionContract screenDiscussionContract;
 
-    @MockBean
+    @MockitoBean
     private ScreenTitleDiscussionQueryCoordinator screenTitleDiscussionQueryCoordinator;
 
-    @MockBean
+    @MockitoBean
     private CreateRootCommentUseCase createRootCommentUseCase;
 
-    @MockBean
+    @MockitoBean
     private ReplyCommentUseCase replyCommentUseCase;
 
-    @MockBean
+    @MockitoBean
     private EditCommentUseCase editCommentUseCase;
 
-    @MockBean
+    @MockitoBean
     private DeleteCommentUseCase deleteCommentUseCase;
 
-    @MockBean
+    @MockitoBean
     private ValidateCommentTargetScopeUseCase validateCommentTargetScopeUseCase;
 
-    @MockBean
+    @MockitoBean
     private GetPublicCommentRevisionsUseCase getPublicCommentRevisionsUseCase;
 
-    @MockBean
+    @MockitoBean
     private SubmitCommentReportUseCase submitCommentReportUseCase;
 
     @BeforeEach
@@ -379,7 +379,7 @@ class ScreenTitleCommentControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"body\":\"Hello guest\"}"))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrlPattern("**/login"));
+                .andExpect(redirectedUrl("/login"));
 
         verify(createRootCommentUseCase, never()).execute(any());
     }
@@ -393,7 +393,7 @@ class ScreenTitleCommentControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"body\":\"Reply guest\"}"))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrlPattern("**/login"));
+                .andExpect(redirectedUrl("/login"));
 
         verify(replyCommentUseCase, never()).execute(any());
     }
@@ -407,7 +407,7 @@ class ScreenTitleCommentControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"body\":\"Edited body\"}"))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrlPattern("**/login"));
+                .andExpect(redirectedUrl("/login"));
 
         verify(editCommentUseCase, never()).execute(any());
     }
@@ -419,7 +419,7 @@ class ScreenTitleCommentControllerTest {
         mockMvc.perform(delete("/api/screen/titles/{titleId}/comments/{commentId}", TITLE_ID, ROOT_COMMENT_ID)
                         .with(csrf()))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrlPattern("**/login"));
+                .andExpect(redirectedUrl("/login"));
 
         verify(deleteCommentUseCase, never()).execute(any());
     }
@@ -433,7 +433,7 @@ class ScreenTitleCommentControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"reason\":\"SPAM\",\"description\":\"Spam\"}"))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrlPattern("**/login"));
+                .andExpect(redirectedUrl("/login"));
 
         verify(submitCommentReportUseCase, never()).execute(any());
     }

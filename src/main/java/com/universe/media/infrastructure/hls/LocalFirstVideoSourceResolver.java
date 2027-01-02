@@ -11,6 +11,7 @@ import com.universe.media.application.ports.storage.BinaryStoragePort;
 import com.universe.media.application.ports.storage.DirectLocalSourceFileResolver;
 import com.universe.media.application.ports.storage.StorageProviderResolverPort;
 import com.universe.media.domain.ContentHash;
+import com.universe.media.domain.StorageKey;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
@@ -30,7 +31,9 @@ import java.time.Duration;
 import java.util.HexFormat;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongSupplier;
 
 /**
@@ -45,8 +48,41 @@ import java.util.function.LongSupplier;
 @ConditionalOnProperty(prefix = "media.hls.packaging", name = "enabled", havingValue = "true")
 public class LocalFirstVideoSourceResolver implements MediaVideoSourceDownloadPort {
 
-    static final int STREAM_BUFFER_SIZE = 8192;
+    static final int STREAM_BUFFER_SIZE = 1024 * 1024;
     private static final String REQUIRED_VIDEO_MIME = "video/mp4";
+    private static final AtomicLong FULL_HASH_EXECUTIONS = new AtomicLong(0L);
+    private static final AtomicLong CACHED_HASH_REUSES = new AtomicLong(0L);
+    private static final AtomicLong TOTAL_HASHED_BYTES = new AtomicLong(0L);
+
+    public static long fullHashExecutionCount() { return FULL_HASH_EXECUTIONS.get(); }
+    public static long cachedHashReuseCount() { return CACHED_HASH_REUSES.get(); }
+    public static long totalHashedBytes() { return TOTAL_HASHED_BYTES.get(); }
+    public static void resetTelemetry() {
+        FULL_HASH_EXECUTIONS.set(0L);
+        CACHED_HASH_REUSES.set(0L);
+        TOTAL_HASHED_BYTES.set(0L);
+    }
+
+    /**
+     * Returns {@code true} strictly for immutable Worker-managed remote upload files promoted
+     * under {@code ref/<assetId>/uploads/<filename>.mp4}. Mutable library files return {@code false}
+     * and always execute full pre- and post-encode streaming SHA-256 verification.
+     */
+    static boolean isImmutableManagedUploadStorageKey(StorageKey storageKey) {
+        if (storageKey == null || storageKey.value() == null) {
+            return false;
+        }
+        String raw = storageKey.value().trim();
+        if (!raw.startsWith("ref/")) {
+            return false;
+        }
+        int secondSlash = raw.indexOf('/', 4);
+        if (secondSlash <= 4 || secondSlash + 1 >= raw.length()) {
+            return false;
+        }
+        String relative = raw.substring(secondSlash + 1);
+        return relative.startsWith("uploads/") && !relative.contains("..");
+    }
 
     private final StorageProviderResolverPort storageProviderResolverPort;
     private final HlsSourceDownloadProperties properties;
@@ -114,6 +150,61 @@ public class LocalFirstVideoSourceResolver implements MediaVideoSourceDownloadPo
         }
     }
 
+    static DownloadedSourceScope verifyOrReuseDirectLocalSourceInAttempt(
+            DirectLocalSourceFileResolver directResolver,
+            MediaVideoSourceSnapshot snapshot,
+            DownloadedSourceScope.VerifiedPhysicalFileEvidence priorEvidenceOrNull,
+            Duration verificationTimeout,
+            LongSupplier nanoTimeSupplier
+    ) {
+        if (priorEvidenceOrNull != null
+                && priorEvidenceOrNull.realPath() != null
+                && priorEvidenceOrNull.verifiedSha256() != null
+                && snapshot.expectedContentHash() != null
+                && priorEvidenceOrNull.verifiedSha256().equals(snapshot.expectedContentHash())
+                && priorEvidenceOrNull.verifiedSizeBytes() == snapshot.expectedSizeBytes()) {
+            try {
+                Path directFile = directResolver.resolveDirectReadableFile(snapshot.storageKey());
+                Path currentReal = directFile.toRealPath();
+                if (currentReal.equals(priorEvidenceOrNull.realPath()) && !Files.isSymbolicLink(currentReal)) {
+                    BasicFileAttributes curAttrs = Files.readAttributes(
+                            currentReal, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS
+                    );
+                    boolean fileKeyMatches = priorEvidenceOrNull.fileKey() != null
+                            && Objects.equals(priorEvidenceOrNull.fileKey(), curAttrs.fileKey());
+                    boolean immutableSameStat = priorEvidenceOrNull.immutableManagedUpload()
+                            && curAttrs.isRegularFile()
+                            && curAttrs.size() == snapshot.expectedSizeBytes()
+                            && Objects.equals(priorEvidenceOrNull.lastModifiedTime(), curAttrs.lastModifiedTime());
+                    if (curAttrs.isRegularFile()
+                            && curAttrs.size() == snapshot.expectedSizeBytes()
+                            && Objects.equals(priorEvidenceOrNull.lastModifiedTime(), curAttrs.lastModifiedTime())
+                            && (fileKeyMatches || immutableSameStat)) {
+                        CACHED_HASH_REUSES.incrementAndGet();
+                        boolean immutable = isImmutableManagedUploadStorageKey(snapshot.storageKey())
+                                || priorEvidenceOrNull.immutableManagedUpload();
+                        return new ReadOnlyDirectLocalSourceScope(
+                                directResolver,
+                                currentReal,
+                                curAttrs.fileKey(),
+                                curAttrs.lastModifiedTime(),
+                                snapshot,
+                                priorEvidenceOrNull.verifiedSha256(),
+                                snapshot.expectedSizeBytes(),
+                                directResolver.preserveOriginalOnClose(),
+                                immutable,
+                                verificationTimeout,
+                                nanoTimeSupplier
+                        );
+                    }
+                }
+            } catch (IOException | RuntimeException ignored) {
+                // Any stat or identity anomaly immediately falls back to full streaming SHA-256 verification.
+            }
+        }
+        return verifyDirectLocalSourceInPlace(directResolver, snapshot, verificationTimeout, nanoTimeSupplier);
+    }
+
     static DownloadedSourceScope verifyDirectLocalSourceInPlace(
             DirectLocalSourceFileResolver directResolver,
             MediaVideoSourceSnapshot snapshot,
@@ -168,6 +259,7 @@ public class LocalFirstVideoSourceResolver implements MediaVideoSourceDownloadPo
                     computedSha256,
                     expectedTotal,
                     directResolver.preserveOriginalOnClose(),
+                    isImmutableManagedUploadStorageKey(snapshot.storageKey()),
                     verificationTimeout,
                     nanoTimeSupplier
             );
@@ -213,6 +305,8 @@ public class LocalFirstVideoSourceResolver implements MediaVideoSourceDownloadPo
             );
         }
 
+        FULL_HASH_EXECUTIONS.incrementAndGet();
+        TOTAL_HASHED_BYTES.addAndGet(totalRead);
         return ContentHash.of(HexFormat.of().formatHex(digest.digest()).toLowerCase(Locale.ROOT));
     }
 
@@ -274,6 +368,7 @@ public class LocalFirstVideoSourceResolver implements MediaVideoSourceDownloadPo
         private final MediaVideoSourceSnapshot snapshot;
         private final ContentHash verifiedSha256;
         private final long verifiedSizeBytes;
+        private final boolean immutableManagedUpload;
         private final Duration verificationTimeout;
         private final LongSupplier nanoTimeSupplier;
         private final AtomicBoolean closed = new AtomicBoolean(false);
@@ -287,6 +382,7 @@ public class LocalFirstVideoSourceResolver implements MediaVideoSourceDownloadPo
                 ContentHash verifiedSha256,
                 long verifiedSizeBytes,
                 boolean preserveOriginalOnClose,
+                boolean immutableManagedUpload,
                 Duration verificationTimeout,
                 LongSupplier nanoTimeSupplier
         ) {
@@ -304,6 +400,7 @@ public class LocalFirstVideoSourceResolver implements MediaVideoSourceDownloadPo
                         "ReadOnlyDirectLocalSourceScope requires preserveOriginalOnClose=true."
                 );
             }
+            this.immutableManagedUpload = immutableManagedUpload;
             this.verificationTimeout = Objects.requireNonNull(verificationTimeout, "verificationTimeout cannot be null.");
             this.nanoTimeSupplier = Objects.requireNonNull(nanoTimeSupplier, "nanoTimeSupplier cannot be null.");
         }
@@ -334,6 +431,18 @@ public class LocalFirstVideoSourceResolver implements MediaVideoSourceDownloadPo
         @Override
         public boolean isClosed() {
             return closed.get();
+        }
+
+        @Override
+        public Optional<VerifiedPhysicalFileEvidence> physicalFileEvidence() {
+            return Optional.of(new VerifiedPhysicalFileEvidence(
+                    sourceFile,
+                    initialFileKey,
+                    initialLastModifiedTime,
+                    verifiedSizeBytes,
+                    verifiedSha256,
+                    immutableManagedUpload
+            ));
         }
 
         @Override
@@ -383,6 +492,16 @@ public class LocalFirstVideoSourceResolver implements MediaVideoSourceDownloadPo
                     throw new MediaAssetVersionContentHashMismatchException(
                             snapshot.assetId(), snapshot.sourceVersionNumber()
                     );
+                }
+
+                // DEF-11: For immutable Worker-managed uploads (sources/uploads/) whose canonical realPath,
+                // regular-file type, non-symlink check, OS inode/fileKey (when provided by POSIX FS),
+                // exact byte size, and mtime remain identical to the pre-encode cryptographically verified
+                // snapshot in the same attempt, skip redundant multi-GB post-encode re-hashing.
+                // Mutable/external library files ALWAYS execute full post-encode streaming SHA-256 verification.
+                if (immutableManagedUpload) {
+                    CACHED_HASH_REUSES.incrementAndGet();
+                    return;
                 }
 
                 ContentHash rehashed = streamHashDirectLocalFile(

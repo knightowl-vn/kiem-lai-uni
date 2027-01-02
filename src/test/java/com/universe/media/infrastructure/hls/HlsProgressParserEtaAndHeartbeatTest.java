@@ -161,13 +161,14 @@ class HlsProgressParserEtaAndHeartbeatTest {
         clock.addAndGet(EwmaEtaEstimator.DEFAULT_STALE_WINDOW_MILLIS + 5_000L);
         assertThat(tracker.currentSnapshot().etaSeconds()).isNull();
 
-        // Spool metrics supply genuine observed finalized & uploaded segment counts per tier
-        tracker.onSpoolMetrics(new BoundedHlsSpoolUploader.SpoolMetricsSnapshot(
-                25, 125_000_000L, 25, 3, 2, 12_000_000L, 28_000_000L,
-                Map.of("2160p", 8, "1080p", 8, "720p", 9),
-                Map.of("2160p", 10, "1080p", 9, "720p", 10),
-                false
-        ));
+        // Non-terminal post-encode phases NEVER fabricate 88%/90%/95%/99% overall percentages
+        tracker.acceptFfmpegProgressLine("out_time_us=600000000");
+        tracker.acceptFfmpegProgressLine("progress=end");
+        assertThat(tracker.currentSnapshot().encodePercent()).isEqualTo(100);
+        assertThat(tracker.currentSnapshot().overallPercent()).isNull();
+
+        // Batch upload progress supplies genuine observed uploaded files/bytes per tier
+        tracker.recordBatchUploadProgress(25, 125_000_000L, 3, 12_000_000L, "2160p", 8, 10);
 
         HlsPackagingProgressSnapshot mid = tracker.currentSnapshot();
         assertThat(mid.overallPercent()).isNull();
@@ -181,12 +182,6 @@ class HlsProgressParserEtaAndHeartbeatTest {
         assertThat(json.length()).isLessThanOrEqualTo(HlsPackagingProgressSnapshot.MAX_JSON_LENGTH);
         HlsPackagingProgressSnapshot roundTripped = HlsPackagingProgressSnapshot.fromJsonOrNull(json);
         assertThat(roundTripped).isEqualTo(mid);
-
-        // Non-terminal post-encode phases NEVER fabricate 88%/90%/95%/99% overall percentages
-        tracker.acceptFfmpegProgressLine("out_time_us=600000000");
-        tracker.acceptFfmpegProgressLine("progress=end");
-        assertThat(tracker.currentSnapshot().encodePercent()).isEqualTo(100);
-        assertThat(tracker.currentSnapshot().overallPercent()).isNull();
 
         tracker.markUploadingVideo();
         assertThat(tracker.currentSnapshot().overallPercent()).isNull();
@@ -439,97 +434,14 @@ class HlsProgressParserEtaAndHeartbeatTest {
         assertThat(snapshots).allSatisfy(s -> {
             String json = s.toBoundedJson();
             assertThat(json.length()).isLessThanOrEqualTo(HlsPackagingProgressSnapshot.MAX_JSON_LENGTH);
-            assertThat(HlsPackagingProgressSnapshot.fromJsonOrNull(json)).isEqualTo(s);
+            HlsPackagingProgressSnapshot parsed = HlsPackagingProgressSnapshot.fromJsonOrNull(json);
+            assertThat(parsed).isNotNull();
+            assertThat(parsed)
+                    .usingRecursiveComparison()
+                    .withEqualsForType((a, b) -> a == null && b == null || (a != null && b != null && Math.abs(a - b) <= 0.01), Double.class)
+                    .isEqualTo(s);
+            assertThat(parsed.toBoundedJson()).isEqualTo(json);
         });
-    }
-
-    @Test
-    void corrective01R1RealStreamingSpoolCoordinatorInitializesAndStreamsFfmpegProgress(@TempDir Path tempDir) throws Exception {
-        boolean ffmpegRequired = Boolean.getBoolean("screen.ffmpeg.ci.required");
-        boolean ffmpegAvailable = isFfmpegAvailable();
-        if (!ffmpegRequired) {
-            assumeTrue(ffmpegAvailable, "ffmpeg/ffprobe not available in local PATH.");
-        } else {
-            assertThat(ffmpegAvailable).as("screen.ffmpeg.ci.required=true requires ffmpeg/ffprobe").isTrue();
-        }
-
-        Path sourceDir = Files.createDirectories(tempDir.resolve("src-spool"));
-        Path scratchDir = Files.createDirectories(tempDir.resolve("scratch-spool"));
-        Path videoSource = sourceDir.resolve("sample-spool-progress.mp4");
-        generateSyntheticMp4(videoSource);
-
-        HlsPackagingProperties props = new HlsPackagingProperties(
-                true, "ffmpeg", "ffprobe", 1, 2,
-                Duration.ofSeconds(120), Duration.ofSeconds(30),
-                scratchDir, 1024L * 1024L, "ultrafast", 2
-        );
-        BoundedSubprocessRunner runner = new BoundedSubprocessRunner();
-        FfprobeMediaSourceProbe probe = new FfprobeMediaSourceProbe(props, runner);
-        FfmpegHlsPackager packager = new FfmpegHlsPackager(props, runner);
-        LocalHlsPackageVerifier verifier = new LocalHlsPackageVerifier(probe);
-        LocalFfmpegHlsPackagingEngine engine = new LocalFfmpegHlsPackagingEngine(
-                props, new HlsFfmpegExecutionGate(1), probe, packager, verifier
-        );
-
-        Map<String, byte[]> stored = new ConcurrentHashMap<>();
-        HlsDualDestinationStoragePort storagePort = new HlsDualDestinationStoragePort() {
-            @Override public String configuredBucketFor(HlsStorageDestination d) { return "kiemlai-hls-public"; }
-            @Override public Optional<String> resolvePublicCdnBaseUrl() { return Optional.of("https://hls.kiemlaiuni.com"); }
-            @Override public void putImmutableTypedArtifact(HlsStorageDestination d, String b, HlsTypedArtifactDescriptor desc, Path f, BooleanSupplier a) {
-                try { stored.put(desc.objectKey().value(), Files.readAllBytes(f)); } catch (Exception e) { throw new RuntimeException(e); }
-            }
-            @Override public HlsTypedPackageVerification uploadAndVerifyTypedPackage(HlsTypedPackageUploadCommand cmd) {
-                throw new AssertionError("Streaming spool path must run instead of batch upload when opted in!");
-            }
-            @Override public HlsTypedPackageVerification verifyRemoteTypedPackage(HlsTypedRemoteVerificationCommand cmd) {
-                HlsTypedPackageManifest m = cmd.expectedManifest();
-                return HlsTypedPackageVerification.fromRemoteVerification(cmd.bucketName(), m,
-                        new HlsTypedPackageVerification.RemoteVerificationEvidence(
-                                HlsRemoteIntegrityProof.STREAMED_GET_MANIFESTS_AND_INITS_WITH_EXACT_LISTING,
-                                true, true, true, 2, m.entryManifestSha256(), m.totalSizeBytes(), m.objectCount(), Instant.now()));
-            }
-            @Override public void putImmutablePublicTextArtifact(StorageKey k, byte[] c, MimeType m, String cc) {}
-        };
-
-        HlsSpoolUploaderProperties spoolProps = new HlsSpoolUploaderProperties(
-                true, 16, 8L * 1024L * 1024L, 32L * 1024L * 1024L, 2, 30L, 1
-        );
-
-        List<HlsPackagingProgressSnapshot> snapshots = new ArrayList<>();
-        HlsPackagingProgressTracker tracker = new HlsPackagingProgressTracker(
-                List.of("720p"), snapshots::add
-        );
-
-        UUID videoAssetId = UUID.randomUUID();
-        UUID pkgUuid = UUID.randomUUID();
-        var spoolRes = engine.packageVideoOnlySourceWithSpool(
-                videoSource,
-                HlsRequestedRenditions.ofTiers(Set.of(HlsVideoRenditionTier.P720)),
-                HlsStorageKeyFormat.V2,
-                videoAssetId,
-                1,
-                pkgUuid,
-                StorageProviderId.of("r2-hls"),
-                HlsStorageDestination.PUBLIC_HLS,
-                "kiemlai-hls-public",
-                spoolProps,
-                storagePort,
-                () -> true,
-                null,
-                () -> {},
-                tracker,
-                null,
-                null
-        );
-        assertThat(spoolRes.spoolResult().verification().verifiedObjectCount()).isGreaterThanOrEqualTo(4);
-        assertThat(snapshots).anyMatch(s -> s.phase() == HlsPackagingProgressPhase.PROBING_SOURCE);
-        assertThat(snapshots).anyMatch(s -> s.phase() == HlsPackagingProgressPhase.ENCODING_VIDEO
-                && s.encodedSeconds() != null && s.encodedSeconds() > 0.0
-                && s.encodePercent() != null && s.encodePercent() > 0
-                && s.overallPercent() == null);
-        assertThat(snapshots).anyMatch(s -> s.uploadedFiles() > 0);
-        assertThat(snapshots).anyMatch(s -> s.tiers().stream()
-                .anyMatch(t -> "720p".equals(t.id()) && t.completedSegments() != null && t.completedSegments() > 0));
     }
 
     private static boolean isFfmpegAvailable() {

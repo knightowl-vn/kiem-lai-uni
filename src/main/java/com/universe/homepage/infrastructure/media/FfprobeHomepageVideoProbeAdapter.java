@@ -1,7 +1,8 @@
 package com.universe.homepage.infrastructure.media;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import com.universe.homepage.application.ports.HomepageVideoProbePort;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -395,7 +396,7 @@ public class FfprobeHomepageVideoProbeAdapter implements HomepageVideoProbePort 
                     duration,
                     bitRate
             );
-        } catch (IOException ex) {
+        } catch (JacksonException ex) {
             throw new IllegalArgumentException("Tệp video MP4 không hợp lệ hoặc bị hỏng cấu trúc.", ex);
         }
     }

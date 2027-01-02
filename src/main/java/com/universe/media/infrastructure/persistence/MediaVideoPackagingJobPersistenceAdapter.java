@@ -50,6 +50,7 @@ public class MediaVideoPackagingJobPersistenceAdapter implements MediaVideoPacka
             entity.setSourceVersionId(job.getSourceVersionId().toString());
             entity.setSourceVersionNumber(job.getSourceVersionNumber());
             entity.setPackagingMode(job.getPackagingMode());
+            entity.setTargetStorageRootId(job.getTargetStorageRootId());
             entity.setRequestedRenditions(job.getRequestedRenditions());
             entity.setEncodingProfile(job.getEncodingProfile() != null ? job.getEncodingProfile().id() : null);
             entity.setEffectiveSegmentDurationSeconds(job.getEffectiveSegmentDurationSeconds());
@@ -127,6 +128,7 @@ public class MediaVideoPackagingJobPersistenceAdapter implements MediaVideoPacka
         entity.setLeaseOwner(job.getLeaseOwner());
         entity.setLeaseExpiresAt(job.getLeaseExpiresAt());
         entity.setHeartbeatAt(job.getHeartbeatAt());
+        entity.setAttemptStartedAt(job.getAttemptStartedAt());
         entity.setProgressPhase(job.getProgressPhase());
         entity.setProgressPercent(job.getProgressPercent());
         entity.setProgressJson(job.getProgressJson());
@@ -143,6 +145,22 @@ public class MediaVideoPackagingJobPersistenceAdapter implements MediaVideoPacka
     public Optional<MediaVideoPackagingJob> findById(UUID id) {
         Objects.requireNonNull(id, "Job ID cannot be null.");
         return repository.findById(id.toString()).map(this::toDomain);
+    }
+
+    @Override
+    public List<MediaVideoPackagingJob> findAllByIdIn(java.util.Collection<UUID> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return List.of();
+        }
+        List<String> idStrings = ids.stream()
+                .filter(Objects::nonNull)
+                .map(UUID::toString)
+                .distinct()
+                .toList();
+        if (idStrings.isEmpty()) {
+            return List.of();
+        }
+        return repository.findAllById(idStrings).stream().map(this::toDomain).toList();
     }
 
     @Override
@@ -316,9 +334,17 @@ public class MediaVideoPackagingJobPersistenceAdapter implements MediaVideoPacka
         PageRequest page = PageRequest.of(0, limit);
         List<SpringDataMediaVideoPackagingJobJpaRepository.CandidateProjection> rows = switch (sourceLocalityFilter.matchMode()) {
             case ANY -> repository.findClaimableCandidatesByMode(packagingMode, now, page);
-            case INCLUDE_ONLY -> repository.findClaimableCandidatesByModeAndIncludedSourceProviders(
-                    packagingMode, sourceLocalityFilter.providerValues(), now, page
-            );
+            case INCLUDE_ONLY -> sourceLocalityFilter.requiredStorageRootId() != null
+                    ? repository.findClaimableCandidatesByModeAndIncludedSourceProvidersAndStorageRoot(
+                            packagingMode,
+                            sourceLocalityFilter.providerValues(),
+                            sourceLocalityFilter.requiredStorageRootId().trim().toLowerCase(java.util.Locale.ROOT),
+                            now,
+                            page
+                    )
+                    : repository.findClaimableCandidatesByModeAndIncludedSourceProviders(
+                            packagingMode, sourceLocalityFilter.providerValues(), now, page
+                    );
             case EXCLUDE -> repository.findClaimableCandidatesByModeAndExcludedSourceProviders(
                     packagingMode, sourceLocalityFilter.providerValues(), now, page
             );
@@ -326,6 +352,19 @@ public class MediaVideoPackagingJobPersistenceAdapter implements MediaVideoPacka
         return rows.stream()
                 .map(p -> new MediaVideoPackagingJobCandidate(UUID.fromString(p.getId()), UUID.fromString(p.getAssetId())))
                 .toList();
+    }
+
+    @Override
+    public int rebindUnleasedPendingJobsStorageRoot(
+            UUID sourceVersionId,
+            String newStorageRootId,
+            Instant updatedAt
+    ) {
+        Objects.requireNonNull(sourceVersionId, "sourceVersionId cannot be null.");
+        Objects.requireNonNull(newStorageRootId, "newStorageRootId cannot be null.");
+        Objects.requireNonNull(updatedAt, "updatedAt cannot be null.");
+        String normalizedRoot = newStorageRootId.trim().toLowerCase(java.util.Locale.ROOT);
+        return repository.rebindUnleasedPendingJobsStorageRoot(sourceVersionId.toString(), normalizedRoot, updatedAt);
     }
 
     @Override
@@ -445,6 +484,7 @@ public class MediaVideoPackagingJobPersistenceAdapter implements MediaVideoPacka
         long active = 0L;
         long failed = 0L;
         long cancelled = 0L;
+        long totalSucceeded = 0L;
         for (Object[] row : repository.countByStatusForMode(packagingMode)) {
             if (row == null || row.length < 2 || row[0] == null || row[1] == null) {
                 continue;
@@ -456,10 +496,10 @@ public class MediaVideoPackagingJobPersistenceAdapter implements MediaVideoPacka
                 case LEASED -> active = count;
                 case FAILED -> failed = count;
                 case CANCELLED -> cancelled = count;
-                case SUCCEEDED -> { /* recentCompleted counted separately with bounded cutoff */ }
+                case SUCCEEDED -> totalSucceeded = count;
             }
         }
-        long recentCompleted = recentCompletedSince != null
+        long recentCompleted = (totalSucceeded > 0L && recentCompletedSince != null)
                 ? repository.countSucceededSinceForMode(packagingMode, recentCompletedSince)
                 : 0L;
         return new PackagingJobStatusCounts(waiting, active, failed, recentCompleted, cancelled);
@@ -472,6 +512,24 @@ public class MediaVideoPackagingJobPersistenceAdapter implements MediaVideoPacka
     }
 
     @Override
+    public List<JobStatusSummary> findJobStatusSummariesByIds(java.util.Collection<UUID> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return List.of();
+        }
+        List<String> idStrings = ids.stream()
+                .filter(Objects::nonNull)
+                .map(UUID::toString)
+                .distinct()
+                .toList();
+        if (idStrings.isEmpty()) {
+            return List.of();
+        }
+        return repository.findJobStatusSummariesByIdIn(idStrings).stream()
+                .map(p -> new JobStatusSummary(UUID.fromString(p.getId()), p.getStatus(), p.getCompletedAt()))
+                .toList();
+    }
+
+    @Override
     public OperationsJobPage findOperationsPage(
             MediaVideoPackagingMode packagingMode,
             java.util.Collection<MediaVideoPackagingJobStatus> statusesOrNull,
@@ -479,9 +537,28 @@ public class MediaVideoPackagingJobPersistenceAdapter implements MediaVideoPacka
             int page,
             int size
     ) {
+        return queryOperationsBounded(packagingMode, statusesOrNull, assetIdsOrNull, page, Math.max(1, Math.min(50, size)));
+    }
+
+    @Override
+    public OperationsJobPage findWorkspaceOperationsWindow(
+            MediaVideoPackagingMode packagingMode,
+            java.util.Collection<MediaVideoPackagingJobStatus> statusesOrNull,
+            java.util.Collection<UUID> assetIdsOrNull,
+            int limit
+    ) {
+        return queryOperationsBounded(packagingMode, statusesOrNull, assetIdsOrNull, 0, Math.max(1, Math.min(200, limit)));
+    }
+
+    private OperationsJobPage queryOperationsBounded(
+            MediaVideoPackagingMode packagingMode,
+            java.util.Collection<MediaVideoPackagingJobStatus> statusesOrNull,
+            java.util.Collection<UUID> assetIdsOrNull,
+            int page,
+            int boundedSize
+    ) {
         Objects.requireNonNull(packagingMode, "packagingMode cannot be null.");
         int safePage = Math.max(0, page);
-        int safeSize = Math.max(1, Math.min(50, size));
         boolean filterByStatus = statusesOrNull != null && !statusesOrNull.isEmpty();
         java.util.Collection<MediaVideoPackagingJobStatus> effectiveStatuses = filterByStatus
                 ? statusesOrNull
@@ -492,7 +569,7 @@ public class MediaVideoPackagingJobPersistenceAdapter implements MediaVideoPacka
                 ? assetIdsOrNull.stream().filter(Objects::nonNull).map(UUID::toString).distinct().toList()
                 : List.of("__unused__");
         if (filterByAssets && assetIdStrings.isEmpty()) {
-            return new OperationsJobPage(List.of(), safePage, safeSize, 0L, 0);
+            return new OperationsJobPage(List.of(), safePage, boundedSize, 0L, 0);
         }
 
         org.springframework.data.domain.Page<MediaVideoPackagingJobJpaEntity> result = repository.findOperationsPage(
@@ -501,10 +578,10 @@ public class MediaVideoPackagingJobPersistenceAdapter implements MediaVideoPacka
                 effectiveStatuses,
                 filterByAssets,
                 assetIdStrings,
-                PageRequest.of(safePage, safeSize)
+                PageRequest.of(safePage, boundedSize)
         );
         List<MediaVideoPackagingJob> items = result.getContent().stream().map(this::toDomain).toList();
-        return new OperationsJobPage(items, safePage, safeSize, result.getTotalElements(), result.getTotalPages());
+        return new OperationsJobPage(items, safePage, boundedSize, result.getTotalElements(), result.getTotalPages());
     }
 
     private MediaVideoPackagingJob toDomain(MediaVideoPackagingJobJpaEntity e) {
@@ -540,6 +617,7 @@ public class MediaVideoPackagingJobPersistenceAdapter implements MediaVideoPacka
                 e.getUpdatedAt(),
                 e.getCompletedAt(),
                 e.getPersistenceVersion()
-        );
+        ).withTargetStorageRootId(e.getTargetStorageRootId())
+         .withAttemptStartedAt(e.getAttemptStartedAt());
     }
 }

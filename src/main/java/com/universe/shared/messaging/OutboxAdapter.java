@@ -1,7 +1,7 @@
 package com.universe.shared.messaging;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import com.universe.shared.events.DomainEvent;
 
 import org.springframework.stereotype.Component;
@@ -183,7 +183,7 @@ public class OutboxAdapter implements OutboxPort {
                     domainEvent
             );
 
-        } catch (JsonProcessingException exception) {
+        } catch (JacksonException exception) {
             throw new IllegalStateException(
                     "Không thể chuyển domain event thành JSON.",
                     exception

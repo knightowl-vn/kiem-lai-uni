@@ -1,7 +1,7 @@
 package com.universe.media.application.hls;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import com.universe.media.application.exceptions.MediaAssetNotFoundException;
 import com.universe.media.application.exceptions.MediaAssetVersionNotFoundException;
 import com.universe.media.application.ports.MediaAssetRepositoryPort;
@@ -700,6 +700,40 @@ public class MediaHlsHybridPackagingContractService implements MediaHlsHybridPac
             return;
         }
         cancelOrSupersedeUseCase.cancelAllForAssetDeletion(videoMediaAssetId, reason);
+    }
+
+    @Override
+    public boolean cancelExactPackagingJob(UUID videoMediaAssetId, UUID jobId, String reason) {
+        if (videoMediaAssetId == null || jobId == null || cancelOrSupersedeUseCase == null) {
+            return false;
+        }
+        boolean cancelled = cancelOrSupersedeUseCase.cancelExactPackagingJob(videoMediaAssetId, jobId, reason);
+        if (cancelled && !audioTrackTargetProviders.isEmpty()) {
+            String effectiveReason = (reason != null && !reason.isBlank())
+                    ? reason.trim()
+                    : "Packaging job cancelled.";
+            for (MediaHlsAudioTrackTargetProvider provider : audioTrackTargetProviders) {
+                if (provider == null) {
+                    continue;
+                }
+                try {
+                    provider.onHybridJobPackagingOutcome(
+                            videoMediaAssetId,
+                            jobId,
+                            false,
+                            false,
+                            false,
+                            null,
+                            true,
+                            "PACKAGING_JOB_CANCELLED",
+                            effectiveReason
+                    );
+                } catch (RuntimeException ignored) {
+                    // Best-effort post-commit consumer notification; job cancellation is already durable.
+                }
+            }
+        }
+        return cancelled;
     }
 
     @Override

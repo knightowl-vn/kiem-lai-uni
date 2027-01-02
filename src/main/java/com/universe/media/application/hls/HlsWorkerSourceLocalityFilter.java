@@ -23,14 +23,21 @@ public final class HlsWorkerSourceLocalityFilter {
         EXCLUDE
     }
 
+    public static final String DEFAULT_STORAGE_ROOT_ID = "primary-library";
+
     private static final HlsWorkerSourceLocalityFilter ANY_INSTANCE =
-            new HlsWorkerSourceLocalityFilter(MatchMode.ANY, Set.of());
+            new HlsWorkerSourceLocalityFilter(MatchMode.ANY, Set.of(), null);
 
     private final MatchMode matchMode;
     private final Set<StorageProviderId> providerIds;
     private final Set<String> providerValues;
+    private final String requiredStorageRootId;
 
-    private HlsWorkerSourceLocalityFilter(MatchMode matchMode, Set<StorageProviderId> providerIds) {
+    private HlsWorkerSourceLocalityFilter(
+            MatchMode matchMode,
+            Set<StorageProviderId> providerIds,
+            String requiredStorageRootId
+    ) {
         this.matchMode = Objects.requireNonNull(matchMode, "matchMode cannot be null.");
         Set<StorageProviderId> copy = new LinkedHashSet<>();
         Set<String> values = new LinkedHashSet<>();
@@ -41,6 +48,22 @@ public final class HlsWorkerSourceLocalityFilter {
         }
         this.providerIds = Collections.unmodifiableSet(copy);
         this.providerValues = Collections.unmodifiableSet(values);
+        this.requiredStorageRootId = normalizeStorageRootId(requiredStorageRootId);
+    }
+
+    public static String normalizeStorageRootId(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String trimmed = raw.trim();
+        if (trimmed.length() > 64) {
+            throw new IllegalArgumentException("storageRootId cannot exceed 64 characters.");
+        }
+        return trimmed;
+    }
+
+    public HlsWorkerSourceLocalityFilter withStorageRootId(String storageRootId) {
+        return new HlsWorkerSourceLocalityFilter(this.matchMode, this.providerIds, storageRootId);
     }
 
     public static HlsWorkerSourceLocalityFilter any() {
@@ -57,7 +80,7 @@ public final class HlsWorkerSourceLocalityFilter {
         if (allowedProviders.isEmpty()) {
             throw new IllegalArgumentException("allowedProviders cannot be empty.");
         }
-        return new HlsWorkerSourceLocalityFilter(MatchMode.INCLUDE_ONLY, allowedProviders);
+        return new HlsWorkerSourceLocalityFilter(MatchMode.INCLUDE_ONLY, allowedProviders, null);
     }
 
     public static HlsWorkerSourceLocalityFilter excludingProvider(StorageProviderId providerId) {
@@ -70,15 +93,30 @@ public final class HlsWorkerSourceLocalityFilter {
         if (excludedProviders.isEmpty()) {
             throw new IllegalArgumentException("excludedProviders cannot be empty.");
         }
-        return new HlsWorkerSourceLocalityFilter(MatchMode.EXCLUDE, excludedProviders);
+        return new HlsWorkerSourceLocalityFilter(MatchMode.EXCLUDE, excludedProviders, null);
     }
 
     public MatchMode matchMode() {
         return matchMode;
     }
 
+    public String requiredStorageRootId() {
+        return requiredStorageRootId;
+    }
+
     public boolean isRestricted() {
-        return matchMode != MatchMode.ANY;
+        return matchMode != MatchMode.ANY || requiredStorageRootId != null;
+    }
+
+    public boolean matchesStorageRoot(String jobTargetStorageRootId) {
+        String normalizedJobRoot = normalizeStorageRootId(jobTargetStorageRootId);
+        if (requiredStorageRootId == null) {
+            return normalizedJobRoot == null || DEFAULT_STORAGE_ROOT_ID.equalsIgnoreCase(normalizedJobRoot);
+        }
+        if (normalizedJobRoot == null) {
+            return DEFAULT_STORAGE_ROOT_ID.equalsIgnoreCase(requiredStorageRootId);
+        }
+        return requiredStorageRootId.equalsIgnoreCase(normalizedJobRoot);
     }
 
     public Set<StorageProviderId> providerIds() {
@@ -111,12 +149,14 @@ public final class HlsWorkerSourceLocalityFilter {
         if (!(o instanceof HlsWorkerSourceLocalityFilter that)) {
             return false;
         }
-        return matchMode == that.matchMode && providerIds.equals(that.providerIds);
+        return matchMode == that.matchMode
+                && providerIds.equals(that.providerIds)
+                && Objects.equals(requiredStorageRootId, that.requiredStorageRootId);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(matchMode, providerIds);
+        return Objects.hash(matchMode, providerIds, requiredStorageRootId);
     }
 
     @Override
@@ -124,6 +164,7 @@ public final class HlsWorkerSourceLocalityFilter {
         return "HlsWorkerSourceLocalityFilter{"
                 + "matchMode=" + matchMode
                 + ", providerValues=" + providerValues
+                + ", requiredStorageRootId=" + requiredStorageRootId
                 + '}';
     }
 }

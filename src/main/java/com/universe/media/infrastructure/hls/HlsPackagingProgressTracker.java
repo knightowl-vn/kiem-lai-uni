@@ -165,29 +165,6 @@ public final class HlsPackagingProgressTracker {
         ffmpegParser.acceptLine(line);
     }
 
-    public synchronized void onSpoolMetrics(BoundedHlsSpoolUploader.SpoolMetricsSnapshot metrics) {
-        if (metrics == null) {
-            return;
-        }
-        this.uploadedFiles = Math.max(0, metrics.uploadedFiles());
-        this.uploadedBytes = Math.max(0L, metrics.uploadedBytes());
-        this.spoolPendingFiles = Math.max(0, metrics.pendingQueueSize());
-        this.spoolPendingBytes = Math.max(0L, metrics.currentScratchBytes());
-        this.inFlightUploads = Math.max(0, metrics.inFlightUploads());
-        this.uploadedSegmentsByTier = metrics.uploadedSegmentsByTier() != null
-                ? new LinkedHashMap<>(metrics.uploadedSegmentsByTier())
-                : Map.of();
-        Map<String, Integer> finalized = metrics.finalizedSegmentsByTier();
-        if (finalized != null && !finalized.isEmpty()) {
-            this.hasObservedSpoolSegments = true;
-            this.observedFinalizedSegmentsByTier = new LinkedHashMap<>(finalized);
-        } else if (!this.uploadedSegmentsByTier.isEmpty()) {
-            this.hasObservedSpoolSegments = true;
-            this.observedFinalizedSegmentsByTier = new LinkedHashMap<>(this.uploadedSegmentsByTier);
-        }
-        emit();
-    }
-
     public synchronized void markUploadingVideo() {
         this.phase = HlsPackagingProgressPhase.UPLOADING_VIDEO;
         if (!"RETRYING_UPLOAD_FROM_CHECKPOINT".equals(this.detailStage)

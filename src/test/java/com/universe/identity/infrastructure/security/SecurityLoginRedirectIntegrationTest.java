@@ -26,8 +26,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.core.userdetails.User;
@@ -85,37 +85,37 @@ class SecurityLoginRedirectIntegrationTest {
     @Autowired
     private org.springframework.context.ApplicationContext applicationContext;
 
-    @MockBean
+    @MockitoBean
     private UserDetailsService userDetailsService;
 
-    @MockBean
+    @MockitoBean
     private GoogleOAuthSuccessHandler googleOAuthSuccessHandler;
 
-    @MockBean
+    @MockitoBean
     private AccountStatusFilter accountStatusFilter;
 
-    @MockBean
+    @MockitoBean
     private ClientRegistrationRepository clientRegistrationRepository;
 
-    @MockBean
+    @MockitoBean
     private GetReaderChapterDetailUseCase getReaderChapterDetailUseCase;
 
-    @MockBean
+    @MockitoBean
     private IsChapterBookmarkedUseCase isChapterBookmarkedUseCase;
 
-    @MockBean
+    @MockitoBean
     private GetVolumeListUseCase getVolumeListUseCase;
 
-    @MockBean
+    @MockitoBean
     private GetVolumeDetailUseCase getVolumeDetailUseCase;
 
-    @MockBean
+    @MockitoBean
     private com.universe.identity.application.ports.CurrentUserQueryPort currentUserQueryPort;
 
-    @MockBean
+    @MockitoBean
     private com.universe.shared.security.AuthenticatedEmailResolver authenticatedEmailResolver;
 
-    @MockBean
+    @MockitoBean
     private PublicHomepageReadContract publicHomepageReadContract;
 
     @BeforeEach
@@ -231,7 +231,7 @@ class SecurityLoginRedirectIntegrationTest {
         // 1. Unauthenticated user navigates to protected admin route
         mockMvc.perform(get("/admin/novel/volumes").session(session).header("Accept", "text/html"))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrl("http://localhost/login"));
+                .andExpect(redirectedUrl("/login"));
 
         // 2. User logs in
         mockMvc.perform(post("/login")

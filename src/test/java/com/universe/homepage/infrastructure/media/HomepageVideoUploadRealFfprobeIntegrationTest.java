@@ -1,6 +1,6 @@
 package com.universe.homepage.infrastructure.media;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.universe.homepage.application.dto.AdminHomepageMediaCandidateDTO;
 import com.universe.homepage.application.ports.HomepageMediaAssetInfo;
 import com.universe.homepage.application.ports.HomepageMediaGatewayPort;

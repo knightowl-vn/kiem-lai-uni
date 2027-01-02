@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="_csrf" th:content="${_csrf?.token}" />
+    <meta name="_csrf_header" th:content="${_csrf?.headerName}" />
+    <title>Máy xử lý media | Kiếm Lai Universe</title>
+    <link rel="stylesheet" th:href="@{/css/admin/dashboard.css}">
+    <link rel="stylesheet" th:href="@{/css/screen/screen-admin-entry.css}">
+</head>
+<body>
+<div class="admin-layout">
+    <div th:replace="~{admin/fragments/sidebar :: sidebar(${activeMenu})}"></div>
+
+    <main class="admin-main">
+        <div th:replace="~{admin/fragments/header :: header(${pageTitle})}"></div>
+
+        <section class="dashboard-content">
+            <!-- Primary Screen Workspace Navigation -->
+            <div th:replace="~{admin/screen/fragments/workspace-nav :: workspaceNav('queue')}"></div>
+
+            <div class="kl-flat-workspace"
+                 id="workerHealthRoot"
+                 th:with="w=${primaryWorker},
+                          unregistered=${w.workerId() == null and w.observedState() == 'OFFLINE'},
+                          hasIssue=${unregistered or w.observedState() == 'OFFLINE' or w.observedState() == 'STALE' or w.observedState() == 'STORAGE_LOW' or w.observedState() == 'INCOMPATIBLE_VERSION' or w.observedState() == 'UNKNOWN' or w.r2HealthState() == 'DEGRADED_OPEN'}">
+
+                <div class="kl-flat-toolbar">
+                    <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+                        <h2 style="margin:0; font-size:18px; font-weight:600;" th:text="${w.displayName()}">KiemLai Media Worker</h2>
+                        <span class="kl-status-text"
+                              th:classappend="${w.observedState() == 'ONLINE_IDLE' or w.observedState() == 'ONLINE_BUSY'} ? ' is-success' : (${unregistered} ? ' is-muted' : (${w.observedState() == 'OFFLINE' or w.observedState() == 'INCOMPATIBLE_VERSION'} ? ' is-danger' : ' is-warning'))">
+                            <span class="kl-dot"
+                                  th:classappend="${w.observedState() == 'ONLINE_IDLE' or w.observedState() == 'ONLINE_BUSY'} ? ' dot-success' : (${unregistered} ? ' dot-muted' : (${w.observedState() == 'OFFLINE' or w.observedState() == 'INCOMPATIBLE_VERSION'} ? ' dot-danger' : ' dot-warning'))"
+                                  aria-hidden="true"></span>
+                            <span th:text="${unregistered ? 'Chưa có máy xử lý đăng ký' : (w.observedState() == 'ONLINE_IDLE' ? 'Đang hoạt động (rảnh)' : (w.observedState() == 'ONLINE_BUSY' ? 'Đang hoạt động (đang xử lý)' : (w.observedState() == 'STALE' ? 'Tín hiệu chậm' : (w.observedState() == 'STORAGE_LOW' ? 'Dung lượng đĩa thấp' : (w.observedState() == 'INCOMPATIBLE_VERSION' ? 'Phiên bản không tương thích' : (w.observedState() == 'OFFLINE' ? 'Ngoại tuyến' : 'Chưa xác minh'))))))}">Ngoại tuyến</span>
+                        </span>
+                    </div>
+                    <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                        <a th:href="@{/admin/screen/media-operations}" class="admin-secondary-button hls-btn-sm">Quay lại hàng đợi</a>
+                        <button type="button" class="admin-secondary-button hls-btn-sm" onclick="window.location.reload()">Làm mới</button>
+                    </div>
+                </div>
+
+                <p class="kl-worker-truth-note" style="margin-top: 10px;">
+                    Thông số dưới đây đọc từ tín hiệu máy xử lý lưu trong cơ sở dữ liệu — không chứng minh cổng tải lên công khai qua Cloudflare Tunnel đang kết nối được từ trình duyệt.
+                </p>
+
+                <div th:if="${w.actionableNotice() != null and !w.actionableNotice().isBlank()}"
+                     class="kl-alert-line"
+                     th:classappend="${w.observedState() == 'OFFLINE' or w.observedState() == 'INCOMPATIBLE_VERSION' or w.r2HealthState() == 'DEGRADED_OPEN'} ? ' is-danger' : ' is-warning'"
+                     role="status"
+                     th:text="${w.actionableNotice()}">
+                </div>
+
+                <!-- 5 Operator Questions: Flat Key-Value Summary -->
+                <dl class="kl-kv-list" aria-label="Tóm tắt tình trạng máy xử lý">
+                    <div class="kl-kv-row">
+                        <dt>Tín hiệu gần nhất</dt>
+                        <dd class="inc-tabular">
+                            <span th:if="${w.lastHeartbeatAt() != null}" th:text="${#temporals.format(w.lastHeartbeatAt(), 'HH:mm:ss dd/MM/yyyy')}">—</span>
+                            <span th:unless="${w.lastHeartbeatAt() != null}" class="hls-subtext">Chưa có tín hiệu</span>
+                        </dd>
+                    </div>
+                    <div class="kl-kv-row">
+                        <dt>Tác vụ đang chạy</dt>
+                        <dd class="inc-tabular"
+                            th:text="'Mã hóa: ' + ${w.activePackagingJobs()} + '/' + ${w.maxPackagingConcurrency()} + ' · Chờ xử lý: ' + ${w.pendingPackagingJobs()} + ' · Nhận tệp: ' + ${w.activeSourceTransfers()} + ' · Xác minh: ' + ${w.activeSourceValidations()}">
+                            Mã hóa: 0/1
+                        </dd>
+                    </div>
+                    <div class="kl-kv-row">
+                        <dt>Nhận tải lên từ xa</dt>
+                        <dd>
+                            <span class="kl-status-text" th:classappend="${w.acceptingUploads()} ? ' is-success' : ' is-muted'">
+                                <span class="kl-dot" th:classappend="${w.acceptingUploads()} ? ' dot-success' : ' dot-muted'" aria-hidden="true"></span>
+                                <span th:text="${w.acceptingUploads()} ? 'Sẵn sàng nhận tệp mới' : 'Đang tạm ngưng hoặc chưa bật'">Đang tạm ngưng</span>
+                            </span>
+                        </dd>
+                    </div>
+                    <div class="kl-kv-row">
+                        <dt>Lưu trữ R2</dt>
+                        <dd>
+                            <span class="kl-status-text"
+                                  th:classappend="${w.r2HealthState() == 'HEALTHY'} ? ' is-success' : (${w.r2HealthState() == 'DEGRADED_OPEN'} ? ' is-danger' : ' is-muted')">
+                                <span class="kl-dot"
+                                      th:classappend="${w.r2HealthState() == 'HEALTHY'} ? ' dot-success' : (${w.r2HealthState() == 'DEGRADED_OPEN'} ? ' dot-danger' : ' dot-muted')"
+                                      aria-hidden="true"></span>
+                                <span th:text="${w.r2HealthState() == 'HEALTHY' ? 'Bình thường' : (w.r2HealthState() == 'DEGRADED_OPEN' ? 'Tạm ngắt bảo vệ R2' : 'Chưa kiểm tra')}">Chưa kiểm tra</span>
+                            </span>
+                            <span th:if="${w.r2HealthReason() != null and !w.r2HealthReason().isBlank()}"
+                                  class="hls-subtext" style="margin-left:8px;" th:text="${w.r2HealthReason()}"></span>
+                        </dd>
+                    </div>
+                </dl>
+
+                <!-- Restrained Disk Capacity Bars -->
+                <div class="kl-section-head"><h3>Dung lượng lưu trữ</h3></div>
+                <div class="kl-storage-list">
+                    <div class="kl-storage-row">
+                        <span>Kho nguồn (<span th:text="${w.storageRootId() != null ? w.storageRootId() : 'Chưa cấu hình'}">primary-library</span>)</span>
+                        <div class="kl-progress-track">
+                            <div class="kl-progress-fill"
+                                 th:classappend="${w.storageAlertActive()} ? ' is-danger' : ''"
+                                 th:style="${w.sourceTotalBytes() != null and w.sourceTotalBytes() > 0 and w.sourceFreeBytes() != null} ? ('width:' + ${(w.sourceTotalBytes() - w.sourceFreeBytes()) * 100 / w.sourceTotalBytes()} + '%') : 'width:0%'"></div>
+                        </div>
+                        <span class="inc-tabular hls-subtext"
+                              th:text="${w.sourceFreeBytes() != null and w.sourceTotalBytes() != null} ? ('Còn ' + ${#numbers.formatDecimal(w.sourceFreeBytes() / 1073741824.0, 1, 1)} + ' / ' + ${#numbers.formatDecimal(w.sourceTotalBytes() / 1073741824.0, 1, 1)} + ' GB') : 'Chưa có dữ liệu'">Chưa có dữ liệu</span>
+                    </div>
+                    <div class="kl-storage-row">
+                        <span>Vùng tạm (scratch)</span>
+                        <div class="kl-progress-track">
+                            <div class="kl-progress-fill"
+                                 th:classappend="${w.storageAlertActive()} ? ' is-warning' : ''"
+                                 th:style="${w.scratchTotalBytes() != null and w.scratchTotalBytes() > 0 and w.scratchFreeBytes() != null} ? ('width:' + ${(w.scratchTotalBytes() - w.scratchFreeBytes()) * 100 / w.scratchTotalBytes()} + '%') : 'width:0%'"></div>
+                        </div>
+                        <span class="inc-tabular hls-subtext"
+                              th:text="${w.scratchFreeBytes() != null and w.scratchTotalBytes() != null} ? ('Còn ' + ${#numbers.formatDecimal(w.scratchFreeBytes() / 1073741824.0, 1, 1)} + ' / ' + ${#numbers.formatDecimal(w.scratchTotalBytes() / 1073741824.0, 1, 1)} + ' GB') : 'Chưa có dữ liệu'">Chưa có dữ liệu</span>
+                    </div>
+                    <div class="kl-storage-row">
+                        <span>Bản tạm mã hóa (checkpoints)</span>
+                        <div class="kl-progress-track">
+                            <div class="kl-progress-fill is-neutral"
+                                 th:style="${w.checkpointUsedBytes() != null} ? ('width:' + ${T(java.lang.Math).min(100L, w.checkpointUsedBytes() * 100L / 12884901888L)} + '%') : 'width:0%'"></div>
+                        </div>
+                        <span class="inc-tabular hls-subtext"
+                              th:text="${w.checkpointUsedBytes() != null} ? (${w.checkpointCount()} + ' bản · ' + ${#numbers.formatDecimal(w.checkpointUsedBytes() / 1073741824.0, 1, 2)} + ' / 12 GB') : 'Chưa có dữ liệu'">0 bản</span>
+                    </div>
+                </div>
+
+                <!-- Progressive Disclosure: Detailed Infrastructure Telemetry (auto-open only on issue) -->
+                <details class="kl-disclosure" th:attr="open=${hasIssue ? 'open' : null}">
+                    <summary>Chi tiết hạ tầng &amp; phiên bản</summary>
+                    <div class="kl-disclosure-body">
+                        <dl class="kl-kv-list">
+                            <div class="kl-kv-row">
+                                <dt>Mã Worker &amp; Vai trò</dt>
+                                <dd><code th:text="${w.workerId() != null ? w.workerId() : 'Chưa có dữ liệu'}">—</code> · <span th:text="${w.runtimeRole() != null and w.runtimeRole() != 'UNKNOWN' ? w.runtimeRole() : 'Chưa xác minh'}">Chưa xác minh</span></dd>
+                            </div>
+                            <div class="kl-kv-row">
+                                <dt>Phiên bản phần mềm</dt>
+                                <dd class="inc-tabular" th:text="${w.softwareVersion()} + ' (giao thức v' + ${w.protocolVersion()} + ')'">ms08-next05-06</dd>
+                            </div>
+                            <div class="kl-kv-row">
+                                <dt>Cơ sở dữ liệu</dt>
+                                <dd th:text="${w.dbHealthState() == 'HEALTHY' ? 'Bình thường' : (w.dbHealthState() != null and w.dbHealthState() != 'UNKNOWN' ? w.dbHealthState() : 'Chưa kiểm tra')}">Chưa kiểm tra</dd>
+                            </div>
+                            <div class="kl-kv-row">
+                                <dt>Kết nối tải lên (Tunnel / Receiver)</dt>
+                                <dd th:text="${(w.tunnelConnectivityState() == 'CONFIGURED' ? 'Đã cấu hình' : (w.tunnelConnectivityState() == 'HEALTHY' ? 'Bình thường' : 'Chưa kiểm tra'))} + (${w.uploadListenerReady()} ? ' (đã bật cổng nhận tệp)' : ' (chưa bật)')">Chưa kiểm tra</dd>
+                            </div>
+                            <div class="kl-kv-row">
+                                <dt>FFmpeg / FFprobe</dt>
+                                <dd th:text="${w.ffmpegReady()} ? 'Sẵn sàng' : 'Chưa kích hoạt'">Chưa kích hoạt</dd>
+                            </div>
+                        </dl>
+                    </div>
+                </details>
+            </div>
+        </section>
+    </main>
+</div>
+</body>
+</html>

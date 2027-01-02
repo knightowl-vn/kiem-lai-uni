@@ -17,6 +17,10 @@ public interface MediaVideoPackagingJobRepositoryPort {
 
     Optional<MediaVideoPackagingJob> findById(UUID id);
 
+    default List<MediaVideoPackagingJob> findAllByIdIn(java.util.Collection<UUID> ids) {
+        return List.of();
+    }
+
     Optional<MediaVideoPackagingJob> findByIdForUpdate(UUID id);
 
     Optional<MediaVideoPackagingJob> findActiveBySourceVersionIdForUpdate(UUID sourceVersionId);
@@ -97,6 +101,14 @@ public interface MediaVideoPackagingJobRepositoryPort {
             int limit
     ) {
         return findClaimableCandidates(packagingMode, now, limit);
+    }
+
+    default int rebindUnleasedPendingJobsStorageRoot(
+            UUID sourceVersionId,
+            String newStorageRootId,
+            Instant updatedAt
+    ) {
+        return 0;
     }
 
     int updateHeartbeatIfLeaseMatches(
@@ -187,6 +199,17 @@ public interface MediaVideoPackagingJobRepositoryPort {
         return Optional.empty();
     }
 
+    record JobStatusSummary(
+            UUID jobId,
+            MediaVideoPackagingJobStatus status,
+            Instant completedAt
+    ) {
+    }
+
+    default List<JobStatusSummary> findJobStatusSummariesByIds(java.util.Collection<UUID> ids) {
+        return List.of();
+    }
+
     default OperationsJobPage findOperationsPage(
             MediaVideoPackagingMode packagingMode,
             java.util.Collection<MediaVideoPackagingJobStatus> statusesOrNull,
@@ -195,5 +218,18 @@ public interface MediaVideoPackagingJobRepositoryPort {
             int size
     ) {
         return new OperationsJobPage(List.of(), Math.max(0, page), Math.max(1, size), 0L, 0);
+    }
+
+    /**
+     * Dedicated bounded workspace read window (up to 200 deterministically ordered jobs)
+     * preserving the legacy 1..50 page limit on {@link #findOperationsPage}.
+     */
+    default OperationsJobPage findWorkspaceOperationsWindow(
+            MediaVideoPackagingMode packagingMode,
+            java.util.Collection<MediaVideoPackagingJobStatus> statusesOrNull,
+            java.util.Collection<UUID> assetIdsOrNull,
+            int limit
+    ) {
+        return findOperationsPage(packagingMode, statusesOrNull, assetIdsOrNull, 0, Math.max(1, Math.min(50, limit)));
     }
 }

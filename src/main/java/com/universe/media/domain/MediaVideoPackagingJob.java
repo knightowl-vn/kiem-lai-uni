@@ -19,6 +19,7 @@ public final class MediaVideoPackagingJob {
     private final UUID sourceVersionId;
     private final int sourceVersionNumber;
     private final MediaVideoPackagingMode packagingMode;
+    private String targetStorageRootId;
     private final String requestedRenditions;
     private final HlsEncodingProfile encodingProfile;
     private final Integer effectiveSegmentDurationSeconds;
@@ -38,6 +39,7 @@ public final class MediaVideoPackagingJob {
     private String leaseOwner;
     private Instant leaseExpiresAt;
     private Instant heartbeatAt;
+    private Instant attemptStartedAt;
     private HlsPackagingProgressPhase progressPhase;
     private Integer progressPercent;
     private String progressJson;
@@ -734,6 +736,7 @@ public final class MediaVideoPackagingJob {
         this.leaseOwner = workerId.trim();
         this.leaseExpiresAt = now.plus(leaseDuration);
         this.heartbeatAt = now;
+        this.attemptStartedAt = now;
         this.currentPackageId = attemptPackageId;
         // Reset any stale progress telemetry from an earlier expired/failed attempt
         this.progressPhase = HlsPackagingProgressPhase.PROBING_SOURCE;
@@ -944,6 +947,16 @@ public final class MediaVideoPackagingJob {
     public UUID getSourceVersionId() { return sourceVersionId; }
     public int getSourceVersionNumber() { return sourceVersionNumber; }
     public MediaVideoPackagingMode getPackagingMode() { return packagingMode; }
+    public String getTargetStorageRootId() { return targetStorageRootId; }
+    public MediaVideoPackagingJob withTargetStorageRootId(String storageRootId) {
+        this.targetStorageRootId = (storageRootId != null && !storageRootId.isBlank()) ? storageRootId.trim() : null;
+        return this;
+    }
+    public Instant getAttemptStartedAt() { return attemptStartedAt; }
+    public MediaVideoPackagingJob withAttemptStartedAt(Instant attemptStartedAt) {
+        this.attemptStartedAt = attemptStartedAt;
+        return this;
+    }
     public String getRequestedRenditions() { return requestedRenditions; }
     public HlsEncodingProfile getEncodingProfile() { return encodingProfile; }
     public HlsEncodingProfile effectiveEncodingProfile() {

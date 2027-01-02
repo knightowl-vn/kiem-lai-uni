@@ -1,6 +1,6 @@
 package com.universe.screen.entry.admin;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.universe.configuration.SecurityBeanConfig;
 import com.universe.identity.application.oauth.GoogleOAuthUserService;
 import com.universe.identity.application.ports.CurrentUserQueryPort;
@@ -33,9 +33,9 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
@@ -58,7 +58,6 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.flash;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrlPattern;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
@@ -117,49 +116,49 @@ class AdminScreenEntryDetachRoutingTest {
     private ObjectMapper objectMapper;
 
     // Security & User Mocks
-    @MockBean
+    @MockitoBean
     private SpringDataUserJpaRepository springDataUserJpaRepository;
 
-    @MockBean
+    @MockitoBean
     private UserIdentityContract userIdentityContract;
 
-    @MockBean
+    @MockitoBean
     private CurrentUserQueryPort currentUserQueryPort;
 
-    @MockBean
+    @MockitoBean
     private AuthenticatedEmailResolver authenticatedEmailResolver;
 
-    @MockBean
+    @MockitoBean
     private UserDetailsService userDetailsService;
 
     // Command Controller Mocks
-    @MockBean
+    @MockitoBean
     private CreateScreenEntryUseCase createScreenEntryUseCase;
 
-    @MockBean
+    @MockitoBean
     private UpdateScreenEntryUseCase updateScreenEntryUseCase;
 
-    @MockBean
+    @MockitoBean
     private PublishScreenEntryUseCase publishScreenEntryUseCase;
 
-    @MockBean
+    @MockitoBean
     private ArchiveScreenEntryUseCase archiveScreenEntryUseCase;
 
     // Video Controller Mocks
-    @MockBean
+    @MockitoBean
     private GetScreenTitleDetailUseCase getScreenTitleDetailUseCase;
 
-    @MockBean
+    @MockitoBean
     private GetScreenEntryDetailUseCase getScreenEntryDetailUseCase;
 
-    @MockBean
+    @MockitoBean
     private MediaContract mediaContract;
 
-    @MockBean
+    @MockitoBean
     private ReconcileScreenEntryVideoVisibilityUseCase reconcileScreenEntryVideoVisibilityUseCase;
 
     // Shared Detach Use Case Mock
-    @MockBean
+    @MockitoBean
     private DetachScreenEntryVideoUseCase detachScreenEntryVideoUseCase;
 
     private ScreenEntryDTO defaultEntryDTO;
@@ -310,7 +309,7 @@ class AdminScreenEntryDetachRoutingTest {
                         .contentType(MediaType.APPLICATION_FORM_URLENCODED)
                         .param("expectedVideoMediaAssetId", ASSET_ID.toString()))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrlPattern("**/login"));
+                .andExpect(redirectedUrl("/login"));
 
         verify(detachScreenEntryVideoUseCase, never()).execute(any(), any(), any());
     }
@@ -325,7 +324,7 @@ class AdminScreenEntryDetachRoutingTest {
                                 "expectedVideoMediaAssetId", ASSET_ID.toString()
                         ))))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrlPattern("**/login"));
+                .andExpect(redirectedUrl("/login"));
 
         verify(detachScreenEntryVideoUseCase, never()).execute(any(), any(), any());
     }

@@ -4,6 +4,12 @@ import com.universe.media.application.ports.MediaAssetVersionRepositoryPort;
 import com.universe.media.application.ports.MediaVideoPackagingJobRepositoryPort;
 import com.universe.media.application.ports.MediaVideoPackagingJobRepositoryPort.OperationsJobPage;
 import com.universe.media.application.ports.MediaVideoPackagingJobRepositoryPort.PackagingJobStatusCounts;
+import com.universe.media.application.ports.MediaWorkerNodeRepositoryPort;
+import com.universe.media.application.ports.storage.HlsPackageMode;
+import com.universe.media.application.ports.storage.HlsStorageDestination;
+import com.universe.media.application.ports.storage.MediaHlsTrackPackageBatchReadPort;
+import com.universe.media.application.ports.storage.MediaHlsTrackPackagePort.TrackPackageRecord;
+import com.universe.media.domain.MediaWorkerNode;
 import com.universe.media.contracts.exceptions.MediaPackagingModeConflictException;
 import com.universe.media.contracts.interfaces.MediaHlsHybridPackagingContract.PackagingProgressDTO;
 import com.universe.media.contracts.interfaces.MediaHlsHybridPackagingContract.PackagingTierProgressDTO;
@@ -64,6 +70,8 @@ public class MediaHlsOperationsQueueContractService implements MediaHlsOperation
     private final ClockPort clockPort;
     private final HlsPackagingWorkerScheduler workerSchedulerOrNull;
     private final HlsStorageHealthGate storageHealthGateOrNull;
+    private final MediaWorkerNodeRepositoryPort workerNodeRepositoryOrNull;
+    private final MediaHlsTrackPackageBatchReadPort trackPackageBatchReadPortOrNull;
 
     @Autowired
     public MediaHlsOperationsQueueContractService(
@@ -72,7 +80,9 @@ public class MediaHlsOperationsQueueContractService implements MediaHlsOperation
             MediaHlsIncrementalRenditionContract incrementalContract,
             ClockPort clockPort,
             ObjectProvider<HlsPackagingWorkerScheduler> workerSchedulerProvider,
-            ObjectProvider<HlsStorageHealthGate> storageHealthGateProvider
+            ObjectProvider<HlsStorageHealthGate> storageHealthGateProvider,
+            ObjectProvider<MediaWorkerNodeRepositoryPort> workerNodeRepositoryProvider,
+            ObjectProvider<MediaHlsTrackPackageBatchReadPort> trackPackageBatchReadPortProvider
     ) {
         this(
                 packagingJobRepository,
@@ -80,7 +90,9 @@ public class MediaHlsOperationsQueueContractService implements MediaHlsOperation
                 incrementalContract,
                 clockPort,
                 workerSchedulerProvider != null ? workerSchedulerProvider.getIfAvailable() : null,
-                storageHealthGateProvider != null ? storageHealthGateProvider.getIfAvailable() : null
+                storageHealthGateProvider != null ? storageHealthGateProvider.getIfAvailable() : null,
+                workerNodeRepositoryProvider != null ? workerNodeRepositoryProvider.getIfAvailable() : null,
+                trackPackageBatchReadPortProvider != null ? trackPackageBatchReadPortProvider.getIfAvailable() : null
         );
     }
 
@@ -92,12 +104,57 @@ public class MediaHlsOperationsQueueContractService implements MediaHlsOperation
             HlsPackagingWorkerScheduler workerSchedulerOrNull,
             HlsStorageHealthGate storageHealthGateOrNull
     ) {
+        this(
+                packagingJobRepository,
+                assetVersionRepository,
+                incrementalContract,
+                clockPort,
+                workerSchedulerOrNull,
+                storageHealthGateOrNull,
+                null,
+                null
+        );
+    }
+
+    public MediaHlsOperationsQueueContractService(
+            MediaVideoPackagingJobRepositoryPort packagingJobRepository,
+            MediaAssetVersionRepositoryPort assetVersionRepository,
+            MediaHlsIncrementalRenditionContract incrementalContract,
+            ClockPort clockPort,
+            HlsPackagingWorkerScheduler workerSchedulerOrNull,
+            HlsStorageHealthGate storageHealthGateOrNull,
+            MediaWorkerNodeRepositoryPort workerNodeRepositoryOrNull
+    ) {
+        this(
+                packagingJobRepository,
+                assetVersionRepository,
+                incrementalContract,
+                clockPort,
+                workerSchedulerOrNull,
+                storageHealthGateOrNull,
+                workerNodeRepositoryOrNull,
+                null
+        );
+    }
+
+    public MediaHlsOperationsQueueContractService(
+            MediaVideoPackagingJobRepositoryPort packagingJobRepository,
+            MediaAssetVersionRepositoryPort assetVersionRepository,
+            MediaHlsIncrementalRenditionContract incrementalContract,
+            ClockPort clockPort,
+            HlsPackagingWorkerScheduler workerSchedulerOrNull,
+            HlsStorageHealthGate storageHealthGateOrNull,
+            MediaWorkerNodeRepositoryPort workerNodeRepositoryOrNull,
+            MediaHlsTrackPackageBatchReadPort trackPackageBatchReadPortOrNull
+    ) {
         this.packagingJobRepository = Objects.requireNonNull(packagingJobRepository, "packagingJobRepository cannot be null.");
         this.assetVersionRepository = Objects.requireNonNull(assetVersionRepository, "assetVersionRepository cannot be null.");
         this.incrementalContract = Objects.requireNonNull(incrementalContract, "incrementalContract cannot be null.");
         this.clockPort = Objects.requireNonNull(clockPort, "clockPort cannot be null.");
         this.workerSchedulerOrNull = workerSchedulerOrNull;
         this.storageHealthGateOrNull = storageHealthGateOrNull;
+        this.workerNodeRepositoryOrNull = workerNodeRepositoryOrNull;
+        this.trackPackageBatchReadPortOrNull = trackPackageBatchReadPortOrNull;
     }
 
     @Override
@@ -145,6 +202,75 @@ public class MediaHlsOperationsQueueContractService implements MediaHlsOperation
                 rawPage.totalElements(),
                 rawPage.totalPages()
         );
+    }
+
+    @Override
+    public WorkspacePackagingWindowDTO getWorkspacePackagingWindow(
+            String statusFilter,
+            Collection<UUID> assetIdsOrNull,
+            int limit
+    ) {
+        Instant now = clockPort.now();
+        int safeLimit = Math.max(1, Math.min(200, limit));
+        PackagingJobStatusCounts counts = packagingJobRepository.summarizeStatusCounts(
+                MediaVideoPackagingMode.HYBRID,
+                now.minus(RECENT_COMPLETED_WINDOW)
+        );
+        Set<MediaVideoPackagingJobStatus> filterStatuses = resolveStatusFilter(statusFilter);
+        OperationsJobPage rawWindow = packagingJobRepository.findWorkspaceOperationsWindow(
+                MediaVideoPackagingMode.HYBRID,
+                filterStatuses,
+                assetIdsOrNull,
+                safeLimit
+        );
+        List<UUID> versionIds = rawWindow.items().stream()
+                .map(MediaVideoPackagingJob::getSourceVersionId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        Map<UUID, String> filenamesByVersionId = assetVersionRepository.findOriginalFilenamesByIds(versionIds);
+        List<OperationsQueueJobDTO> items = rawWindow.items().stream()
+                .map(job -> toJobDto(job, filenamesByVersionId.get(job.getSourceVersionId())))
+                .toList();
+        return new WorkspacePackagingWindowDTO(
+                counts.waitingCount(),
+                counts.activeCount(),
+                counts.failedCount(),
+                counts.recentCompletedCount(),
+                counts.cancelledCount(),
+                items,
+                rawWindow.totalElements()
+        );
+    }
+
+    @Override
+    public List<JobStatusSummaryDTO> summarizeJobStatusesByIds(Collection<UUID> jobIds) {
+        if (jobIds == null || jobIds.isEmpty()) {
+            return List.of();
+        }
+        return packagingJobRepository.findJobStatusSummariesByIds(jobIds).stream()
+                .map(s -> new JobStatusSummaryDTO(s.jobId(), s.status() != null ? s.status().name() : null, s.completedAt()))
+                .toList();
+    }
+
+    @Override
+    public List<OperationsQueueJobDTO> findJobsByIds(Collection<UUID> jobIds) {
+        if (jobIds == null || jobIds.isEmpty()) {
+            return List.of();
+        }
+        List<MediaVideoPackagingJob> jobs = packagingJobRepository.findAllByIdIn(jobIds);
+        if (jobs.isEmpty()) {
+            return List.of();
+        }
+        List<UUID> versionIds = jobs.stream()
+                .map(MediaVideoPackagingJob::getSourceVersionId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        Map<UUID, String> filenamesByVersionId = assetVersionRepository.findOriginalFilenamesByIds(versionIds);
+        return jobs.stream()
+                .map(job -> toJobDto(job, filenamesByVersionId.get(job.getSourceVersionId())))
+                .toList();
     }
 
     @Override
@@ -288,10 +414,33 @@ public class MediaHlsOperationsQueueContractService implements MediaHlsOperation
         WorkerHealthState workerState;
         String workerId = null;
         Instant lastHeartbeatAt = null;
+        int concurrency = 1;
+        StorageHealthState storageState = StorageHealthState.UNKNOWN;
+        String storageReason = null;
+
+        // First consult durable media_worker_nodes heartbeat (truthful across both remote idle and active encodes)
+        MediaWorkerNode latestNode = null;
+        if (workerNodeRepositoryOrNull != null) {
+            List<MediaWorkerNode> nodes = workerNodeRepositoryOrNull.findAllOrderedByHeartbeatDesc();
+            if (!nodes.isEmpty()) {
+                latestNode = nodes.get(0);
+            }
+        }
 
         if (workerSchedulerOrNull != null) {
             workerId = workerSchedulerOrNull.workerId();
-            lastHeartbeatAt = workerSchedulerOrNull.lastTickCompletedAt().orElse(null);
+            Instant tickAt = workerSchedulerOrNull.lastTickCompletedAt().orElse(null);
+            Instant nodeAt = (latestNode != null && Objects.equals(latestNode.workerId(), workerId))
+                    ? latestNode.lastHeartbeatAt()
+                    : null;
+            // During a multi-hour encode (isInTick()==true), lastTickCompletedAt freezes; prefer live lease or 30s node heartbeat!
+            if (workerSchedulerOrNull.isInTick()) {
+                Instant activeLeaseAt = packagingJobRepository.findLatestActiveLeaseHeartbeatAt(MediaVideoPackagingMode.HYBRID).orElse(null);
+                lastHeartbeatAt = maxInstant(maxInstant(nodeAt, activeLeaseAt), tickAt);
+            } else {
+                lastHeartbeatAt = maxInstant(nodeAt, tickAt);
+            }
+
             if (workerSchedulerOrNull.isHaltedUnhealthy()) {
                 workerState = WorkerHealthState.HALTED;
             } else if (!workerSchedulerOrNull.isRunning()) {
@@ -305,16 +454,32 @@ public class MediaHlsOperationsQueueContractService implements MediaHlsOperation
                 Duration staleThreshold = workerSchedulerOrNull.maxIdleBackoffInterval()
                         .multipliedBy(2)
                         .plusSeconds(30);
-                if (Duration.between(lastHeartbeatAt, now).compareTo(staleThreshold) <= 0) {
-                    workerState = WorkerHealthState.ONLINE;
-                } else {
-                    workerState = WorkerHealthState.STALE;
-                }
+                workerState = Duration.between(lastHeartbeatAt, now).compareTo(staleThreshold) <= 0
+                        ? WorkerHealthState.ONLINE
+                        : WorkerHealthState.STALE;
             } else {
                 workerState = WorkerHealthState.STALE;
             }
+        } else if (latestNode != null) {
+            workerId = latestNode.workerId();
+            lastHeartbeatAt = latestNode.lastHeartbeatAt();
+            concurrency = Math.max(1, latestNode.maxPackagingConcurrency());
+            Duration age = Duration.between(lastHeartbeatAt, now);
+            if (age.compareTo(Duration.ofSeconds(180)) > 0) {
+                workerState = WorkerHealthState.OFFLINE;
+            } else if (age.compareTo(Duration.ofSeconds(90)) > 0) {
+                workerState = WorkerHealthState.STALE;
+            } else {
+                workerState = WorkerHealthState.ONLINE;
+            }
+            if ("DEGRADED_OPEN".equals(latestNode.r2HealthState())) {
+                storageState = StorageHealthState.DEGRADED_OPEN;
+                storageReason = latestNode.r2HealthReason();
+            } else if ("HEALTHY".equals(latestNode.r2HealthState())) {
+                storageState = StorageHealthState.HEALTHY;
+            }
         } else {
-            // Standalone / external worker mode: evaluate strictly from real DB active lease heartbeat
+            // Legacy fallback when no media_worker_nodes row has been registered yet
             Optional<Instant> dbHeartbeat = packagingJobRepository.findLatestActiveLeaseHeartbeatAt(MediaVideoPackagingMode.HYBRID);
             if (dbHeartbeat.isPresent()) {
                 lastHeartbeatAt = dbHeartbeat.get();
@@ -326,8 +491,6 @@ public class MediaHlsOperationsQueueContractService implements MediaHlsOperation
             }
         }
 
-        StorageHealthState storageState = StorageHealthState.UNKNOWN;
-        String storageReason = null;
         if (storageHealthGateOrNull != null) {
             HlsStorageHealthGate.StorageHealthSnapshot gateSnap = storageHealthGateOrNull.snapshot();
             if (gateSnap.open()) {
@@ -342,7 +505,7 @@ public class MediaHlsOperationsQueueContractService implements MediaHlsOperation
                 workerState,
                 workerId,
                 lastHeartbeatAt,
-                1, // Default encoding concurrency remains strictly 1
+                concurrency,
                 counts.waitingCount(),
                 counts.activeCount(),
                 counts.failedCount(),
@@ -351,6 +514,12 @@ public class MediaHlsOperationsQueueContractService implements MediaHlsOperation
                 storageState,
                 storageReason
         );
+    }
+
+    private static Instant maxInstant(Instant a, Instant b) {
+        if (a == null) return b;
+        if (b == null) return a;
+        return a.isAfter(b) ? a : b;
     }
 
     private static Set<MediaVideoPackagingJobStatus> resolveStatusFilter(String rawFilter) {
@@ -397,6 +566,7 @@ public class MediaHlsOperationsQueueContractService implements MediaHlsOperation
                 job.getCreatedAt(),
                 job.getUpdatedAt(),
                 job.getHeartbeatAt(),
+                job.getAttemptStartedAt(),
                 job.getNextAttemptAt(),
                 job.getCompletedAt()
         );
@@ -445,6 +615,97 @@ public class MediaHlsOperationsQueueContractService implements MediaHlsOperation
                 snap.checkpointRetained(),
                 snap.failedPhase()
         );
+    }
+
+    @Override
+    public Map<UUID, AssetMediaReadinessSummaryDTO> summarizeAssetMediaStates(Collection<UUID> assetIds) {
+        if (assetIds == null || assetIds.isEmpty()) {
+            return Map.of();
+        }
+        List<UUID> uniqueAssetIds = assetIds.stream()
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        if (uniqueAssetIds.isEmpty()) {
+            return Map.of();
+        }
+
+        Map<UUID, List<String>> readyTiersByAsset = new java.util.LinkedHashMap<>();
+        if (trackPackageBatchReadPortOrNull != null) {
+            List<TrackPackageRecord> readyPackages = trackPackageBatchReadPortOrNull.findReadyPackagesByAssetIds(
+                    uniqueAssetIds,
+                    HlsPackageMode.VIDEO_ONLY,
+                    HlsStorageDestination.PUBLIC_HLS
+            );
+            for (TrackPackageRecord pkg : readyPackages) {
+                if (pkg == null || pkg.assetId() == null) {
+                    continue;
+                }
+                readyTiersByAsset.computeIfAbsent(pkg.assetId(), k -> extractTiersFromRenditionsJson(pkg.renditionsJson()));
+            }
+        }
+
+        Map<UUID, MediaVideoPackagingJob> latestJobByAsset = new java.util.LinkedHashMap<>();
+        int jobLimit = Math.min(200, Math.max(50, uniqueAssetIds.size() * 2));
+        OperationsJobPage jobPage = packagingJobRepository.findOperationsPage(
+                MediaVideoPackagingMode.HYBRID,
+                Set.of(
+                        MediaVideoPackagingJobStatus.LEASED,
+                        MediaVideoPackagingJobStatus.PENDING,
+                        MediaVideoPackagingJobStatus.FAILED
+                ),
+                uniqueAssetIds,
+                0,
+                jobLimit
+        );
+        for (MediaVideoPackagingJob job : jobPage.items()) {
+            if (job != null && job.getAssetId() != null) {
+                latestJobByAsset.putIfAbsent(job.getAssetId(), job);
+            }
+        }
+
+        Map<UUID, AssetMediaReadinessSummaryDTO> result = new java.util.LinkedHashMap<>();
+        for (UUID assetId : uniqueAssetIds) {
+            List<String> readyTiers = readyTiersByAsset.getOrDefault(assetId, List.of());
+            boolean hlsReady = readyTiersByAsset.containsKey(assetId);
+            MediaVideoPackagingJob job = latestJobByAsset.get(assetId);
+            String processingState;
+            String activeJobStatus = job != null ? job.getStatus().name() : null;
+            String lastError = job != null && job.getStatus() == MediaVideoPackagingJobStatus.FAILED
+                    ? job.getLastError()
+                    : null;
+            if (job != null && job.getStatus() == MediaVideoPackagingJobStatus.LEASED) {
+                processingState = "ENCODING";
+            } else if (job != null && job.getStatus() == MediaVideoPackagingJobStatus.PENDING) {
+                processingState = "QUEUED";
+            } else if (job != null && job.getStatus() == MediaVideoPackagingJobStatus.FAILED && !hlsReady) {
+                processingState = "FAILED";
+            } else if (hlsReady) {
+                processingState = "READY";
+            } else {
+                processingState = "SOURCE_REGISTERED";
+            }
+            result.put(assetId, new AssetMediaReadinessSummaryDTO(
+                    assetId,
+                    hlsReady,
+                    readyTiers,
+                    processingState,
+                    activeJobStatus,
+                    lastError
+            ));
+        }
+        return result;
+    }
+
+    private static List<String> extractTiersFromRenditionsJson(String renditionsJson) {
+        if (renditionsJson == null || renditionsJson.isBlank()) {
+            return List.of();
+        }
+        List<String> tiers = new java.util.ArrayList<>(3);
+        if (renditionsJson.contains("2160p")) tiers.add("2160p");
+        if (renditionsJson.contains("1080p")) tiers.add("1080p");
+        if (renditionsJson.contains("720p")) tiers.add("720p");
+        return List.copyOf(tiers);
     }
 
     private static List<String> parseRequestedTiers(String csv) {

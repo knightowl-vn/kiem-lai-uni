@@ -25,6 +25,18 @@ public interface ScreenIncrementalHlsPort {
             String idempotencyKey
     );
 
+    default IncrementalJobRequestOutcomeView requestInitialImmutablePublication(
+            UUID videoAssetId,
+            List<String> selectedRenditions,
+            String requestedEncodingProfileOrNull,
+            String idempotencyKey,
+            UUID preallocatedPackagingJobId
+    ) {
+        return requestInitialImmutablePublication(
+                videoAssetId, selectedRenditions, requestedEncodingProfileOrNull, idempotencyKey
+        );
+    }
+
     IncrementalJobRequestOutcomeView requestAddMissingRenditions(
             UUID videoAssetId,
             UUID expectedActiveVideoPackageId,

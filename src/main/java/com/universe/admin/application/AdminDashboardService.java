@@ -43,15 +43,20 @@ public class AdminDashboardService {
                 );
     }
 
+    public record AdminDashboardData(
+            AdminDashboardStats stats,
+            List<AdminUserView> recentUsers
+    ) {
+    }
+
     /**
-     * Lấy toàn bộ thống kê tài khoản dùng cho
-     * trang Admin Dashboard.
+     * Tải toàn bộ thống kê và danh sách tài khoản gần nhất trong một lần truy vấn snapshot duy nhất.
      */
-    public AdminDashboardStats getStatistics() {
+    public AdminDashboardData getDashboardData() {
         IdentityDashboardSnapshot snapshot =
                 loadSnapshot();
 
-        return new AdminDashboardStats(
+        AdminDashboardStats stats = new AdminDashboardStats(
                 snapshot.totalUsers(),
                 snapshot.activeUsers(),
                 snapshot.blockedUsers(),
@@ -61,6 +66,15 @@ public class AdminDashboardService {
                 snapshot.googleUsers(),
                 snapshot.newUsersSince()
         );
+        return new AdminDashboardData(stats, snapshot.recentUsers());
+    }
+
+    /**
+     * Lấy toàn bộ thống kê tài khoản dùng cho
+     * trang Admin Dashboard.
+     */
+    public AdminDashboardStats getStatistics() {
+        return getDashboardData().stats();
     }
 
     /**

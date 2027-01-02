@@ -1,8 +1,12 @@
 package com.universe.admin.entry;
 
 import com.universe.admin.application.AdminDashboardService;
+import com.universe.admin.application.AdminDashboardService.AdminDashboardData;
+import com.universe.identity.application.security.AuthenticatedRequestIdentity;
 import com.universe.identity.contracts.dto.UserDTO;
 import com.universe.identity.contracts.interfaces.UserIdentityContract;
+import com.universe.identity.infrastructure.security.AuthenticatedRequestIdentityAccessor;
+import jakarta.servlet.http.HttpServletRequest;
 
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
@@ -44,22 +48,26 @@ public class AdminDashboardController {
     })
     public String dashboard(
             Authentication authentication,
+            HttpServletRequest request,
             Model model
     ) {
+        AdminDashboardData dashboardData = dashboardService.getDashboardData();
+
         model.addAttribute(
                 "stats",
-                dashboardService.getStatistics()
+                dashboardData.stats()
         );
 
         model.addAttribute(
                 "recentUsers",
-                dashboardService.getRecentUsers()
+                dashboardData.recentUsers()
         );
 
         model.addAttribute(
                 "currentAdminDisplayName",
                 resolveCurrentAdminDisplayName(
-                        authentication
+                        authentication,
+                        request
                 )
         );
 
@@ -77,8 +85,19 @@ public class AdminDashboardController {
     }
 
     private String resolveCurrentAdminDisplayName(
-            Authentication authentication
+            Authentication authentication,
+            HttpServletRequest request
     ) {
+        if (request != null) {
+            var snapshot = AuthenticatedRequestIdentityAccessor.find(request);
+            if (snapshot.isPresent()) {
+                AuthenticatedRequestIdentity identity = snapshot.get();
+                if (identity.displayName() != null && !identity.displayName().isBlank()) {
+                    return identity.displayName();
+                }
+            }
+        }
+
         String email =
                 resolveCurrentAdminEmail(
                         authentication

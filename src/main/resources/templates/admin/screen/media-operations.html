@@ -8,33 +8,6 @@
     <title>Hàng đợi xử lý media | Kiếm Lai Universe</title>
     <link rel="stylesheet" th:href="@{/css/admin/dashboard.css}">
     <link rel="stylesheet" th:href="@{/css/screen/screen-admin-entry.css}">
-    <style>
-        .media-ops-page { display: flex; flex-direction: column; gap: 16px; max-width: 1240px; }
-        .media-ops-header { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 12px; }
-        .media-ops-kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
-        .media-ops-kpi { padding: 14px 16px; border: 1px solid var(--border, #e5e7eb); border-radius: 12px; background: var(--surface, #fff); }
-        .media-ops-kpi-label { font-size: 12px; color: var(--text-secondary, #5f6368); font-weight: 600; }
-        .media-ops-kpi-value { margin-top: 6px; font-size: 20px; font-weight: 700; color: var(--text-primary, #202124); font-variant-numeric: tabular-nums; }
-        .media-ops-kpi-sub { margin-top: 4px; font-size: 12px; color: var(--text-secondary, #5f6368); }
-        .media-ops-toolbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
-        .media-ops-filters { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
-        .media-ops-filter-btn { padding: 6px 12px; border-radius: 8px; border: 1px solid var(--border, #d1d5db); background: #fff; font-size: 13px; font-weight: 600; color: #374151; cursor: pointer; }
-        .media-ops-filter-btn.is-active { background: var(--primary-light, #eeeafd); border-color: var(--primary, #5d4da8); color: var(--primary, #5d4da8); }
-        .media-ops-search { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-        .media-ops-search input { min-width: 220px; padding: 7px 11px; border: 1px solid var(--border, #d1d5db); border-radius: 8px; font-size: 13px; }
-        .media-ops-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--border, #e5e7eb); border-radius: 12px; background: #fff; }
-        .media-ops-table { width: 100%; border-collapse: collapse; font-size: 13px; min-width: 780px; }
-        .media-ops-table th, .media-ops-table td { padding: 11px 12px; text-align: left; border-bottom: 1px solid #f1f3f4; vertical-align: top; }
-        .media-ops-table th { font-size: 12px; font-weight: 700; color: #4b5563; background: #f9fafb; white-space: nowrap; }
-        .media-ops-progress-mini { height: 6px; width: 120px; background: #e5e7eb; border-radius: 999px; overflow: hidden; margin-top: 5px; }
-        .media-ops-progress-fill { height: 100%; background: var(--primary, #5d4da8); border-radius: 999px; }
-        .media-ops-actions { display: flex; gap: 6px; flex-wrap: wrap; }
-        .media-ops-pagination { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 13px; color: var(--text-secondary, #5f6368); }
-        @media (max-width: 640px) {
-            .media-ops-search input { min-width: 0; width: 100%; }
-            .media-ops-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-        }
-    </style>
 </head>
 <body>
 <div class="admin-layout">
@@ -44,121 +17,191 @@
         <div th:replace="~{admin/fragments/header :: header(${pageTitle})}"></div>
 
         <section class="dashboard-content">
-            <div class="media-ops-page"
+            <!-- Primary Screen Workspace Navigation -->
+            <div th:replace="~{admin/screen/fragments/workspace-nav :: workspaceNav('queue')}"></div>
+
+            <div class="kl-flat-workspace"
                  id="mediaOperationsRoot"
+                 th:data-workspace-api="@{/admin/screen/media-operations/api/workspace}"
                  th:data-api-base="@{/admin/screen/media-operations/api/jobs}"
+                 th:data-intakes-api="@{/admin/screen/media-operations/api/intakes}"
+                 th:data-worker-health-api="@{/admin/screen/worker-health/api/status}"
+                 th:data-initial-worker-state="${primaryWorker != null ? primaryWorker.observedState() : 'UNKNOWN'}"
                  th:data-initial-status="${statusFilter}"
-                 th:data-initial-query="${searchQuery}">
+                 th:data-initial-query="${searchQuery}"
+                 th:with="w=${primaryWorker},
+                          ws=${workspace},
+                          qp=${queuePage},
+                          wMissing=${w == null},
+                          wUnregistered=${w != null and w.workerId() == null and w.observedState() == 'OFFLINE'},
+                          wState=${w != null ? w.observedState() : 'UNKNOWN'},
+                          wStaleOrOffline=${wMissing or wUnregistered or wState == 'OFFLINE' or wState == 'STALE' or wState == 'UNKNOWN'},
+                          r2State=${w != null ? w.r2HealthState() : (qp != null ? qp.summary().storageHealthState() : 'UNKNOWN')},
+                          r2Reason=${w != null and w.r2HealthReason() != null ? w.r2HealthReason() : (qp != null and qp.summary().storageHealthReason() != null ? qp.summary().storageHealthReason() : '')}">
 
-                <header class="screen-card media-ops-header">
-                    <div>
-                        <span class="screen-entry-eyebrow">VẬN HÀNH SCREEN HLS</span>
-                        <h2 style="margin: 4px 0 4px; font-size: 22px;">Hàng đợi xử lý media</h2>
-                        <p class="screen-card-subtitle" style="margin: 0;">
-                            Theo dõi tập phim đang mã hóa, đang chờ tuần tự (mặc định 1 tác vụ/lần), lỗi tải lên và bản mã hóa giữ tạm.
-                        </p>
-                    </div>
-                    <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
-                        <a th:href="@{/admin/screen/titles}" class="admin-secondary-button">← Quản lý Screen</a>
-                        <button type="button" id="opsRefreshBtn" class="admin-secondary-button">Làm mới</button>
-                    </div>
-                </header>
+                <div id="opsAlert" class="hls-alert" hidden role="status" aria-live="polite"></div>
 
-                <div id="opsAlert" style="display: none;" role="status" aria-live="polite"></div>
-
-                <!-- Summary KPI Strip (D1) -->
-                <div class="media-ops-kpi-grid" aria-label="Tổng quan hàng đợi xử lý media">
-                    <div class="media-ops-kpi">
-                        <div class="media-ops-kpi-label">Trạng thái Worker</div>
-                        <div class="media-ops-kpi-value" style="font-size: 15px;">
-                            <span id="opsWorkerBadge" class="hls-badge hls-badge-neutral"
-                                  th:text="${queuePage.summary().workerHealthState()}">Đang tải...</span>
+                <!-- Part 1: Compact Single-Line Worker Availability Summary -->
+                <section id="opsWorkerPanel" class="kl-worker-panel" aria-label="Tình trạng máy xử lý media">
+                    <div class="kl-worker-bar">
+                        <div class="kl-worker-bar-main">
+                            <span class="kl-summary-label">Máy xử lý:</span>
+                            <span id="opsWorkerBadge" class="kl-status">
+                                <span class="kl-dot"
+                                      th:classappend="${wState == 'ONLINE_IDLE' or wState == 'ONLINE_BUSY'} ? ' is-success' : (${wState == 'STALE' or wState == 'STORAGE_LOW'} ? ' is-warning' : (${(wState == 'OFFLINE' and !wUnregistered) or wState == 'INCOMPATIBLE_VERSION'} ? ' is-danger' : ' is-neutral'))"
+                                      aria-hidden="true"></span>
+                                <span th:text="${wMissing ? 'Chưa xác minh' : (wUnregistered ? 'Chưa có máy xử lý đăng ký' : (wState == 'ONLINE_IDLE' ? 'Đang hoạt động (rảnh)' : (wState == 'ONLINE_BUSY' ? 'Đang hoạt động (đang xử lý)' : (wState == 'STALE' ? 'Tín hiệu chậm' : (wState == 'STORAGE_LOW' ? 'Dung lượng đĩa thấp' : (wState == 'INCOMPATIBLE_VERSION' ? 'Phiên bản không tương thích' : (wState == 'OFFLINE' ? 'Ngoại tuyến' : 'Chưa xác minh')))))))}">Chưa xác minh</span>
+                            </span>
+                            <span id="opsWorkerMeta" class="hls-subtext kl-tabular" style="margin: 0;" hidden></span>
+                            <span id="opsWorkerDisk" class="hls-subtext kl-tabular" style="margin: 0;"
+                                  th:hidden="${w != null and w.workerId() != null and !w.storageAlertActive() and w.sourceFreeBytes() != null}"
+                                  th:text="${w != null and w.sourceFreeBytes() != null and w.sourceTotalBytes() != null} ? ((${wStaleOrOffline} ? 'Đĩa (lần cuối): ' : 'Đĩa trống: ') + ${#numbers.formatDecimal(w.sourceFreeBytes() / 1073741824.0, 1, 1)} + ' / ' + ${#numbers.formatDecimal(w.sourceTotalBytes() / 1073741824.0, 1, 1)} + ' GB') : 'Đĩa trống: Chưa có dữ liệu'">Đĩa trống: Chưa có dữ liệu</span>
+                            <span id="opsStorageBadge" class="kl-status" th:hidden="${r2State != 'DEGRADED_OPEN'}">
+                                <span class="kl-dot"
+                                      th:classappend="${r2State == 'HEALTHY'} ? ' is-success' : (${r2State == 'DEGRADED_OPEN'} ? ' is-danger' : ' is-neutral')"
+                                      aria-hidden="true"></span>
+                                <span th:text="${r2State == 'HEALTHY' ? 'Bình thường' : (r2State == 'DEGRADED_OPEN' ? 'Tạm ngắt bảo vệ R2' : 'Chưa kiểm tra')}">Chưa kiểm tra</span>
+                            </span>
+                            <span id="opsStorageMeta" class="hls-subtext" style="margin: 0;" th:hidden="${r2State != 'DEGRADED_OPEN'}" th:text="${r2Reason}"></span>
+                            <span id="opsWorkerObserved" class="hls-subtext kl-tabular" style="margin: 0;" hidden></span>
                         </div>
-                        <div id="opsWorkerMeta" class="media-ops-kpi-sub">Đồng thời: 1 tác vụ</div>
-                    </div>
-                    <div class="media-ops-kpi">
-                        <div class="media-ops-kpi-label">Đang xử lý</div>
-                        <div id="opsActiveCount" class="media-ops-kpi-value" th:text="${queuePage.summary().activeCount()}">0</div>
-                        <div class="media-ops-kpi-sub">Đang mã hóa / tải lên</div>
-                    </div>
-                    <div class="media-ops-kpi">
-                        <div class="media-ops-kpi-label">Đang chờ</div>
-                        <div id="opsWaitingCount" class="media-ops-kpi-value" th:text="${queuePage.summary().waitingCount()}">0</div>
-                        <div class="media-ops-kpi-sub">Theo thứ tự hàng đợi</div>
-                    </div>
-                    <div class="media-ops-kpi">
-                        <div class="media-ops-kpi-label">Thất bại</div>
-                        <div id="opsFailedCount" class="media-ops-kpi-value" th:text="${queuePage.summary().failedCount()}">0</div>
-                        <div class="media-ops-kpi-sub">Cần kiểm tra / thử lại</div>
-                    </div>
-                    <div class="media-ops-kpi">
-                        <div class="media-ops-kpi-label">Hoàn thành (24h)</div>
-                        <div id="opsCompletedCount" class="media-ops-kpi-value" th:text="${queuePage.summary().recentCompletedCount()}">0</div>
-                        <div class="media-ops-kpi-sub">Đã xuất bản HLS</div>
-                    </div>
-                    <div class="media-ops-kpi">
-                        <div class="media-ops-kpi-label">Lưu trữ R2</div>
-                        <div class="media-ops-kpi-value" style="font-size: 14px;">
-                            <span id="opsStorageBadge" class="hls-badge hls-badge-neutral"
-                                  th:text="${queuePage.summary().storageHealthState()}">Chưa kiểm tra</span>
+                        <div class="kl-worker-bar-actions">
+                            <button type="button" id="opsRefreshBtn" class="admin-secondary-button hls-btn-sm">Làm mới</button>
                         </div>
-                        <div id="opsStorageMeta" class="media-ops-kpi-sub">Trạng thái gần nhất</div>
                     </div>
-                </div>
 
-                <!-- Filters & Search -->
-                <div class="screen-card" style="padding: 16px 18px;">
-                    <div class="media-ops-toolbar">
-                        <div class="media-ops-filters" role="group" aria-label="Lọc trạng thái tác vụ">
-                            <button type="button" class="media-ops-filter-btn is-active" data-status-filter="ALL">Tất cả</button>
-                            <button type="button" class="media-ops-filter-btn" data-status-filter="ACTIVE">Đang xử lý</button>
-                            <button type="button" class="media-ops-filter-btn" data-status-filter="WAITING">Đang chờ</button>
-                            <button type="button" class="media-ops-filter-btn" data-status-filter="FAILED">Thất bại</button>
-                            <button type="button" class="media-ops-filter-btn" data-status-filter="COMPLETED">Hoàn thành</button>
-                            <button type="button" class="media-ops-filter-btn" data-status-filter="CANCELLED">Đã hủy</button>
+                    <div id="opsWorkerNotice"
+                         class="kl-alert-line"
+                         role="status"
+                         aria-live="polite"
+                         th:classappend="${(wState == 'OFFLINE' and !wUnregistered) or wState == 'INCOMPATIBLE_VERSION' or r2State == 'DEGRADED_OPEN'} ? ' is-danger' : ' is-warning'"
+                         th:hidden="${w != null and (w.actionableNotice() == null or w.actionableNotice().isBlank())}"
+                         th:text="${wMissing ? 'Không thể đọc dữ liệu trạng thái máy xử lý.' : (w.actionableNotice() != null ? w.actionableNotice() : '')}">
+                    </div>
+
+                    <details id="opsWorkerDetails" class="kl-disclosure kl-worker-disclosure">
+                        <summary>Chi tiết kỹ thuật</summary>
+                        <div class="kl-disclosure-body">
+                            <p class="kl-worker-truth-note">
+                                Trạng thái dựa trên tín hiệu máy xử lý trong CSDL, không chứng minh kết nối cổng tải lên từ trình duyệt.
+                            </p>
+                            <div id="opsWhLoadState" class="hls-subtext" aria-live="polite" style="margin-bottom: 6px;"></div>
+                            <dl class="kl-kv-list" aria-label="Thông số kỹ thuật máy xử lý">
+                                <div class="kl-kv-row">
+                                    <dt>Máy xử lý &amp; vai trò</dt>
+                                    <dd id="opsWhIdentity"
+                                        th:text="${w != null and w.workerId() != null} ? (${w.displayName()} + ' (' + ${w.workerId()} + ') · ' + ${w.runtimeRole()}) : 'Chưa có máy xử lý đăng ký'">Chưa có dữ liệu</dd>
+                                </div>
+                                <div class="kl-kv-row">
+                                    <dt>Tín hiệu gần nhất</dt>
+                                    <dd id="opsWhHeartbeat" class="kl-tabular"
+                                        th:text="${w != null and w.lastHeartbeatAt() != null} ? ${#temporals.format(w.lastHeartbeatAt(), 'HH:mm:ss dd/MM/yyyy')} : 'Chưa có tín hiệu'">Chưa có tín hiệu</dd>
+                                </div>
+                                <div class="kl-kv-row">
+                                    <dt>Phiên bản &amp; giao thức</dt>
+                                    <dd id="opsWhVersion" class="kl-tabular"
+                                        th:text="${w != null and w.workerId() != null} ? (${w.softwareVersion()} + ' · giao thức v' + ${w.protocolVersion()} + (${w.versionCompatible()} ? ' (tương thích)' : ' (không tương thích)')) : 'Chưa xác minh'">Chưa xác minh</dd>
+                                </div>
+                                <div class="kl-kv-row">
+                                    <dt>Tải xử lý</dt>
+                                    <dd id="opsWhWorkload" class="kl-tabular"
+                                        th:text="${w != null and w.workerId() != null} ? ((${wStaleOrOffline} ? '(Ghi nhận lần cuối) ' : '') + 'Mã hóa: ' + ${w.activePackagingJobs()} + '/' + ${w.maxPackagingConcurrency()} + ' · Chờ đóng gói: ' + ${w.pendingPackagingJobs()} + ' · Nhận tệp: ' + ${w.activeSourceTransfers()} + ' · Xác minh: ' + ${w.activeSourceValidations()}) : 'Chưa có dữ liệu'">Chưa có dữ liệu</dd>
+                                </div>
+                                <div class="kl-kv-row">
+                                    <dt>Dung lượng lưu trữ</dt>
+                                    <dd id="opsWhStorage" class="kl-tabular"
+                                        th:text="${w != null and w.workerId() != null} ? ((${wStaleOrOffline} ? '(Ghi nhận lần cuối) ' : '') + 'Kho nguồn: ' + (${w.sourceFreeBytes() != null and w.sourceTotalBytes() != null} ? (${#numbers.formatDecimal(w.sourceFreeBytes() / 1073741824.0, 1, 1)} + '/' + ${#numbers.formatDecimal(w.sourceTotalBytes() / 1073741824.0, 1, 1)} + ' GB trống') : 'Chưa có dữ liệu') + ' · Vùng tạm: ' + (${w.scratchFreeBytes() != null and w.scratchTotalBytes() != null} ? (${#numbers.formatDecimal(w.scratchFreeBytes() / 1073741824.0, 1, 1)} + '/' + ${#numbers.formatDecimal(w.scratchTotalBytes() / 1073741824.0, 1, 1)} + ' GB trống') : 'Chưa có dữ liệu') + ' · Bản tạm: ' + ${w.checkpointCount()} + ' bản' + (${w.checkpointUsedBytes() != null} ? (' (' + ${#numbers.formatDecimal(w.checkpointUsedBytes() / 1073741824.0, 1, 2)} + ' GB)') : '')) : 'Chưa có dữ liệu'">Chưa có dữ liệu</dd>
+                                </div>
+                                <div class="kl-kv-row">
+                                    <dt>Dịch vụ &amp; cổng nhận tệp</dt>
+                                    <dd id="opsWhReadiness"
+                                        th:text="${w != null and w.workerId() != null} ? ('CSDL: ' + (${w.dbHealthState() == 'HEALTHY' ? 'Bình thường' : (w.dbHealthState() != null and w.dbHealthState() != 'UNKNOWN' ? w.dbHealthState() : 'Chưa kiểm tra')}) + ' · R2: ' + (${w.r2HealthState() == 'HEALTHY' ? 'Bình thường' : (w.r2HealthState() == 'DEGRADED_OPEN' ? 'Tạm ngắt bảo vệ R2' : 'Chưa kiểm tra')}) + ' · FFmpeg: ' + (${w.ffmpegReady() ? 'Sẵn sàng' : 'Chưa kích hoạt'}) + ' · Nhận tải lên: ' + (${w.acceptingUploads() ? 'Sẵn sàng' : 'Tạm ngưng'})) : 'Chưa có dữ liệu'">Chưa có dữ liệu</dd>
+                                </div>
+                            </dl>
+                            <div class="kl-worker-details-foot">
+                                <a th:href="@{/admin/screen/worker-health}" class="kl-text-action is-muted">Mở trang chẩn đoán máy xử lý đầy đủ →</a>
+                            </div>
                         </div>
-                        <form id="opsSearchForm" class="media-ops-search">
-                            <input type="search" id="opsSearchInput" th:value="${searchQuery}"
-                                   placeholder="Tìm theo tên phim hoặc tập..." aria-label="Tìm theo tên phim hoặc tập">
-                            <button type="submit" class="admin-secondary-button hls-btn-sm">Tìm</button>
-                        </form>
+                    </details>
+                </section>
+
+                <!-- Part 2: Combined Operation Summary Strip -->
+                <div class="kl-summary-strip" aria-label="Tổng quan hàng đợi xử lý media">
+                    <div class="kl-summary-metric">
+                        <span class="kl-summary-label">Đang xử lý</span>
+                        <strong id="opsActiveCount" class="kl-summary-val kl-tabular"
+                                th:text="${ws != null ? ws.summary().activeCount() : (qp != null ? qp.summary().activeCount() : 0)}">0</strong>
                     </div>
-                    <div id="opsPollingNote" class="hls-subtext" style="margin-top: 8px;"></div>
-                </div>
-
-                <!-- Paginated Queue Table (D2 & D3) -->
-                <div class="media-ops-table-wrap">
-                    <table class="media-ops-table" aria-label="Danh sách tác vụ xử lý video HLS">
-                        <thead>
-                        <tr>
-                            <th>Phim / Tập</th>
-                            <th>Tệp nguồn &amp; Yêu cầu</th>
-                            <th>Trạng thái &amp; Tiến độ</th>
-                            <th>Thời gian &amp; Lần thử</th>
-                            <th>Thao tác</th>
-                        </tr>
-                        </thead>
-                        <tbody id="opsTableBody">
-                        <tr>
-                            <td colspan="5" class="hls-subtext" style="padding: 18px; text-align: center;">Đang tải danh sách hàng đợi...</td>
-                        </tr>
-                        </tbody>
-                    </table>
-                </div>
-
-                <div class="media-ops-pagination">
-                    <div id="opsPageSummary">Hiển thị 0 tác vụ</div>
-                    <div style="display: flex; gap: 8px;">
-                        <button type="button" id="opsPrevPageBtn" class="admin-secondary-button hls-btn-sm" disabled>← Trang trước</button>
-                        <button type="button" id="opsNextPageBtn" class="admin-secondary-button hls-btn-sm" disabled>Trang sau →</button>
+                    <div class="kl-summary-metric">
+                        <span class="kl-summary-label">Đang chờ</span>
+                        <strong id="opsWaitingCount" class="kl-summary-val kl-tabular"
+                                th:text="${ws != null ? ws.summary().waitingCount() : (qp != null ? qp.summary().waitingCount() : 0)}">0</strong>
+                    </div>
+                    <div class="kl-summary-metric">
+                        <span class="kl-summary-label">Cần xử lý</span>
+                        <strong id="opsFailedCount" class="kl-summary-val kl-tabular"
+                                th:text="${ws != null ? ws.summary().needsAttentionCount() : (qp != null ? qp.summary().failedCount() : 0)}">0</strong>
+                    </div>
+                    <div class="kl-summary-metric">
+                        <span class="kl-summary-label">Hoàn tất gần đây</span>
+                        <strong id="opsCompletedCount" class="kl-summary-val kl-tabular"
+                                th:text="${ws != null ? ws.summary().recentCompletedCount() : (qp != null ? qp.summary().recentCompletedCount() : 0)}">0</strong>
                     </div>
                 </div>
+
+                <!-- Part 3: Compact Filter Toolbar & Search -->
+                <div class="kl-toolbar">
+                    <div class="kl-underline-tabs" role="group" aria-label="Lọc trạng thái thao tác">
+                        <button type="button" class="kl-underline-tab" th:classappend="${statusFilter == null or statusFilter == 'ALL'} ? ' is-active' : ''" data-status-filter="ALL">Tất cả</button>
+                        <button type="button" class="kl-underline-tab" th:classappend="${statusFilter == 'ACTIVE'} ? ' is-active' : ''" data-status-filter="ACTIVE">Đang xử lý</button>
+                        <button type="button" class="kl-underline-tab" th:classappend="${statusFilter == 'WAITING'} ? ' is-active' : ''" data-status-filter="WAITING">Đang chờ</button>
+                        <button type="button" class="kl-underline-tab" th:classappend="${statusFilter == 'FAILED'} ? ' is-active' : ''" data-status-filter="FAILED">Cần xử lý</button>
+                        <button type="button" class="kl-underline-tab" th:classappend="${statusFilter == 'COMPLETED'} ? ' is-active' : ''" data-status-filter="COMPLETED">Sẵn sàng</button>
+                    </div>
+                    <form id="opsSearchForm" class="kl-toolbar-group">
+                        <label for="opsSearchInput" class="sr-only">Tìm theo tên phim, tập hoặc tệp</label>
+                        <input type="search" id="opsSearchInput" class="kl-input" th:value="${searchQuery}"
+                               placeholder="Tìm tập, tên phim hoặc tệp…">
+                        <button type="submit" class="admin-secondary-button hls-btn-sm">Tìm</button>
+                    </form>
+                </div>
+
+                <div id="opsPollingNote" class="hls-subtext" hidden style="margin: 4px 0;"></div>
+                <div id="opsScopeNotice" class="kl-alert-line is-warning" hidden role="status" aria-live="polite" style="margin: 6px 0 8px;"></div>
+
+                <!-- Part 4: Single Unified Operation List (4 Spacious Columns on Desktop, Vertical Cards at 390px) -->
+                <div class="kl-ops-header" aria-hidden="true">
+                    <span>Tập phim</span>
+                    <span>Chất lượng</span>
+                    <span>Trạng thái</span>
+                    <span style="text-align: right;">Thao tác</span>
+                </div>
+                <div id="opsUnifiedList" class="kl-ops-list" role="list" aria-label="Danh sách thao tác xử lý video">
+                    <div class="kl-ops-empty hls-subtext">Đang tải…</div>
+                </div>
+
+                <div class="kl-table-footer">
+                    <div id="opsPageSummary" class="kl-tabular">0 thao tác</div>
+                    <div class="kl-toolbar-group">
+                        <button type="button" id="opsPrevPageBtn" class="admin-secondary-button hls-btn-sm" disabled>Trước</button>
+                        <button type="button" id="opsNextPageBtn" class="admin-secondary-button hls-btn-sm" disabled>Sau</button>
+                    </div>
+                </div>
+
+                <!-- Part 5: Collapsed Operational History (resolved, completed, archived, cancelled) -->
+                <details id="opsHistorySection" class="kl-disclosure" hidden style="margin-top: 14px;">
+                    <summary id="opsHistorySummary">Lịch sử gần đây (0)</summary>
+                    <div class="kl-disclosure-body">
+                        <div id="opsHistoryList" class="kl-ops-list kl-ops-list-history" role="list" aria-label="Lịch sử thao tác đã xử lý"></div>
+                    </div>
+                </details>
 
             </div>
         </section>
     </main>
 </div>
 
+<script id="opsInitialWorkspace" type="application/json" th:if="${workspaceInitialJson != null}" th:utext="${workspaceInitialJson}"></script>
 <script th:src="@{/js/screen/screen-admin-hls-progress.js}"></script>
 <script th:src="@{/js/screen/screen-admin-media-operations.js}"></script>
 </body>

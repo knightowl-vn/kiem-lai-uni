@@ -23,8 +23,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
@@ -58,37 +58,37 @@ class PublicScreenSecurityIntegrationTest {
     @Autowired
     private MockMvc mockMvc;
 
-    @MockBean
+    @MockitoBean
     private GetPublicScreenCatalogUseCase getPublicScreenCatalogUseCase;
 
-    @MockBean
+    @MockitoBean
     private GetPublicScreenTitleDetailUseCase getPublicScreenTitleDetailUseCase;
 
-    @MockBean
+    @MockitoBean
     private GetPublicScreenWatchUseCase getPublicScreenWatchUseCase;
 
-    @MockBean
+    @MockitoBean
     private GetPublicScreenEntryCharactersUseCase getPublicScreenEntryCharactersUseCase;
 
-    @MockBean
+    @MockitoBean
     private UserDetailsService userDetailsService;
 
-    @MockBean
+    @MockitoBean
     private ClientRegistrationRepository clientRegistrationRepository;
 
-    @MockBean
+    @MockitoBean
     private AccountStatusFilter accountStatusFilter;
 
-    @MockBean
+    @MockitoBean
     private GoogleOAuthSuccessHandler googleOAuthSuccessHandler;
 
-    @MockBean
+    @MockitoBean
     private CustomAuthenticationFailureHandler customAuthenticationFailureHandler;
 
-    @MockBean
+    @MockitoBean
     private CurrentUserQueryPort currentUserQueryPort;
 
-    @MockBean
+    @MockitoBean
     private AuthenticatedEmailResolver authenticatedEmailResolver;
 
     @BeforeEach
@@ -142,7 +142,7 @@ class PublicScreenSecurityIntegrationTest {
     void anonymousPostScreenIsRejected() throws Exception {
         mockMvc.perform(post("/screen").with(csrf()))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrlPattern("**/login"));
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl("/login"));
     }
 
     @Test
@@ -191,7 +191,7 @@ class PublicScreenSecurityIntegrationTest {
     void anonymousPostScreenTitleDetailIsRejected() throws Exception {
         mockMvc.perform(post("/screen/test-slug").with(csrf()))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrlPattern("**/login"));
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl("/login"));
     }
 
     @Test
@@ -226,7 +226,7 @@ class PublicScreenSecurityIntegrationTest {
     void anonymousPostScreenEntryDetailIsRejected() throws Exception {
         mockMvc.perform(post("/screen/test-slug/entries/entry-slug").with(csrf()))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrlPattern("**/login"));
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl("/login"));
     }
 
     @Test

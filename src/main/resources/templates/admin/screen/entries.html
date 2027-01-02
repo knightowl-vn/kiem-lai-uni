@@ -3,8 +3,9 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Quản lý Screen Entry | Kiếm Lai Universe</title>
+    <title>Danh sách tập | Kiếm Lai Universe</title>
     <link rel="stylesheet" th:href="@{/css/admin/dashboard.css}">
+    <link rel="stylesheet" th:href="@{/css/screen/screen-admin-entry.css}">
 </head>
 <body>
 <div class="admin-layout">
@@ -14,136 +15,212 @@
         <div th:replace="~{admin/fragments/header :: header(${pageTitle})}"></div>
 
         <section class="dashboard-content">
-            <div th:if="${successMessage != null}"
-                 style="background: #e6f4ea; color: #137333; padding: 12px 16px; border-radius: 6px; margin-bottom: 20px; font-weight: 500;"
-                 th:text="${successMessage}">
-                Thao tác thành công.
-            </div>
+            <div class="kl-flat-workspace">
 
-            <div th:if="${errorMessage != null}"
-                 style="background: #fce8e6; color: #c5221f; padding: 12px 16px; border-radius: 6px; margin-bottom: 20px; font-weight: 500;"
-                 th:text="${errorMessage}">
-                Có lỗi xảy ra.
-            </div>
-
-            <div style="margin-bottom: 20px;">
-                <a th:href="@{/admin/screen/titles/{id}(id=${title.id})}" class="admin-secondary-button"
-                   style="text-decoration: none; padding: 6px 12px; font-size: 13px; margin-bottom: 12px; display: inline-block;">
-                    ← Quay lại chi tiết Screen Title
-                </a>
-            </div>
-
-            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 24px;">
-                <div>
-                    <span style="font-size: 12px; font-weight: 600; text-transform: uppercase; color: #5f6368; letter-spacing: 0.5px;">SCREEN ENTRIES</span>
-                    <h2 style="margin: 4px 0 6px; font-size: 24px;">
-                        Danh sách Screen Entry — <span th:text="${title.title}">Tên tiêu đề</span>
-                    </h2>
-                    <p style="margin: 0; color: #5f6368; font-size: 14px;">
-                        Cấu trúc: <strong th:text="${title.structure}">SERIES</strong> | Quản lý các tập phim, bản chiếu rạp, ngoại truyện và trailer.
-                    </p>
+                <div th:if="${successMessage != null}" class="hls-alert hls-alert-success" style="margin-bottom: 12px;" th:text="${successMessage}">
+                    Thao tác thành công.
                 </div>
-                <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
-                    <a th:if="${title.status.name() != 'ARCHIVED'}"
-                       th:href="@{/admin/screen/titles/{titleId}/bulk-intake(titleId=${title.id})}" class="admin-primary-button"
-                       style="text-decoration: none; padding: 10px 18px; border-radius: 6px;">
-                        Thêm video hàng loạt
-                    </a>
-                    <a th:href="@{/admin/screen/titles/{titleId}/entries/new(titleId=${title.id})}" class="admin-secondary-button"
-                       style="text-decoration: none; padding: 10px 16px; border-radius: 6px;">
-                        + Thêm Screen Entry
-                    </a>
-                    <a th:href="@{/admin/screen/media-operations}" class="admin-secondary-button"
-                       style="text-decoration: none; padding: 10px 14px; border-radius: 6px;">
-                        Hàng đợi xử lý media
-                    </a>
+                <div th:if="${errorMessage != null}" class="hls-alert hls-alert-error" style="margin-bottom: 12px;" th:text="${errorMessage}">
+                    Có lỗi xảy ra.
                 </div>
+
+                <!-- Part 1: Compact Heading & Single Primary Action (PROTOTYPE03) -->
+                <header class="kl-page-head">
+                    <div>
+                        <nav class="kl-crumb" aria-label="Vị trí hiện tại">
+                            <a th:href="@{/admin/screen/titles}">Screen</a>
+                            <span>/</span>
+                            <a th:href="@{/admin/screen/titles/{id}(id=${title.id})}" th:text="${title.title}">Tựa phim</a>
+                            <span>/</span>
+                            <span>Tập phim</span>
+                        </nav>
+                        <h1 th:text="${title.title}">Tên tựa phim</h1>
+                    </div>
+                    <div class="kl-head-actions">
+                        <a th:href="@{/admin/screen/media-operations}" class="admin-secondary-button hls-btn-sm">Hàng đợi</a>
+                        <a th:href="@{/admin/screen/titles/{titleId}/entries/new(titleId=${title.id})}" class="admin-secondary-button hls-btn-sm">+ Thêm tập</a>
+                        <a th:if="${title.status.name() != 'ARCHIVED'}"
+                           th:href="@{/admin/screen/titles/{titleId}/bulk-intake(titleId=${title.id})}"
+                           class="admin-primary-button hls-btn-sm">
+                            Thêm hàng loạt
+                        </a>
+                    </div>
+                </header>
+
+                <!-- Empty State -->
+                <section th:if="${#lists.isEmpty(entries)}" class="admin-empty-state" style="margin-top: 16px;">
+                    <h3>Chưa có tập phim nào</h3>
+                    <p>Bắt đầu bằng cách thêm video hàng loạt hoặc tạo tập phim đầu tiên.</p>
+                    <a th:href="@{/admin/screen/titles/{titleId}/entries/new(titleId=${title.id})}" class="admin-secondary-button">
+                        Tạo tập mới
+                    </a>
+                </section>
+
+                <!-- Part 2 & 3: Restrained Flat Table-First Episode List -->
+                <form th:unless="${#lists.isEmpty(entries)}"
+                      id="bulkPublishEntriesForm"
+                      method="post"
+                      th:action="@{/admin/screen/titles/{titleId}/entries/bulk-publish(titleId=${title.id})}">
+                    <input type="hidden" th:if="${_csrf != null}" th:name="${_csrf.parameterName}" th:value="${_csrf.token}" />
+
+                    <div id="entriesBulkBar" class="kl-toolbar" hidden>
+                        <div class="kl-toolbar-group">
+                            <strong id="entriesSelectedCount">0 tập đang chọn</strong>
+                            <span class="hls-subtext" style="margin: 0;">Chỉ các tập bản nháp đã sẵn sàng HLS mới được xuất bản công khai.</span>
+                        </div>
+                        <div class="kl-toolbar-group">
+                            <button type="submit"
+                                    class="admin-primary-button hls-btn-sm"
+                                    onclick="return confirm('Xác nhận xuất bản công khai các tập đã chọn?');">
+                                Xuất bản đã chọn
+                            </button>
+                            <button type="button" id="entriesClearSelectBtn" class="kl-text-action is-muted">Bỏ chọn</button>
+                        </div>
+                    </div>
+
+                    <div class="kl-table-wrap">
+                        <table class="kl-data-table" aria-label="Danh sách tập phim">
+                            <thead>
+                            <tr>
+                                <th style="width: 32px;">
+                                    <input type="checkbox" id="entriesSelectAllReady" aria-label="Chọn tất cả tập bản nháp sẵn sàng">
+                                </th>
+                                <th>Tập phim</th>
+                                <th>Chất lượng</th>
+                                <th>Xử lý</th>
+                                <th>Xuất bản</th>
+                                <th style="text-align: right;">Thao tác</th>
+                            </tr>
+                            </thead>
+                            <tbody>
+                            <tr th:each="entry : ${entries}"
+                                th:with="media=${entry.videoMediaAssetId != null and mediaSummaries != null ? mediaSummaries.get(entry.videoMediaAssetId) : null},
+                                         canBulkPublish=${entry.status.name() == 'DRAFT' and media != null and media.hlsReady()}">
+                                <td>
+                                    <input th:if="${canBulkPublish}"
+                                           type="checkbox"
+                                           name="entryIds"
+                                           class="js-ready-draft-cb"
+                                           th:value="${entry.id}"
+                                           th:aria-label="'Chọn ' + ${entry.title}">
+                                </td>
+                                <td>
+                                    <div style="font-weight: 600;">
+                                        <a th:href="@{/admin/screen/titles/{titleId}/entries/{entryId}(titleId=${title.id}, entryId=${entry.id})}"
+                                           style="color: inherit; text-decoration: none;"
+                                           th:text="${entry.number != null and !#strings.startsWith(#strings.toLowerCase(entry.title), 'tập ' + entry.number) ? ('Tập ' + entry.number + ' · ' + entry.title) : entry.title}">
+                                            Tập 1
+                                        </a>
+                                    </div>
+                                    <div class="hls-subtext kl-tabular">
+                                        <span th:if="${entry.type.name() != 'EPISODE'}" th:text="${entry.type.name()} + ' · '"></span>
+                                        <span th:if="${entry.durationSeconds != null and entry.durationSeconds > 0}"
+                                              th:text="${(entry.durationSeconds / 60) + ' phút ' + (entry.durationSeconds % 60) + 's'}">26 phút</span>
+                                        <span th:unless="${entry.durationSeconds != null and entry.durationSeconds > 0}">Chưa có thời lượng</span>
+                                        <span> · </span>
+                                        <code th:text="${entry.slug}" style="font-size: 11px;">tap-1</code>
+                                    </div>
+                                </td>
+                                <td class="kl-tabular">
+                                    <span th:if="${media != null and !media.readyTiers().isEmpty()}"
+                                          style="font-weight: 500;"
+                                          th:text="${media.formattedQualities()}">4K · 1080p</span>
+                                    <span th:unless="${media != null and !media.readyTiers().isEmpty()}" class="hls-subtext">—</span>
+                                </td>
+                                <td>
+                                    <span th:if="${entry.videoMediaAssetId == null}" class="kl-status">
+                                        <span class="kl-dot is-neutral"></span>
+                                        <span>Chưa có nguồn</span>
+                                    </span>
+                                    <span th:if="${entry.videoMediaAssetId != null and media != null and media.processingState() == 'READY'}" class="kl-status">
+                                        <span class="kl-dot is-success"></span>
+                                        <span>Sẵn sàng</span>
+                                    </span>
+                                    <span th:if="${entry.videoMediaAssetId != null and media != null and media.processingState() == 'ENCODING'}" class="kl-status">
+                                        <span class="kl-dot is-active"></span>
+                                        <span>Đang đóng gói</span>
+                                    </span>
+                                    <span th:if="${entry.videoMediaAssetId != null and media != null and media.processingState() == 'QUEUED'}" class="kl-status">
+                                        <span class="kl-dot is-neutral"></span>
+                                        <span>Đang chờ</span>
+                                    </span>
+                                    <span th:if="${entry.videoMediaAssetId != null and media != null and media.processingState() == 'FAILED'}" class="kl-status">
+                                        <span class="kl-dot is-danger"></span>
+                                        <span>Lỗi đóng gói</span>
+                                    </span>
+                                    <span th:if="${entry.videoMediaAssetId != null and (media == null or media.processingState() == 'SOURCE_REGISTERED')}" class="kl-status">
+                                        <span class="kl-dot is-warning"></span>
+                                        <span>Đã nhận nguồn</span>
+                                    </span>
+                                </td>
+                                <td>
+                                    <span th:if="${entry.status.name() == 'PUBLISHED'}" class="kl-status">
+                                        <span class="kl-dot is-success"></span>
+                                        <span>Công khai</span>
+                                    </span>
+                                    <span th:if="${entry.status.name() == 'DRAFT'}" class="kl-status">
+                                        <span class="kl-dot is-neutral"></span>
+                                        <span>Bản nháp</span>
+                                    </span>
+                                    <span th:if="${entry.status.name() == 'ARCHIVED'}" class="kl-status">
+                                        <span class="kl-dot is-warning"></span>
+                                        <span>Lưu trữ</span>
+                                    </span>
+                                </td>
+                                <td style="text-align: right;">
+                                    <a th:href="@{/admin/screen/titles/{titleId}/entries/{entryId}(titleId=${title.id}, entryId=${entry.id})}"
+                                       class="kl-text-action">
+                                        Chi tiết
+                                    </a>
+                                    <a th:href="@{/admin/screen/titles/{titleId}/entries/{entryId}/edit(titleId=${title.id}, entryId=${entry.id})}"
+                                       class="kl-text-action is-muted">
+                                        Sửa
+                                    </a>
+                                </td>
+                            </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </form>
+
             </div>
-
-            <section th:if="${#lists.isEmpty(entries)}" class="admin-empty-state">
-                <div class="admin-empty-icon">🎞️</div>
-                <h3>Chưa có Screen Entry nào</h3>
-                <p>Bắt đầu bằng cách thêm tập phim hoặc video đầu tiên cho tiêu đề này.</p>
-                <a th:href="@{/admin/screen/titles/{titleId}/entries/new(titleId=${title.id})}" class="admin-secondary-button">
-                    Tạo Screen Entry mới
-                </a>
-            </section>
-
-            <section th:unless="${#lists.isEmpty(entries)}" class="admin-table-panel">
-                <div class="admin-table-wrapper">
-                    <table class="admin-table">
-                        <thead>
-                        <tr>
-                            <th>Loại</th>
-                            <th>Thứ tự / Tập</th>
-                            <th>Tiêu đề</th>
-                            <th>Slug</th>
-                            <th>Thời lượng</th>
-                            <th>Trạng thái</th>
-                            <th>Ngày xuất bản</th>
-                            <th class="admin-actions-column">Thao tác</th>
-                        </tr>
-                        </thead>
-                        <tbody>
-                        <tr th:each="entry : ${entries}">
-                            <td>
-                                <span th:if="${entry.type.name() == 'EPISODE'}"
-                                      style="background: #e8f0fe; color: #1a73e8; padding: 2px 8px; border-radius: 4px; font-size: 12px; font-weight: 600;">EPISODE</span>
-                                <span th:if="${entry.type.name() == 'FEATURE'}"
-                                      style="background: #fce8e6; color: #c5221f; padding: 2px 8px; border-radius: 4px; font-size: 12px; font-weight: 600;">FEATURE</span>
-                                <span th:if="${entry.type.name() == 'SPECIAL'}"
-                                      style="background: #fef7e0; color: #b06000; padding: 2px 8px; border-radius: 4px; font-size: 12px; font-weight: 600;">SPECIAL</span>
-                                <span th:if="${entry.type.name() == 'TRAILER'}"
-                                      style="background: #e6f4ea; color: #137333; padding: 2px 8px; border-radius: 4px; font-size: 12px; font-weight: 600;">TRAILER</span>
-                            </td>
-                            <td>
-                                <span th:if="${entry.number != null}" th:text="'#' + ${entry.number}" style="font-weight: 600;">#1</span>
-                                <span th:unless="${entry.number != null}" style="color: #80868b;">—</span>
-                            </td>
-                            <td>
-                                <strong th:text="${entry.title}">Tập 1</strong>
-                            </td>
-                            <td>
-                                <code th:text="${entry.slug}">tap-1</code>
-                            </td>
-                            <td>
-                                <span th:if="${entry.durationSeconds != null}" th:text="${entry.durationSeconds} + 's'">1200s</span>
-                                <span th:unless="${entry.durationSeconds != null}" style="color: #80868b;">—</span>
-                            </td>
-                            <td>
-                                <span th:if="${entry.status.name() == 'DRAFT'}"
-                                      style="background: #f1f3f4; color: #5f6368; padding: 2px 8px; border-radius: 4px; font-size: 12px; font-weight: 600;"
-                                      th:text="${entry.status}">DRAFT</span>
-                                <span th:if="${entry.status.name() == 'PUBLISHED'}"
-                                      style="background: #e6f4ea; color: #137333; padding: 2px 8px; border-radius: 4px; font-size: 12px; font-weight: 600;"
-                                      th:text="${entry.status}">PUBLISHED</span>
-                                <span th:if="${entry.status.name() == 'ARCHIVED'}"
-                                      style="background: #fef7e0; color: #b06000; padding: 2px 8px; border-radius: 4px; font-size: 12px; font-weight: 600;"
-                                      th:text="${entry.status}">ARCHIVED</span>
-                            </td>
-                            <td>
-                                <span th:if="${entry.publishedAt != null}" th:text="${#temporals.format(entry.publishedAt, 'dd/MM/yyyy HH:mm')}">01/01/2026</span>
-                                <span th:unless="${entry.publishedAt != null}" style="color: #80868b;">—</span>
-                            </td>
-                            <td class="admin-actions-column">
-                                <a th:href="@{/admin/screen/titles/{titleId}/entries/{entryId}(titleId=${title.id}, entryId=${entry.id})}"
-                                   class="admin-primary-button"
-                                   style="text-decoration: none; padding: 4px 10px; font-size: 13px; margin-right: 6px;">
-                                    Chi tiết
-                                </a>
-                                <a th:href="@{/admin/screen/titles/{titleId}/entries/{entryId}/edit(titleId=${title.id}, entryId=${entry.id})}"
-                                   class="admin-secondary-button"
-                                   style="text-decoration: none; padding: 4px 10px; font-size: 13px;">
-                                    Sửa
-                                </a>
-                            </td>
-                        </tr>
-                        </tbody>
-                    </table>
-                </div>
-            </section>
         </section>
     </main>
 </div>
+
+<script>
+    (function () {
+        var selectAll = document.getElementById('entriesSelectAllReady');
+        var bulkBar = document.getElementById('entriesBulkBar');
+        var countEl = document.getElementById('entriesSelectedCount');
+        var clearBtn = document.getElementById('entriesClearSelectBtn');
+        var checkboxes = Array.prototype.slice.call(document.querySelectorAll('.js-ready-draft-cb'));
+        if (selectAll && checkboxes.length === 0) {
+            selectAll.disabled = true;
+        }
+        function syncBar() {
+            var checked = checkboxes.filter(function (c) { return c.checked; }).length;
+            if (bulkBar) bulkBar.hidden = checked === 0;
+            if (countEl) countEl.textContent = checked + ' tập đang chọn';
+            if (selectAll && checkboxes.length > 0) {
+                selectAll.checked = checked === checkboxes.length;
+                selectAll.indeterminate = checked > 0 && checked < checkboxes.length;
+            }
+        }
+        checkboxes.forEach(function (c) { c.addEventListener('change', syncBar); });
+        if (selectAll) {
+            selectAll.addEventListener('change', function () {
+                checkboxes.forEach(function (c) { c.checked = selectAll.checked; });
+                syncBar();
+            });
+        }
+        if (clearBtn) {
+            clearBtn.addEventListener('click', function () {
+                checkboxes.forEach(function (c) { c.checked = false; });
+                syncBar();
+            });
+        }
+    })();
+</script>
 </body>
 </html>

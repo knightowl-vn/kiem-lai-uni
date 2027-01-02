@@ -22,8 +22,8 @@ import jakarta.servlet.ServletResponse;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
@@ -45,7 +45,6 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrlPattern;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(AdminNovelChapterNarrationCommandController.class)
@@ -61,18 +60,18 @@ class AdminNovelChapterNarrationCommandControllerMvcTest {
     private static final String ACTION = "/admin/novel/chapters/" + CHAPTER_ID + "/narration/generate-all";
 
     @Autowired private MockMvc mockMvc;
-    @MockBean private AdminGenerateChapterNarrationAudioUseCase generateUseCase;
-    @MockBean private AdminRegenerateChapterNarrationAudioUseCase regenerateUseCase;
-    @MockBean private AdminNarrationGenerationDispatcher dispatcher;
-    @MockBean private GetAdminChapterNarrationOverviewUseCase overviewUseCase;
-    @MockBean private UserDetailsService userDetailsService;
-    @MockBean private GoogleOAuthSuccessHandler googleOAuthSuccessHandler;
-    @MockBean private AccountStatusFilter accountStatusFilter;
-    @MockBean private CustomAuthenticationFailureHandler authenticationFailureHandler;
-    @MockBean private ClientRegistrationRepository clientRegistrationRepository;
-    @MockBean private CurrentUserQueryPort currentUserQueryPort;
-    @MockBean private AuthenticatedEmailResolver authenticatedEmailResolver;
-    @MockBean private UserIdentityContract userIdentityContract;
+    @MockitoBean private AdminGenerateChapterNarrationAudioUseCase generateUseCase;
+    @MockitoBean private AdminRegenerateChapterNarrationAudioUseCase regenerateUseCase;
+    @MockitoBean private AdminNarrationGenerationDispatcher dispatcher;
+    @MockitoBean private GetAdminChapterNarrationOverviewUseCase overviewUseCase;
+    @MockitoBean private UserDetailsService userDetailsService;
+    @MockitoBean private GoogleOAuthSuccessHandler googleOAuthSuccessHandler;
+    @MockitoBean private AccountStatusFilter accountStatusFilter;
+    @MockitoBean private CustomAuthenticationFailureHandler authenticationFailureHandler;
+    @MockitoBean private ClientRegistrationRepository clientRegistrationRepository;
+    @MockitoBean private CurrentUserQueryPort currentUserQueryPort;
+    @MockitoBean private AuthenticatedEmailResolver authenticatedEmailResolver;
+    @MockitoBean private UserIdentityContract userIdentityContract;
 
     @BeforeEach
     void passThroughAccountStatusFilter() throws Exception {
@@ -125,7 +124,7 @@ class AdminNovelChapterNarrationCommandControllerMvcTest {
     @Test
     void anonymousCannotDispatchEvenWithCsrf() throws Exception {
         mockMvc.perform(post(ACTION).param("managedVoiceId", VOICE_ID.toString()).with(csrf()))
-                .andExpect(redirectedUrlPattern("**/login"));
+                .andExpect(redirectedUrl("/login"));
         verifyNoInteractions(overviewUseCase, dispatcher);
     }
 

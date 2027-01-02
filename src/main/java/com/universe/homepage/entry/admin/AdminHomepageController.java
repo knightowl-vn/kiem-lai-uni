@@ -3,10 +3,10 @@ package com.universe.homepage.entry.admin;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonUnwrapped;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import com.universe.homepage.application.dto.AdminHomepageMediaCandidateDTO;
 import com.universe.homepage.application.dto.AdminHomepageMediaCandidatePageDTO;
 import com.universe.homepage.application.dto.AdminHomepageOverviewDTO;
@@ -240,7 +240,7 @@ public class AdminHomepageController {
             model.addAttribute("previewSourceKind", "working");
             model.addAttribute("adminPreviewBannerLabel", "Xem trước bản chỉnh sửa chưa lưu");
             return "home";
-        } catch (JsonProcessingException | IllegalArgumentException ex) {
+        } catch (JacksonException | IllegalArgumentException ex) {
             response.setStatus(HttpStatus.BAD_REQUEST.value());
             model.addAttribute("homepage", getAdminStateUseCase.loadPreviewSnapshot("draft", null));
             model.addAttribute("isAdminPreview", true);
@@ -874,7 +874,7 @@ public class AdminHomepageController {
                 .body(new ApiErrorBody(code, message, null, details));
     }
 
-    private HomepageConfigurationPayload parsePreviewPayloadJson(String payloadJson) throws JsonProcessingException {
+    private HomepageConfigurationPayload parsePreviewPayloadJson(String payloadJson) throws JacksonException {
         JsonNode root = objectMapper.readTree(payloadJson);
         if (root == null || root.isNull()) {
             throw new IllegalArgumentException("Dữ liệu cấu hình trang chủ rỗng.");

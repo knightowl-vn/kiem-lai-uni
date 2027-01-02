@@ -172,8 +172,17 @@ public interface MediaHlsIncrementalRenditionContract {
             UUID videoAssetId,
             List<String> selectedRenditions,
             String requestedEncodingProfileOrNull,
-            String idempotencyKey
+            String idempotencyKey,
+            UUID preallocatedPackagingJobId
     ) {
+        public InitialImmutablePublicationRequest(
+                UUID videoAssetId,
+                List<String> selectedRenditions,
+                String requestedEncodingProfileOrNull,
+                String idempotencyKey
+        ) {
+            this(videoAssetId, selectedRenditions, requestedEncodingProfileOrNull, idempotencyKey, null);
+        }
     }
 
     record AddMissingRenditionsRequest(

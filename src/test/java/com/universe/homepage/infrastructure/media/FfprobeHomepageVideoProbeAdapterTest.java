@@ -1,6 +1,6 @@
 package com.universe.homepage.infrastructure.media;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.universe.homepage.application.ports.HomepageVideoProbePort;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;

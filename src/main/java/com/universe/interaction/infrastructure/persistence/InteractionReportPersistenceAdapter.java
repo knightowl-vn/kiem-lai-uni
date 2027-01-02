@@ -130,15 +130,22 @@ public class InteractionReportPersistenceAdapter implements InteractionReportRep
         if (id == null) {
             throw new IllegalArgumentException("Report ID cannot be null.");
         }
+        String rawId = id.toString();
+        // Flush pending writes and evict any prior L1 snapshot so Hibernate 7 issues a single
+        // SELECT ... FOR UPDATE locking current read (under MySQL REPEATABLE READ, calling
+        // entityManager.refresh(entity, PESSIMISTIC_WRITE) on an already-locked L1 entity omits
+        // FOR UPDATE and reads a stale transaction snapshot).
+        entityManager.flush();
+        InteractionReportJpaEntity ref = entityManager.getReference(InteractionReportJpaEntity.class, rawId);
+        entityManager.detach(ref);
         InteractionReportJpaEntity entity = entityManager.find(
                 InteractionReportJpaEntity.class,
-                id.toString(),
+                rawId,
                 LockModeType.PESSIMISTIC_WRITE
         );
         if (entity == null) {
             return Optional.empty();
         }
-        entityManager.refresh(entity, LockModeType.PESSIMISTIC_WRITE);
         return Optional.of(mapper.toDomain(entity));
     }
 

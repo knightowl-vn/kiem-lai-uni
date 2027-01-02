@@ -39,8 +39,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
@@ -80,58 +80,58 @@ class PublicWikiViewRenderingTest {
     @Autowired
     private MockMvc mockMvc;
 
-    @MockBean
+    @MockitoBean
     private ListPublishedWikiArticlesUseCase listPublishedArticlesUseCase;
 
-    @MockBean
+    @MockitoBean
     private GetPublishedWikiArticleUseCase getPublishedArticleUseCase;
 
-    @MockBean
+    @MockitoBean
     private ArticleTypePathMapper articleTypePathMapper;
 
-    @MockBean
+    @MockitoBean
     private WikiMarkdownRenderer wikiMarkdownRenderer;
 
-    @MockBean
+    @MockitoBean
     private IsWikiArticleSavedUseCase isWikiArticleSavedUseCase;
 
-    @MockBean
+    @MockitoBean
     private GetWikiAppreciationDetailStateUseCase getWikiAppreciationDetailStateUseCase;
 
-    @MockBean
+    @MockitoBean
     private GetWikiAppreciationSummariesUseCase getWikiAppreciationSummariesUseCase;
 
-    @MockBean
+    @MockitoBean
     private UserIdentityContract userIdentityContract;
 
-    @MockBean
+    @MockitoBean
     private com.universe.identity.application.ports.CurrentUserQueryPort currentUserQueryPort;
 
-    @MockBean
+    @MockitoBean
     private GetWikiArticlePublicContributorsUseCase getWikiArticlePublicContributorsUseCase;
 
-    @MockBean
+    @MockitoBean
     private WikiPublicCoverImageDeliveryPort wikiPublicCoverImageDeliveryPort;
 
-    @MockBean
+    @MockitoBean
     private GetPublicWikiCatalogOverviewUseCase getPublicWikiCatalogOverviewUseCase;
 
-    @MockBean
+    @MockitoBean
     private GetPublicWikiArticleDetailUseCase getPublicWikiArticleDetailUseCase;
 
-    @MockBean
+    @MockitoBean
     private UserDetailsService userDetailsService;
 
-    @MockBean
+    @MockitoBean
     private ClientRegistrationRepository clientRegistrationRepository;
 
-    @MockBean
+    @MockitoBean
     private AccountStatusFilter accountStatusFilter;
 
-    @MockBean
+    @MockitoBean
     private GoogleOAuthSuccessHandler googleOAuthSuccessHandler;
 
-    @MockBean
+    @MockitoBean
     private CustomAuthenticationFailureHandler customAuthenticationFailureHandler;
 
     private final Instant now = Instant.parse("2026-08-01T12:00:00Z");

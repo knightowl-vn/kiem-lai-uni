@@ -61,4 +61,13 @@ public class InteractionCommunityPostEngagementAdapter implements CommunityPostE
     public Map<UUID, PostEngagementMetrics> getEngagementMetricsForPosts(Collection<UUID> postIds) {
         return getEngagementMetricsForPosts(postIds, null);
     }
+
+    @Override
+    public Map<UUID, String> getViewerReactionsForPosts(Collection<UUID> postIds, UUID viewerUserId) {
+        if (postIds == null || postIds.isEmpty() || viewerUserId == null) {
+            return Map.of();
+        }
+        Map<UUID, String> reactions = communityPostEngagementQueryPort.getViewerReactionsForPosts(postIds, viewerUserId);
+        return reactions != null ? reactions : Map.of();
+    }
 }

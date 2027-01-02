@@ -136,6 +136,49 @@ public class CancelOrSupersedeMediaVideoPackagingUseCase {
     }
 
     /**
+     * Cancels ONLY the exact packaging job identified by {@code jobId} on {@code assetId} under
+     * Global Lock Order ({@code T1 MediaAsset -> T2 Job -> T7 job-owned PROCESSING package}),
+     * without affecting any other job or healthy {@code READY} package on the same asset.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean cancelExactPackagingJob(UUID assetId, UUID jobId, String reason) {
+        Objects.requireNonNull(assetId, "Asset ID cannot be null.");
+        Objects.requireNonNull(jobId, "Job ID cannot be null.");
+
+        // STEP 1: MediaAsset lock FIRST
+        if (mediaAssetRepositoryPort.findByIdForUpdate(assetId).isEmpty()) {
+            return false;
+        }
+        // STEP 2: Exact Job lock SECOND
+        MediaVideoPackagingJob job = packagingJobRepositoryPort.findByIdForUpdate(jobId).orElse(null);
+        if (job == null || !assetId.equals(job.getAssetId())) {
+            return false;
+        }
+        if (job.getStatus() != MediaVideoPackagingJobStatus.PENDING
+                && job.getStatus() != MediaVideoPackagingJobStatus.LEASED) {
+            return false;
+        }
+        Instant now = clockPort.now();
+        String effectiveReason = (reason != null && !reason.isBlank())
+                ? reason.trim()
+                : "Cancelled exact packaging job [" + jobId + "].";
+        job.cancel(effectiveReason, now);
+        packagingJobRepositoryPort.save(job);
+
+        // STEP 3: Abandon ONLY this job's legacy PROCESSING package if present; NEVER touch READY or sibling jobs
+        if (job.getCurrentPackageId() != null) {
+            Instant abandonPurgeAfter = MediaVideoHlsPackage.computeAbandonedOnReclaimPurgeAfter(now);
+            hlsPackageRepositoryPort.findByIdForUpdate(job.getCurrentPackageId()).ifPresent(pkg -> {
+                if (pkg.getStatus() == MediaVideoHlsPackageStatus.PROCESSING) {
+                    pkg.markAbandoned(effectiveReason, abandonPurgeAfter, now);
+                    hlsPackageRepositoryPort.save(pkg);
+                }
+            });
+        }
+        return true;
+    }
+
+    /**
      * Joins an already-active Media archival transaction (holding parent {@code MediaAsset FOR UPDATE})
      * to cancel active PENDING/LEASED jobs and abandon in-flight PROCESSING packages while preserving
      * READY and terminal packages intact.
