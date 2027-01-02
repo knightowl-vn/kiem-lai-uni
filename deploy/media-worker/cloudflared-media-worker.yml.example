@@ -1,0 +1,39 @@
+# Kiếm Lai Universe — Cloudflare Tunnel Ingress Template (EXAMPLE ONLY)
+# Milestone: MS08-NEXT05-06-CONSOLIDATED01
+#
+# SECURITY MODEL:
+# - Exposes ONLY the narrow capability-authenticated resumable upload receiver
+#   (/api/worker/uploads/**) and minimal healthz probe (/api/worker/healthz)
+#   bound strictly to 127.0.0.1:8091 on the dedicated Worker machine.
+# - All other paths FAIL CLOSED with HTTP 404 (never expose Admin UI, public site,
+#   MySQL, Spring Actuator, arbitrary filesystem endpoints, or FFmpeg APIs).
+# - Configure a Cloudflare Cache Rule for hostname `media.kiemlaiuni.com` -> Bypass cache.
+# - Keep chunk size safely below Cloudflare's verified 100 MB proxied request-body limit
+#   (default: 16 MiB; configurable down to 4-8 MiB on slow/unstable links to stay well
+#   under Cloudflare's fixed 100s proxy read timeout).
+
+tunnel: REPLACE_WITH_YOUR_CLOUDFLARE_TUNNEL_UUID
+credentials-file: C:\KiemLai-Worker\cloudflared\REPLACE_WITH_TUNNEL_UUID.json
+
+# Outbound-only tunnel protocol (auto-negotiates QUIC/HTTP2 with reconnect backoff)
+protocol: auto
+
+ingress:
+  # 1. Resumable tus v1.0.0 direct source upload endpoints (HMAC-SHA256 capability required)
+  - hostname: media.kiemlaiuni.com
+    path: ^/api/worker/uploads(/.*)?$
+    service: http://127.0.0.1:8091
+    originRequest:
+      connectTimeout: 15s
+      keepAliveTimeout: 90s
+      noHappyEyeballs: false
+
+  # 2. Narrow non-sensitive liveness probe for tunnel/service verification
+  - hostname: media.kiemlaiuni.com
+    path: ^/api/worker/healthz$
+    service: http://127.0.0.1:8091
+    originRequest:
+      connectTimeout: 10s
+
+  # 3. Mandatory fail-closed catch-all: block every other path and hostname
+  - service: http_status:404

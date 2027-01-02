@@ -9,7 +9,7 @@ compatibility_date = "2026-01-01"
 workers_dev = false
 
 [vars]
-ALLOWED_ORIGINS = "https://kiemlai.vn"
+ALLOWED_ORIGINS = "https://kiemlaiuni.com"
 
 [[r2_buckets]]
 binding = "PRIVATE_HLS_BUCKET"

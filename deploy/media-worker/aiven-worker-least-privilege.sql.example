@@ -1,0 +1,100 @@
+-- Kiếm Lai Universe — Least-Privilege Aiven MySQL User Specification (EXAMPLE ONLY)
+-- Milestone: MS08-NEXT05-06-CLOSEOUT-FINAL-GUARDS01
+--
+-- DO NOT run automatically. Owner reviews and applies in Aiven console/CLI during
+-- dedicated Worker deployment. Replace `<SCHEMA>` and `<STRONG_RANDOM_PASSWORD>`.
+--
+-- Security Invariants:
+--   1. NO ALL PRIVILEGES.
+--   2. NO DDL privileges (NO CREATE, ALTER, DROP, INDEX, REFERENCES, TRIGGER).
+--      Schema migrations (Flyway) are owned strictly by the Web / migration role.
+--   3. TLS is mandatory (`REQUIRE SSL`).
+--   4. Verified 1-to-1 against actual production JPA entities and queries executed
+--      by the dedicated MEDIA_WORKER runtime.
+
+CREATE USER IF NOT EXISTS 'kiemlai_media_worker'@'%'
+    IDENTIFIED BY '<REPLACE_WITH_STRONG_RANDOM_PASSWORD>'
+    REQUIRE SSL;
+
+-- 1. Worker identity & 30s heartbeat telemetry
+GRANT SELECT, INSERT, UPDATE
+    ON `<SCHEMA>`.`media_worker_nodes`
+    TO 'kiemlai_media_worker'@'%';
+
+-- 2. Durable background source intake & resumable tus v1.0.0 upload offset persistence
+GRANT SELECT, INSERT, UPDATE
+    ON `<SCHEMA>`.`media_source_intakes`
+    TO 'kiemlai_media_worker'@'%';
+
+-- 3. Media assets, versions, storage key allocations, and HLS packaging/publication tables
+GRANT SELECT, INSERT, UPDATE
+    ON `<SCHEMA>`.`media_assets`
+    TO 'kiemlai_media_worker'@'%';
+
+GRANT SELECT, INSERT, UPDATE
+    ON `<SCHEMA>`.`media_asset_versions`
+    TO 'kiemlai_media_worker'@'%';
+
+GRANT SELECT, INSERT, UPDATE
+    ON `<SCHEMA>`.`media_storage_key_allocations`
+    TO 'kiemlai_media_worker'@'%';
+
+GRANT SELECT, INSERT, UPDATE
+    ON `<SCHEMA>`.`media_video_packaging_jobs`
+    TO 'kiemlai_media_worker'@'%';
+
+GRANT SELECT, INSERT, UPDATE
+    ON `<SCHEMA>`.`media_video_hls_packages`
+    TO 'kiemlai_media_worker'@'%';
+
+GRANT SELECT, INSERT, UPDATE
+    ON `<SCHEMA>`.`media_hls_track_packages`
+    TO 'kiemlai_media_worker'@'%';
+
+GRANT SELECT, INSERT, UPDATE
+    ON `<SCHEMA>`.`media_hls_video_renditions`
+    TO 'kiemlai_media_worker'@'%';
+
+-- DELETE is scoped strictly to releasing IN_PROGRESS_PUBLICATION refs on abandoned/cancelled attempts
+GRANT SELECT, INSERT, UPDATE, DELETE
+    ON `<SCHEMA>`.`media_hls_package_rendition_refs`
+    TO 'kiemlai_media_worker'@'%';
+
+-- Immutable audit trail of audio-to-video HLS package bindings (V114)
+GRANT SELECT, INSERT
+    ON `<SCHEMA>`.`media_hls_audio_binding_history`
+    TO 'kiemlai_media_worker'@'%';
+
+-- Private audio track revocation outbox initialized/updated when binding private audio tracks
+GRANT SELECT, INSERT, UPDATE
+    ON `<SCHEMA>`.`media_hls_track_revocation_outbox`
+    TO 'kiemlai_media_worker'@'%';
+
+-- 4. Screen consumer binding & episode readiness updates performed by background intake & staged replacement
+--    (`UPDATE` on screen_titles is required by MySQL for `SELECT ... FOR UPDATE` row locks; no INSERT/DELETE)
+GRANT SELECT, UPDATE
+    ON `<SCHEMA>`.`screen_titles`
+    TO 'kiemlai_media_worker'@'%';
+
+GRANT SELECT, UPDATE
+    ON `<SCHEMA>`.`screen_entries`
+    TO 'kiemlai_media_worker'@'%';
+
+GRANT SELECT, INSERT, UPDATE
+    ON `<SCHEMA>`.`screen_entry_audio_tracks`
+    TO 'kiemlai_media_worker'@'%';
+
+GRANT SELECT
+    ON `<SCHEMA>`.`screen_entry_subtitles`
+    TO 'kiemlai_media_worker'@'%';
+
+GRANT SELECT, INSERT, UPDATE
+    ON `<SCHEMA>`.`screen_entry_video_replacements`
+    TO 'kiemlai_media_worker'@'%';
+
+-- 5. Flyway schema version read-only check (preflight compatibility validation only; NO write/DDL)
+GRANT SELECT
+    ON `<SCHEMA>`.`flyway_schema_history`
+    TO 'kiemlai_media_worker'@'%';
+
+FLUSH PRIVILEGES;

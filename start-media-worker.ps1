@@ -32,9 +32,14 @@ param(
     [switch]$PreflightOnly,
     [switch]$ForceCompile,
     [string]$AllowedRootDir = 'E:\KiemLaiSS1',
+    [string]$IncomingRootDir = 'C:\KiemLai-HlsWork\incoming',
     [string]$ScratchRootDir = 'C:\KiemLai-HlsWork\scratch',
     [string]$SourceTempRootDir = 'C:\KiemLai-HlsWork\source-tmp',
-    [int]$MinFreeScratchGb = 10
+    [int]$MinFreeScratchGb = 10,
+    [int]$Port = 8091,
+    [string]$WorkerId = 'worker-local-01',
+    [string]$WorkerDisplayName = 'May xu ly chuyen dung 01',
+    [string]$StorageRootId = 'worker-local-01-sources'
 )
 
 Set-StrictMode -Version Latest
@@ -194,29 +199,45 @@ function Import-DotEnvSecurely {
     }
 }
 
-function Test-Java17OrNewer {
+function Test-Java25OrNewer {
+    $candidates = New-Object System.Collections.Generic.List[string]
+    if (-not [string]::IsNullOrWhiteSpace($env:JAVA_HOME)) {
+        $fromHome = Join-Path $env:JAVA_HOME 'bin\java.exe'
+        if (Test-Path -LiteralPath $fromHome -PathType Leaf) { $candidates.Add($fromHome) }
+    }
+    $isolatedJdk25 = 'C:\KiemLai-Tools\jdk-25\bin\java.exe'
+    if (Test-Path -LiteralPath $isolatedJdk25 -PathType Leaf) { $candidates.Add($isolatedJdk25) }
     $javaCmd = Get-Command java -ErrorAction SilentlyContinue
-    if ($null -eq $javaCmd) {
-        Fail-Startup "Khong tim thay 'java' trong PATH. Vui long cai dat JDK 17+."
+    if ($null -ne $javaCmd) { $candidates.Add($javaCmd.Source) }
+    if ($candidates.Count -eq 0) {
+        Fail-Startup "Khong tim thay 'java' trong JAVA_HOME, C:\KiemLai-Tools\jdk-25 hoac PATH. Yeu cau JDK 25 LTS."
     }
-    $prevPref = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    $verOutput = (& $javaCmd.Source -version 2>&1) -join "`n"
-    $ErrorActionPreference = $prevPref
-    if ($verOutput -match 'version\s+"(\d+)(?:\.(\d+))?') {
-        $major = [int]$matches[1]
-        if ($major -eq 1 -and $matches[2]) {
-            $major = [int]$matches[2]
-        }
-        if ($major -lt 17) {
-            Fail-Startup "Phien ban Java hien tai la $major. Yeu cau JDK 17 tro len."
-        }
-        return [PSCustomObject]@{
-            Executable = $javaCmd.Source
-            Major      = $major
+    $lastMajor = $null
+    $lastExe = $null
+    foreach ($exe in ($candidates | Select-Object -Unique)) {
+        $prevPref = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        $verOutput = (& $exe -version 2>&1) -join "`n"
+        $ErrorActionPreference = $prevPref
+        if ($verOutput -match 'version\s+"(\d+)(?:\.(\d+))?') {
+            $major = [int]$matches[1]
+            if ($major -eq 1 -and $matches[2]) { $major = [int]$matches[2] }
+            $lastMajor = $major
+            $lastExe = $exe
+            if ($major -ge 25) {
+                $jdkRoot = Split-Path -Parent (Split-Path -Parent $exe)
+                [System.Environment]::SetEnvironmentVariable('JAVA_HOME', $jdkRoot, 'Process')
+                return [PSCustomObject]@{
+                    Executable = $exe
+                    Major      = $major
+                }
+            }
         }
     }
-    Fail-Startup "Khong xac dinh duoc phien ban Java tu: $($javaCmd.Source)"
+    if ($null -ne $lastMajor) {
+        Fail-Startup "Phien ban Java tim thay la $lastMajor ($lastExe). Yeu cau JDK 25 LTS (dat JAVA_HOME toi JDK 25)."
+    }
+    Fail-Startup "Khong xac dinh duoc phien ban Java."
 }
 
 function Test-BuildFreshness {
@@ -338,7 +359,7 @@ $clearedInherited = Clear-RetiredEnvVars -Keys $IgnoredOrRetiredKeys
 $envLoadResult = Import-DotEnvSecurely -Path $EnvFilePath -SkipKeys $IgnoredOrRetiredKeys
 
 # 3. Kiem tra tien quyet cong cu
-$javaInfo = Test-Java17OrNewer
+$javaInfo = Test-Java25OrNewer
 if (-not (Test-Path -LiteralPath $MvnwCmd -PathType Leaf)) {
     Fail-Startup "Khong tim thay Maven wrapper tai: $MvnwCmd"
 }
@@ -351,9 +372,9 @@ if ($null -eq $ffprobeCmd) {
     Fail-Startup "Khong tim thay 'ffprobe' trong PATH. Can ffprobe de kiem tra media nguon."
 }
 
-# 4. Kiem tra cac khoa cau hinh bat buoc trong .env (khong in gia tri bi mat)
+# 4. Kiem tra cac khoa cau hinh bat buoc cho vai tro MEDIA_WORKER (KHONG yeu cau OAuth2 / Remember-Me / SMTP)
 $missingKeys = New-Object System.Collections.Generic.List[string]
-foreach ($req in @('DB_URL', 'DB_USERNAME', 'DB_PASSWORD', 'REMEMBER_ME_KEY', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET')) {
+foreach ($req in @('DB_URL', 'DB_USERNAME', 'DB_PASSWORD')) {
     if ([string]::IsNullOrWhiteSpace([System.Environment]::GetEnvironmentVariable($req, 'Process'))) {
         $missingKeys.Add($req)
     }
@@ -415,20 +436,42 @@ if (-not (Test-Path -LiteralPath $sourceTempDriveRoot)) {
     Fail-Startup "O dia chua thu muc source-tmp '$sourceTempDriveRoot' khong ton tai hoac da bi ngat ket noi."
 }
 
+$resolvedIncoming = Normalize-DirectoryPath -Path $IncomingRootDir
+if (Test-PathsOverlap -PathA $resolvedIncoming -PathB $resolvedScratch) {
+    Fail-Startup "Thu muc IncomingRootDir ('$resolvedIncoming') va ScratchRootDir ('$resolvedScratch') phai tach biet hoan toan."
+}
+if (Test-PathsOverlap -PathA $resolvedIncoming -PathB $resolvedAllowedRoot) {
+    Fail-Startup "Thu muc IncomingRootDir ('$resolvedIncoming') khong duoc trung voi thu muc nguon MP4 ('$resolvedAllowedRoot')."
+}
+
 $LogRootDir = Join-Path (Split-Path -Parent $ScratchRootDir) 'logs'
 $LogFilePath = Join-Path $LogRootDir 'kiemlai-worker.log'
 
-# 7. Ap dung cau hinh vai tro MEDIA WORKER (ghi de tuyet doi)
+# 7. Ap dung cau hinh vai tro MEDIA_WORKER (dedicated upload listener 127.0.0.1:$Port, Flyway disabled)
 $workerRoleOverrides = [ordered]@{
-    'SPRING_MAIN_WEB_APPLICATION_TYPE'                 = 'none'
-    'SPRING_MAIN_KEEP_ALIVE'                           = 'true'
-    'SPRING_FLYWAY_ENABLED'                            = 'true'
+    'KIEMLAI_RUNTIME_ROLE'                             = 'MEDIA_WORKER'
+    'SPRING_PROFILES_ACTIVE'                           = 'media-worker'
+    'SERVER_ADDRESS'                                   = '127.0.0.1'
+    'PORT'                                             = "$Port"
+    'WORKER_SERVER_ADDRESS'                            = '127.0.0.1'
+    'WORKER_SERVER_PORT'                               = "$Port"
+    'SPRING_MAIN_WEB_APPLICATION_TYPE'                 = 'servlet'
+    'SPRING_MAIN_KEEP_ALIVE'                           = 'false'
+    'SPRING_FLYWAY_ENABLED'                            = 'false'
     'SPRING_DEVTOOLS_RESTART_ENABLED'                  = 'false'
     'SPRING_DEVTOOLS_LIVERELOAD_ENABLED'               = 'false'
     'LOGGING_FILE_NAME'                                = $LogFilePath
+    'MEDIA_WORKER_ID'                                  = $WorkerId
+    'MEDIA_WORKER_DISPLAY_NAME'                        = $WorkerDisplayName
+    'MEDIA_WORKER_STORAGE_ROOT_ID'                     = $StorageRootId
+    'MEDIA_WORKER_UPLOAD_INCOMING_ROOT_DIR'            = $resolvedIncoming
+    'MEDIA_WORKER_INTAKE_ENABLED'                      = 'true'
+    'MEDIA_WORKER_UPLOAD_ENABLED'                      = 'true'
     'MEDIA_HLS_WORKER_ENABLED'                         = 'true'
     'MEDIA_HLS_WORKER_SCHEDULE_ENABLED'                = 'true'
+    'MEDIA_HLS_WORKER_MAX_CONCURRENT_JOBS'             = '1'
     'MEDIA_HLS_PACKAGING_ENABLED'                      = 'true'
+    'MEDIA_HLS_PACKAGING_MAX_CONCURRENT_ENCODES'       = '1'
     'MEDIA_HLS_HYBRID_STORAGE_ENABLED'                 = 'true'
     'MEDIA_HLS_HYBRID_PLAYBACK_ENABLED'                = 'false'
     'MEDIA_HLS_LOCAL_FIRST_ENABLED'                    = 'true'
@@ -460,7 +503,7 @@ Write-Host "  FFmpeg             : $($ffmpegCmd.Source)"
 Write-Host "  FFprobe            : $($ffprobeCmd.Source)"
 Write-Host "  Dung luong trong   : $scratchDriveRoot con $scratchFreeGb GB (nguong toi thieu: $MinFreeScratchGb GB)"
 Write-Host "  Log file (xoay vong): $LogFilePath (20MB x 7, toi da 150MB)"
-Write-Host "  JVM bo nho         : -Xms256m -Xmx1024m (chi ap dung cho Spring Boot, da go JAVA_TOOL_OPTIONS)"
+Write-Host "  JVM bo nho         : -Xms256m -Xmx1024m -XX:+UseCompactObjectHeaders (chi ap dung cho Spring Boot, da go JAVA_TOOL_OPTIONS)"
 Write-Host "  CSDL (rut gon)     : $(Get-SanitizedJdbcDisplay -RawUrl $env:DB_URL)"
 Write-Host "  .env da nap        : $($envLoadResult.LoadedCount) khoa hop le | bo qua $($envLoadResult.SkippedKeys.Count) khoa cu/xung dot"
 if ($clearedInherited.Count -gt 0 -or $envLoadResult.SkippedKeys.Count -gt 0) {
@@ -484,8 +527,9 @@ if ($PreflightOnly) {
     exit 0
 }
 
-# 9. Tao thu muc log & scratch/source-tmp chi khi khoi dong thuc te
+# 9. Tao thu muc log & incoming/scratch/source-tmp chi khi khoi dong thuc te
 New-Item -ItemType Directory -Path $LogRootDir -Force | Out-Null
+New-Item -ItemType Directory -Path $resolvedIncoming -Force | Out-Null
 New-Item -ItemType Directory -Path $resolvedScratch -Force | Out-Null
 New-Item -ItemType Directory -Path $resolvedSourceTemp -Force | Out-Null
 
@@ -518,10 +562,11 @@ if ($ForceCompile -or $freshness.NeedsClasspath) {
 # 11. Tao Java @argfile bang UTF-8 khong BOM (tuong thich PS 5.1 & PS 7, ho tro khoang trang)
 Write-JavaClasspathArgFile -ArgFilePath $ArgFile -ClassesPath $ClassesDir -ClasspathCachePath $ClasspathFile
 
-Write-Info "Dang khoi dong KiemLai Media HLS Worker (headless, LOCAL_FIRST_ONLY, threads=4)..."
+Write-Info "Dang khoi dong KiemLai Dedicated Media Worker ($WorkerId) tai http://127.0.0.1:$Port (MEDIA_WORKER, Flyway=false, threads=4)..."
 & $javaInfo.Executable `
     '-Xms256m' `
     '-Xmx1024m' `
+    '-XX:+UseCompactObjectHeaders' `
     '-Dfile.encoding=UTF-8' `
     '-Dspring.devtools.restart.enabled=false' `
     '-Dspring.devtools.livereload.enabled=false' `

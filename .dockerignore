@@ -1,0 +1,16 @@
+.git
+.github
+.agents
+.env
+.env.*
+target
+docs
+deploy/media-worker
+deploy/media-worker-linux
+cloudflare-worker
+tools
+start-*.ps1
+*.log
+*.bak*
+*.zip
+*.patch

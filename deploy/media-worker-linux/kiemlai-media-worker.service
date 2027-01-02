@@ -1,0 +1,62 @@
+[Unit]
+Description=KiemLai Dedicated Media Worker (Java 25 HLS Encoder & Resumable Upload Receiver)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=kiemlai-worker
+Group=kiemlai-worker
+WorkingDirectory=/opt/kiemlai-worker
+ExecStart=/opt/kiemlai-worker/start-media-worker.sh
+
+# Configurable JVM / launcher overrides (non-secret operational knobs)
+Environment=KIEMLAI_WORKER_HOME=/opt/kiemlai-worker
+Environment=KIEMLAI_WORKER_ENV=/opt/kiemlai-worker/media-worker.env
+Environment=KIEMLAI_WORKER_JAR=/opt/kiemlai-worker/app/kiemlai-media-worker.jar
+Environment=KIEMLAI_WORKER_JVM_XMS=256m
+Environment=KIEMLAI_WORKER_JVM_XMX=1024m
+Environment=KIEMLAI_WORKER_MIN_FREE_GB=10
+
+# Graceful shutdown: exceeds media.hls.worker.shutdown-grace=20s + Spring graceful HTTP/R2 drain (25s)
+KillMode=mixed
+KillSignal=SIGTERM
+TimeoutStopSec=45
+
+# Automatic restart recovery with bounded throttling
+Restart=on-failure
+RestartSec=15s
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+# Resource caps & conservative priorities leaving headroom for co-hosted VieNeu TTS, Ollama & cloudflared
+# Includes JVM (~520-560 MB RSS) + 4K FFmpeg encode subprocess (~1.5-2.5 GB peak)
+MemoryHigh=3500M
+MemoryMax=4500M
+CPUQuota=400%
+CPUWeight=50
+Nice=10
+OOMScoreAdjust=300
+IOSchedulingClass=best-effort
+IOSchedulingPriority=6
+TasksMax=256
+LimitNOFILE=65536
+UMask=0027
+
+# Non-root filesystem and privilege hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ReadWritePaths=/opt/kiemlai-worker/incoming /opt/kiemlai-worker/sources /opt/kiemlai-worker/scratch /opt/kiemlai-worker/source-tmp /opt/kiemlai-worker/logs
+
+# Bounded logging (application also rotates logs/kiemlai-media-worker.log at 20MB x 7)
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=kiemlai-media-worker
+
+[Install]
+WantedBy=multi-user.target

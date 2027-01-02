@@ -1,16 +1,19 @@
-<#
+﻿<#
 .SYNOPSIS
-    Khoi dong KiemLai Web (Admin + Public Reader) tich hop HLS Worker trong cung mot JVM (che do mac dinh Local-First).
+    Khoi dong KiemLai Web (Admin + Public Reader) o che do WEB_ONLY mac dinh (ket hop Dedicated Media Worker tren Kali).
 
 .DESCRIPTION
     Tai cau hinh tu .env vao pham vi tien trinh (khong sua .env, khong in bi mat),
     loai bo cac co cu da ngung su dung va JAVA_TOOL_OPTIONS, kiem tra dieu kien tien quyet,
-    ngan chan chay trung lap Web hoac HLS Worker, va khoi dong mot JVM Spring Boot duy nhat
-    voi bo nho gioi han (-Xms256m -Xmx1024m).
+    ngan chan chay trung lap, va khoi dong Spring Boot Web voi bo nho gioi han (-Xms256m -Xmx1024m).
 
-    Mac dinh, HLS Worker chay tich hop ben trong cung JVM Web tren mot luong daemon rieng
-    (giong mo hinh xu ly nen cua Narration), KHONG can mo them terminal thu hai.
-    Dung tham so -WebOnly neu muon chay rieng Web de ket hop voi .\start-media-worker.ps1.
+    Mac dinh (WEB_ONLY):
+    - Tat Screen/Media HLS Worker cuc bo (ma hoa HLS chay tren Dedicated Worker Kali).
+    - Giu nguyen day du tinh nang tai MP4 nhieu Admin tu xa, tao phien tiep nhan ben vung,
+      cap token tai len tus truc tiep toi Worker, quan ly hang doi va thu lai an toan.
+    - Giu nguyen FFmpeg phia Web cho Narration (thuyet minh truyen).
+
+    Dung tham so -Integrated neu can che do phat trien tich hop (Web + HLS Worker trong cung 1 JVM).
 
 .PARAMETER PreflightOnly
     Chi kiem tra cau hinh va dieu kien tien quyet, khong bien dich, khong tao thu muc,
@@ -19,20 +22,23 @@
 .PARAMETER ForceCompile
     Bat buoc bien dich lai bang Maven wrapper (khong chay mvn clean).
 
+.PARAMETER Integrated
+    Bat lai HLS Worker tich hop trong cung JVM Web (che do phat trien cuc bo).
+
 .PARAMETER WebOnly
-    Tat HLS Worker tich hop (chi chay Web loopback 127.0.0.1, dung khi muon tach Worker ra terminal/may rieng).
+    Tuong thich nguoc (hien da la che do mac dinh khi khong truyen -Integrated).
 
 .PARAMETER AllowedRootDir
-    Thu muc goc chua nguon MP4 Local-First duoc phep doc truc tiep. Mac dinh: E:\KiemLaiSS1.
+    Thu muc goc chua nguon MP4 Local-First (chi dung khi truyen -Integrated). Mac dinh: E:\KiemLaiSS1.
 
 .PARAMETER ScratchRootDir
-    Thu muc scratch tam thoi cho FFmpeg HLS encoding (chi dung khi khong co -WebOnly). Mac dinh: C:\KiemLai-HlsWork\scratch.
+    Thu muc scratch tam thoi cho FFmpeg HLS encoding (chi dung khi truyen -Integrated). Mac dinh: C:\KiemLai-HlsWork\scratch.
 
 .PARAMETER SourceTempRootDir
-    Thu muc tam cho source download/audio (phai tach biet hoan toan voi ScratchRootDir). Mac dinh: C:\KiemLai-HlsWork\source-tmp.
+    Thu muc tam cho source download/audio (chi dung khi truyen -Integrated). Mac dinh: C:\KiemLai-HlsWork\source-tmp.
 
 .PARAMETER MinFreeScratchGb
-    Dung luong trong toi thieu (GB) tren o dia chua ScratchRootDir. Mac dinh: 10.
+    Dung luong trong toi thieu (GB) tren o dia chua ScratchRootDir (chi dung khi truyen -Integrated). Mac dinh: 10.
 
 .PARAMETER Port
     Cong TCP loopback cho Web server. Mac dinh: 8080.
@@ -41,6 +47,7 @@
 param(
     [switch]$PreflightOnly,
     [switch]$ForceCompile,
+    [switch]$Integrated,
     [switch]$WebOnly,
     [switch]$AllowMissingSourceDrive,
     [string]$AllowedRootDir = 'E:\KiemLaiSS1',
@@ -65,7 +72,12 @@ $ClasspathFile = Join-Path $TargetDir 'kiemlai-runtime-classpath.txt'
 $ArgFile = Join-Path $TargetDir 'kiemlai-web.argfile'
 $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
-$EmbeddedWorkerEnabled = (-not $WebOnly)
+if ($Integrated -and $WebOnly) {
+    Write-Host "[LOI] Khong the truyen dong thoi -Integrated va -WebOnly." -ForegroundColor Red
+    exit 1
+}
+
+$EmbeddedWorkerEnabled = [bool]$Integrated
 $ProcessRole = if ($EmbeddedWorkerEnabled) { 'web-integrated' } else { 'web-only' }
 
 $IgnoredOrRetiredKeys = @(
@@ -210,29 +222,45 @@ function Import-DotEnvSecurely {
     }
 }
 
-function Test-Java17OrNewer {
+function Test-Java25OrNewer {
+    $candidates = New-Object System.Collections.Generic.List[string]
+    if (-not [string]::IsNullOrWhiteSpace($env:JAVA_HOME)) {
+        $fromHome = Join-Path $env:JAVA_HOME 'bin\java.exe'
+        if (Test-Path -LiteralPath $fromHome -PathType Leaf) { $candidates.Add($fromHome) }
+    }
+    $isolatedJdk25 = 'C:\KiemLai-Tools\jdk-25\bin\java.exe'
+    if (Test-Path -LiteralPath $isolatedJdk25 -PathType Leaf) { $candidates.Add($isolatedJdk25) }
     $javaCmd = Get-Command java -ErrorAction SilentlyContinue
-    if ($null -eq $javaCmd) {
-        Fail-Startup "Khong tim thay 'java' trong PATH. Vui long cai dat JDK 17+."
+    if ($null -ne $javaCmd) { $candidates.Add($javaCmd.Source) }
+    if ($candidates.Count -eq 0) {
+        Fail-Startup "Khong tim thay 'java' trong JAVA_HOME, C:\KiemLai-Tools\jdk-25 hoac PATH. Yeu cau JDK 25 LTS."
     }
-    $prevPref = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    $verOutput = (& $javaCmd.Source -version 2>&1) -join "`n"
-    $ErrorActionPreference = $prevPref
-    if ($verOutput -match 'version\s+"(\d+)(?:\.(\d+))?') {
-        $major = [int]$matches[1]
-        if ($major -eq 1 -and $matches[2]) {
-            $major = [int]$matches[2]
-        }
-        if ($major -lt 17) {
-            Fail-Startup "Phien ban Java hien tai la $major. Yeu cau JDK 17 tro len."
-        }
-        return [PSCustomObject]@{
-            Executable = $javaCmd.Source
-            Major      = $major
+    $lastMajor = $null
+    $lastExe = $null
+    foreach ($exe in ($candidates | Select-Object -Unique)) {
+        $prevPref = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        $verOutput = (& $exe -version 2>&1) -join "`n"
+        $ErrorActionPreference = $prevPref
+        if ($verOutput -match 'version\s+"(\d+)(?:\.(\d+))?') {
+            $major = [int]$matches[1]
+            if ($major -eq 1 -and $matches[2]) { $major = [int]$matches[2] }
+            $lastMajor = $major
+            $lastExe = $exe
+            if ($major -ge 25) {
+                $jdkRoot = Split-Path -Parent (Split-Path -Parent $exe)
+                [System.Environment]::SetEnvironmentVariable('JAVA_HOME', $jdkRoot, 'Process')
+                return [PSCustomObject]@{
+                    Executable = $exe
+                    Major      = $major
+                }
+            }
         }
     }
-    Fail-Startup "Khong xac dinh duoc phien ban Java tu: $($javaCmd.Source)"
+    if ($null -ne $lastMajor) {
+        Fail-Startup "Phien ban Java tim thay la $lastMajor ($lastExe). Yeu cau JDK 25 LTS (dat JAVA_HOME toi JDK 25)."
+    }
+    Fail-Startup "Khong xac dinh duoc phien ban Java."
 }
 
 function Test-BuildFreshness {
@@ -357,7 +385,7 @@ function Ensure-NoDuplicateProcess {
         })
         if ($existingWorkers.Count -gt 0) {
             $pids = ($existingWorkers | Select-Object -ExpandProperty ProcessId) -join ', '
-            Fail-Startup "Da phat hien HLS Worker doc lap dang chay (PID: $pids). Dung worker cu hoac khoi dong Web voi -WebOnly de tranh chay trung lap hai Worker."
+            Fail-Startup "Da phat hien HLS Worker doc lap dang chay (PID: $pids). Dung worker cu hoac khoi dong Web mac dinh (WEB_ONLY, khong truyen -Integrated) de tranh chay trung lap hai Worker."
         }
     }
 }
@@ -373,20 +401,31 @@ $clearedInherited = Clear-RetiredEnvVars -Keys $IgnoredOrRetiredKeys
 # 2. Nap .env an toan vao pham vi tien trinh (khong sua .env, khong in gia tri)
 $envLoadResult = Import-DotEnvSecurely -Path $EnvFilePath -SkipKeys $IgnoredOrRetiredKeys
 
-# 3. Kiem tra tien quyet cong cu
-$javaInfo = Test-Java17OrNewer
+# 3. Kiem tra tien quyet cong cu (WEB_ONLY khong yeu cau ffmpeg/ffprobe cho Screen, nhung giu nguyen Narration FFmpeg)
+$javaInfo = Test-Java25OrNewer
 if (-not (Test-Path -LiteralPath $MvnwCmd -PathType Leaf)) {
     Fail-Startup "Khong tim thay Maven wrapper tai: $MvnwCmd"
 }
-$ffprobeCmd = Get-Command ffprobe -ErrorAction SilentlyContinue
-if ($null -eq $ffprobeCmd) {
-    Fail-Startup "Khong tim thay 'ffprobe' trong PATH. Can ffprobe de kiem tra MP4 Local-First khi dang ky nguon."
-}
+$ffprobeCmd = $null
 $ffmpegCmd = $null
+$narrationFfmpegDisplay = '<chua phat hien trong PATH>'
+$configuredNarrationFfmpeg = [System.Environment]::GetEnvironmentVariable('NOVEL_NARRATION_AUDIO_ENCODER_FFMPEG_PATH', 'Process')
+if (-not [string]::IsNullOrWhiteSpace($configuredNarrationFfmpeg)) {
+    $narrationFfmpegDisplay = "$configuredNarrationFfmpeg (tu .env)"
+} else {
+    $detectedFfmpeg = Get-Command ffmpeg -ErrorAction SilentlyContinue
+    if ($null -ne $detectedFfmpeg) {
+        $narrationFfmpegDisplay = "$($detectedFfmpeg.Source) (giu nguyen cho Narration)"
+    }
+}
 if ($EmbeddedWorkerEnabled) {
+    $ffprobeCmd = Get-Command ffprobe -ErrorAction SilentlyContinue
+    if ($null -eq $ffprobeCmd) {
+        Fail-Startup "Khong tim thay 'ffprobe' trong PATH. Can ffprobe cho che do -Integrated (hoac chay mac dinh WEB_ONLY)."
+    }
     $ffmpegCmd = Get-Command ffmpeg -ErrorAction SilentlyContinue
     if ($null -eq $ffmpegCmd) {
-        Fail-Startup "Khong tim thay 'ffmpeg' trong PATH. Can ffmpeg de ma hoa HLS tich hop (hoac dung -WebOnly neu chi chay Web)."
+        Fail-Startup "Khong tim thay 'ffmpeg' trong PATH. Can ffmpeg de ma hoa HLS trong che do -Integrated (hoac chay mac dinh WEB_ONLY)."
     }
 }
 
@@ -416,21 +455,32 @@ if ($missingKeys.Count -gt 0) {
     Fail-Startup ("Thieu cau hinh bat buoc trong .env: " + ($missingKeys -join '; '))
 }
 
-# 5. Kiem tra thu muc nguon Local-First E: (khong doc/ghi noi dung MP4)
-# F-08: Cho phep -WebOnly khoi dong khong can o E: (va ho tro -AllowMissingSourceDrive khi chi retry checkpoint tren C:).
+# 5. Kiem tra thu muc nguon Local-First E: (chi ap dung khi truyen -Integrated; WEB_ONLY khong can o E:)
 $resolvedAllowedRoot = Normalize-DirectoryPath -Path $AllowedRootDir
-$rootDrive = [System.IO.Path]::GetPathRoot($resolvedAllowedRoot)
-$sourceDriveAvailable = (Test-Path -LiteralPath $rootDrive) -and (Test-Path -LiteralPath $resolvedAllowedRoot -PathType Container)
-if (-not $sourceDriveAvailable) {
-    if (-not $EmbeddedWorkerEnabled) {
-        Write-Warning "Che do -WebOnly: O dia/thu muc nguon MP4 '$resolvedAllowedRoot' hien chua ket noi. Tiep tuc khoi dong Web (khong bat HLS Worker)."
-    } elseif ($AllowMissingSourceDrive) {
-        Write-Warning "Che do -AllowMissingSourceDrive: Thu muc nguon MP4 '$resolvedAllowedRoot' chua ket noi. Chi co the thu tai lai tu checkpoint cuc bo tren C:."
-    } else {
-        if (-not (Test-Path -LiteralPath $rootDrive)) {
-            Fail-Startup "O dia nguon MP4 '$rootDrive' hien khong ton tai hoac da bi ngat ket noi (cho duong dan '$resolvedAllowedRoot'). Vui long ket noi o dia nguon hoac dung -WebOnly / -AllowMissingSourceDrive."
+if ($EmbeddedWorkerEnabled) {
+    $rootDrive = [System.IO.Path]::GetPathRoot($resolvedAllowedRoot)
+    $sourceDriveAvailable = (Test-Path -LiteralPath $rootDrive) -and (Test-Path -LiteralPath $resolvedAllowedRoot -PathType Container)
+    if (-not $sourceDriveAvailable) {
+        if ($AllowMissingSourceDrive) {
+            Write-Warning "Che do -Integrated -AllowMissingSourceDrive: Thu muc nguon MP4 '$resolvedAllowedRoot' chua ket noi. Chi co the thu tai lai tu checkpoint cuc bo tren C:."
+        } else {
+            if (-not (Test-Path -LiteralPath $rootDrive)) {
+                Fail-Startup "O dia nguon MP4 '$rootDrive' hien khong ton tai hoac da bi ngat ket noi (cho duong dan '$resolvedAllowedRoot'). Vui long ket noi o dia nguon, bo -Integrated (chay WEB_ONLY mac dinh), hoac dung -AllowMissingSourceDrive."
+            }
+            Fail-Startup "Khong tim thay thu muc nguon MP4 Local-First: '$resolvedAllowedRoot'. Vui long kiem tra tham so -AllowedRootDir, bo -Integrated (chay WEB_ONLY mac dinh), hoac dung -AllowMissingSourceDrive."
         }
-        Fail-Startup "Khong tim thay thu muc nguon MP4 Local-First: '$resolvedAllowedRoot'. Vui long kiem tra tham so -AllowedRootDir hoac dung -WebOnly / -AllowMissingSourceDrive."
+    }
+}
+
+$remoteUploadOrigin = Get-EnvAny -Names @('MEDIA_WORKER_UPLOAD_PUBLIC_BASE_URL')
+$remoteUploadSecret = Get-EnvAny -Names @('MEDIA_WORKER_UPLOAD_SIGNING_SECRET')
+$remoteStorageRoot = Get-EnvAny -Names @('MEDIA_WORKER_STORAGE_ROOT_ID')
+if (-not $EmbeddedWorkerEnabled) {
+    if (-not [string]::IsNullOrWhiteSpace($remoteUploadOrigin) -and ($remoteUploadOrigin.TrimEnd('/') -match '/api/worker/uploads$')) {
+        Write-Warning "MEDIA_WORKER_UPLOAD_PUBLIC_BASE_URL trong .env dang co duoi '/api/worker/uploads'. Chay '.\deploy\media-worker\setup-two-machine.ps1 -PrepareFiles' de chuan hoa ve origin goc."
+    }
+    if ([string]::IsNullOrWhiteSpace($remoteUploadOrigin) -or [string]::IsNullOrWhiteSpace($remoteUploadSecret) -or $remoteUploadSecret.Length -lt 32) {
+        Write-Warning "Che do WEB_ONLY chua cau hinh du khoa ghep noi Worker tu xa (MEDIA_WORKER_UPLOAD_PUBLIC_BASE_URL / MEDIA_WORKER_UPLOAD_SIGNING_SECRET). Chay '.\deploy\media-worker\setup-two-machine.ps1 -PrepareFiles' de bat tai MP4 truc tiep toi Kali."
     }
 }
 
@@ -471,8 +521,15 @@ if ($EmbeddedWorkerEnabled) {
 $LogRootDir = Join-Path (Split-Path -Parent $ScratchRootDir) 'logs'
 $LogFilePath = Join-Path $LogRootDir 'kiemlai-web.log'
 
-# 7. Ap dung cau hinh vai tro WEB (mac dinh tich hop HLS Worker trong cung JVM)
+# 7. Ap dung cau hinh vai tro WEB (mac dinh WEB_ONLY; -Integrated -> LOCAL_DEV_INTEGRATED)
+$runtimeRole = if ($EmbeddedWorkerEnabled) { 'LOCAL_DEV_INTEGRATED' } else { 'WEB_ONLY' }
+$roleProfile = if ($EmbeddedWorkerEnabled) { 'local-dev-integrated' } else { 'web-only' }
+$existingProfiles = [System.Environment]::GetEnvironmentVariable('SPRING_PROFILES_ACTIVE', 'Process')
+$mergedProfiles = if ([string]::IsNullOrWhiteSpace($existingProfiles)) { $roleProfile } else { "$existingProfiles,$roleProfile" }
+
 $webRoleOverrides = [ordered]@{
+    'KIEMLAI_RUNTIME_ROLE'                             = $runtimeRole
+    'SPRING_PROFILES_ACTIVE'                           = $mergedProfiles
     'SERVER_ADDRESS'                                   = '127.0.0.1'
     'PORT'                                             = "$Port"
     'SPRING_MAIN_WEB_APPLICATION_TYPE'                 = 'servlet'
@@ -481,17 +538,22 @@ $webRoleOverrides = [ordered]@{
     'SPRING_DEVTOOLS_RESTART_ENABLED'                  = 'false'
     'SPRING_DEVTOOLS_LIVERELOAD_ENABLED'               = 'false'
     'LOGGING_FILE_NAME'                                = $LogFilePath
-    'MEDIA_HLS_LOCAL_FIRST_ENABLED'                    = 'true'
-    'MEDIA_HLS_LOCAL_FIRST_ALLOWED_ROOT_DIR'           = $resolvedAllowedRoot
+    'MEDIA_HLS_LOCAL_FIRST_ENABLED'                    = $(if ($EmbeddedWorkerEnabled) { 'true' } else { 'false' })
+    'MEDIA_HLS_LOCAL_FIRST_ALLOWED_ROOT_DIR'           = $(if ($EmbeddedWorkerEnabled) { $resolvedAllowedRoot } else { '' })
     'MEDIA_HLS_LOCAL_FIRST_STAGED_REPLACEMENT_ENABLED' = 'true'
     'MEDIA_HLS_HYBRID_PLAYBACK_ENABLED'                = 'true'
     'MEDIA_HLS_HYBRID_STORAGE_ENABLED'                 = 'true'
+    'MEDIA_WORKER_INTAKE_SUBMISSION_ENABLED'           = 'true'
+    'MEDIA_WORKER_INTAKE_ENABLED'                      = $(if ($EmbeddedWorkerEnabled) { 'true' } else { 'false' })
 }
 
 if ($EmbeddedWorkerEnabled) {
+    $webRoleOverrides['MEDIA_WORKER_STORAGE_ROOT_ID'] = 'primary-library'
     $webRoleOverrides['MEDIA_HLS_WORKER_ENABLED'] = 'true'
     $webRoleOverrides['MEDIA_HLS_WORKER_SCHEDULE_ENABLED'] = 'true'
+    $webRoleOverrides['MEDIA_HLS_WORKER_MAX_CONCURRENT_JOBS'] = '1'
     $webRoleOverrides['MEDIA_HLS_PACKAGING_ENABLED'] = 'true'
+    $webRoleOverrides['MEDIA_HLS_PACKAGING_MAX_CONCURRENT_ENCODES'] = '1'
     $webRoleOverrides['MEDIA_HLS_WORKER_SOURCE_LOCALITY_MODE'] = 'LOCAL_FIRST_ONLY'
     $webRoleOverrides['MEDIA_HLS_PACKAGING_SCRATCH_ROOT_DIR'] = $resolvedScratch
     $webRoleOverrides['MEDIA_HLS_SOURCE_DOWNLOAD_TEMP_ROOT_DIR'] = $resolvedSourceTemp
@@ -504,6 +566,7 @@ if ($EmbeddedWorkerEnabled) {
     $webRoleOverrides['MEDIA_HLS_PACKAGING_EFFICIENT_ENCODE_TIMEOUT_3_TIER'] = '420m'
 }
 else {
+    $webRoleOverrides['MEDIA_WORKER_UPLOAD_ENABLED'] = 'false'
     $webRoleOverrides['MEDIA_HLS_WORKER_ENABLED'] = 'false'
     $webRoleOverrides['MEDIA_HLS_WORKER_SCHEDULE_ENABLED'] = 'false'
     $webRoleOverrides['MEDIA_HLS_PACKAGING_ENABLED'] = 'false'
@@ -518,18 +581,27 @@ Ensure-NoDuplicateProcess -TargetPort $Port -CheckWorker $EmbeddedWorkerEnabled
 $freshness = Test-BuildFreshness
 
 Write-Host ""
-$roleLabel = if ($EmbeddedWorkerEnabled) { 'WEB + HLS WORKER TICH HOP (1 JVM)' } else { 'WEB ONLY (khong kem Worker)' }
+$roleLabel = if ($EmbeddedWorkerEnabled) { 'WEB + HLS WORKER TICH HOP (-Integrated, 1 JVM)' } else { 'WEB ONLY (mac dinh — Dedicated Kali Worker)' }
 Write-Host "=== TOM TAT CAU HINH KHOI DONG $roleLabel (DA AN BI MAT) ===" -ForegroundColor Green
 Write-Host "  Che do             : $(if ($PreflightOnly) { 'PREFLIGHT ONLY (khong khoi dong server)' } else { 'CHAY THUC TE' })"
 Write-Host "  Process Role       : $ProcessRole"
 Write-Host "  Java               : JDK $($javaInfo.Major) ($($javaInfo.Executable))"
-Write-Host "  FFprobe            : $($ffprobeCmd.Source)"
 if ($EmbeddedWorkerEnabled) {
+    Write-Host "  FFprobe            : $($ffprobeCmd.Source)"
     Write-Host "  FFmpeg             : $($ffmpegCmd.Source)"
     Write-Host "  Dung luong trong   : $scratchDriveRoot con $scratchFreeGb GB (nguong toi thieu: $MinFreeScratchGb GB)"
+} else {
+    $uploadStatusText = if (-not [string]::IsNullOrWhiteSpace($remoteUploadOrigin) -and -not [string]::IsNullOrWhiteSpace($remoteUploadSecret) -and $remoteUploadSecret.Length -ge 32) {
+        "SAN SANG (origin=$remoteUploadOrigin, root=$(if ($remoteStorageRoot) { $remoteStorageRoot } else { 'primary-library' }))"
+    } else {
+        "CHUA GHEP NOI (chay .\deploy\media-worker\setup-two-machine.ps1 -PrepareFiles)"
+    }
+    Write-Host "  Screen HLS Worker  : TAT tren Web (ma hoa chay tren Dedicated Worker; dung -Integrated neu can chay cuc bo)"
+    Write-Host "  Remote MP4 Upload  : $uploadStatusText"
+    Write-Host "  Narration FFmpeg   : $narrationFfmpegDisplay"
 }
 Write-Host "  Log file (xoay vong): $LogFilePath (20MB x 7, toi da 150MB)"
-Write-Host "  JVM bo nho         : -Xms256m -Xmx1024m (chi ap dung cho Spring Boot, da go JAVA_TOOL_OPTIONS)"
+Write-Host "  JVM bo nho         : -Xms256m -Xmx1024m -XX:+UseCompactObjectHeaders (chi ap dung cho Spring Boot, da go JAVA_TOOL_OPTIONS)"
 Write-Host "  CSDL (rut gon)     : $(Get-SanitizedJdbcDisplay -RawUrl $env:DB_URL)"
 Write-Host "  .env da nap        : $($envLoadResult.LoadedCount) khoa hop le | bo qua $($envLoadResult.SkippedKeys.Count) khoa cu/xung dot"
 if ($clearedInherited.Count -gt 0 -or $envLoadResult.SkippedKeys.Count -gt 0) {
@@ -590,14 +662,15 @@ if ($ForceCompile -or $freshness.NeedsClasspath) {
 Write-JavaClasspathArgFile -ArgFilePath $ArgFile -ClassesPath $ClassesDir -ClasspathCachePath $ClasspathFile
 
 if ($EmbeddedWorkerEnabled) {
-    Write-Info "Dang khoi dong KiemLai Web + HLS Worker tich hop tai http://127.0.0.1:$Port (LOCAL_FIRST_ONLY, threads=4)..."
+    Write-Info "Dang khoi dong KiemLai Web + HLS Worker tich hop (-Integrated) tai http://127.0.0.1:$Port (LOCAL_FIRST_ONLY, threads=4)..."
 }
 else {
-    Write-Info "Dang khoi dong KiemLai Web (WebOnly, khong kem Worker) tai http://127.0.0.1:$Port ..."
+    Write-Info "Dang khoi dong KiemLai Web (WEB_ONLY mac dinh, Narration FFmpeg giu nguyen) tai http://127.0.0.1:$Port ..."
 }
 & $javaInfo.Executable `
     '-Xms256m' `
     '-Xmx1024m' `
+    '-XX:+UseCompactObjectHeaders' `
     '-Dfile.encoding=UTF-8' `
     '-Dspring.devtools.restart.enabled=false' `
     '-Dspring.devtools.livereload.enabled=false' `
