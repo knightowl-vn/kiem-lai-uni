@@ -2139,7 +2139,10 @@
                 loadStatus({ verifyRemote: false, isPoll: true });
             }
         };
-        var onHybridSynced = function () {
+        var onHybridSynced = function (ev) {
+            if (ev && ev.detail && ev.detail.initialLoad) {
+                return;
+            }
             if (!state.loading && !state.mutating) {
                 loadStatus({ verifyRemote: false });
             }

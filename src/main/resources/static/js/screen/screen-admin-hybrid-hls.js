@@ -2047,8 +2047,10 @@
                 renderAudioTracks();
                 renderSubtitles();
                 if (typeof document !== 'undefined' && typeof document.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+                    var wasInitialLoad = !state.hasDispatchedInitialSync;
+                    state.hasDispatchedInitialSync = true;
                     document.dispatchEvent(new CustomEvent('screen:hybrid-status-updated', {
-                        detail: { hasVideo: hasVideo, videoMediaAssetId: currentVideoAssetId }
+                        detail: { hasVideo: hasVideo, videoMediaAssetId: currentVideoAssetId, initialLoad: wasInitialLoad }
                     }));
                 }
 
@@ -2139,8 +2141,10 @@
                 renderAudioTracks();
                 renderSubtitles();
                 if (typeof document !== 'undefined' && typeof document.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+                    var wasInitialLoad = !state.hasDispatchedInitialSync;
+                    state.hasDispatchedInitialSync = true;
                     document.dispatchEvent(new CustomEvent('screen:hybrid-status-updated', {
-                        detail: { hasVideo: hasVideo, videoMediaAssetId: currentVideoAssetId }
+                        detail: { hasVideo: hasVideo, videoMediaAssetId: currentVideoAssetId, initialLoad: wasInitialLoad }
                     }));
                 }
             });
@@ -3381,7 +3385,7 @@
         document.addEventListener('visibilitychange', function () {
             if (document.hidden) {
                 stopPolling('Tab đang ẩn — hệ thống vẫn tiếp tục xử lý nền; giao diện sẽ tự cập nhật lại khi bạn quay lại tab này.', false);
-            } else if ((isPrimaryVisible || section.open) && state.lastStatus && isActiveJobStatus(state.lastStatus.latestJobStatus) && !state.featureDisabled) {
+            } else if (!hasIncrementalCoordinator && (isPrimaryVisible || section.open) && state.lastStatus && isActiveJobStatus(state.lastStatus.latestJobStatus) && !state.featureDisabled) {
                 state.consecutivePollErrors = 0;
                 refreshAll({ isPoll: true, statusOnly: true });
             }
