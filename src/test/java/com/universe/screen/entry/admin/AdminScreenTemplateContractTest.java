@@ -52,7 +52,8 @@ class AdminScreenTemplateContractTest {
         assertThat(mediaOps).contains("id=\"opsWorkerPanel\"");
         assertThat(mediaOps).contains("id=\"opsWorkerDetails\"");
         assertThat(mediaOps).contains("Chi tiết kỹ thuật");
-        assertThat(mediaOps).contains("Cloudflare Tunnel");
+        assertThat(mediaOps).contains("tín hiệu máy xử lý trong CSDL");
+        assertThat(mediaOps).contains("không chứng minh kết nối cổng tải lên từ trình duyệt");
         assertThat(workerHealth).contains("Cloudflare Tunnel");
     }
 
